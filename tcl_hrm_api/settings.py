@@ -16,7 +16,8 @@ from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
-
+# Load project environment variable from .env file
+project_environment = os.environ.get('PROJECT_ENVIRONMENT', 'dev')
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
@@ -25,9 +26,14 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = os.environ.get('SECRET_KEY')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
-
-ALLOWED_HOSTS = []
+if project_environment == 'development':
+    
+    DEBUG = True
+    ALLOWED_HOSTS = ['*']
+    
+elif project_environment == 'production':
+    DEBUG = False
+    ALLOWED_HOSTS = []
 
 
 # Application definition
@@ -56,7 +62,7 @@ ROOT_URLCONF = 'tcl_hrm_api.urls'
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [],
+        'DIRS': [os.path.join(BASE_DIR, 'templates')],
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [
@@ -74,13 +80,28 @@ WSGI_APPLICATION = 'tcl_hrm_api.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+if project_environment == 'development':
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': os.environ.get('DEV_DATABASE_NAME'),
+            'USER': os.environ.get('DEV_DATABASE_USER'),
+            'PASSWORD': os.environ.get('DEV_DATABASE_PASSWORD'),
+            'HOST': os.environ.get('DEV_DATABASE_HOST'),
+            'PORT': os.environ.get('DEV_DATABASE_PORT'),
+        }
     }
-}
-
+elif project_environment == 'production':
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': os.environ.get('PROD_DATABASE_NAME'),
+            'USER': os.environ.get('PROD_DATABASE_USER'),
+            'PASSWORD': os.environ.get('PROD_DATABASE_PASSWORD'),
+            'HOST': os.environ.get('PROD_DATABASE_HOST'),
+            'PORT': os.environ.get('PROD_DATABASE_PORT'),
+        }
+    }
 
 # Password validation
 # https://docs.djangoproject.com/en/5.2/ref/settings/#auth-password-validators
@@ -117,6 +138,15 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = 'static/'
+STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
+STATICFILES_DIRS = [
+    os.path.join(BASE_DIR, 'static'),
+]
+
+# Media files (Uploaded files)
+MEDIA_ROOT = os.path.join(BASE_DIR, 'Media_Files/')
+MEDIA_URL = "/media_files/"
+
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
