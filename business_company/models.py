@@ -11,7 +11,30 @@ import uuid
 
 class Industry(models.Model):
     """Industry classification for companies"""
+    INDUSTRY_TYPES = [
+        ('IT', 'Information Technology'),
+        ('Finance', 'Finance'),
+        ('Healthcare', 'Healthcare'),
+        ('Manufacturing', 'Manufacturing'),
+        ('Retail', 'Retail'),
+        ('Construction', 'Construction'),
+        ('Telecommunications', 'Telecommunications'),
+        ('Energy', 'Energy'),
+        ('Transportation', 'Transportation'),
+        ('Hospitality', 'Hospitality'),
+        ('Education', 'Education'),
+        ('Agriculture', 'Agriculture'),
+        ('Real Estate', 'Real Estate'),
+        ('Entertainment', 'Entertainment'),
+        ('Media', 'Media'),
+        ('Pharmaceuticals', 'Pharmaceuticals'),
+        ('Automotive', 'Automotive'),
+        ('Food & Beverage', 'Food & Beverage'),
+        ('Other', 'Other')
+    ]
+    
     name = models.CharField(max_length=100, unique=True,help_text="Enter the name of the industry")
+    industry_type=models.CharField(max_length=50, choices=INDUSTRY_TYPES, default='Other', help_text="Select the type of industry")
     description = models.TextField(blank=True)
     
     class Meta:
