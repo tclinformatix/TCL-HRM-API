@@ -197,3 +197,96 @@ class CompanyRelationship(models.Model):
         
     def __str__(self):
         return f"{self.from_company} → {self.relationship_type} → {self.to_company}"
+
+def document_file_path(instance, filename):
+    """Generate file path for company documents"""
+    return f'company_documents/{instance.company.name}/{filename}'
+class CompanyDocument(models.Model):
+    """Store company documents (certificates, licenses, contracts, etc.)"""
+    DOCUMENT_TYPES = [
+        ('CERT', 'Certificate'),
+        ('LICENSE', 'License'),
+        ('CONTRACT', 'Contract'),
+        ('POLICY', 'Policy'),
+        ('REPORT', 'Report'),
+        ('OTHER', 'Other'),
+    ]
+    
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='documents')
+    title = models.CharField(max_length=255)
+    document_type = models.CharField(max_length=10, choices=DOCUMENT_TYPES, default='OTHER')
+    file = models.FileField(upload_to=document_file_path)
+    issue_date = models.DateField(null=True, blank=True)
+    expiry_date = models.DateField(null=True, blank=True)
+    description = models.TextField(blank=True)
+    is_confidential = models.BooleanField(default=False)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    def __str__(self):
+        return f"{self.title} ({self.company.name})"
+
+class ExternalContact(models.Model):
+    """External contacts for a company"""
+    CONTACT_TYPES = [
+        ('CLIENT', 'Client'),
+        ('VENDOR', 'Vendor'),
+        ('PARTNER', 'Partner'),
+        ('INVESTOR', 'Investor'),
+        ('OTHER', 'Other'),
+    ]
+    
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='contacts')
+    name = models.CharField(max_length=255)
+    organization = models.CharField(max_length=255, blank=True)
+    position = models.CharField(max_length=100, blank=True)
+    contact_type = models.CharField(max_length=10, choices=CONTACT_TYPES, default='OTHER')
+    email = models.EmailField(blank=True)
+    phone = PhoneNumberField(blank=True)
+    address = models.TextField(blank=True)
+    notes = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    def __str__(self):
+        return f"{self.name} - {self.organization} ({self.company.name})"
+
+
+class CompanyLocation(models.Model):
+    """Different physical locations of a company (HQ, branches, factories, etc.)"""
+    LOCATION_TYPES = [
+        ('SITE', 'Site'),
+        ('PROJECT', 'Project'),
+        ('HQ', 'Headquarters'),
+        ('BRANCH', 'Branch Office'),
+        ('FACTORY', 'Factory/Manufacturing'),
+        ('WAREHOUSE', 'Warehouse'),
+        ('RETAIL', 'Retail Location'),
+        ('OTHER', 'Other')
+    ]
+    
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='locations')
+    name = models.CharField(max_length=255)
+    location_type = models.CharField(max_length=10, choices=LOCATION_TYPES, default='BRANCH')
+    
+    address_line1 = models.CharField(max_length=255)
+    address_line2 = models.CharField(max_length=255, blank=True)
+    city = models.CharField(max_length=100)
+    state_province = models.CharField(max_length=100, blank=True)
+    postal_code = models.CharField(max_length=20, blank=True)
+    country = CountryField()
+    
+    phone = PhoneNumberField(blank=True)
+    email = models.EmailField(blank=True)
+
+    employee_count = models.PositiveIntegerField(null=True, blank=True)
+    opening_date = models.DateField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    def __str__(self):
+        return f"{self.name} - {self.location_type} ({self.company.name})"
