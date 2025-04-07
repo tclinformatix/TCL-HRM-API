@@ -2,8 +2,10 @@ from django.db import models
 from django.contrib.auth.models import User
 from django.utils.translation import gettext_lazy as _
 from django.core.validators import RegexValidator, MinValueValidator
+from django_countries.fields import CountryField
 import uuid
 
+# Models for a business company application and models
 
 class Industry(models.Model):
     """Industry classification for companies"""
@@ -16,53 +18,44 @@ class Industry(models.Model):
     def __str__(self):
         return self.name
 
-class CompanyType(models.Model):
-    """Type of company (e.g., LLC, Corporation)"""
-    name = models.CharField(max_length=100, unique=True,help_text="Enter the type of the company")
-    description = models.TextField(blank=True)
-    
-    class Meta:
-        verbose_name_plural = "Company Types"
-    
-    def __str__(self):
-        return self.name
 
-def getCompanyLogoPath(instance, filename):
-    """Generate file path for company logo"""
-    return f'company_logos/{instance.name}/{filename}'
+# function to generate path for company group logo
+def company_group_logo_path(instance, filename):
+    return f'company_groups/logos/{instance.name}/{filename}'
 
-class Company(models.Model):
-    """Main company model"""
-    # Basic information
+class CompanyGroup(models.Model):
+    """Parent group that can contain multiple related companies. For one business group, there can be only one company group which will be the mother company."""
     name = models.CharField(max_length=255)
-    trading_name = models.CharField(max_length=255, blank=True, help_text="DBA (Doing Business As) name if different from legal name")
-    logo = models.ImageField(upload_to=getCompanyLogoPath   , null=True, blank=True)
-    
-    # Registration details
-    registration_number = models.CharField(max_length=50, blank=True)
-    tax_id = models.CharField(max_length=50, blank=True, help_text="Tax identification number")
-    company_type = models.ForeignKey(CompanyType, on_delete=models.SET_NULL, null=True, blank=True)
-    date_established = models.DateField(null=True, blank=True)
-    
-    # Business details
-    industries = models.ManyToManyField(Industry, blank=True)
+    logo = models.ImageField(upload_to=company_group_logo_path, blank=True, null=True)
     description = models.TextField(blank=True)
-    mission_statement = models.TextField(blank=True)
-    vision = models.TextField(blank=True)
-    tagline=models.TextField(blank=True, help_text="A short, catchy phrase that summarizes the company")
-    
-    # Web presence
     website = models.URLField(blank=True)
+    founded_date = models.DateField(blank=True, null=True)
+    headquarters_country = CountryField(blank=True, null=True)
+    headquarters_city = models.CharField(max_length=100, blank=True)
     
-    # Timestamps
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    
-    # Meta data
-    is_active = models.BooleanField(default=True)
-    
+
     class Meta:
-        verbose_name_plural = "Companies"
+        verbose_name_plural = "Company Groups"
     
     def __str__(self):
         return self.name
+    
+    @property
+    def company_count(self):
+        return self.companies.count()
+    
+    def save(self, *args, **kwargs):
+        """Ensure only one instance of CompanyGroup exists"""
+        if CompanyGroup.objects.exists() and not self.pk:
+            # If an instance already exists and this is a new one (no primary key yet),
+            # don't save it
+            raise ValueError("Only one Company Group instance can exist. Update the existing one instead.")
+        return super().save(*args, **kwargs)
+    
+    @classmethod
+    def get_solo(cls):
+        """Get the single instance or create it if it doesn't exist"""
+        obj, created = cls.objects.get_or_create(pk=1)
+        return obj
