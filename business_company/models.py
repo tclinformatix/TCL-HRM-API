@@ -168,3 +168,32 @@ class Company(models.Model):
         if not self.company_group:
             return Company.objects.none()
         return Company.objects.filter(company_group=self.company_group).exclude(id=self.id)
+
+class CompanyRelationship(models.Model):
+    """Defines relationships between companies (partnerships, subsidiaries, etc.)"""
+    RELATIONSHIP_TYPES = [
+        ('SUBSIDIARY', 'Subsidiary'),
+        ('SISTER', 'Sister Company'),
+        ('PARTNER', 'Business Partner'),
+        ('VENDOR', 'Vendor'),
+        ('CLIENT', 'Client'),
+        ('COMPETITOR', 'Competitor'),
+        ('OTHER', 'Other')
+    ]
+    
+    from_company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='relationships_from')
+    to_company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='relationships_to')
+    relationship_type = models.CharField(max_length=20, choices=RELATIONSHIP_TYPES)
+    ownership_percentage = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    start_date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+    description = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        unique_together = ('from_company', 'to_company', 'relationship_type')
+        
+    def __str__(self):
+        return f"{self.from_company} → {self.relationship_type} → {self.to_company}"
