@@ -3,6 +3,8 @@ from django.contrib.auth.models import User
 from django.utils.translation import gettext_lazy as _
 from django.core.validators import RegexValidator, MinValueValidator
 from django_countries.fields import CountryField
+from phonenumber_field.modelfields import PhoneNumberField
+
 import uuid
 
 # Models for a business company application and models
@@ -59,3 +61,110 @@ class CompanyGroup(models.Model):
         """Get the single instance or create it if it doesn't exist"""
         obj, created = cls.objects.get_or_create(pk=1)
         return obj
+
+# function to generate path for company group logo
+def company_logo_path(instance, filename):
+    return f'company/logos/{instance.name}/{filename}'
+
+class Company(models.Model):
+    """Main company model to store all core business information"""
+    COMPANY_TYPES = [
+        # Limited company and partnership types
+        ('PLC', 'Private Limited Company'),('LC', 'Limited Company'),('LLC', 'Limited Liability Company'),('LLP', 'Limited Liability Partnership'),('PART', 'Partnership'),
+
+        ('JV','Joint Venture'),
+        ('SP', 'Sole Proprietorship'),
+        ('COOP', 'Cooperative'),
+        
+        # Organization Type
+        
+        ('NPO', 'Non-Profit Organization'),
+        ('GOV', 'Government Agency'),
+        ('NGO', 'Non-Governmental Organization'),
+        ('CORP', 'Corporation'),
+        ('INC', 'Incorporated'),
+        ('S-CORP', 'S Corporation'),
+        ('C-CORP', 'C Corporation'),
+        ('B-CORP', 'Benefit Corporation'),
+        ('FRANCHISE', 'Franchise'),
+        ('SUBSIDIARY', 'Subsidiary'),
+        ('BRANCH', 'Branch Office'),
+        ('ASSOCIATION', 'Association'),
+        ('FOUNDATION', 'Foundation'),
+        
+        # Funding and Investment Types
+        ('BANK', 'Bank'),('TRUST', 'Trust'),('VCF', 'Venture Capital Firm'),('PEF', 'Private Equity Firm'),('HEDGEFUND', 'Hedge Fund'),
+        ('REIT', 'Real Estate Investment Trust'),('INVESTMENT', 'Investment Company'),('MUTUALFUND', 'Mutual Fund'),
+        ('ETF', 'Exchange-Traded Fund'),('PENSION', 'Pension Fund'),('INSURANCE', 'Insurance Company'),
+        ('CREDITUNION', 'Credit Union'),('SAVINGS', 'Savings and Loan Association'),('MUTUALASSOCIATION', 'Mutual Association'),
+        ('COOPERATIVE', 'Cooperative Society'),('CREDITCOOPERATIVE', 'Credit Cooperative'),('SAVINGSCOOPERATIVE', 'Savings Cooperative'),
+        ('AGRICULTURAL', 'Agricultural Cooperative'),('HOUSING', 'Housing Cooperative'),('WORKERS', 'Workers Cooperative'),
+        ('CONSUMER', 'Consumer Cooperative'),('MARKETING', 'Marketing Cooperative'),('PURCHASING', 'Purchasing Cooperative'),
+        ('SERVICE', 'Service Cooperative'),
+        
+        ('DBA', 'Doing Business As'),
+        ('OTHER', 'Other')
+    ]
+    
+    STATUS_CHOICES = [
+        ('ACTIVE', 'Active'),
+        ('INACTIVE', 'Inactive'),
+        ('SUSPENDED', 'Suspended'),
+        ('DISSOLVED', 'Dissolved'),
+        ('PENDING', 'Pending Approval')
+    ]
+    
+    # Basic Information
+    name = models.CharField(max_length=255)
+    legal_name = models.CharField(max_length=255, blank=True)
+    trading_name = models.CharField(max_length=255, blank=True)
+    company_type = models.CharField(max_length=30, choices=COMPANY_TYPES, default='LLC')
+    registration_number = models.CharField(max_length=100, blank=True)
+    tax_id = models.CharField(max_length=100, blank=True)
+    company_group = models.ForeignKey(CompanyGroup, on_delete=models.SET_NULL, null=True, blank=True, verbose_name='mother company group')
+    is_parent_company = models.BooleanField(default=False)
+    
+    # Contact and Location
+    email = models.EmailField(blank=True)
+    phone = PhoneNumberField(blank=True)
+    website = models.URLField(blank=True)
+    
+    # Address
+    address_line1 = models.CharField(max_length=255, blank=True)
+    address_line2 = models.CharField(max_length=255, blank=True)
+    city = models.CharField(max_length=100, blank=True)
+    state_province = models.CharField(max_length=100, blank=True)
+    postal_code = models.CharField(max_length=20, blank=True)
+    country = CountryField(blank=True, null=True)
+    
+    # Business Details
+    description = models.TextField(blank=True)
+    mission_statement = models.TextField(blank=True)
+    vision_statement = models.TextField(blank=True)
+    tag_line=models.CharField(max_length=255, blank=True)
+    founded_date = models.DateField(blank=True, null=True)
+    industries = models.ManyToManyField(Industry, blank=True, related_name='companies')
+    logo = models.ImageField(upload_to=company_logo_path, blank=True, null=True)
+    
+    # Status
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='ACTIVE')
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name_plural = "Companies"
+        
+    def __str__(self):
+        return self.name
+    
+    @property
+    def is_sister_concern(self):
+        return bool(self.company_group and not self.is_parent_company)
+    
+    @property
+    def sister_companies(self):
+        if not self.company_group:
+            return Company.objects.none()
+        return Company.objects.filter(company_group=self.company_group).exclude(id=self.id)
