@@ -41,6 +41,23 @@ class EmployeeBasicInformation(models.Model):
         blank=True,
         verbose_name="Last Name"
     )
+    
+    employee_company = models.ForeignKey(
+        Company,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        verbose_name="Employee Company"
+    )
+    
+    employee_working_location = models.ForeignKey(
+        CompanyLocation,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        verbose_name="Working Location"
+    )
+    
     employee_department = models.ForeignKey(
         CompanyDepartment,
         on_delete=models.CASCADE,

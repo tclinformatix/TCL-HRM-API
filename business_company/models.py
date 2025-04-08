@@ -141,6 +141,8 @@ class Company(models.Model):
     name = models.CharField(max_length=255)
     legal_name = models.CharField(max_length=255, blank=True)
     trading_name = models.CharField(max_length=255, blank=True)
+    short_name = models.CharField(max_length=50, blank=True,help_text="Enter the short name of the company which will be used to generate the Employee ID")
+    employee_id_prefix = models.CharField(max_length=10, blank=True, help_text="Enter the employee ID prefix which will be used to generate the Employee ID")
     company_type = models.CharField(max_length=30, choices=COMPANY_TYPES, default='LLC')
     registration_number = models.CharField(max_length=100, blank=True)
     tax_id = models.CharField(max_length=100, blank=True)
@@ -295,6 +297,7 @@ class CompanyLocation(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE)
     name = models.CharField(max_length=255)
     location_type = models.CharField(max_length=10, choices=LOCATION_TYPES, default='HQ')
+    location_id_prefix=models.IntegerField(default=0, help_text="Enter the location ID prefix which will be used to generate the Employee ID",null=False, blank=False)
     
     address_line1 = models.CharField(max_length=255)
     address_line2 = models.CharField(max_length=255, blank=True)
