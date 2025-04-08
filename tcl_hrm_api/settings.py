@@ -52,6 +52,7 @@ INSTALLED_APPS = [
     # Applications
     'business_company',
     'employee',
+    'utils'
 ]
 
 MIDDLEWARE = [
