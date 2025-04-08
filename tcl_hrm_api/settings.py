@@ -51,6 +51,7 @@ INSTALLED_APPS = [
     'django_countries',
     # Applications
     'business_company',
+    'employee',
 ]
 
 MIDDLEWARE = [

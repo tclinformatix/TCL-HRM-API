@@ -312,3 +312,5 @@ class CompanyLocation(models.Model):
     
     def __str__(self):
         return f"{self.name} - {self.location_type} ({self.company.name})"
+
+
