@@ -282,6 +282,8 @@ class CompanyLocation(models.Model):
     LOCATION_TYPES = [
         ('SITE', 'Site'),
         ('PROJECT', 'Project'),
+        ('HO', 'Head Office'),
+        ('REGIONAL', 'Regional Office'),
         ('HQ', 'Headquarters'),
         ('BRANCH', 'Branch Office'),
         ('FACTORY', 'Factory/Manufacturing'),
@@ -290,9 +292,9 @@ class CompanyLocation(models.Model):
         ('OTHER', 'Other')
     ]
     
-    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='locations')
+    company = models.ForeignKey(Company, on_delete=models.CASCADE)
     name = models.CharField(max_length=255)
-    location_type = models.CharField(max_length=10, choices=LOCATION_TYPES, default='BRANCH')
+    location_type = models.CharField(max_length=10, choices=LOCATION_TYPES, default='HQ')
     
     address_line1 = models.CharField(max_length=255)
     address_line2 = models.CharField(max_length=255, blank=True)
@@ -313,4 +315,61 @@ class CompanyLocation(models.Model):
     def __str__(self):
         return f"{self.name} - {self.location_type} ({self.company.name})"
 
+class CompanyDepartment(models.Model):
+    """Company department"""
+    
+    DEPARTMENT_TYPES = [
+        ('MANAGEMENT', 'Management'),
+        ('HR', 'Human Resources'),
+        ('IT', 'Information Technology'),
+        ('ACCOUNTING', 'Accounting'),
+        ('SALES', 'Sales'),
+        ('MARKETING', 'Marketing'),
+        ('SUPPLY_CHAIN', 'Supply Chain'),
+        ('PROCUREMENT', 'Procurement'),
+        ('QUALITY', 'Quality Assurance'),
+        ('ENGINEERING', 'Engineering'),
+        ('DESIGN', 'Design'),
+        ('ARC', 'Architecture'),
+        ('SURV','Surveyor'),
+        ('FINANCE', 'Finance'),
+        ('AUDIT', 'Audit'),
+        ('COMPLIANCE', 'Compliance'),
+        ('ADMIN', 'Administration'),
+        ('LEGAL', 'Legal'),
+        ('R&D', 'Research and Development'),
+        ('PRODUCTION', 'Production'),
+        ('LOGISTICS', 'Logistics'),
+        ('CUSTOMER_SERVICE', 'Customer Service'),
+        ('OTHER', 'Other')
+    ]
+    
+    company = models.ForeignKey(Company, on_delete=models.CASCADE)
+    location=models.ForeignKey(CompanyLocation, on_delete=models.SET_NULL, null=True, blank=True,)
+    name = models.CharField(max_length=100)
+    department_type = models.CharField(max_length=20, choices=DEPARTMENT_TYPES, default='OTHER')
+    description = models.TextField(blank=True)
+    parent_department = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, verbose_name='Parent Department')
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    def __str__(self):
+        return f"{self.name} - {self.company.name}"
 
+class Designation(models.Model):
+    """Job Designation/titles in the company"""
+    company = models.ForeignKey(Company, on_delete=models.CASCADE)
+    department = models.ForeignKey(CompanyDepartment, on_delete=models.SET_NULL, null=True, blank=True)
+    title = models.CharField(max_length=100)
+    description = models.TextField(blank=True)
+    
+    designation_weight=models.PositiveIntegerField(default=0, validators=[MinValueValidator(0)])
+    is_management = models.BooleanField(default=False)
+    is_executive = models.BooleanField(default=False)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    def __str__(self):
+        return f"{self.title} ({self.company.name})"

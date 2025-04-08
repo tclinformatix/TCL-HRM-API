@@ -43,3 +43,15 @@ class CompanyLocationAdmin(admin.ModelAdmin):
     list_display = ('company','name', 'location_type', 'city', 'state_province', 'country', 'postal_code', 'created_at')
     search_fields = ('company__name', 'location_type', 'city', 'state_province', 'country')
     list_filter = ('location_type', 'city', 'state_province', 'country', 'created_at')
+
+@admin.register(CompanyDepartment)
+class CompanyDepartmentAdmin(admin.ModelAdmin):
+    list_display = ('company', 'name', 'department_type','created_at')
+    search_fields = ('company__name', 'name', 'department_type')
+    list_filter = ('department_type', 'created_at')
+
+@admin.register(Designation)
+class DesignationAdmin(admin.ModelAdmin):
+    list_display = ('company', 'title', 'department', 'created_at','designation_weight','is_management','is_executive')
+    search_fields = ('company__name', 'name', 'department__name')
+    list_filter = ('department__name', 'created_at','is_management','is_executive')
