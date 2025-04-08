@@ -315,39 +315,28 @@ class CompanyLocation(models.Model):
     def __str__(self):
         return f"{self.name} - {self.location_type} ({self.company.name})"
 
+
+class DepartmentType(models.Model):
+    """Department types (e.g. Sales, Marketing, IT, etc.)"""
+    company = models.ForeignKey(Company, on_delete=models.CASCADE)
+    department_type = models.CharField(max_length=50, unique=True, help_text="Enter the name of the department type")
+    description = models.TextField(blank=True, help_text="Enter a description of the department type")
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name_plural = "Department Types"
+    
+    def __str__(self):
+        return f"{self.company} - {self.department_type}"
 class CompanyDepartment(models.Model):
     """Company department"""
-    
-    DEPARTMENT_TYPES = [
-        ('MANAGEMENT', 'Management'),
-        ('HR', 'Human Resources'),
-        ('IT', 'Information Technology'),
-        ('ACCOUNTING', 'Accounting'),
-        ('SALES', 'Sales'),
-        ('MARKETING', 'Marketing'),
-        ('SUPPLY_CHAIN', 'Supply Chain'),
-        ('PROCUREMENT', 'Procurement'),
-        ('QUALITY', 'Quality Assurance'),
-        ('ENGINEERING', 'Engineering'),
-        ('DESIGN', 'Design'),
-        ('ARC', 'Architecture'),
-        ('SURV','Surveyor'),
-        ('FINANCE', 'Finance'),
-        ('AUDIT', 'Audit'),
-        ('COMPLIANCE', 'Compliance'),
-        ('ADMIN', 'Administration'),
-        ('LEGAL', 'Legal'),
-        ('R&D', 'Research and Development'),
-        ('PRODUCTION', 'Production'),
-        ('LOGISTICS', 'Logistics'),
-        ('CUSTOMER_SERVICE', 'Customer Service'),
-        ('OTHER', 'Other')
-    ]
     
     company = models.ForeignKey(Company, on_delete=models.CASCADE)
     location=models.ForeignKey(CompanyLocation, on_delete=models.SET_NULL, null=True, blank=True,)
     name = models.CharField(max_length=100)
-    department_type = models.CharField(max_length=20, choices=DEPARTMENT_TYPES, default='OTHER')
+    department_type = models.ManyToManyField(DepartmentType,null=True, blank=True)
     description = models.TextField(blank=True)
     parent_department = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, verbose_name='Parent Department')
     

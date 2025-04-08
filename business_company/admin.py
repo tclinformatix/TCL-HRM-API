@@ -44,9 +44,15 @@ class CompanyLocationAdmin(admin.ModelAdmin):
     search_fields = ('company__name', 'location_type', 'city', 'state_province', 'country')
     list_filter = ('location_type', 'city', 'state_province', 'country', 'created_at')
 
+@admin.register(DepartmentType)
+class DepartmentTypeAdmin(admin.ModelAdmin):
+    list_display = ('company', 'department_type')
+    search_fields = ('company__name', 'department_type')
+    list_filter = ('department_type','created_at')
+
 @admin.register(CompanyDepartment)
 class CompanyDepartmentAdmin(admin.ModelAdmin):
-    list_display = ('company', 'name', 'department_type','created_at')
+    list_display = ('company', 'name','created_at')
     search_fields = ('company__name', 'name', 'department_type')
     list_filter = ('department_type', 'created_at')
 
