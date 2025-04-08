@@ -196,7 +196,7 @@ class CompanyRelationship(models.Model):
     """Defines relationships between companies (partnerships, subsidiaries, etc.)"""
     RELATIONSHIP_TYPES = [
         ('SUBSIDIARY', 'Subsidiary'),
-        ('SISTER', 'Sister Company'),
+        ('SISTER', 'Sister Concern'),
         ('PARTNER', 'Business Partner'),
         ('VENDOR', 'Vendor'),
         ('CLIENT', 'Client'),
@@ -304,7 +304,6 @@ class CompanyLocation(models.Model):
     phone = PhoneNumberField(blank=True)
     email = models.EmailField(blank=True)
 
-    employee_count = models.PositiveIntegerField(null=True, blank=True)
     opening_date = models.DateField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
     

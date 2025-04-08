@@ -12,10 +12,34 @@ class IndustryAdmin(admin.ModelAdmin):
 class CompanyGroupAdmin(admin.ModelAdmin):
     list_display = ('name', 'headquarters_country', 'headquarters_city', 'created_at')
     search_fields = ('name', 'headquarters_country', 'headquarters_city')
-    list_filter = ('headquarters_country', 'headquarters_city', 'created_at')
+    list_filter = ('headquarters_city', 'created_at','headquarters_country')
 
 @admin.register(Company)
 class CompanyAdmin(admin.ModelAdmin):
-    list_display = ('name', 'industry', 'company_type', 'company_group', 'headquarters_city','status', 'created_at')
-    search_fields = ('name', 'industry__name', 'company_group__name', 'headquarters_city')
-    list_filter = ('industry', 'company_group', 'headquarters_city', 'created_at')
+    list_display = ('name', 'company_type', 'company_group', 'city','status', 'created_at')
+    search_fields = ('name', 'industries__name', 'company_group__name', 'city')
+    list_filter = ('industries', 'company_group', 'city', 'created_at')
+
+@admin.register(CompanyRelationship)
+class CompanyRelationshipAdmin(admin.ModelAdmin):
+    list_display = ('relationship_type','from_company', 'to_company', 'created_at')
+    search_fields = ('from_company__name', 'to_company__name', 'relationship_type')
+    list_filter = ('relationship_type','from_company__name','created_at')
+    
+@admin.register(CompanyDocument)
+class CompanyDocumentAdmin(admin.ModelAdmin):
+    list_display = ('company', 'document_type', 'created_at')
+    search_fields = ('company__name', 'document_type')
+    list_filter = ('document_type', 'created_at')
+
+@admin.register(ExternalContact)
+class ExternalContactAdmin(admin.ModelAdmin):
+    list_display = ('company', 'name', 'contact_type','email','phone','created_at')
+    search_fields = ('company__name', 'name', 'contact_type')
+    list_filter = ('company__name','contact_type', 'created_at')
+
+@admin.register(CompanyLocation)
+class CompanyLocationAdmin(admin.ModelAdmin):
+    list_display = ('company','name', 'location_type', 'city', 'state_province', 'country', 'postal_code', 'created_at')
+    search_fields = ('company__name', 'location_type', 'city', 'state_province', 'country')
+    list_filter = ('location_type', 'city', 'state_province', 'country', 'created_at')
