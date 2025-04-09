@@ -1,0 +1,125 @@
+from django.db import models
+from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
+from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
+import uuid
+from employee.models import EmployeeBasicInformation
+
+class CustomUserManager(BaseUserManager):
+    
+    def create_user(self, username, email=None, password=None, **extra_fields):
+        if not username:
+            raise ValueError(_('The Employee ID field must be set'))
+        
+        email = self.normalize_email(email) if email else None
+        user = self.model(username=username, email=email, **extra_fields)
+        user.set_password(password)
+        user.save(using=self._db)
+        return user
+
+    def create_superuser(self, username, email=None, password=None, **extra_fields):
+        extra_fields.setdefault('is_staff', True)
+        extra_fields.setdefault('is_superuser', True)
+        extra_fields.setdefault('is_active', True)
+        extra_fields.setdefault('is_verified', True)
+
+        if extra_fields.get('is_staff') is not True:
+            raise ValueError(_('Superuser must have is_staff=True.'))
+        if extra_fields.get('is_superuser') is not True:
+            raise ValueError(_('Superuser must have is_superuser=True.'))
+
+        return self.create_user(username, email, password, **extra_fields)
+
+class HRMUser(AbstractBaseUser, PermissionsMixin):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    username = models.CharField(max_length=100, unique=True)
+    email = models.EmailField(_('email address'), blank=True, null=True)
+    
+    # Link to employee if applicable - renamed field to avoid clash with employee_id
+    employee_profile = models.OneToOneField(
+        EmployeeBasicInformation, 
+        on_delete=models.SET_NULL, 
+        null=True, 
+        blank=True,
+        related_name='user_account'
+    )
+    
+    # Add related_name to avoid clashes with auth.User
+    groups = models.ManyToManyField(
+        'auth.Group',
+        verbose_name=_('groups'),
+        blank=True,
+        related_name='hrmuser_set',
+        related_query_name='hrmuser'
+    )
+    user_permissions = models.ManyToManyField(
+        'auth.Permission',
+        verbose_name=_('user permissions'),
+        blank=True,
+        related_name='hrmuser_set',
+        related_query_name='hrmuser'
+    )
+    
+    # Permissions and status fields
+    is_staff = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    is_superuser = models.BooleanField(default=False)
+    is_verified = models.BooleanField(default=False)
+    
+    # Timestamps
+    date_joined = models.DateTimeField(default=timezone.now)
+    last_login = models.DateTimeField(blank=True, null=True)
+    
+    objects = CustomUserManager()
+
+    USERNAME_FIELD = 'username'
+    REQUIRED_FIELDS = []
+
+    class Meta:
+        verbose_name = _('user')
+        verbose_name_plural = _('users')
+
+    def __str__(self):
+        return self.username
+    
+    @property
+    def is_employee(self):
+        return self.employee_profile is not None
+
+class VerificationCode(models.Model):
+    user = models.ForeignKey(HRMUser, on_delete=models.CASCADE, related_name='verification_codes')
+    code = models.CharField(max_length=6)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    is_used = models.BooleanField(default=False)
+    
+    def __str__(self):
+        return f"Verification code for {self.user.username}"
+    
+    @property
+    def is_expired(self):
+        return timezone.now() > self.expires_at
+
+class AuthenticationLog(models.Model):
+    """Model to track authentication activities"""
+    ACTION_CHOICES = (
+        ('LOGIN', 'Login'),
+        ('LOGOUT', 'Logout'),
+        ('SIGNUP', 'Signup'),
+        ('PASSWORD_RESET', 'Password Reset'),
+        ('VERIFICATION', 'Email Verification'),
+        ('TOKEN_REFRESH', 'Token Refresh'),
+        ('LOGIN_FAILED', 'Login Failed'),
+    )
+    
+    user = models.ForeignKey(HRMUser, on_delete=models.SET_NULL, null=True, blank=True)
+    action = models.CharField(max_length=20, choices=ACTION_CHOICES)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.TextField(blank=True, null=True)
+    timestamp = models.DateTimeField(auto_now_add=True)
+    details = models.JSONField(blank=True, null=True)  # For storing additional info
+    
+    def __str__(self):
+        if self.user:
+            return f"{self.get_action_display()} - {self.user.username} at {self.timestamp}"
+        return f"{self.get_action_display()} at {self.timestamp}"
