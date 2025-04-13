@@ -103,6 +103,10 @@ class EmployeeBasicInformation(models.Model):
         verbose_name = "Employee Basic Information"
         verbose_name_plural = "Employee Basic Information"
         ordering = ['-employee_id']
+    
+    def employee_full_name(self):
+        return f"{self.employee_first_name} {self.employee_middle_name} {self.employee_last_name}"
+    
     def __str__(self):
         return self.employee_id    
 
@@ -113,6 +117,8 @@ class EmployeePersonalInformation(models.Model):
         ('Married', 'Married'),
         ('Divorced', 'Divorced'),
         ('Widowed', 'Widowed'),
+        ('Widower', 'Widower'),
+        
     )
     
     BLOOD_GROUP_CHOICE_LIST = (
@@ -223,6 +229,7 @@ class EmployeeContactInformation(models.Model):
     employee_id = models.OneToOneField(EmployeeBasicInformation, on_delete=models.CASCADE)
     employee_personal_contact_no = models.CharField(max_length=20, null=False, blank=False, verbose_name="Employee Personal Contact")
     employee_alternative_contact_no = models.CharField(max_length=20, null=True, blank=True, verbose_name="Employee Alternative Contact")
+    employee_office_contact_no = models.CharField(max_length=20, null=True, blank=True, verbose_name="Employee Office Contact")
     employee_personal_email = models.EmailField(null=False, blank=False, verbose_name="Employee Email")
     employee_office_email=models.EmailField(null=True, blank=True, verbose_name="Employee Office Email")
     employee_present_address=models.TextField(null=False, blank=False, verbose_name="Employee Present Address")
@@ -265,3 +272,38 @@ class EmployeePoliceCaseInformation(models.Model):
     
     def __str__(self):
         return str(self.employee_id.employee_id)
+
+class EmployeeBankInformation(models.Model):
+    
+    ACCOUNT_TYPE=(
+        ('Savings', 'Savings'),
+        ('Salary', 'Salary'),
+        ('Joint', 'Joint'),
+        ('Business', 'Business'),
+        ('Corporate', 'Corporate'),
+        ('NRI', 'NRI'),
+        ('Student', 'Student'),
+        ('Zero Balance', 'Zero Balance'),
+        ('Recurring Deposit', 'Recurring Deposit'),
+        ('Current', 'Current'),
+        ('Fixed Deposit', 'Fixed Deposit'),
+        ('Recurring Deposit', 'Recurring Deposit'),
+    )
+    
+    employee_id = models.OneToOneField(EmployeeBasicInformation, on_delete=models.CASCADE)
+    bank_name=models.CharField(max_length=100,null=False,blank=False,verbose_name="Bank Name")
+    branch_name=models.CharField(max_length=100,null=False,blank=False,verbose_name="Branch Name")
+    bank_address=models.TextField(null=False,blank=False,verbose_name="Bank Address")
+    
+    account_holder_name=models.CharField(max_length=100,null=False,blank=False,verbose_name="Account Holder Name")
+    account_number=models.CharField(max_length=20,null=False,blank=False,verbose_name="Account Number")
+    account_type=models.CharField(max_length=20,choices=ACCOUNT_TYPE,default='Salary',verbose_name="Account Type")
+    
+    class Meta:
+        verbose_name = 'Employee Bank Information'
+        verbose_name_plural = 'Employee Bank Information'
+    
+    def __str__(self):
+        return str(self.employee_id.employee_id)
+
+
