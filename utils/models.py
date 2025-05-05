@@ -53,3 +53,32 @@ class EmailTemplate(models.Model):
     
     def __str__(self):
         return str(self.pk)
+
+class EmailLog(models.Model):
+    """
+    Model to track email sending status and history
+    """
+    STATUS_CHOICES = (
+        ('PENDING', 'Pending'),
+        ('SENT', 'Sent'),
+        ('FAILED', 'Failed'),
+        ('RETRY', 'Retry'),
+    )
+    
+    to_emails = models.TextField()  # Store as comma-separated list
+    subject = models.CharField(max_length=255)
+    purpose = models.CharField(max_length=100, default='default')
+    template_name = models.CharField(max_length=255, null=True, blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
+    error_message = models.TextField(null=True, blank=True)
+    retry_count = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    
+    class Meta:
+        verbose_name = 'Email Log'
+        verbose_name_plural = 'Email Logs'
+    
+    def __str__(self):
+        return f"{self.subject} - {self.status} - {self.created_at}"
