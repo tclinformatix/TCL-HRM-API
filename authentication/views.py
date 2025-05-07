@@ -194,3 +194,152 @@ class VerifyEmailView(views.APIView):
         
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+
+class LoginView(views.APIView):
+    permission_classes = [permissions.AllowAny]
+    
+    def post(self, request):
+        serializer = LoginSerializer(data=request.data)
+        if serializer.is_valid():
+            identifier = serializer.validated_data['identifier']
+            password = serializer.validated_data['password']
+            
+            # Try to find the user
+            user = None
+            
+            
+            # Check if identifier is an email
+            if '@' in identifier:
+                try:
+                    user = User.objects.get(email=identifier)
+                except User.DoesNotExist:
+                    pass
+            
+            # If not found by email, try username (which might be employee_id)
+            if not user:
+                try:
+                    user = User.objects.get(username=identifier)
+                except User.DoesNotExist:
+                    pass
+            
+            # If still not found, return error
+            is_email_identifier = '@' in identifier
+            if not user:
+                if is_email_identifier:
+                    return Response({
+                        'error': 'No account found with this Email address'
+                    }, status=status.HTTP_404_NOT_FOUND)
+                else:
+                    return Response({
+                        'error': 'No account found with this Employee ID'
+                    }, status=status.HTTP_404_NOT_FOUND)
+                    
+            
+            # Check if user is verified
+            if not user.is_verified:
+                # Regenerate verification code
+                self._send_verification_code(user)
+                
+                return Response({
+                    'error': 'Email not verified',
+                    'user_id': user.id,
+                    'message': 'Please verify your email. A new verification code has been sent.'
+                }, status=status.HTTP_401_UNAUTHORIZED)
+            
+            # Authenticate user
+            user = authenticate(username=user.username, password=password)
+            
+            if not user:
+                # Log failed login attempt
+                self._log_authentication(None, 'LOGIN_FAILED', {'identifier': identifier})
+                
+                return Response({
+                    'error': 'Invalid credentials'
+                }, status=status.HTTP_401_UNAUTHORIZED)
+            
+            # Update last login
+            user.last_login = timezone.now()
+            user.save()
+            
+            # Log successful login
+            self._log_authentication(user, 'LOGIN')
+            
+            # Generate tokens
+            refresh = RefreshToken.for_user(user)
+            
+            return Response({
+                'refresh': str(refresh),
+                'access': str(refresh.access_token),
+                'user': UserSerializer(user).data
+            }, status=status.HTTP_200_OK)
+        
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    def _send_verification_code(self, user):
+        """Generate and send verification code"""
+        # Generate random code
+        code = ''.join(random.choices(string.digits, k=6))
+        
+        # Set expiration time (1 hours from now)
+        expires_at = timezone.now() + timedelta(hours=1)
+        
+        # Save verification code
+        VerificationCode.objects.create(
+            user=user,
+            code=code,
+            expires_at=expires_at
+        )
+        
+        # Get employee contact information
+        try:
+            contact_info = EmployeeContactInformation.objects.get(employee_id=user.employee_profile)
+            # Get emails to send verification code
+            personal_email = contact_info.employee_personal_email
+            work_email = contact_info.employee_office_email
+            
+            print(f"Verification code for {user.username}: {code}")
+            print(f"Would send to: {personal_email} and {work_email}")
+            
+            context_data = {
+                'verification_code': code,
+                'user_id': user.id,
+                'expires_at': expires_at.strftime('%Y-%m-%d %H:%M:%S'),
+                'employee_name': contact_info.employee_id.employee_full_name(),
+                'company_name': contact_info.employee_id.employee_company.name,
+            }
+            
+            # Send Verification Email
+            email_service = AutomatedEmailService()
+            
+            # Fix here: Unpack all three return values
+            email_status, email_message, log_id = email_service.send_email(
+                to_emails=[personal_email, work_email],
+                subject="Email Re-verification for your account",
+                text_content=f"Please verify your email using the code given below:",
+                purpose='auth',
+                template_name="signup_verification_code", 
+                context_data=context_data,
+                attachments=None
+            )
+            
+            # Only return the first two values to maintain compatibility
+            return email_status, email_message
+                
+        except EmployeeContactInformation.DoesNotExist:
+            # Handle case where contact info is not found
+            print(f"Contact information not found for employee {user.employee_profile}")
+            return False, f"Contact information not found for employee {user.employee_profile}"
+
+    
+    def _log_authentication(self, user, action, details=None):
+        """Log authentication action"""
+        client_ip = PrivateUserData._get_client_ip(self.request)
+        user_agent = self.request.META.get('HTTP_USER_AGENT', '')
+        
+        AuthenticationLog.objects.create(
+            user=user,
+            action=action,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            details=details
+        )

@@ -105,8 +105,12 @@ class EmployeeBasicInformation(models.Model):
         ordering = ['-employee_id']
     
     def employee_full_name(self):
-        return f"{self.employee_first_name} {self.employee_middle_name} {self.employee_last_name}"
-    
+        name_parts = [
+            self.employee_first_name,
+            self.employee_middle_name,
+            self.employee_last_name
+        ]
+        return " ".join(part for part in name_parts if part)    
     def __str__(self):
         return self.employee_id    
 
