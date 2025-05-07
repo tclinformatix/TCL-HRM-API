@@ -13,7 +13,9 @@ class SignupSerializer(serializers.Serializer):
     def validate(self, data):
         # Check if passwords match
         if data['password'] != data['password_confirm']:
-            raise serializers.ValidationError(_("Passwords do not match."))
+            raise serializers.ValidationError({
+                'password_confirm': _("Passwords do not match.")
+            })
         
         identifier = data['employee_id_or_email']
         
@@ -22,25 +24,39 @@ class SignupSerializer(serializers.Serializer):
         
         # Try to find the employee
         if is_email:
-            # Look for employee with this company email
+            # Look for employee with this email (office or personal)
             try:
+                # Try office email first
                 contact_info = EmployeeContactInformation.objects.get(employee_office_email=identifier)
                 employee = contact_info.employee_id
             except EmployeeContactInformation.DoesNotExist:
-                raise serializers.ValidationError(_("No employee found with this company email."))
+                try:
+                    # Then try personal email
+                    contact_info = EmployeeContactInformation.objects.get(employee_personal_email=identifier)
+                    employee = contact_info.employee_id
+                except EmployeeContactInformation.DoesNotExist:
+                    raise serializers.ValidationError({
+                        'employee_id_or_email': _("No employee found with this email address.")
+                    })
         else:
             # Look for employee with this ID
             try:
                 employee = EmployeeBasicInformation.objects.get(employee_id=identifier)
             except EmployeeBasicInformation.DoesNotExist:
-                raise serializers.ValidationError(_("No employee found with this Employee ID."))
+                raise serializers.ValidationError({
+                    'employee_id_or_email': _("No employee found with this Employee ID.")
+                })
         
         # Check if user already exists
         if User.objects.filter(username=identifier).exists():
-            raise serializers.ValidationError(_("User account already exists."))
+            raise serializers.ValidationError({
+                'employee_id_or_email': _("User account already exists.")
+            })
         
-        if User.objects.filter(employee=employee).exists():
-            raise serializers.ValidationError(_("An account is already associated with this employee."))
+        if User.objects.filter(employee_profile=employee).exists():
+            raise serializers.ValidationError({
+                'employee_id_or_email': _("An account is already associated with this employee.")
+            })
         
         # Store employee object for later use
         data['employee'] = employee

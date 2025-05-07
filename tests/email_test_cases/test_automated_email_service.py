@@ -9,7 +9,7 @@ from email.mime.application import MIMEApplication
 from django.template import Template, Context
 
 from utils.models import EmailAccounts, EmailTemplate
-from utils.services.email.automated_jobs import AutomatedEmailService, EmailLog
+from utils.services.email.automated_email_service import AutomatedEmailService, EmailLog
 from system_manager.exceptions.exception_manager import ExceptionManager
 
 
@@ -463,7 +463,7 @@ class TestAutomatedEmailService(TestCase):
     
     def test_check_email_status(self):
         """Test the check_email_status function"""
-        from utils.services.email.automated_jobs import AutomatedEmailService
+        from utils.services.email.automated_email_service import AutomatedEmailService
         
         # Create a test email log
         sent_time = timezone.now()

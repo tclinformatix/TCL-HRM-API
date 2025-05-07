@@ -348,22 +348,25 @@ class AutomatedEmailService:
         try:
             # Get the email account
             if email_account_id:
-                account = EmailAccounts.objects.get(id=email_account_id)
+                try:
+                    account = EmailAccounts.objects.get(id=email_account_id)
+                except EmailAccounts.DoesNotExist:
+                    return False, "No email account found"
             else:
                 account = EmailAccounts.objects.filter(purpose='default', is_active=True).first()
                 
             if not account:
                 return False, "No email account found"
-                
+                    
             # Try connecting to the SMTP server
             if account.use_ssl:
                 server = smtplib.SMTP_SSL(account.smtp_server, account.smtp_port)
             else:
                 server = smtplib.SMTP(account.smtp_server, account.smtp_port)
-                
+                    
             if account.use_tls:
                 server.starttls()
-                
+                    
             # Try login
             server.login(account.username, account.password)
             

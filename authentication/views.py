@@ -12,7 +12,7 @@ import string
 from .serializers import SignupSerializer, LoginSerializer, VerifyEmailSerializer, UserSerializer, PasswordChangeSerializer
 from .models import VerificationCode, AuthenticationLog
 from employee.models import EmployeeBasicInformation,EmployeeContactInformation
-from utils.services.email.automated_jobs import AutomatedEmailService
+from utils.services.email.automated_email_service import AutomatedEmailService
 from system_manager.utils import PrivateUserData
 
 User=get_user_model()
@@ -91,7 +91,7 @@ class SignupView(views.APIView):
             personal_email = contact_info.employee_personal_email
             work_email = contact_info.employee_office_email
             
-            print(f"Verification code for {user.employee_id}: {code}")
+            print(f"Verification code for {user.username}: {code}")
             print(f"Would send to: {personal_email} and {work_email}")
             
             context_data = {
@@ -103,17 +103,22 @@ class SignupView(views.APIView):
             }
             
             # Send Verification Email
-            email_service=AutomatedEmailService()
-            email_status,email_message=email_service.send_email(
+            email_service = AutomatedEmailService()
+            
+            # Fix here: Unpack all three return values
+            email_status, email_message, log_id = email_service.send_email(
                 to_emails=[personal_email, work_email],
                 subject="Email Verification for new Signup",
                 text_content=f"Please verify your email using the code given below:",
                 purpose='auth',
-                template_name="signup_verification_code",context_data=context_data,
+                template_name="signup_verification_code", 
+                context_data=context_data,
                 attachments=None
             )
-            return email_status, email_message
             
+            # Only return the first two values to maintain compatibility
+            return email_status, email_message
+                
         except EmployeeContactInformation.DoesNotExist:
             # Handle case where contact info is not found
             print(f"Contact information not found for employee {user.employee_profile}")
