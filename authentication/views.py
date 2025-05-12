@@ -1,18 +1,16 @@
 import random
 import string
 
-from django.shortcuts import render
 from rest_framework import status, views, permissions
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth import get_user_model, authenticate
 from django.utils import timezone
-from django.conf import settings
 from datetime import timedelta
 
-from .serializers import PasswordResetRequestSerializer, SignupSerializer, LoginSerializer, VerifyEmailSerializer, UserSerializer, PasswordChangeSerializer,PasswordResetConfirmSerializer
+from .serializers import PasswordResetRequestSerializer, SignupSerializer, LoginSerializer, VerifyEmailSerializer, UserSerializer,PasswordResetConfirmSerializer
 from .models import VerificationCode, AuthenticationLog
-from employee.models import EmployeeBasicInformation,EmployeeContactInformation
+from employee.models import EmployeeContactInformation
 from utils.services.email.automated_email_service import AutomatedEmailService
 from system_manager.utils import PrivateUserData
 from utils.crud_logging import log_crud_operation
