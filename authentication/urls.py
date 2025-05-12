@@ -4,7 +4,7 @@ from rest_framework_simplejwt.views import TokenRefreshView
 from .views import (
     SignupView,
     VerifyEmailView,
-    LoginView,
+    LoginView,ResendVerificationView,LogoutView,PasswordResetRequestView,PasswordResetConfirmView
 )
 
 app_name='authentication'
@@ -12,7 +12,16 @@ app_name='authentication'
 urlpatterns = [
     # Auth endpoints
     path('signup/', SignupView.as_view(), name='signup'),
-    path('verify-email/', VerifyEmailView.as_view(), name='verify_email'),
     path('login/', LoginView.as_view(), name='login'),
+    path('logout/', LogoutView.as_view(), name='logout'),
+    path('token/refresh/', TokenRefreshView.as_view(), name='token-refresh'),
+
+    # Email verification
+    path('verify-email/', VerifyEmailView.as_view(), name='verify_email'),
+    path('resend-verification/', ResendVerificationView.as_view(), name='resend-verification'),
+    
+    # Password reset views
+    path('password-reset/request/', PasswordResetRequestView.as_view(), name='password-reset-request'),
+    path('password-reset/confirm/', PasswordResetConfirmView.as_view(), name='password-reset-confirm'),
 
 ]

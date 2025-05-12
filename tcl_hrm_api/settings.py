@@ -18,7 +18,7 @@ from datetime import timedelta
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 # Load project environment variable from .env file
-project_environment = os.environ.get('PROJECT_ENVIRONMENT', 'dev')
+project_environment = os.environ.get('PROJECT_ENVIRONMENT', 'development')
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
@@ -67,6 +67,8 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    # CRUD Logging Middleware
+    'utils.crud_logging.CRUDLoggingMiddleware',
 ]
 
 ROOT_URLCONF = 'tcl_hrm_api.urls'
@@ -254,15 +256,26 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
-STATIC_URL = 'static/'
-STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
-STATICFILES_DIRS = [
-    os.path.join(BASE_DIR, 'static'),
-]
+if project_environment == 'development':
+    STATIC_URL = 'static/'
+    STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
+    STATICFILES_DIRS = [
+        os.path.join(BASE_DIR, 'static'),
+    ]
 
-# Media files (Uploaded files)
-MEDIA_ROOT = os.path.join(BASE_DIR, 'Media_Files/')
-MEDIA_URL = "/media_files/"
+    # Media files (Uploaded files)
+    MEDIA_ROOT = os.path.join(BASE_DIR, 'Media_Files/')
+    MEDIA_URL = "/media_files/"
+else:
+    STATIC_URL = 'static/'
+    STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
+    STATICFILES_DIRS = [
+        os.path.join(BASE_DIR, 'static'),
+    ]
+
+    # Media files (Uploaded files)
+    MEDIA_ROOT = os.path.join(BASE_DIR, 'Media_Files/')
+    MEDIA_URL = "/media_files/"
 
 # Resized Image Fields
 DJANGORESIZED_DEFAULT_SIZE = [1920, 1080]

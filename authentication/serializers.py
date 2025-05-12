@@ -2,6 +2,8 @@ from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from django.utils.translation import gettext_lazy as _
 from employee.models import EmployeeBasicInformation, EmployeeContactInformation
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
 
 User=get_user_model()
 
@@ -100,4 +102,87 @@ class PasswordChangeSerializer(serializers.Serializer):
             raise serializers.ValidationError(_("Current password is incorrect."))
         
         return value
+
+from rest_framework import serializers
+from django.utils import timezone
+from .models import HRMUser, VerificationCode
+
+class VerificationSerializer(serializers.Serializer):
+    """
+    Serializer for email verification
+    """
+    user_id = serializers.UUIDField()
+    code = serializers.CharField(max_length=6)
+    
+    def validate(self, data):
+        """
+        Validate the verification data.
+        """
+        user_id = data.get('user_id')
+        code = data.get('code')
+        
+        # Check user exists
+        try:
+            user = HRMUser.objects.get(id=user_id)
+        except HRMUser.DoesNotExist:
+            raise serializers.ValidationError("User not found.")
+        
+        # Check if user is already verified
+        if user.is_verified:
+            raise serializers.ValidationError("User is already verified.")
+        
+        # Check verification code exists
+        try:
+            verification = VerificationCode.objects.filter(
+                user=user,
+                code=code,
+                is_used=False
+            ).latest('created_at')
+        except VerificationCode.DoesNotExist:
+            raise serializers.ValidationError("Invalid verification code.")
+        
+        # Check if code is expired
+        if verification.is_expired:
+            raise serializers.ValidationError("Verification code has expired.")
+        
+        return data
+
+class PasswordResetRequestSerializer(serializers.Serializer):
+    """
+    Serializer for requesting a password reset
+    """
+    identifier = serializers.CharField(required=True, help_text="Username or email address")
+    
+    def validate_identifier(self, value):
+        """
+        Validate the identifier
+        """
+        if not value:
+            raise serializers.ValidationError("Identifier is required")
+        return value
+
+class PasswordResetConfirmSerializer(serializers.Serializer):
+    """
+    Serializer for confirming a password reset
+    """
+    user_id = serializers.UUIDField(required=True)
+    code = serializers.CharField(required=True)
+    new_password = serializers.CharField(required=True, write_only=True)
+    confirm_password = serializers.CharField(required=True, write_only=True)
+    
+    def validate(self, data):
+        """
+        Validate the password reset confirmation data
+        """
+        # Check if passwords match
+        if data['new_password'] != data['confirm_password']:
+            raise serializers.ValidationError({"confirm_password": "Passwords do not match"})
+        
+        # Validate password strength
+        try:
+            validate_password(data['new_password'])
+        except ValidationError as e:
+            raise serializers.ValidationError({"new_password": list(e.messages)})
+        
+        return data
 
