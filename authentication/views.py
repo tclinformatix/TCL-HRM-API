@@ -20,10 +20,53 @@ User=get_user_model()
 class SignupView(views.APIView):
     """
     Handles user signup and email verification.
+    
+    This endpoint creates a new user account by associating an employee ID with 
+    authentication credentials. After successful creation, a verification code 
+    is sent to the employee's registered email addresses.
+    
+    Endpoint: POST /api/auth/signup/
+    
+    Request Format:
+    {
+        "employee_id_or_email": "string",  // Employee ID or email address
+        "password": "string"                // User password
+    }
+    
+    Response Format:
+    Success (201):
+    {
+        "user_id": "uuid",
+        "message": "Account created. Please verify your email."
+    }
+    
+    Error (400/412):
+    {
+        "field_name": ["error messages"]  // Field-specific validation errors
+    }
+    or
+    {
+        "message": "Error message"  // General error message
+    }
+    
+    Notes:
+    - Employee must exist in the system before signup
+    - User remains unverified until email verification is completed
+    - Verification code is sent to both personal and office emails if available
     """
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
+        """
+        Create a new user account for an existing employee.
+        
+        Steps:
+        1. Validate employee ID/email and password
+        2. Create user account (unverified)
+        3. Generate and send verification code
+        4. Log signup action
+        5. Return user ID for verification step
+        """
         serializer = SignupSerializer(data=request.data)
         if serializer.is_valid():
             identifier = serializer.validated_data['employee_id_or_email']
@@ -70,7 +113,22 @@ class SignupView(views.APIView):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
     def _send_verification_code(self, user):
-        """Generate and send verification code"""
+        """
+        Generate and send verification code to user's email addresses.
+        
+        Args:
+            user (User): The user object to send verification code to
+            
+        Returns:
+            tuple: (email_status, message)
+                - email_status (bool): True if email sent successfully
+                - message (str): Success or error message
+                
+        Notes:
+        - Verification code is 6 digits
+        - Code expires in 1 hour
+        - Sent to both personal and office emails if available
+        """
         # Generate random code
         code = ''.join(random.choices(string.digits, k=6))
         
@@ -126,7 +184,13 @@ class SignupView(views.APIView):
     
     
     def _log_authentication(self, user, action):
-        """Log authentication action"""
+        """
+        Log authentication action for audit trail.
+        
+        Args:
+            user (User): User performing the action
+            action (str): Type of authentication action
+        """
         client_ip = PrivateUserData._get_client_ip(self.request)
         user_agent = self.request.META.get('HTTP_USER_AGENT', '')
         
@@ -136,10 +200,56 @@ class SignupView(views.APIView):
             ip_address=client_ip,
             user_agent=user_agent
         )
+
+
 class VerifyEmailView(views.APIView):
+    """
+    Handles email verification for new user accounts.
+    
+    This endpoint verifies a user's email address using a verification code
+    sent during signup. After successful verification, the user is marked
+    as verified and JWT tokens are returned.
+    
+    Endpoint: POST /api/auth/verify-email/
+    
+    Request Format:
+    {
+        "user_id": "uuid",              // User ID from signup response
+        "verification_code": "string"    // 6-digit verification code
+    }
+    
+    Response Format:
+    Success (200):
+    {
+        "refresh": "jwt_refresh_token",
+        "access": "jwt_access_token",
+        "message": "Email verified successfully."
+    }
+    
+    Error (400/404):
+    {
+        "error": "error message"
+    }
+    
+    Notes:
+    - Verification codes expire in 1 hour
+    - Codes can only be used once
+    - User is automatically logged in after verification
+    """
     permission_classes = [permissions.AllowAny]
     
     def post(self, request):
+        """
+        Verify user email with verification code.
+        
+        Steps:
+        1. Validate user ID and verification code
+        2. Check if user exists and is not already verified
+        3. Validate verification code (not expired, not used)
+        4. Mark user as verified
+        5. Log verification action
+        6. Return JWT tokens for immediate login
+        """
         serializer = VerifyEmailSerializer(data=request.data)
         if serializer.is_valid():
             user_id = serializer.validated_data['user_id']
@@ -213,15 +323,49 @@ class VerifyEmailView(views.APIView):
         
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+
 class ResendVerificationView(views.APIView):
     """
-    View to resend verification code
+    Resends verification code to unverified users.
+    
+    This endpoint allows users to request a new verification code if the
+    original one expired or was not received.
+    
+    Endpoint: POST /api/auth/resend-verification/
+    
+    Request Format:
+    {
+        "user_id": "uuid"  // User ID from signup response
+    }
+    
+    Response Format:
+    Success (200):
+    {
+        "message": "Verification code sent successfully"
+    }
+    
+    Error (400/404/500):
+    {
+        "error": "error message"
+    }
+    
+    Notes:
+    - Only works for unverified users
+    - New code invalidates any previous unused codes
+    - Standard 1-hour expiration applies
     """
     permission_classes = [permissions.AllowAny]
     
     def post(self, request):
         """
-        Resend verification code to user
+        Resend verification code to user.
+        
+        Steps:
+        1. Validate user ID
+        2. Check user exists and is unverified
+        3. Generate new verification code
+        4. Send code to user's emails
+        5. Log resend action
         """
         user_id = request.data.get('user_id')
         if not user_id:
@@ -269,10 +413,63 @@ class ResendVerificationView(views.APIView):
             'message': 'Verification code sent successfully'
         }, status=status.HTTP_200_OK)
 
+
 class LoginView(views.APIView):
+    """
+    Handles user authentication and login.
+    
+    This endpoint authenticates users using their employee ID/email and password.
+    Successful authentication returns JWT tokens for API access.
+    
+    Endpoint: POST /api/auth/login/
+    
+    Request Format:
+    {
+        "identifier": "string",  // Employee ID or email address
+        "password": "string"     // User password
+    }
+    
+    Response Format:
+    Success (200):
+    {
+        "refresh": "jwt_refresh_token",
+        "access": "jwt_access_token",
+        "user": {
+            "id": "uuid",
+            "username": "string",
+            "email": "string",
+            "is_employee": true,
+            // ... other user fields
+        }
+    }
+    
+    Error (401/404):
+    {
+        "error": "error message",
+        "user_id": "uuid",  // Only included for unverified users
+        "message": "additional info"  // Only for unverified users
+    }
+    
+    Notes:
+    - Unverified users receive a new verification code automatically
+    - Failed login attempts are logged for security
+    - Last login timestamp is updated on success
+    """
     permission_classes = [permissions.AllowAny]
     
     def post(self, request):
+        """
+        Authenticate user and return JWT tokens.
+        
+        Steps:
+        1. Validate credentials
+        2. Find user by email or employee ID
+        3. Check if user is verified
+        4. Authenticate with password
+        5. Update last login
+        6. Log authentication
+        7. Return tokens and user data
+        """
         serializer = LoginSerializer(data=request.data)
         if serializer.is_valid():
             identifier = serializer.validated_data['identifier']
@@ -317,7 +514,7 @@ class LoginView(views.APIView):
                 return Response({
                     'error': 'Email not verified',
                     'user_id': user.id,
-                    'message': 'Please verify your email. A new verification code has been sent.'
+                    'message': 'Please verify your email. A new verification code has been sent to your personal and work email accounts.'
                 }, status=status.HTTP_401_UNAUTHORIZED)
             
             # Authenticate user
@@ -350,7 +547,15 @@ class LoginView(views.APIView):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
     def _send_verification_code(self, user):
-        """Generate and send verification code"""
+        """
+        Generate and send verification code (reused from SignupView).
+        
+        Args:
+            user (User): User to send verification code to
+            
+        Returns:
+            tuple: (email_status, message)
+        """
         # Generate random code
         code = ''.join(random.choices(string.digits, k=6))
         
@@ -406,7 +611,14 @@ class LoginView(views.APIView):
 
     
     def _log_authentication(self, user, action, details=None):
-        """Log authentication action"""
+        """
+        Log authentication action with optional details.
+        
+        Args:
+            user (User): User performing action (None for failed logins)
+            action (str): Type of authentication action
+            details (dict): Optional additional details
+        """
         client_ip = PrivateUserData._get_client_ip(self.request)
         user_agent = self.request.META.get('HTTP_USER_AGENT', '')
         
@@ -418,15 +630,46 @@ class LoginView(views.APIView):
             details=details
         )
 
+
 class PasswordResetRequestView(views.APIView):
     """
-    View to request a password reset
+    Initiates password reset process.
+    
+    This endpoint starts the password reset flow by sending a reset code
+    to the user's registered email addresses.
+    
+    Endpoint: POST /api/auth/password-reset/request/
+    
+    Request Format:
+    {
+        "identifier": "string"  // Employee ID or email address
+    }
+    
+    Response Format:
+    Success (200):
+    {
+        "message": "If an account with this identifier exists, a password reset code has been sent.",
+        "user_id": "uuid"  // User ID for the reset confirmation step
+    }
+    
+    Notes:
+    - Always returns success for security (prevents user enumeration)
+    - Reset codes expire in 1 hour
+    - Codes are sent to all registered email addresses
     """
     permission_classes = [permissions.AllowAny]
     
     def post(self, request):
         """
-        Request a password reset
+        Request a password reset code.
+        
+        Steps:
+        1. Validate identifier
+        2. Find user by email or employee ID
+        3. Generate reset code
+        4. Send code to user's emails
+        5. Log password reset request
+        6. Return success (even if user not found)
         """
         serializer = PasswordResetRequestSerializer(data=request.data)
         if not serializer.is_valid():
@@ -479,7 +722,13 @@ class PasswordResetRequestView(views.APIView):
     
     def _generate_reset_code(self, user):
         """
-        Generate a password reset code and save it
+        Generate a password reset code.
+        
+        Args:
+            user (User): User requesting password reset
+            
+        Returns:
+            str: 6-digit reset code
         """
         # Generate random code
         code = ''.join(random.choices(string.digits, k=6))
@@ -498,7 +747,14 @@ class PasswordResetRequestView(views.APIView):
     
     def _send_reset_email(self, user, code):
         """
-        Send password reset email to user
+        Send password reset email to user.
+        
+        Args:
+            user (User): User to send reset email to
+            code (str): Reset code
+            
+        Returns:
+            tuple: (email_status, email_message, log_id) from email service
         """
         # Get email addresses
         try:
@@ -547,15 +803,53 @@ class PasswordResetRequestView(views.APIView):
             print(f"Error sending password reset email: {str(e)}")
             return False, str(e), None
 
+
 class PasswordResetConfirmView(views.APIView):
     """
-    View to confirm password reset with code and set new password
+    Confirms password reset with code and sets new password.
+    
+    This endpoint completes the password reset flow by verifying the reset
+    code and updating the user's password.
+    
+    Endpoint: POST /api/auth/password-reset/confirm/
+    
+    Request Format:
+    {
+        "user_id": "uuid",      // User ID from reset request response
+        "code": "string",       // 6-digit reset code
+        "new_password": "string" // New password
+    }
+    
+    Response Format:
+    Success (200):
+    {
+        "message": "Password reset successful"
+    }
+    
+    Error (400/404):
+    {
+        "error": "error message"
+    }
+    
+    Notes:
+    - Reset codes are single-use
+    - Codes expire in 1 hour
+    - Password complexity requirements apply
+    - Action is logged for security audit
     """
     permission_classes = [permissions.AllowAny]
     
     def post(self, request):
         """
-        Confirm password reset and set new password
+        Confirm password reset and update password.
+        
+        Steps:
+        1. Validate user ID, code, and new password
+        2. Verify reset code validity
+        3. Update user password
+        4. Mark code as used
+        5. Log password reset
+        6. Log CRUD operation
         """
         serializer = PasswordResetConfirmSerializer(data=request.data)
         if not serializer.is_valid():
@@ -625,15 +919,51 @@ class PasswordResetConfirmView(views.APIView):
             'message': 'Password reset successful'
         }, status=status.HTTP_200_OK)
 
+
 class LogoutView(views.APIView):
     """
-    View to handle user logout
+    Handles user logout by blacklisting JWT refresh token.
+    
+    This endpoint logs out a user by blacklisting their refresh token,
+    preventing it from being used to generate new access tokens.
+    
+    Endpoint: POST /api/auth/logout/
+    
+    Request Format:
+    {
+        "refresh": "jwt_refresh_token"  // Refresh token to blacklist
+    }
+    
+    Response Format:
+    Success (200):
+    {
+        "message": "Logout successful"
+    }
+    
+    Error (400):
+    {
+        "error": "error message"
+    }
+    
+    Headers Required:
+    - Authorization: Bearer <access_token>
+    
+    Notes:
+    - Access token remains valid until its natural expiration
+    - Refresh token is blacklisted immediately
+    - Logout action is logged for security audit
     """
     permission_classes = [permissions.IsAuthenticated]
     
     def post(self, request):
         """
-        Logout user by blacklisting their refresh token
+        Logout user by blacklisting refresh token.
+        
+        Steps:
+        1. Extract refresh token from request
+        2. Blacklist the token
+        3. Log logout action
+        4. Return success message
         """
         try:
             # Get the refresh token
@@ -660,7 +990,14 @@ class LogoutView(views.APIView):
             }, status=status.HTTP_400_BAD_REQUEST)
     
     def _log_authentication(self, user, action, details=None):
-        """Log authentication action"""
+        """
+        Log authentication action.
+        
+        Args:
+            user (User): User performing the action
+            action (str): Type of authentication action
+            details (dict): Optional additional details
+        """
         client_ip = PrivateUserData._get_client_ip(self.request)
         user_agent = self.request.META.get('HTTP_USER_AGENT', '')
         
