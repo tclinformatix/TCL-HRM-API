@@ -23,7 +23,7 @@ class CRUDLog(models.Model):
     user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='crud_logs')
     action = models.CharField(max_length=10, choices=ACTION_CHOICES)
     model_name = models.CharField(max_length=100)
-    record_id = models.CharField(max_length=100)
+    record_id = models.CharField(max_length=100,null=True, blank=True, help_text="ID of the record being modified")
     timestamp = models.DateTimeField(default=timezone.now)
     ip_address = models.GenericIPAddressField(null=True, blank=True)
     user_agent = models.TextField(blank=True, null=True)

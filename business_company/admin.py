@@ -4,7 +4,7 @@ from .models import *
 # Register your models here.
 @admin.register(Industry)
 class IndustryAdmin(admin.ModelAdmin):
-    list_display = ('name', 'industry_type')
+    list_display = ('id','name', 'industry_type')
     search_fields = ('name', 'industry_type')
     list_filter = ('industry_type',)
 
