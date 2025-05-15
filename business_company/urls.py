@@ -7,6 +7,9 @@ app_name = 'business_company'
 router=DefaultRouter()
 router.register(r'industry', IndustryViewSet, basename='industry')
 router.register(r'company', CompanyViewSet, basename='company')
+router.register(r'company-location', CompanyLocationViewSet, basename='company-location')
+router.register(r'company-department', CompanyDepartmentViewSet, basename='company-department')
+router.register(r'company-designation', DesignationViewSet, basename='company-designation')
 
 urlpatterns = [
     path('', include(router.urls)),
