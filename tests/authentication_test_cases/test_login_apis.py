@@ -92,6 +92,15 @@ class LoginViewTest(TestCase):
             is_verified=True
         )
         
+        # Create an unverified user but with superuser status
+        self.unverified_superuser = HRMUser.objects.create_user(
+            username="TSTCO003",
+            email="abraham.lincon@gmail.com",
+            password="password123",
+            is_verified=False,
+            is_superuser=True
+        )
+        
     def test_login_with_username_success(self):
         """Test successful login with username (employee_id)"""
         data = {
@@ -156,6 +165,21 @@ class LoginViewTest(TestCase):
             self.assertIn('user_id', response.data)
             
             self.assertTrue(VerificationCode.objects.filter(user=self.user).exists())
+    
+    def test_login_with_unverified_superuser(self):
+        
+        data = {
+            'identifier': 'abraham.lincon@gmail.com',
+            'password': 'password123'
+        }
+        
+        response = self.client.post(self.login_url, data, format='json')
+        
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn('access', response.data)
+        self.assertIn('refresh', response.data)
+        self.assertIn('user', response.data)
+    
             
     def test_login_with_invalid_credentials(self):
         """Test login attempt with invalid password"""

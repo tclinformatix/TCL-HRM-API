@@ -507,7 +507,7 @@ class LoginView(views.APIView):
                     
             
             # Check if user is verified
-            if not user.is_verified:
+            if not user.is_verified and not user.is_superuser:
                 # Regenerate verification code
                 self._send_verification_code(user)
                 

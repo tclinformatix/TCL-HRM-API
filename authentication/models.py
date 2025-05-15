@@ -61,11 +61,18 @@ class HRMUser(AbstractBaseUser, PermissionsMixin):
     )
     
     # Permissions and status fields
-    is_staff = models.BooleanField(default=False)
-    is_active = models.BooleanField(default=True)
-    is_superuser = models.BooleanField(default=False)
-    is_verified = models.BooleanField(default=False)
     
+    # For HRM Users
+    is_admin = models.BooleanField(default=False) #Needed to define user if they are the admin of the system or not. Will get special permissions
+    is_blocked = models.BooleanField(default=False) #Needed to block the user from logging in to the system
+    is_verified = models.BooleanField(default=False) #Needed to verify the user if they are verified or not. Will be used for email verification
+
+    # For Developers
+    is_staff = models.BooleanField(default=False)
+    is_superuser = models.BooleanField(default=False) #Needed to login to admin panel of Django
+    
+    is_active = models.BooleanField(default=True)
+
     # Timestamps
     date_joined = models.DateTimeField(default=timezone.now)
     last_login = models.DateTimeField(blank=True, null=True)
