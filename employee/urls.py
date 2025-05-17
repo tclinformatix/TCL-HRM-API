@@ -1,0 +1,110 @@
+from django.urls import path, include
+from rest_framework.routers import DefaultRouter
+from .views import (
+    EmployeeBasicInformationViewSet,
+    EmployeePersonalInformationViewSet,
+    EmployeeEducationalInformationViewSet,
+    EmployeeWorkExperienceViewSet,
+    EmployeeNationalityInformationViewSet,
+    EmployeeContactInformationViewSet,
+    EmployeeMedicalHistoryViewSet,
+    EmployeePoliceCaseInformationViewSet,
+    EmployeeBankInformationViewSet
+)
+
+# Create the URL patterns for each viewset
+
+# Employee Basic Information routes
+employee_basic_info_routes = [
+    path('fetch-all/', EmployeeBasicInformationViewSet.as_view({'get': 'fetch_all'}), name='employee-fetch-all'),
+    path('<str:pk>/fetch-employee/', EmployeeBasicInformationViewSet.as_view({'get': 'fetch_employee'}), name='employee-fetch'),
+    path('<str:pk>/fetch-employee-detail/', EmployeeBasicInformationViewSet.as_view({'get': 'fetch_employee_detail'}), name='employee-fetch-detail'),
+    path('create/', EmployeeBasicInformationViewSet.as_view({'post': 'create_employee'}), name='employee-create'),
+    path('<str:pk>/update/', EmployeeBasicInformationViewSet.as_view({'put': 'update_employee'}), name='employee-update'),
+    path('<str:pk>/delete/', EmployeeBasicInformationViewSet.as_view({'delete': 'delete_employee'}), name='employee-delete'),
+]
+
+# Employee Personal Information routes
+employee_personal_info_routes = [
+    path('fetch-all/', EmployeePersonalInformationViewSet.as_view({'get': 'fetch_all'}), name='employee-personal-fetch-all'),
+    path('<str:pk>/fetch-personal-info/', EmployeePersonalInformationViewSet.as_view({'get': 'fetch_personal_info'}), name='employee-personal-fetch'),
+    path('create/', EmployeePersonalInformationViewSet.as_view({'post': 'create_personal_info'}), name='employee-personal-create'),
+    path('<str:pk>/update/', EmployeePersonalInformationViewSet.as_view({'put': 'update_personal_info'}), name='employee-personal-update'),
+    path('<str:pk>/delete/', EmployeePersonalInformationViewSet.as_view({'delete': 'delete_personal_info'}), name='employee-personal-delete'),
+]
+
+# Employee Educational Information routes
+employee_educational_info_routes = [
+    path('fetch-all/', EmployeeEducationalInformationViewSet.as_view({'get': 'fetch_all'}), name='employee-educational-fetch-all'),
+    path('<str:pk>/fetch-educational-info/', EmployeeEducationalInformationViewSet.as_view({'get': 'fetch_educational_info'}), name='employee-educational-fetch'),
+    path('create/', EmployeeEducationalInformationViewSet.as_view({'post': 'create_educational_info'}), name='employee-educational-create'),
+    path('<str:pk>/update/', EmployeeEducationalInformationViewSet.as_view({'put': 'update_educational_info'}), name='employee-educational-update'),
+    path('<str:pk>/delete/', EmployeeEducationalInformationViewSet.as_view({'delete': 'delete_educational_info'}), name='employee-educational-delete'),
+]
+
+# Employee Work Experience routes
+employee_work_experience_routes = [
+    path('fetch-all/', EmployeeWorkExperienceViewSet.as_view({'get': 'fetch_all'}), name='employee-work-fetch-all'),
+    path('<str:pk>/fetch-work-experience/', EmployeeWorkExperienceViewSet.as_view({'get': 'fetch_work_experience'}), name='employee-work-fetch'),
+    path('create/', EmployeeWorkExperienceViewSet.as_view({'post': 'create_work_experience'}), name='employee-work-create'),
+    path('<str:pk>/update/', EmployeeWorkExperienceViewSet.as_view({'put': 'update_work_experience'}), name='employee-work-update'),
+    path('<str:pk>/delete/', EmployeeWorkExperienceViewSet.as_view({'delete': 'delete_work_experience'}), name='employee-work-delete'),
+]
+
+# Employee Nationality Information routes
+employee_nationality_info_routes = [
+    path('fetch-all/', EmployeeNationalityInformationViewSet.as_view({'get': 'fetch_all'}), name='employee-nationality-fetch-all'),
+    path('<str:pk>/fetch-nationality-info/', EmployeeNationalityInformationViewSet.as_view({'get': 'fetch_nationality_info'}), name='employee-nationality-fetch'),
+    path('create/', EmployeeNationalityInformationViewSet.as_view({'post': 'create_nationality_info'}), name='employee-nationality-create'),
+    path('<str:pk>/update/', EmployeeNationalityInformationViewSet.as_view({'put': 'update_nationality_info'}), name='employee-nationality-update'),
+    path('<str:pk>/delete/', EmployeeNationalityInformationViewSet.as_view({'delete': 'delete_nationality_info'}), name='employee-nationality-delete'),
+]
+
+# Employee Contact Information routes
+employee_contact_info_routes = [
+    path('fetch-all/', EmployeeContactInformationViewSet.as_view({'get': 'fetch_all'}), name='employee-contact-fetch-all'),
+    path('<str:pk>/fetch-contact-info/', EmployeeContactInformationViewSet.as_view({'get': 'fetch_contact_info'}), name='employee-contact-fetch'),
+    path('create/', EmployeeContactInformationViewSet.as_view({'post': 'create_contact_info'}), name='employee-contact-create'),
+    path('<str:pk>/update/', EmployeeContactInformationViewSet.as_view({'put': 'update_contact_info'}), name='employee-contact-update'),
+    path('<str:pk>/delete/', EmployeeContactInformationViewSet.as_view({'delete': 'delete_contact_info'}), name='employee-contact-delete'),
+]
+
+# Employee Medical History routes
+employee_medical_history_routes = [
+    path('fetch-all/', EmployeeMedicalHistoryViewSet.as_view({'get': 'fetch_all'}), name='employee-medical-fetch-all'),
+    path('<str:pk>/fetch-medical-history/', EmployeeMedicalHistoryViewSet.as_view({'get': 'fetch_medical_history'}), name='employee-medical-fetch'),
+    path('create/', EmployeeMedicalHistoryViewSet.as_view({'post': 'create_medical_history'}), name='employee-medical-create'),
+    path('<str:pk>/update/', EmployeeMedicalHistoryViewSet.as_view({'put': 'update_medical_history'}), name='employee-medical-update'),
+    path('<str:pk>/delete/', EmployeeMedicalHistoryViewSet.as_view({'delete': 'delete_medical_history'}), name='employee-medical-delete'),
+]
+
+# Employee Police Case Information routes
+employee_police_case_info_routes = [
+    path('fetch-all/', EmployeePoliceCaseInformationViewSet.as_view({'get': 'fetch_all'}), name='employee-police-fetch-all'),
+    path('<str:pk>/fetch-police-case-info/', EmployeePoliceCaseInformationViewSet.as_view({'get': 'fetch_police_case_info'}), name='employee-police-fetch'),
+    path('create/', EmployeePoliceCaseInformationViewSet.as_view({'post': 'create_police_case_info'}), name='employee-police-create'),
+    path('<str:pk>/update/', EmployeePoliceCaseInformationViewSet.as_view({'put': 'update_police_case_info'}), name='employee-police-update'),
+    path('<str:pk>/delete/', EmployeePoliceCaseInformationViewSet.as_view({'delete': 'delete_police_case_info'}), name='employee-police-delete'),
+]
+
+# Employee Bank Information routes
+employee_bank_info_routes = [
+    path('fetch-all/', EmployeeBankInformationViewSet.as_view({'get': 'fetch_all'}), name='employee-bank-fetch-all'),
+    path('<str:pk>/fetch-bank-info/', EmployeeBankInformationViewSet.as_view({'get': 'fetch_bank_info'}), name='employee-bank-fetch'),
+    path('create/', EmployeeBankInformationViewSet.as_view({'post': 'create_bank_info'}), name='employee-bank-create'),
+    path('<str:pk>/update/', EmployeeBankInformationViewSet.as_view({'put': 'update_bank_info'}), name='employee-bank-update'),
+    path('<str:pk>/delete/', EmployeeBankInformationViewSet.as_view({'delete': 'delete_bank_info'}), name='employee-bank-delete'),
+]
+
+# Combine all routes under their respective paths
+urlpatterns = [
+    path('employees/', include(employee_basic_info_routes)),
+    path('employee-personal-info/', include(employee_personal_info_routes)),
+    path('employee-educational-info/', include(employee_educational_info_routes)),
+    path('employee-work-experience/', include(employee_work_experience_routes)),
+    path('employee-nationality-info/', include(employee_nationality_info_routes)),
+    path('employee-contact-info/', include(employee_contact_info_routes)),
+    path('employee-medical-history/', include(employee_medical_history_routes)),
+    path('employee-police-case-info/', include(employee_police_case_info_routes)),
+    path('employee-bank-info/', include(employee_bank_info_routes)),
+]

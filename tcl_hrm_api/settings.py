@@ -67,8 +67,8 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
-    # CRUD Logging Middleware
-    # 'utils.crud_logging.CRUDLoggingMiddleware',
+    # CRUD Logging Middleware for employee app
+    'employee.audit_utils.AuditLogMiddleware',
 ]
 
 ROOT_URLCONF = 'tcl_hrm_api.urls'
