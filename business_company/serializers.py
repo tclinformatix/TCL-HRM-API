@@ -32,6 +32,15 @@ class CompanySerializer(serializers.ModelSerializer):
     
     def get_sister_companies(self, obj):
         return [{'id': company.id, 'name': company.name} for company in obj.sister_companies]
+    
+    def to_representation(self, instance):
+        """Convert instance to JSON-serializable representation"""
+        representation = super().to_representation(instance)
+        # Convert Country field to string if present
+        if 'country' in representation and representation['country'] is not None:
+            representation['country'] = str(representation['country'])
+            
+        return representation
 
 class CompanyRelationshipSerializer(serializers.ModelSerializer):
     from_company_name = serializers.StringRelatedField(source='from_company', read_only=True)

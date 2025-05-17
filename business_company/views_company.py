@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django.db import transaction, IntegrityError
 from audit.models import CRUDLog
+from django_countries.fields import Country
 from .models import (
     Industry, Company, CompanyLocation,
     CompanyDepartment, Designation
@@ -35,6 +36,27 @@ class AuditLogMixin:
             user_agent=user_agent,
             changes=changes
         )
+    
+    def make_json_serializable(self, data):
+        """
+        Recursively convert data to JSON serializable types
+        Handles special cases like Country fields
+        """
+        if data is None:
+            return None
+            
+        if isinstance(data, dict):
+            return {key: self.make_json_serializable(value) for key, value in data.items()}
+        elif isinstance(data, list):
+            return [self.make_json_serializable(item) for item in data]
+        elif isinstance(data, Country):
+            return str(data)
+        elif hasattr(data, '__dict__'):
+            # Handle model instances by getting their string representation
+            return str(data)
+        else:
+            # For basic types, just return as is
+            return data
     
     def get_changes_dict(self, old_instance, new_data):
         """Get dictionary of changes between old and new data"""
@@ -143,9 +165,11 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         Retrieves all companies.
         """
+        from .serializers import CompanySerializer
+        
         companies = Company.objects.all().order_by('-pk')
         serializer = CompanySerializer(companies, many=True)
-        self.log_action('READ')
+        self.log_action('READ', changes={'count': companies.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
     
     @action(detail=True, methods=['GET'], url_path='fetch-company', url_name='fetch-company')
@@ -153,6 +177,8 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         Retrieves a single company by ID.
         """
+        from .serializers import CompanySerializer
+        
         try:
             company = Company.objects.get(pk=pk)
             serializer = CompanySerializer(company)
@@ -166,22 +192,55 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         Creates a new company.
         """
+        from .serializers import CompanySerializer
+        
+        print(f"Received data: {request.data}")
         serializer = CompanySerializer(data=request.data)
-        if serializer.is_valid():
-            try:
-                with transaction.atomic():
-                    instance = serializer.save()
-                    self.log_action('CREATE', instance, serializer.data)
+        
+        if not serializer.is_valid():
+            print(f"Validation errors: {serializer.errors}")
+            return Response(
+                {
+                    'error': 'Invalid data provided',
+                    'details': serializer.errors
+                }, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            with transaction.atomic():
+                # Set default values for required fields if not provided
+                if 'status' not in serializer.validated_data:
+                    serializer.validated_data['status'] = 'ACTIVE'
+                
+                # Create the company
+                instance = serializer.save()
+                
+                # Log action with JSON-safe data
+                simple_data = self.make_json_serializable(serializer.data)
+                self.log_action('CREATE', instance, simple_data)
+                
+                # Return the created instance
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
-            except IntegrityError as e:
-                return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except IntegrityError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            print(f"Unexpected error: {str(e)}")
+            return Response(
+                {
+                    'error': 'An unexpected error occurred',
+                    'details': str(e)
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
     
     @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
     def update_company(self, request, pk=None):
         """
         Updates an existing company.
         """
+        from .serializers import CompanySerializer
+        
         try:
             company = Company.objects.get(pk=pk)
             serializer = CompanySerializer(company, data=request.data)
@@ -191,7 +250,13 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
                     instance = serializer.save()
                     self.log_action('UPDATE', instance, changes)
                 return Response(serializer.data, status=status.HTTP_200_OK)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {
+                    'error': 'Invalid data provided',
+                    'details': serializer.errors
+                }, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
         except Company.DoesNotExist:
             return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
     
@@ -202,14 +267,38 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         try:
             company = Company.objects.get(pk=pk)
-            company_data = CompanySerializer(company).data
+            
+            # Create a simplified dictionary of company data to log
+            # Only include basic types, not complex objects
+            company_data = {
+                'id': str(company.id),
+                'name': company.name,
+                'short_name': company.short_name,
+                'company_type': company.company_type,
+                'status': company.status
+            }
+            
+            # If there's a country field, explicitly convert it to string
+            if hasattr(company, 'country') and company.country:
+                company_data['country'] = str(company.country)
+            
             with transaction.atomic():
+                # Log action with simplified data
                 self.log_action('DELETE', company, company_data)
                 company.delete()
-            return Response({'message': 'Company deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
+                
+            return Response(status=status.HTTP_204_NO_CONTENT)
         except Company.DoesNotExist:
             return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
-
+        except Exception as e:
+            print(f"Error deleting company: {str(e)}")
+            return Response(
+                {
+                    'error': 'An error occurred while deleting the company',
+                    'details': str(e)
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
     """

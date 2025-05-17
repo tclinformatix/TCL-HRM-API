@@ -88,9 +88,16 @@ class EmployeeBasicInformation(models.Model):
         blank=True,
         verbose_name="Employee Photo"
     )
+    
+    employee_hiring_date = models.DateField(
+        null=True,
+        blank=True,
+        verbose_name="Hiring Date"
+    )
+    
     employee_joining_date = models.DateField(
-        null=False,
-        blank=False,
+        null=True,
+        blank=True,
         verbose_name="Joining Date"
     )
     employee_termination_date = models.DateField(
@@ -110,11 +117,28 @@ class EmployeeBasicInformation(models.Model):
             self.employee_middle_name,
             self.employee_last_name
         ]
-        return " ".join(part for part in name_parts if part)    
+        return " ".join(part for part in name_parts if part)
+    
+    def employee_formatted_name(self):
+        name_parts = [
+            self.employee_id,
+            self.employee_first_name,
+            self.employee_middle_name,
+            self.employee_last_name
+        ]
+        return " ".join(part for part in name_parts if part)
+
     def __str__(self):
         return self.employee_id    
 
 class EmployeePersonalInformation(models.Model):
+    
+    GENDER_CHOICE_LIST = (
+        ('male','Male'),
+        ('female','Female'),
+        ('other','Other'),
+        ('prefer_not_to_say','Prefer Not to Say'),
+    )
     
     MARITAL_STATUS_CHOICE_LIST = (
         ('Single', 'Single'),
@@ -137,6 +161,7 @@ class EmployeePersonalInformation(models.Model):
     )
     
     employee_id = models.OneToOneField(EmployeeBasicInformation, on_delete=models.CASCADE)
+    employee_gender=models.CharField(max_length=20, choices=GENDER_CHOICE_LIST, default='male', null=False, blank=False, verbose_name="Employee Gender")
     employee_fathers_name = models.CharField(max_length=100, null=False, blank=False, verbose_name="Employee Fathers Name")
     employee_mothers_name = models.CharField(max_length=100, null=False, blank=False, verbose_name="Employee Mothers Name")
     employee_marital_status = models.CharField(max_length=20, choices=MARITAL_STATUS_CHOICE_LIST, default='Single', null=False, blank=False, verbose_name="Employee Marital Status")
@@ -201,7 +226,13 @@ class EmployeeWorkExperience(models.Model):
         return str(self.employee_id.employee_id)
 
 def getEmployeeNationalityDocumentPath(instance,filename):
+    return f'emloyee_documents/nationality_documents/{instance.employee_id}/{filename}'
+def getEmployeeNationalIDDocumentPath(instance,filename):
     return f'emloyee_documents/national_id/{instance.employee_id}/{filename}'
+def getEmployeePassportDocumentPath(instance,filename):
+    return f'emloyee_documents/passport/{instance.employee_id}/{filename}'
+
+
 class EmployeeNationalityInformation(models.Model):
     
     NATIONALITY_CHOICE_LIST = (
@@ -217,8 +248,12 @@ class EmployeeNationalityInformation(models.Model):
     )
     employee_id = models.OneToOneField(EmployeeBasicInformation, on_delete=models.CASCADE)
     employee_nationality=models.CharField(max_length=20, choices=NATIONALITY_CHOICE_LIST, default='Bangladeshi', null=False, blank=False, verbose_name="Employee Nationality")
-    employee_national_id = models.CharField(max_length=20, null=True, blank=True, verbose_name="Employee National ID number")
-    employee_national_id_scanned_copy = models.FileField(upload_to=getEmployeeNationalityDocumentPath, verbose_name="Employee National ID Scanned Copy",null=True,blank=True)
+    employee_national_id = models.CharField(max_length=20, null=True, blank=True, verbose_name="Employee National Identification number")
+    employee_national_id_scanned_copy = models.FileField(upload_to=getEmployeeNationalIDDocumentPath, verbose_name="Employee National ID Scanned Copy",null=True,blank=True)
+    employee_passport_number = models.CharField(max_length=30, null=True, blank=True, verbose_name="Employee Passport Number")
+    employee_passport_scanned_copy = models.FileField(upload_to=getEmployeePassportDocumentPath, verbose_name="Employee Passport Scanned Copy",null=True,blank=True)
+    employe_ssn=models.CharField(max_length=20, null=True, blank=True, verbose_name="Employee Social Security Number")
+    employee_other_nationality_document = models.FileField(upload_to=getEmployeeNationalityDocumentPath, verbose_name="Employee Other Nationality Document",null=True,blank=True)
     
     class Meta:
         verbose_name = 'Employee Nationality Information'
