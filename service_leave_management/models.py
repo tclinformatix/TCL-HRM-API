@@ -108,7 +108,11 @@ class LeaveRequest(models.Model):
                 # If no balance record exists, we might want to create one or raise an error
                 raise ValidationError("No leave balance record exists for this employee and leave type.")
 
+    # In your LeaveRequest model's save method:
     def save(self, *args, **kwargs):
+        # Check if this is a new object being created
+        is_new = self.pk is None
+        
         # Ensure dates are valid before calculating
         self.clean()
         
@@ -117,7 +121,7 @@ class LeaveRequest(models.Model):
         self.leave_days = delta.days + 1
         
         # Detect status change from non-approved to approved
-        if self.pk:
+        if not is_new:
             old_request = LeaveRequest.objects.get(pk=self.pk)
             if old_request.status != 'Approved' and self.status == 'Approved':
                 # Update employee leave balance
@@ -125,11 +129,12 @@ class LeaveRequest(models.Model):
         elif self.status == 'Approved':
             # New request that's already approved
             self._update_leave_balance()
-            
+        
+        # Save the object
         super().save(*args, **kwargs)
         
         # Create approval records for all signatory layers if this is a new request
-        if kwargs.get('force_insert', False) or not self.pk:
+        if is_new:
             self._create_approval_records()
 
     def _update_leave_balance(self):
@@ -208,7 +213,7 @@ class LeaveRequestApproval(models.Model):
         if (is_new or old_status != 'Rejected') and self.status == 'Rejected':
             # Update the leave request status to rejected
             self.leave_request.status = 'Rejected'
-            self.leave_request.save()
+            self.leave_request.save(update_fields=['status'])
 
     def _check_all_approvals(self):
         """Check if all approvals are completed and update the leave request status"""
@@ -220,8 +225,32 @@ class LeaveRequestApproval(models.Model):
         
         if all_approved:
             # Update the leave request status
-            self.leave_request.status = 'Approved'
-            self.leave_request.save()
+            leave_request = self.leave_request
+            
+            # Only update leave balance if transitioning to Approved
+            if leave_request.status != 'Approved':
+                leave_request.status = 'Approved'
+                leave_request.save()
+                
+                # Update the employee's leave balance
+                try:
+                    current_year = timezone.now().year
+                    balance = EmployeeLeaveBalance.objects.get(
+                        employee=leave_request.employee,
+                        leave_policy=leave_request.leave_policy,
+                        year=current_year
+                    )
+                    balance.total_used_days += leave_request.leave_days
+                    balance.save()
+                except EmployeeLeaveBalance.DoesNotExist:
+                    # Create a new balance record if one doesn't exist
+                    EmployeeLeaveBalance.objects.create(
+                        employee=leave_request.employee,
+                        leave_policy=leave_request.leave_policy,
+                        year=current_year,
+                        total_used_days=leave_request.leave_days,
+                        leave_balance=leave_request.leave_policy.leave_days_per_year - leave_request.leave_days
+                    )
 
     class Meta:
         verbose_name = "Leave Approval"

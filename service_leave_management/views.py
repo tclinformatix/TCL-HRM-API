@@ -1,3 +1,1367 @@
-from django.shortcuts import render
+from django.forms import ValidationError
+from django.shortcuts import get_object_or_404
+from django.db import transaction
+from django.utils import timezone
+from rest_framework import viewsets, status
+from rest_framework.decorators import action
+from rest_framework.response import Response
+from rest_framework.permissions import IsAuthenticated
 
-# Create your views here.
+from employee.models import EmployeeBasicInformation
+
+from .models import (
+    CompanyLeavePolicy, 
+    CompanyLeaveSignatoryLayer, 
+    LeaveRequest, 
+    LeaveRequestApproval, 
+    EmployeeLeaveBalance
+)
+from .serializers import (
+    CompanyLeavePolicySerializer,
+    CompanyLeaveSignatoryLayerSerializer,
+    LeaveRequestSerializer,
+    LeaveRequestDetailSerializer,
+    LeaveRequestApprovalSerializer,
+    EmployeeLeaveBalanceSerializer
+)
+from .audit_utils import AuditLogMixin
+
+class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for HR/Admin to manage leave policies.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return CompanyLeavePolicy.objects.all()
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all leave policies"""
+        queryset = self.get_queryset()
+        
+        # Filter by company if provided
+        company_id = request.query_params.get('company_id', None)
+        if company_id:
+            queryset = queryset.filter(company_id=company_id)
+            
+        serializer = CompanyLeavePolicySerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='CompanyLeavePolicy',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_policy(self, request, pk=None):
+        """Fetch a single leave policy"""
+        try:
+            policy = get_object_or_404(CompanyLeavePolicy, pk=pk)
+            serializer = CompanyLeavePolicySerializer(policy)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='CompanyLeavePolicy',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'])
+    def create_policy(self, request):
+        """Create a new leave policy"""
+        serializer = CompanyLeavePolicySerializer(data=request.data)
+        
+        if serializer.is_valid():
+            with transaction.atomic():
+                policy = serializer.save()
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='CompanyLeavePolicy',
+                    record_id=str(policy.id),
+                    changes=serializer.data
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_policy(self, request, pk=None):
+        """Update an existing leave policy"""
+        try:
+            policy = get_object_or_404(CompanyLeavePolicy, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = CompanyLeavePolicySerializer(policy).data
+            
+            serializer = CompanyLeavePolicySerializer(policy, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='CompanyLeavePolicy',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['delete'])
+    def delete_policy(self, request, pk=None):
+        """Delete a leave policy"""
+        try:
+            policy = get_object_or_404(CompanyLeavePolicy, pk=pk)
+            
+            # Get data for logging before deleting
+            policy_data = CompanyLeavePolicySerializer(policy).data
+            
+            with transaction.atomic():
+                policy.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='CompanyLeavePolicy',
+                    record_id=pk,
+                    changes=policy_data
+                )
+                
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+class CompanyLeaveSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for HR/Admin to manage leave signatory layers.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return CompanyLeaveSignatoryLayer.objects.all()
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all signatory layers"""
+        queryset = self.get_queryset()
+        
+        # Filter by policy if provided
+        policy_id = request.query_params.get('policy_id', None)
+        if policy_id:
+            queryset = queryset.filter(company_leave_policy_id=policy_id)
+            
+        serializer = CompanyLeaveSignatoryLayerSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='CompanyLeaveSignatoryLayer',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_layer(self, request, pk=None):
+        """Fetch a single signatory layer"""
+        try:
+            layer = get_object_or_404(CompanyLeaveSignatoryLayer, pk=pk)
+            serializer = CompanyLeaveSignatoryLayerSerializer(layer)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='CompanyLeaveSignatoryLayer',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'])
+    def create_layer(self, request):
+        """Create a new signatory layer"""
+        serializer = CompanyLeaveSignatoryLayerSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            with transaction.atomic():
+                layer = serializer.save()
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='CompanyLeaveSignatoryLayer',
+                    record_id=str(layer.id),
+                    changes=serializer.data
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_layer(self, request, pk=None):
+        """Update an existing signatory layer"""
+        try:
+            layer = get_object_or_404(CompanyLeaveSignatoryLayer, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = CompanyLeaveSignatoryLayerSerializer(layer).data
+            
+            serializer = CompanyLeaveSignatoryLayerSerializer(layer, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='CompanyLeaveSignatoryLayer',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['delete'])
+    def delete_layer(self, request, pk=None):
+        """Delete a signatory layer"""
+        try:
+            layer = get_object_or_404(CompanyLeaveSignatoryLayer, pk=pk)
+            
+            # Get data for logging before deleting
+            layer_data = CompanyLeaveSignatoryLayerSerializer(layer).data
+            
+            with transaction.atomic():
+                layer.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='CompanyLeaveSignatoryLayer',
+                    record_id=pk,
+                    changes=layer_data
+                )
+                
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for HR/Admin to manage leave requests.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return LeaveRequest.objects.all()
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all leave requests"""
+        queryset = self.get_queryset()
+        
+        # Support various filters
+        company_id = request.query_params.get('company_id', None)
+        employee_id = request.query_params.get('employee_id', None)
+        status_filter = request.query_params.get('status', None)
+        policy_id = request.query_params.get('policy_id', None)
+        
+        if company_id:
+            queryset = queryset.filter(employee__employee_company_id=company_id)
+        if employee_id:
+            queryset = queryset.filter(employee_id=employee_id)
+        if status_filter:
+            queryset = queryset.filter(status=status_filter)
+        if policy_id:
+            queryset = queryset.filter(leave_policy_id=policy_id)
+            
+        # Optional date range filter
+        start_date = request.query_params.get('start_date', None)
+        end_date = request.query_params.get('end_date', None)
+        
+        if start_date:
+            queryset = queryset.filter(leave_start_date__gte=start_date)
+        if end_date:
+            queryset = queryset.filter(leave_end_date__lte=end_date)
+            
+        serializer = LeaveRequestSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='LeaveRequest',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_request(self, request, pk=None):
+        """Fetch a single leave request with detailed information"""
+        try:
+            leave_request = get_object_or_404(LeaveRequest, pk=pk)
+            serializer = LeaveRequestDetailSerializer(leave_request)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LeaveRequest',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'])
+    def create_request(self, request):
+        """Create a new leave request (HR on behalf of employee)"""
+        serializer = LeaveRequestSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            with transaction.atomic():
+                leave_request = serializer.save()
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='LeaveRequest',
+                    record_id=str(leave_request.id),
+                    changes=serializer.data
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_request(self, request, pk=None):
+        """Update an existing leave request"""
+        try:
+            leave_request = get_object_or_404(LeaveRequest, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = LeaveRequestSerializer(leave_request).data
+            
+            serializer = LeaveRequestSerializer(leave_request, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='LeaveRequest',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['delete'])
+    def delete_request(self, request, pk=None):
+        """Delete a leave request (admin function)"""
+        try:
+            leave_request = get_object_or_404(LeaveRequest, pk=pk)
+            
+            # Get data for logging before deleting
+            request_data = LeaveRequestSerializer(leave_request).data
+            
+            with transaction.atomic():
+                leave_request.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='LeaveRequest',
+                    record_id=pk,
+                    changes=request_data
+                )
+                
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['post'])
+    def approve_request(self, request, pk=None):
+        """Admin direct approval of a leave request (bypassing workflow)"""
+        try:
+            leave_request = get_object_or_404(LeaveRequest, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = LeaveRequestSerializer(leave_request).data
+            
+            with transaction.atomic():
+                # Update request status
+                leave_request.status = 'Approved'
+                leave_request.save()
+                
+                # Update all approval records
+                approvals = LeaveRequestApproval.objects.filter(leave_request=leave_request)
+                for approval in approvals:
+                    approval.status = 'Approved'
+                    approval.comments = f"Auto-approved by admin: {request.user.username}"
+                    approval.save()
+                
+                # Update employee leave balance
+                try:
+                    balance = EmployeeLeaveBalance.objects.get(
+                        employee=leave_request.employee,
+                        leave_policy=leave_request.leave_policy,
+                        year=timezone.now().year
+                    )
+                    balance.total_used_days += leave_request.leave_days
+                    balance.save()
+                except EmployeeLeaveBalance.DoesNotExist:
+                    pass  # Handle as needed
+                
+                # Get updated data
+                new_data = LeaveRequestSerializer(leave_request).data
+                changes = self._get_changes(old_data, new_data)
+                
+                # Log the update action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='LeaveRequest',
+                    record_id=pk,
+                    changes=changes
+                )
+                
+                return Response({"message": "Leave request approved successfully"})
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['post'])
+    def reject_request(self, request, pk=None):
+        """Admin direct rejection of a leave request (bypassing workflow)"""
+        try:
+            leave_request = get_object_or_404(LeaveRequest, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = LeaveRequestSerializer(leave_request).data
+            
+            # Get rejection reason from request data
+            reason = request.data.get('reason', 'Rejected by admin')
+            
+            with transaction.atomic():
+                # Update request status
+                leave_request.status = 'Rejected'
+                leave_request.save()
+                
+                # Update all approval records
+                approvals = LeaveRequestApproval.objects.filter(leave_request=leave_request)
+                for approval in approvals:
+                    approval.status = 'Rejected'
+                    approval.comments = f"Rejected by admin: {reason}"
+                    approval.save()
+                
+                # Get updated data
+                new_data = LeaveRequestSerializer(leave_request).data
+                changes = self._get_changes(old_data, new_data)
+                
+                # Log the update action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='LeaveRequest',
+                    record_id=pk,
+                    changes=changes
+                )
+                
+                return Response({"message": "Leave request rejected successfully"})
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing leave request approvals.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return LeaveRequestApproval.objects.all()
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all leave approvals"""
+        queryset = self.get_queryset()
+        
+        # Filter by request if provided
+        request_id = request.query_params.get('request_id', None)
+        if request_id:
+            queryset = queryset.filter(leave_request_id=request_id)
+            
+        # Filter by approver (current user might be approver for multiple requests)
+        employee_id = request.query_params.get('employee_id', None)
+        if employee_id:
+            queryset = queryset.filter(signatory__signatory_id=employee_id)
+            
+        # Filter by status
+        status_filter = request.query_params.get('status', None)
+        if status_filter:
+            queryset = queryset.filter(status=status_filter)
+            
+        serializer = LeaveRequestApprovalSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='LeaveRequestApproval',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_approval(self, request, pk=None):
+        """Fetch a single approval record"""
+        try:
+            approval = get_object_or_404(LeaveRequestApproval, pk=pk)
+            serializer = LeaveRequestApprovalSerializer(approval)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LeaveRequestApproval',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['post'])
+    def approve(self, request, pk=None):
+        """Approve a leave request at the current approval level"""
+        try:
+            approval = get_object_or_404(LeaveRequestApproval, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = LeaveRequestApprovalSerializer(approval).data
+            
+            # Add comments if provided
+            comments = request.data.get('comments', 'Approved')
+            
+            with transaction.atomic():
+                # Update approval status
+                approval.status = 'Approved'
+                approval.comments = comments
+                approval.save()
+                
+                # Check if all approvals are completed
+                all_approvals = LeaveRequestApproval.objects.filter(leave_request=approval.leave_request)
+                all_approved = all(a.status == 'Approved' for a in all_approvals)
+                
+                # If all are approved, update the leave request status
+                if all_approved:
+                    leave_request = approval.leave_request
+                    leave_request.status = 'Approved'
+                    leave_request.save()
+                    
+                    # Update leave balance
+                    try:
+                        balance = EmployeeLeaveBalance.objects.get(
+                            employee=leave_request.employee,
+                            leave_policy=leave_request.leave_policy,
+                            year=timezone.now().year
+                        )
+                        balance.total_used_days += leave_request.leave_days
+                        balance.save()
+                    except EmployeeLeaveBalance.DoesNotExist:
+                        pass  # Handle as needed
+                
+                # Get updated data
+                new_data = LeaveRequestApprovalSerializer(approval).data
+                changes = self._get_changes(old_data, new_data)
+                
+                # Log the update action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='LeaveRequestApproval',
+                    record_id=pk,
+                    changes=changes
+                )
+                
+                return Response({"message": "Leave request approved successfully"})
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['post'])
+    def reject(self, request, pk=None):
+        """Reject a leave request at the current approval level"""
+        try:
+            approval = get_object_or_404(LeaveRequestApproval, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = LeaveRequestApprovalSerializer(approval).data
+            
+            # Comments required for rejection
+            comments = request.data.get('comments')
+            if not comments:
+                return Response({"error": "Rejection reason is required"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            with transaction.atomic():
+                # Update approval status
+                approval.status = 'Rejected'
+                approval.comments = comments
+                approval.save()
+                
+                # Always update leave request status to Rejected when any approval is rejected
+                leave_request = approval.leave_request
+                leave_request.status = 'Rejected'
+                leave_request.save()
+                
+                # Get updated data
+                new_data = LeaveRequestApprovalSerializer(approval).data
+                changes = self._get_changes(old_data, new_data)
+                
+                # Log the update action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='LeaveRequestApproval',
+                    record_id=pk,
+                    changes=changes
+                )
+                
+                return Response({"message": "Leave request rejected successfully"})
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=False, methods=['get'])
+    def pending_approvals(self, request):
+        """Get pending approvals for the current user"""
+        current_user = request.user
+        
+        # Get the employee profile for the current user
+        try:
+            employee = current_user.employee_profile
+            if not employee:
+                return Response({"error": "No employee profile found for this user"}, status=status.HTTP_400_BAD_REQUEST)
+                
+            # Find all signatory layers where this employee is the approver
+            signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatory=employee)
+            
+            # Find all pending approval requests for these layers
+            pending_approvals = LeaveRequestApproval.objects.filter(
+                signatory__in=signatory_layers,
+                status='Pending'
+            )
+            
+            serializer = LeaveRequestApprovalSerializer(pending_approvals, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LeaveRequestApproval',
+                record_id='pending'
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing employee leave balances.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return EmployeeLeaveBalance.objects.all()
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all leave balances (admin function)"""
+        queryset = self.get_queryset()
+        
+        # Filter options
+        employee_id = request.query_params.get('employee_id', None)
+        company_id = request.query_params.get('company_id', None)
+        policy_id = request.query_params.get('policy_id', None)
+        year = request.query_params.get('year', timezone.now().year)
+        
+        if employee_id:
+            queryset = queryset.filter(employee_id=employee_id)
+        if company_id:
+            queryset = queryset.filter(leave_policy__company_id=company_id)
+        if policy_id:
+            queryset = queryset.filter(leave_policy_id=policy_id)
+        
+        # Filter by year
+        queryset = queryset.filter(year=year)
+            
+        serializer = EmployeeLeaveBalanceSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='EmployeeLeaveBalance',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_balance(self, request, pk=None):
+        """Fetch a single leave balance record"""
+        try:
+            balance = get_object_or_404(EmployeeLeaveBalance, pk=pk)
+            serializer = EmployeeLeaveBalanceSerializer(balance)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeLeaveBalance',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'])
+    def create_balance(self, request):
+        """Create a new leave balance record (admin function)"""
+        serializer = EmployeeLeaveBalanceSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            with transaction.atomic():
+                balance = serializer.save()
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='EmployeeLeaveBalance',
+                    record_id=str(balance.id),
+                    changes=serializer.data
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_balance(self, request, pk=None):
+        """Update an existing leave balance record (admin function)"""
+        try:
+            balance = get_object_or_404(EmployeeLeaveBalance, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = EmployeeLeaveBalanceSerializer(balance).data
+            
+            serializer = EmployeeLeaveBalanceSerializer(balance, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='EmployeeLeaveBalance',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['post'])
+    def carry_forward(self, request, pk=None):
+        """Carry forward leave balance to next year (admin function)"""
+        try:
+            balance = get_object_or_404(EmployeeLeaveBalance, pk=pk)
+            
+            with transaction.atomic():
+                next_year_balance = balance.carry_forward_to_next_year()
+                serializer = EmployeeLeaveBalanceSerializer(next_year_balance)
+                
+                # Log the action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='EmployeeLeaveBalance',
+                    record_id=str(next_year_balance.id),
+                    changes={"action": "carry_forward", "from_year": balance.year, "to_year": next_year_balance.year}
+                )
+                
+                return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=False, methods=['post'])
+    def bulk_carry_forward(self, request):
+        """Bulk carry forward all leave balances for a company to next year"""
+        company_id = request.data.get('company_id')
+        year = request.data.get('year', timezone.now().year)
+        
+        if not company_id:
+            return Response({"error": "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            with transaction.atomic():
+                # Get all balances for the company and year
+                balances = EmployeeLeaveBalance.objects.filter(
+                    leave_policy__company_id=company_id,
+                    year=year
+                )
+                
+                results = []
+                for balance in balances:
+                    next_year_balance = balance.carry_forward_to_next_year()
+                    results.append({
+                        "employee_id": balance.employee.employee_id,
+                        "leave_type": balance.leave_policy.leave_type,
+                        "carried_forward": next_year_balance.carry_forward_balance
+                    })
+                
+                # Log the action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='EmployeeLeaveBalance',
+                    record_id=f"bulk-{company_id}-{year}",
+                    changes={"action": "bulk_carry_forward", "company_id": company_id, "from_year": year}
+                )
+                
+                return Response({"message": f"Carried forward {len(results)} leave balances", "details": results})
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for employees to manage their own leave requests.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        """Get leave requests for the current employee"""
+        if not hasattr(self.request.user, 'employee_profile') or not self.request.user.employee_profile:
+            return LeaveRequest.objects.none()
+            
+        employee = self.request.user.employee_profile
+        return LeaveRequest.objects.filter(employee=employee)
+    
+    @action(detail=False, methods=['get'])
+    def my_leave_requests(self, request):
+        """Fetch all leave requests for the current employee"""
+        queryset = self.get_queryset()
+        
+        # Status filter
+        status_filter = request.query_params.get('status', None)
+        if status_filter:
+            queryset = queryset.filter(status=status_filter)
+            
+        # Year filter
+        year = request.query_params.get('year', timezone.now().year)
+        queryset = queryset.filter(leave_start_date__year=year)
+        
+        serializer = LeaveRequestSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='LeaveRequest',
+            record_id='my-requests'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_request(self, request, pk=None):
+        """Fetch a single leave request with detailed information for the employee"""
+        try:
+            # Ensure the request belongs to the current employee
+            employee = request.user.employee_profile
+            leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
+            
+            serializer = LeaveRequestDetailSerializer(leave_request)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LeaveRequest',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'])
+    def create_request(self, request):
+        """Create a new leave request for the employee"""
+        # Get the employee profile for the current user
+        employee = request.user.employee_profile
+        if not employee:
+            return Response({"error": "No employee profile found for this user"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Add employee ID to the request data
+        data = request.data.copy()
+        data['employee'] = employee.employee_id
+        
+        serializer = LeaveRequestSerializer(data=data)
+        
+        if serializer.is_valid():
+            try:
+                with transaction.atomic():
+                    leave_request = serializer.save()
+                    
+                    # Log the create action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='LeaveRequest',
+                        record_id=str(leave_request.id),
+                        changes=serializer.data
+                    )
+                    
+                    return Response(serializer.data, status=status.HTTP_201_CREATED)
+            except ValidationError as e:
+                # Handle validation errors properly
+                return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_request(self, request, pk=None):
+        """Update an existing leave request (allowed only if pending)"""
+        try:
+            # Ensure the request belongs to the current employee
+            employee = request.user.employee_profile
+            leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
+            
+            # Only allow updates to pending requests
+            if leave_request.status != 'Pending':
+                return Response(
+                    {"error": f"Cannot update leave request with status '{leave_request.status}'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get old data for change tracking
+            old_data = LeaveRequestSerializer(leave_request).data
+            
+            # Add employee ID to the request data
+            data = request.data.copy()
+            data['employee'] = employee.employee_id
+            
+            serializer = LeaveRequestSerializer(leave_request, data=data, partial=True)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='LeaveRequest',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['post'])
+    def cancel_request(self, request, pk=None):
+        """Cancel a leave request (only allowed if still pending)"""
+        try:
+            # Ensure the request belongs to the current employee
+            employee = request.user.employee_profile
+            leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
+            
+            # Only allow cancellation of pending requests
+            if leave_request.status != 'Pending':
+                return Response(
+                    {"error": f"Cannot cancel leave request with status '{leave_request.status}'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get old data for change tracking
+            old_data = LeaveRequestSerializer(leave_request).data
+            
+            with transaction.atomic():
+                # Update request status
+                leave_request.status = 'Cancelled'
+                leave_request.save()
+                
+                # Get updated data
+                new_data = LeaveRequestSerializer(leave_request).data
+                changes = self._get_changes(old_data, new_data)
+                
+                # Log the update action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='LeaveRequest',
+                    record_id=pk,
+                    changes=changes
+                )
+                
+                return Response({"message": "Leave request cancelled successfully"})
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=False, methods=['get'])
+    def my_leave_balance(self, request):
+        """Get leave balances for the current employee"""
+        # Get the employee profile for the current user
+        employee = request.user.employee_profile
+        if not employee:
+            return Response({"error": "No employee profile found for this user"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Get the year, default to current year
+        year = request.query_params.get('year', timezone.now().year)
+        
+        try:
+            balances = EmployeeLeaveBalance.objects.filter(
+                employee=employee,
+                year=year
+            )
+            
+            # If no balances found for the year, try to generate them
+            if not balances.exists():
+                # Get company leave policies
+                company = employee.employee_company
+                if not company:
+                    return Response({"error": "No company associated with this employee"}, status=status.HTTP_400_BAD_REQUEST)
+                
+                policies = CompanyLeavePolicy.objects.filter(company=company)
+                
+                # Create balance records for each policy
+                new_balances = []
+                for policy in policies:
+                    balance = EmployeeLeaveBalance.objects.create(
+                        employee=employee,
+                        leave_policy=policy,
+                        year=year,
+                        total_used_days=0,
+                        carry_forward_balance=0
+                    )
+                    new_balances.append(balance)
+                
+                # Use the newly created balances
+                balances = new_balances
+            
+            serializer = EmployeeLeaveBalanceSerializer(balances, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeLeaveBalance',
+                record_id=f"employee-{employee.employee_id}"
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=False, methods=['get'])
+    def available_leave_types(self, request):
+        """Get available leave types for the current employee"""
+        # Get the employee profile for the current user
+        employee = request.user.employee_profile
+        if not employee:
+            return Response({"error": "No employee profile found for this user"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            # Get company leave policies
+            company = employee.employee_company
+            if not company:
+                return Response({"error": "No company associated with this employee"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            policies = CompanyLeavePolicy.objects.filter(company=company)
+            serializer = CompanyLeavePolicySerializer(policies, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='CompanyLeavePolicy',
+                record_id=f"company-{company.id}"
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for generating leave-related reports.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    @action(detail=False, methods=['get'])
+    def employee_leave_summary(self, request):
+        """Generate leave summary for a specific employee"""
+        employee_id = request.query_params.get('employee_id')
+        year = request.query_params.get('year', timezone.now().year)
+        
+        if not employee_id:
+            return Response({"error": "Employee ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            # Get employee's leave balances
+            balances = EmployeeLeaveBalance.objects.filter(
+                employee_id=employee_id,
+                year=year
+            )
+            
+            # Get employee's leave requests
+            requests = LeaveRequest.objects.filter(
+                employee_id=employee_id,
+                leave_start_date__year=year
+            )
+            
+            # Prepare summary data
+            summary = {
+                "employee_id": employee_id,
+                "year": year,
+                "balances": EmployeeLeaveBalanceSerializer(balances, many=True).data,
+                "requests": LeaveRequestSerializer(requests, many=True).data,
+                "total_leave_days_taken": sum(request.leave_days for request in requests if request.status == "Approved"),
+                "leave_status_summary": {
+                    "approved": requests.filter(status="Approved").count(),
+                    "pending": requests.filter(status="Pending").count(),
+                    "rejected": requests.filter(status="Rejected").count(),
+                    "cancelled": requests.filter(status="Cancelled").count()
+                }
+            }
+            
+            # Log the report generation
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LeaveRequest',
+                record_id=f"report-employee-{employee_id}-{year}"
+            )
+            
+            return Response(summary)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=False, methods=['get'])
+    def department_leave_summary(self, request):
+        """Generate leave summary for a department"""
+        department_id = request.query_params.get('department_id')
+        year = request.query_params.get('year', timezone.now().year)
+        
+        if not department_id:
+            return Response({"error": "Department ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            # Get employees in the department
+            employees = EmployeeBasicInformation.objects.filter(employee_department_id=department_id)
+            
+            if not employees:
+                return Response({"error": "No employees found in this department"}, status=status.HTTP_404_NOT_FOUND)
+            
+            # Get leave requests for all employees in the department
+            employee_ids = [emp.employee_id for emp in employees]
+            requests = LeaveRequest.objects.filter(
+                employee_id__in=employee_ids,
+                leave_start_date__year=year
+            )
+            
+            # Calculate department-level statistics
+            department_summary = {
+                "department_id": department_id,
+                "year": year,
+                "total_employees": len(employee_ids),
+                "total_leave_requests": requests.count(),
+                "approved_requests": requests.filter(status="Approved").count(),
+                "pending_requests": requests.filter(status="Pending").count(),
+                "rejected_requests": requests.filter(status="Rejected").count(),
+                "cancelled_requests": requests.filter(status="Cancelled").count(),
+                "total_leave_days_taken": sum(request.leave_days for request in requests if request.status == "Approved"),
+                "employee_summaries": []
+            }
+            
+            # Add individual employee summaries
+            for emp in employees:
+                emp_requests = requests.filter(employee=emp)
+                
+                department_summary["employee_summaries"].append({
+                    "employee_id": emp.employee_id,
+                    "employee_name": f"{emp.employee_first_name} {emp.employee_last_name}".strip(),
+                    "total_requests": emp_requests.count(),
+                    "approved_days": sum(r.leave_days for r in emp_requests if r.status == "Approved"),
+                    "pending_days": sum(r.leave_days for r in emp_requests if r.status == "Pending")
+                })
+            
+            # Log the report generation
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LeaveRequest',
+                record_id=f"report-department-{department_id}-{year}"
+            )
+            
+            return Response(department_summary)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=False, methods=['get'])
+    def company_leave_summary(self, request):
+        """Generate company-wide leave summary"""
+        company_id = request.query_params.get('company_id')
+        year = request.query_params.get('year', timezone.now().year)
+        
+        if not company_id:
+            return Response({"error": "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            # Get all employees in the company
+            employees = EmployeeBasicInformation.objects.filter(employee_company_id=company_id)
+            
+            if not employees:
+                return Response({"error": "No employees found in this company"}, status=status.HTTP_404_NOT_FOUND)
+            
+            # Get leave requests for all employees
+            employee_ids = [emp.employee_id for emp in employees]
+            requests = LeaveRequest.objects.filter(
+                employee_id__in=employee_ids,
+                leave_start_date__year=year
+            )
+            
+            # Get leave policies for this company
+            policies = CompanyLeavePolicy.objects.filter(company_id=company_id)
+            
+            # Calculate policy-wise statistics
+            policy_stats = {}
+            for policy in policies:
+                policy_requests = requests.filter(leave_policy=policy)
+                
+                policy_stats[policy.leave_type] = {
+                    "policy_id": policy.id,
+                    "leave_type": policy.leave_type,
+                    "is_paid": policy.is_paid,
+                    "days_per_year": policy.leave_days_per_year,
+                    "total_requests": policy_requests.count(),
+                    "approved_requests": policy_requests.filter(status="Approved").count(),
+                    "total_days_taken": sum(r.leave_days for r in policy_requests if r.status == "Approved")
+                }
+            
+            # Calculate month-wise statistics
+            monthly_stats = {}
+            for month in range(1, 13):
+                month_requests = requests.filter(
+                    leave_start_date__month=month,
+                    status="Approved"
+                )
+                
+                monthly_stats[month] = {
+                    "month": month,
+                    "total_requests": month_requests.count(),
+                    "total_days": sum(r.leave_days for r in month_requests)
+                }
+            
+            # Calculate department-wise statistics
+            department_stats = {}
+            departments = set(emp.employee_department_id for emp in employees if emp.employee_department_id)
+            
+            for dept_id in departments:
+                dept_employees = [emp.employee_id for emp in employees if emp.employee_department_id == dept_id]
+                dept_requests = requests.filter(employee_id__in=dept_employees)
+                
+                department_stats[str(dept_id)] = {
+                    "department_id": dept_id,
+                    "total_employees": len(dept_employees),
+                    "total_requests": dept_requests.count(),
+                    "approved_requests": dept_requests.filter(status="Approved").count(),
+                    "total_days_taken": sum(r.leave_days for r in dept_requests if r.status == "Approved")
+                }
+            
+            company_summary = {
+                "company_id": company_id,
+                "year": year,
+                "total_employees": len(employee_ids),
+                "total_leave_requests": requests.count(),
+                "approved_requests": requests.filter(status="Approved").count(),
+                "pending_requests": requests.filter(status="Pending").count(),
+                "total_leave_days_taken": sum(request.leave_days for request in requests if request.status == "Approved"),
+                "policy_statistics": policy_stats,
+                "monthly_statistics": monthly_stats,
+                "department_statistics": department_stats
+            }
+            
+            # Log the report generation
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LeaveRequest',
+                record_id=f"report-company-{company_id}-{year}"
+            )
+            
+            return Response(company_summary)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
