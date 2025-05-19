@@ -1,6 +1,8 @@
 from rest_framework import serializers
 from business_company.serializers import *
 from . models import *
+from employee.models import EmployeeWorkSchedule
+from decimal import Decimal
 
 class AttendanceSettingsSerializer(serializers.ModelSerializer):
     """
@@ -49,7 +51,6 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
         return data
     
 
-
 class WorkShiftSerializer(serializers.ModelSerializer):
 
     """
@@ -86,3 +87,121 @@ class WorkShiftSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Grace period cannot be negative")
             
         return data
+    
+class AttendanceRecordSerializer(serializers.ModelSerializer):
+
+    """
+    This serializer is for serializing and validating attendance record data
+    """
+
+    employee_name = serializers.SerializerMethodField(read_only=True)
+    
+    class Meta:
+        model = AttendanceRecord
+        fields = [
+            'id',
+            'employee',
+            'employee_name',
+            'date',
+            'check_in_time',
+            'check_out_time',
+            'status',
+            'check_in_method',
+            'check_out_method',
+            'check_in_location',
+            'check_out_location',
+            'workhours',
+            'overtime_hours',
+            'is_regularized',
+            'notes',
+            'created_at',
+            'updated_at'
+        ]
+        read_only_fields = ['created_at', 'updated_at', 'overtime_hours']
+    
+    def get_employee_name(self, obj):
+        """
+        Get the employee's full name.
+        """
+        first_name = obj.employee.employee_first_name or ""
+        middle_name = obj.employee.employee_middle_name or ""
+        last_name = obj.employee.employee_last_name or ""
+        
+        if middle_name:
+            full_name = f"{first_name} {middle_name} {last_name}".strip()
+        else:
+            full_name = f"{first_name} {last_name}".strip()
+            
+        return full_name if full_name else "Employee Name Not Available"
+    
+    def validate(self, data):
+        """
+        Validate data and calculate work hours and overtime.
+        """
+        # Validate check-in and check-out times
+        if 'check_in_time' in data and 'check_out_time' in data:
+            if data['check_in_time'] >= data['check_out_time']:
+                raise serializers.ValidationError("Check-out time must be after check-in time")
+            
+            # Calculate work hours
+            time_diff = (data['check_out_time'] - data['check_in_time']).total_seconds() / 3600
+            work_hours = round(time_diff, 2)
+            
+            # Set work hours if not provided
+            if 'workhours' not in data:
+                data['workhours'] = Decimal(str(work_hours))
+            # Or validate if provided
+            elif abs(float(data['workhours']) - work_hours) > 0.01:
+                raise serializers.ValidationError("Work hours should match the difference between check-in and check-out times")
+            
+            employee = data.get('employee') or self.instance.employee if self.instance else None
+            date = data.get('date') or self.instance.date if self.instance else None
+            
+            if employee and date:
+                standard_hours = self.get_standard_work_hours(employee, date)
+                overtime = max(0, float(data['workhours']) - standard_hours)
+                data['overtime_hours'] = Decimal(str(round(overtime, 2)))
+        
+        return data
+    
+    def get_standard_work_hours(self, employee, date):
+        """
+        Get standard work hours for the employee's schedule based on the date.
+        """
+        try:
+            # Find the employee's work schedule for this date
+            work_schedule = EmployeeWorkSchedule.objects.filter(
+                employee=employee,
+                effective_from__lte=date,
+                effective_to__gte=date
+            ).first()
+            
+            if work_schedule:
+                workshift = work_schedule.workshift
+                
+                start_time = workshift.start_time
+                end_time = workshift.end_time
+                
+                # Calculate hours between start and end times
+                start_minutes = start_time.hour * 60 + start_time.minute
+                end_minutes = end_time.hour * 60 + end_time.minute
+                
+                # Handle overnight shifts where end time is before start time
+                if end_minutes < start_minutes:
+                    end_minutes += 24 * 60  # Add 24 hours
+                
+                total_minutes = end_minutes - start_minutes
+                
+                # Subtract break duration
+                total_minutes -= workshift.break_duration_minutes
+                
+                # Convert to hours
+                standard_hours = total_minutes / 60
+                
+                return standard_hours
+        except Exception as e:
+            # Log the error
+            print(f"Error calculating standard hours: {e}")
+        
+        # Fallback to default if no schedule found or error occurred
+        return 0

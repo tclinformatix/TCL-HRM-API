@@ -9,3 +9,7 @@ class AttendanceSettingsAdmin(admin.ModelAdmin):
 @admin.register(WorkShift)
 class WorkShiftAdmin(admin.ModelAdmin):
     pass
+
+@admin.register(AttendanceRecord)
+class AttendanceRecordAdmin(admin.ModelAdmin):
+    pass

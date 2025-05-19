@@ -240,4 +240,8 @@ class EmployeeBankInformationAdmin(admin.ModelAdmin):
         'account_number',
         'account_type',
     )
-    
+
+
+@admin.register(EmployeeWorkSchedule)
+class EmployeeWorkScheduleAdmin(admin.ModelAdmin):
+    pass

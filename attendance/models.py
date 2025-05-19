@@ -4,6 +4,8 @@ from django.contrib.postgres.fields import ArrayField
 from business_company.models import Company,CompanyDepartment,CompanyLocation
 from multiselectfield import MultiSelectField
 
+
+
 class AttendanceSettings(models.Model):
 
     """
@@ -91,3 +93,52 @@ class WorkShift(models.Model):
     class Meta:
         verbose_name="WorkShift"
         verbose_name_plural="WorkShifts"
+
+
+class AttendanceRecord(models.Model):
+    """
+    This model is for storing an employees attendance record
+    """
+
+    ATTENDANCE_STATUS=[
+        ('present','PRESENT'),
+        ('absent','ABSENT'),
+        ('late','LATE'),
+        ('half day','HALF DAY'),
+        ('on leave','ON LEAVE'),
+    ]
+
+    ATTENDANCE_METHOD_CHOICES = [
+        ('biometric', 'Biometric'),
+        ('card', 'Card'),
+        ('mobile', 'Mobile'),
+        ('manual', 'Manual'),
+    ]
+
+    employee = models.ForeignKey(
+        'employee.EmployeeBasicInformation',  
+        on_delete=models.CASCADE,
+        related_name="attendance_records"
+    )
+    date=models.DateField(auto_now=False, auto_now_add=False)  
+    check_in_time=models.DateTimeField(auto_now=False, auto_now_add=False)  
+    check_out_time=models.DateTimeField(auto_now=False, auto_now_add=False) 
+    status=models.CharField(max_length=255,choices=ATTENDANCE_STATUS)
+    check_in_method=models.CharField(max_length=255,choices=ATTENDANCE_METHOD_CHOICES)
+    check_out_method=models.CharField(max_length=255,choices=ATTENDANCE_METHOD_CHOICES)
+    check_in_location=models.CharField(max_length=255,blank=False,null=False)
+    check_out_location=models.CharField(max_length=255,blank=False,null=False)
+    workhours=models.DecimalField(max_digits=5, decimal_places=2)  
+    overtime_hours=models.DecimalField(max_digits=5, decimal_places=2)  
+    is_regularized=models.BooleanField()
+    notes=models.TextField(max_length=255,blank=True,null=True)
+    created_at=models.DateTimeField(auto_now_add=True)
+    updated_at=models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        status_display = dict(self.ATTENDANCE_STATUS).get(self.status, self.status)
+        return f"{self.employee} - {self.date.strftime('%Y-%m-%d')} - {status_display}"
+
+    class Meta:
+        verbose_name="AttendanceRecord"
+        verbose_name_plural="AttendanceRecords"
