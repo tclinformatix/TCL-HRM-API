@@ -40,7 +40,7 @@ class AttendanceSettings(models.Model):
     standard_work_hours = models.DecimalField(
         max_digits=4, 
         decimal_places=2,
-        validators=[MinValueValidator(0), MaxValueValidator(24)]
+        validators=[MinValueValidator(1), MaxValueValidator(24)]
     )
     grace_period_minutes = models.IntegerField(
         validators=[MinValueValidator(0), MaxValueValidator(120)]
@@ -48,7 +48,6 @@ class AttendanceSettings(models.Model):
     overtime_enabled = models.BooleanField(default=False)
     geolocation_required = models.BooleanField(default=False)
     
-    # Timestamps
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
@@ -73,13 +72,18 @@ class WorkShift(models.Model):
     end_time=models.TimeField(auto_now=False, auto_now_add=False)
     break_duration_minutes=models.IntegerField()
     flexible_hours=models.BooleanField()
-    grace_period_minutes=models.IntegerField()
+    grace_period_minutes=models.IntegerField(
+        validators=[MinValueValidator(0), MaxValueValidator(120)])
+    
     is_night_shift=models.BooleanField()
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
-        return f"WorkShifts for {self.department.name}"
+        company_names = self.company.all().values_list('name', flat=True)
+        company_display = ', '.join(company_names) if company_names else 'No Company'
+        
+        return f"WorkShift: {self.name} - {company_display} - {self.department.name}"
     
     class Meta:
         verbose_name="WorkShift"
