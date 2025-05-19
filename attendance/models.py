@@ -142,3 +142,30 @@ class AttendanceRecord(models.Model):
     class Meta:
         verbose_name="AttendanceRecord"
         verbose_name_plural="AttendanceRecords"
+
+class AttendanceRegularizationRequest(models.Model):
+    """
+    This model is for storing attendance regularization requests
+    """
+    STATUS_CHOICES=[
+        ('pending','PENDING'),
+        ('approved','APPROVED'),
+        ('rejected','REJECTED')
+    ]
+    attendance_record=models.OneToOneField(AttendanceRecord,on_delete=models.CASCADE,related_name='attendance_regularization_request')
+    employee=models.ForeignKey('employee.EmployeeBasicInformation',on_delete=models.CASCADE)
+    date=models.DateField(auto_now=False,auto_now_add=False)
+    requested_check_in_time=models.DateTimeField(auto_now=False,auto_now_add=False)
+    requested_check_out_time=models.DateTimeField(auto_now=False,auto_now_add=False)
+    reason=models.TextField()
+    # reviewed_by (HRMuser (FK))
+    reviewed_at=models.DateTimeField(auto_now_add=True)
+    reviewer_comments=models.TextField()
+    created_at=models.DateTimeField(auto_now_add=True)
+    updated_at=models.DateTimeField(auto_now=True)
+
+
+
+    class Meta:
+        verbose_name="AttendanceRegularizationRequest"
+        verbose_name_plural="AttendanceRegularizationRequests"
