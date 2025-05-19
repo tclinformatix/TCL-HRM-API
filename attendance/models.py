@@ -65,8 +65,8 @@ class WorkShift(models.Model):
     This model is for storing WorkShifts of a company
     """
     company=models.ManyToManyField(Company,related_name='workshifts')
-    department=models.ForeignKey(CompanyDepartment,on_delete=models.CASCADE)
-    location=models.ForeignKey(CompanyLocation,on_delete=models.CASCADE)
+    department=models.ManyToManyField(CompanyDepartment)
+    location=models.ManyToManyField(CompanyLocation)
     name=models.CharField(max_length=255,null=False,blank=False)
     start_time=models.TimeField(auto_now=False, auto_now_add=False)
     end_time=models.TimeField(auto_now=False, auto_now_add=False)
@@ -83,7 +83,10 @@ class WorkShift(models.Model):
         company_names = self.company.all().values_list('name', flat=True)
         company_display = ', '.join(company_names) if company_names else 'No Company'
         
-        return f"WorkShift: {self.name} - {company_display} - {self.department.name}"
+        department_names = self.department.all().values_list('name', flat=True)
+        department_display = ', '.join(department_names) if department_names else 'No Department'
+        
+        return f"WorkShift: {self.name} - {company_display} - {department_display}"
     
     class Meta:
         verbose_name="WorkShift"
