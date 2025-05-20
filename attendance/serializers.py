@@ -4,15 +4,21 @@ from . models import *
 from employee.models import EmployeeWorkSchedule
 from decimal import Decimal
 
+from rest_framework import serializers
+from .models import AttendanceSettings, Company
+
 class AttendanceSettingsSerializer(serializers.ModelSerializer):
     """
     Serializer for the AttendanceSettings model with comprehensive validation.
-
     """
     company = serializers.PrimaryKeyRelatedField(
         queryset=Company.objects.all(),
         write_only=True
     )
+    
+    # Explicitly define these fields to handle MultiSelectField properly
+    tracking_methods = serializers.MultipleChoiceField(choices=AttendanceSettings.TRACKING_METHOD_CHOICES)
+    working_days = serializers.MultipleChoiceField(choices=AttendanceSettings.DAY_CHOICES)
     
     class Meta:
         model = AttendanceSettings
@@ -205,3 +211,65 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
         
         # Fallback to default if no schedule found or error occurred
         return 0
+
+class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
+    employee_name = serializers.SerializerMethodField(read_only=True)
+    approval_status = serializers.SerializerMethodField(read_only=True)
+    
+    class Meta:
+        model = AttendanceRegularizationRequest
+        fields = [
+            'id',
+            'attendance_record',
+            'employee',
+            'employee_name',
+            'date',
+            'requested_check_in_time',
+            'requested_check_out_time',
+            'reason',
+            'approval_status',
+            'reviewed_at',
+            'reviewer_comments',
+            'created_at',
+            'updated_at'
+        ]
+        read_only_fields = ['created_at', 'updated_at', 'reviewed_at']
+    
+    def get_employee_name(self, obj):
+        """
+        Get the employee's full name.
+        """
+        first_name = obj.employee.employee_first_name or ""
+        middle_name = obj.employee.employee_middle_name or ""
+        last_name = obj.employee.employee_last_name or ""
+        
+        if middle_name:
+            full_name = f"{first_name} {middle_name} {last_name}".strip()
+        else:
+            full_name = f"{first_name} {last_name}".strip()
+            
+        return full_name if full_name else "Employee Name Not Available"
+    
+    def get_approval_status(self, obj):
+        """
+        Determine approval status based on reviewer_comments.
+        """
+        if obj.reviewer_comments:
+            return "Reviewed"
+        return "Pending"
+    
+    def validate(self, data):
+        """
+        Validate the regularization request data.
+        """
+        # Validate check-in and check-out times
+        if 'requested_check_in_time' in data and 'requested_check_out_time' in data:
+            if data['requested_check_in_time'] >= data['requested_check_out_time']:
+                raise serializers.ValidationError("Requested check-out time must be after check-in time")
+        
+        # Validate date matches check-in date
+        if 'date' in data and 'requested_check_in_time' in data:
+            if data['date'] != data['requested_check_in_time'].date():
+                raise serializers.ValidationError("Date must match the date of requested check-in time")
+        
+        return data

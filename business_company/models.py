@@ -151,7 +151,7 @@ class Company(models.Model):
     
     # Contact and Location
     email = models.EmailField(blank=True)
-    phone = PhoneNumberField(blank=True)
+    phone = models.CharField(blank=True)
     website = models.URLField(blank=True)
     
     # Address
@@ -379,6 +379,11 @@ class Holiday(models.Model):
     recurring_year=models.IntegerField()
     created_at=models.DateTimeField(auto_now_add=True)
     updated_at=models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        date_str = self.date.strftime('%d %b %Y')
+        recurring_indicator = " (Recurring)" if self.is_recurring else ""
+        return f"{self.name} - {date_str}{recurring_indicator} - {self.company.name}"
 
     class Meta:
         verbose_name='Holiday'

@@ -300,7 +300,10 @@ class EmployeeWorkScheduleSerializer(serializers.ModelSerializer):
                     "This schedule overlaps with an existing schedule for this employee"
                 )
         
+        # Fix the timezone usage issue
+        from django.utils import timezone
         today = timezone.now().date()
+        
         if effective_from and effective_to:
             data['is_current'] = effective_from <= today <= effective_to
         

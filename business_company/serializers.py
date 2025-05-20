@@ -2,7 +2,7 @@ from rest_framework import serializers
 from .models import (
     Industry, CompanyGroup, Company, CompanyRelationship,
     CompanyDocument, ExternalContact, CompanyLocation,
-    DepartmentType, CompanyDepartment, Designation
+    DepartmentType, CompanyDepartment, Designation,Holiday
 )
 
 class IndustrySerializer(serializers.ModelSerializer):
@@ -116,4 +116,79 @@ class DesignationSerializer(serializers.ModelSerializer):
     def validate_designation_weight(self, value):
         if value < 0:
             raise serializers.ValidationError("Designation weight must be non-negative.")
+        return value
+
+class HolidaySerializer(serializers.ModelSerializer):
+    """
+    Serializer for the Holiday model.
+    """
+    company_name = serializers.SerializerMethodField(read_only=True)
+    location_name = serializers.SerializerMethodField(read_only=True)
+    
+    class Meta:
+        model = Holiday
+        fields = [
+            'id',
+            'company',
+            'company_name',
+            'location',
+            'location_name',
+            'name',
+            'date',
+            'description',
+            'is_recurring',
+            'recurring_year',
+            'created_at',
+            'updated_at'
+        ]
+        read_only_fields = ['created_at', 'updated_at']
+    
+    def get_company_name(self, obj):
+        """Get company name."""
+        return obj.company.name if obj.company else "Unknown Company"
+    
+    def get_location_name(self, obj):
+        """Get location name."""
+        return obj.location.name if obj.location else "Unknown Location"
+    
+    def validate(self, data):
+        """
+        Validate the holiday data.
+        """
+        # If holiday is not recurring, recurring_year should be 0
+        if 'is_recurring' in data and not data['is_recurring'] and 'recurring_year' in data:
+            data['recurring_year'] = 0
+        
+        # If holiday is recurring, recurring_year should be valid
+        if 'is_recurring' in data and data['is_recurring'] and 'recurring_year' in data:
+            if data['recurring_year'] <= 0:
+                raise serializers.ValidationError("Recurring year must be greater than 0 for recurring holidays")
+        
+        # Ensure location belongs to the selected company
+        if 'company' in data and 'location' in data:
+            if data['location'].company.id != data['company'].id:
+                raise serializers.ValidationError(
+                    f"Location '{data['location'].name}' does not belong to the selected company '{data['company'].name}'"
+                )
+        
+        return data
+    
+    def validate_date(self, value):
+        """
+        Validate that the date is not in the past.
+        """
+        from django.utils import timezone
+        today = timezone.now().date()
+        
+        if value < today:
+            raise serializers.ValidationError("Holiday date cannot be in the past")
+        
+        return value
+    
+    def validate_recurring_year(self, value):
+        """
+        Validate that recurring_year is a positive integer.
+        """
+        if value < 0:
+            raise serializers.ValidationError("Recurring year cannot be negative")
         return value

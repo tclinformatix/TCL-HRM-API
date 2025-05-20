@@ -5,7 +5,6 @@ from business_company.models import Company,CompanyDepartment,CompanyLocation
 from multiselectfield import MultiSelectField
 
 
-
 class AttendanceSettings(models.Model):
 
     """
@@ -36,7 +35,7 @@ class AttendanceSettings(models.Model):
     )
     
     working_days = (
-        MultiSelectField(max_length=20, choices=DAY_CHOICES)
+        MultiSelectField(max_length=200, choices=DAY_CHOICES)
     )
     
     standard_work_hours = models.DecimalField(
@@ -164,7 +163,18 @@ class AttendanceRegularizationRequest(models.Model):
     created_at=models.DateTimeField(auto_now_add=True)
     updated_at=models.DateTimeField(auto_now=True)
 
-
+    def __str__(self):
+        employee_name = str(self.employee)
+        date_str = self.date.strftime('%Y-%m-%d') if self.date else "No date"
+        
+        # Use approval status based on whether reviewed_at is set
+        # (This is just an approximation, you should ideally have a proper status field)
+        if self.reviewer_comments:
+            status = "Reviewed"
+        else:
+            status = "Pending"
+        
+        return f"Regularization request by {employee_name} for {date_str} - {status}"
 
     class Meta:
         verbose_name="AttendanceRegularizationRequest"
