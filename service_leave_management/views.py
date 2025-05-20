@@ -435,22 +435,19 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             leave_request = get_object_or_404(LeaveRequest, pk=pk)
             
+            # Don't update if already approved
+            if leave_request.status == 'Approved':
+                return Response({"message": "Leave request is already approved"})
+            
             # Get old data for change tracking
             old_data = LeaveRequestSerializer(leave_request).data
             
             with transaction.atomic():
-                # Update request status
-                leave_request.status = 'Approved'
-                leave_request.save()
+                # Add a custom flag to the request object to prevent double updates
+                # This doesn't require a model change, just a runtime attribute
+                leave_request._balance_updated = True
                 
-                # Update all approval records
-                approvals = LeaveRequestApproval.objects.filter(leave_request=leave_request)
-                for approval in approvals:
-                    approval.status = 'Approved'
-                    approval.comments = f"Auto-approved by admin: {request.user.username}"
-                    approval.save()
-                
-                # Update employee leave balance
+                # Update employee leave balance first
                 try:
                     balance = EmployeeLeaveBalance.objects.get(
                         employee=leave_request.employee,
@@ -460,7 +457,45 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                     balance.total_used_days += leave_request.leave_days
                     balance.save()
                 except EmployeeLeaveBalance.DoesNotExist:
-                    pass  # Handle as needed
+                    # Create new balance
+                    EmployeeLeaveBalance.objects.create(
+                        employee=leave_request.employee,
+                        leave_policy=leave_request.leave_policy,
+                        year=timezone.now().year,
+                        total_used_days=leave_request.leave_days
+                    )
+                
+                # Monkey patch the _update_leave_balance method to do nothing
+                original_update_balance = leave_request._update_leave_balance
+                
+                def no_op_update_balance():
+                    pass
+                
+                leave_request._update_leave_balance = no_op_update_balance
+                
+                # Now update the status
+                leave_request.status = 'Approved'
+                leave_request.save()
+                
+                # Restore the original method
+                leave_request._update_leave_balance = original_update_balance
+                
+                # Update all approval records
+                # Monkey patch each approval's _check_all_approvals method
+                approvals = LeaveRequestApproval.objects.filter(leave_request=leave_request)
+                for approval in approvals:
+                    original_check_approvals = approval._check_all_approvals
+                    
+                    def no_op_check_approvals(self):
+                        pass
+                    
+                    approval._check_all_approvals = lambda: no_op_check_approvals(approval)
+                    approval.status = 'Approved'
+                    approval.comments = f"Auto-approved by admin: {request.user.username}"
+                    approval.save()
+                    
+                    # Restore original method
+                    approval._check_all_approvals = original_check_approvals
                 
                 # Get updated data
                 new_data = LeaveRequestSerializer(leave_request).data
@@ -605,20 +640,22 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 # If all are approved, update the leave request status
                 if all_approved:
                     leave_request = approval.leave_request
+                    original_status = leave_request.status
                     leave_request.status = 'Approved'
                     leave_request.save()
                     
-                    # Update leave balance
-                    try:
-                        balance = EmployeeLeaveBalance.objects.get(
-                            employee=leave_request.employee,
-                            leave_policy=leave_request.leave_policy,
-                            year=timezone.now().year
-                        )
-                        balance.total_used_days += leave_request.leave_days
-                        balance.save()
-                    except EmployeeLeaveBalance.DoesNotExist:
-                        pass  # Handle as needed
+                    # Update leave balance ONLY if status changed from non-approved to approved
+                    if original_status != 'Approved':
+                        try:
+                            balance = EmployeeLeaveBalance.objects.get(
+                                employee=leave_request.employee,
+                                leave_policy=leave_request.leave_policy,
+                                year=timezone.now().year
+                            )
+                            balance.total_used_days += leave_request.leave_days
+                            balance.save()
+                        except EmployeeLeaveBalance.DoesNotExist:
+                            pass  # Handle as needed
                 
                 # Get updated data
                 new_data = LeaveRequestApprovalSerializer(approval).data
@@ -636,7 +673,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({"message": "Leave request approved successfully"})
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-    
+        
     @action(detail=True, methods=['post'])
     def reject(self, request, pk=None):
         """Reject a leave request at the current approval level"""

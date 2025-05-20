@@ -407,6 +407,8 @@ class HRLeaveRequestViewSetTestCase(BaseLeaveManagementTestCase):
     """Test cases for HRLeaveRequestViewSet"""
     
     def setUp(self):
+        """Set up test data for each test"""
+        # Now call the parent setup
         super().setUp()
         
         # Create a leave request for testing
@@ -419,10 +421,14 @@ class HRLeaveRequestViewSetTestCase(BaseLeaveManagementTestCase):
             status='Pending'
         )
         
+        # Get the automatically created approval record
         self.approval = LeaveRequestApproval.objects.filter(
             leave_request=self.leave_request
         ).first()
-    
+        
+        # Make sure an approval record was created
+        self.assertIsNotNone(self.approval)
+        
     def test_fetch_all_leave_requests(self):
         """Test fetching all leave requests"""
         # Switch to admin user for this test
@@ -492,11 +498,6 @@ class HRLeaveRequestViewSetTestCase(BaseLeaveManagementTestCase):
         self.assertEqual(created_request.leave_days, 3)  # 3 days including start and end
         self.assertEqual(created_request.leave_reason, 'Medical appointment')
         
-        # Verify that approval records were created - give it a moment to process
-        # and ensure we handle any potential async behavior
-        from django.db import connection
-        connection.close()  # Close any existing connections to ensure fresh queries
-        
         # Check for approval records
         approvals = LeaveRequestApproval.objects.filter(leave_request=created_request)
         self.assertTrue(approvals.exists(), "No approval records were created")
@@ -538,33 +539,69 @@ class HRLeaveRequestViewSetTestCase(BaseLeaveManagementTestCase):
     
     def test_admin_approve_request(self):
         """Test admin direct approval of a leave request"""
-        # Reset leave balance to 0 used days at the start of the test
-        self.leave_balance1.total_used_days = 0
-        self.leave_balance1.save()
+        # Create a fresh test environment
+        # 1. Create a new leave request specifically for this test
+        new_test_leave_request = LeaveRequest.objects.create(
+            employee=self.employee1,
+            leave_policy=self.leave_policy,
+            leave_start_date=date.today() + timedelta(days=90),  # Far in the future to avoid conflicts
+            leave_end_date=date.today() + timedelta(days=94),    # 5 days
+            leave_reason='Special test vacation',
+            status='Pending'
+        )
+        
+        # 2. Create a new leave balance specifically for this test
+        # First, find and delete any existing balance for this year to avoid interference
+        test_year = timezone.now().year
+        EmployeeLeaveBalance.objects.filter(
+            employee=self.employee1,
+            leave_policy=self.leave_policy,
+            year=test_year
+        ).delete()
+        
+        # Create a fresh balance
+        test_balance = EmployeeLeaveBalance.objects.create(
+            employee=self.employee1,
+            leave_policy=self.leave_policy,
+            year=test_year,
+            total_used_days=0,
+            carry_forward_balance=0
+        )
+        
+        # Verify initial state
+        self.assertEqual(new_test_leave_request.status, 'Pending')
+        self.assertEqual(test_balance.total_used_days, 0)
+        self.assertEqual(new_test_leave_request.leave_days, 5)  # Confirm it's 5 days
         
         # Switch to admin user for this test
         self.client.force_authenticate(user=self.admin_user)
         
-        url = f'/api/service_leave_management/hr/requests/{self.leave_request.id}/approve/'
-        
+        # 3. Call the admin approve endpoint
+        url = f'/api/service_leave_management/hr/requests/{new_test_leave_request.id}/approve/'
         response = self.client.post(url)
         
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         
-        # Verify request was approved
-        self.leave_request.refresh_from_db()
-        self.assertEqual(self.leave_request.status, 'Approved')
+        # 4. Verify request was approved
+        new_test_leave_request.refresh_from_db()
+        self.assertEqual(new_test_leave_request.status, 'Approved')
         
-        # Verify all approvals were updated
-        self.approval.refresh_from_db()
-        self.assertEqual(self.approval.status, 'Approved')
+        # 5. Verify approvals were updated
+        approvals = LeaveRequestApproval.objects.filter(leave_request=new_test_leave_request)
+        for approval in approvals:
+            self.assertEqual(approval.status, 'Approved')
         
-        # Check leave balance updated - expect 5 days for this request
-        self.leave_balance1.refresh_from_db()
-        self.assertEqual(self.leave_balance1.total_used_days, 5)  # 5 days used
+        # 6. Verify leave balance - should be exactly 5 days
+        test_balance.refresh_from_db()
+        self.assertEqual(test_balance.total_used_days, 5, 
+                        f"Expected 5 days used, but found {test_balance.total_used_days}. Leave days: {new_test_leave_request.leave_days}")
         
-        # Check audit log
-        log = CRUDLog.objects.filter(action='UPDATE', model_name='LeaveRequest').last()
+        # 7. Check audit log
+        log = CRUDLog.objects.filter(
+            action='UPDATE', 
+            model_name='LeaveRequest',
+            record_id=str(new_test_leave_request.id)
+        ).last()
         self.assertIsNotNone(log)
         self.assertIn('status', log.changes)
         self.assertEqual(log.changes['status']['old'], 'Pending')

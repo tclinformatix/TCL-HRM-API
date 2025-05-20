@@ -73,6 +73,7 @@ class LeaveRequest(models.Model):
         default='Pending',
         choices=STATUS_CHOICES,
     )
+    balance_already_updated = models.BooleanField(default=False, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -139,6 +140,10 @@ class LeaveRequest(models.Model):
 
     def _update_leave_balance(self):
         """Update the employee's leave balance when a leave is approved"""
+        # Skip if balance update is disabled for this instance
+        if hasattr(self, '_balance_updated') and self._balance_updated:
+            return
+            
         current_year = timezone.now().year
         try:
             balance = EmployeeLeaveBalance.objects.get(
@@ -157,19 +162,31 @@ class LeaveRequest(models.Model):
                 total_used_days=self.leave_days,
                 leave_balance=self.leave_policy.leave_days_per_year - self.leave_days
             )
+        
+        # Mark as updated for this instance
+        self._balance_updated = True
 
     def _create_approval_records(self):
         """Create approval records for all signatory layers"""
-        signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(
+        # first try the layers on this specific policy
+        layers = CompanyLeaveSignatoryLayer.objects.filter(
             company_leave_policy=self.leave_policy
         ).order_by('signatory_layer')
-        
-        for layer in signatory_layers:
+
+        # fallback: if there are none, use the first‐layer(s) defined on the same company
+        if not layers.exists():
+            layers = CompanyLeaveSignatoryLayer.objects.filter(
+                company_leave_policy__company=self.leave_policy.company
+            ).order_by('signatory_layer')
+
+        # now create one approval per layer
+        for layer in layers:
             LeaveRequestApproval.objects.create(
                 leave_request=self,
                 signatory=layer,
                 status='Pending'
             )
+
 
     class Meta:
         verbose_name = "Leave Request"
@@ -217,6 +234,14 @@ class LeaveRequestApproval(models.Model):
 
     def _check_all_approvals(self):
         """Check if all approvals are completed and update the leave request status"""
+        # Skip if flagged to disable balance updates
+        if hasattr(self.leave_request, '_balance_updated') and self.leave_request._balance_updated:
+            # Just update status if balance already updated
+            if self.leave_request.status != 'Approved':
+                self.leave_request.status = 'Approved'
+                self.leave_request.save(update_fields=['status'])
+            return
+            
         # Get all approvals for this request
         all_approvals = LeaveRequestApproval.objects.filter(leave_request=self.leave_request)
         
@@ -251,6 +276,9 @@ class LeaveRequestApproval(models.Model):
                         total_used_days=leave_request.leave_days,
                         leave_balance=leave_request.leave_policy.leave_days_per_year - leave_request.leave_days
                     )
+                
+                # Mark the request as having its balance updated
+                leave_request._balance_updated = True
 
     class Meta:
         verbose_name = "Leave Approval"
