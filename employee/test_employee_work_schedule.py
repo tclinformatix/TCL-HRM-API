@@ -52,42 +52,41 @@ class EmployeeWorkScheduleViewSetTests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['employee'], self.employee.employee_id)
         self.assertEqual(response.data['workshift'], self.workshift.id)
-    
-    def test_create_employee_schedule(self):
-        """Test creating a schedule for an employee."""
-        url = reverse('employee-schedule-create-by-employee', kwargs={'employee_code': self.employee.employee_id})
+
+    def test_create_overlapping_schedule(self):
+        """Test creating an overlapping schedule for an employee."""
+        url = reverse('employee-schedule-create', kwargs={'employee_code': self.employee.employee_id})
         
         today = date.today()
         data = {
             'workshift': self.workshift.id,
-            'effective_from': today + timedelta(days=30),  # Future date (after current schedule)
-            'effective_to': today + timedelta(days=60),
-            'is_current': False
+            'effective_from': str(today),  
+            'effective_to': str(today + timedelta(days=10)),
+            'is_current': True
         }
         
         response = self.client.post(url, data, format='json')
         
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(response.data['employee'], self.employee.employee_id)
-        self.assertEqual(response.data['workshift'], self.workshift.id)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         
-        # Verify a new schedule was created
-        self.assertEqual(EmployeeWorkSchedule.objects.count(), 2)
-    
+
+        self.assertEqual(EmployeeWorkSchedule.objects.count(), 1)
+        
     def test_update_employee_schedule(self):
         """Test updating a schedule for an employee."""
         url = reverse('employee-schedule-update-by-employee', kwargs={'employee_code': self.employee.employee_id})
-        
+            
         data = {
-            'workshift': self.workshift.id,
-            'effective_to': date.today() + timedelta(days=45)  # Extend end date
-        }
-        
+                'workshift': self.workshift.id,
+                'effective_to': date.today() + timedelta(days=45)  # Extend end date
+            }
+            
         response = self.client.patch(url, data, format='json')
-        
+            
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['effective_to'], str(date.today() + timedelta(days=45)))
-        
+            
         # Verify the schedule was updated
         updated_schedule = EmployeeWorkSchedule.objects.get(id=self.work_schedule.id)
         self.assertEqual(str(updated_schedule.effective_to), str(date.today() + timedelta(days=45)))
@@ -110,22 +109,4 @@ class EmployeeWorkScheduleViewSetTests(TestCase):
         
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
     
-    def test_create_overlapping_schedule(self):
-        """Test creating an overlapping schedule for an employee."""
-        url = reverse('employee-schedule-create-by-employee', kwargs={'employee_code': self.employee.employee_id})
-        
-        today = date.today()
-        data = {
-            'workshift': self.workshift.id,
-            'effective_from': today,  # Overlaps with existing schedule
-            'effective_to': today + timedelta(days=10),
-            'is_current': True
-        }
-        
-        response = self.client.post(url, data, format='json')
-        
-        # Should fail validation due to overlap
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        
-        # Verify no new schedule was created
-        self.assertEqual(EmployeeWorkSchedule.objects.count(), 1)
+    

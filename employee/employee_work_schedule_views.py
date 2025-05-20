@@ -58,7 +58,6 @@ class EmployeeWorkScheduleViewSet(viewsets.GenericViewSet):
     def create_employee_schedule(self, request, employee_code=None):
         """Create a new employee work schedule for a specific employee."""
         try:
-            # Verify the employee exists - using employee_id (which seems to be the code like TCL10097)
             try:
                 employee = EmployeeBasicInformation.objects.get(employee_id=employee_code)
             except EmployeeBasicInformation.DoesNotExist:
@@ -75,6 +74,22 @@ class EmployeeWorkScheduleViewSet(viewsets.GenericViewSet):
             if not serializer.is_valid():
                 return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
             
+            # Check for overlapping schedules
+            effective_from = serializer.validated_data.get('effective_from')
+            effective_to = serializer.validated_data.get('effective_to')
+            
+            overlapping_schedules = EmployeeWorkSchedule.objects.filter(
+                employee=employee_code,
+                effective_from__lte=effective_to,
+                effective_to__gte=effective_from
+            )
+            
+            if overlapping_schedules.exists():
+                return Response(
+                    {"detail": "This schedule overlaps with an existing schedule for this employee."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
             with transaction.atomic():
                 # Create the schedule
                 schedule = serializer.save()
@@ -87,7 +102,7 @@ class EmployeeWorkScheduleViewSet(viewsets.GenericViewSet):
                     record_id=schedule.id,
                     changes={
                         'id': schedule.id,
-                        'employee': schedule.employee.employee_id,  # This looks like it contains the employee code
+                        'employee': schedule.employee.employee_id,
                         'workshift_id': schedule.workshift.id,
                         'effective_from': str(schedule.effective_from),
                         'effective_to': str(schedule.effective_to),
