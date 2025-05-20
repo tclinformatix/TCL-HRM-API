@@ -12,8 +12,7 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
     Serializer for the AttendanceSettings model with comprehensive validation.
     """
     company = serializers.PrimaryKeyRelatedField(
-        queryset=Company.objects.all(),
-        write_only=True
+        queryset=Company.objects.all()
     )
     
     # Explicitly define these fields to handle MultiSelectField properly

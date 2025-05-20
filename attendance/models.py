@@ -30,14 +30,8 @@ class AttendanceSettings(models.Model):
 
     company  = models.OneToOneField(Company, on_delete=models.CASCADE, related_name='attendance_settings')
     
-    tracking_methods = (
-        MultiSelectField(max_length=255, choices=TRACKING_METHOD_CHOICES)
-    )
-    
-    working_days = (
-        MultiSelectField(max_length=200, choices=DAY_CHOICES)
-    )
-    
+    tracking_methods = MultiSelectField(max_length=255, choices=TRACKING_METHOD_CHOICES)
+    working_days = MultiSelectField(max_length=200, choices=DAY_CHOICES)
     standard_work_hours = models.DecimalField(
         max_digits=4, 
         decimal_places=2,
