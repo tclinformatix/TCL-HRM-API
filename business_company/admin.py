@@ -1,5 +1,6 @@
 from django.contrib import admin
 from .models import *
+from django.utils.html import format_html
 
 # Register your models here.
 @admin.register(Industry)
@@ -64,4 +65,33 @@ class DesignationAdmin(admin.ModelAdmin):
 
 @admin.register(Holiday)
 class HolidayAdmin(admin.ModelAdmin):
-    pass
+    list_display = ('name', 'company', 'location', 'date_display', 'recurring_type', 'non_working_days_display')
+    list_filter = ('company', 'is_recurring_weekly', 'is_recurring_monthly', 'is_recurring_yearly')
+    search_fields = ('name', 'company__name')
+    
+    def date_display(self, obj):
+        if obj.is_recurring_weekly:
+            return "Weekly"
+        elif obj.date:
+            if obj.end_date:
+                return f"{obj.date} to {obj.end_date}"
+            return str(obj.date)
+        return "No date"
+    date_display.short_description = "Date"
+    
+    def recurring_type(self, obj):
+        if obj.is_recurring_weekly:
+            return f"Weekly (every {obj.recurring_weekly} week(s))"
+        elif obj.is_recurring_monthly:
+            return f"Monthly (every {obj.recurring_monthly} month(s))"
+        elif obj.is_recurring_yearly:
+            return f"Yearly (every {obj.recurring_yearly} year(s))"
+        return "Not recurring"
+    recurring_type.short_description = "Recurring Pattern"
+    
+    def non_working_days_display(self, obj):
+        if obj.is_recurring_weekly and obj.non_working_days:
+            days_list = [d.strip().capitalize() for d in obj.non_working_days.split(',')]
+            return ", ".join(days_list)
+        return "-"
+    non_working_days_display.short_description = "Non-Working Days"

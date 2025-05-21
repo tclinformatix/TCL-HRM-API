@@ -119,76 +119,63 @@ class DesignationSerializer(serializers.ModelSerializer):
         return value
 
 class HolidaySerializer(serializers.ModelSerializer):
-    """
-    Serializer for the Holiday model.
-    """
-    company_name = serializers.SerializerMethodField(read_only=True)
-    location_name = serializers.SerializerMethodField(read_only=True)
-    
     class Meta:
         model = Holiday
-        fields = [
-            'id',
-            'company',
-            'company_name',
-            'location',
-            'location_name',
-            'name',
-            'date',
-            'description',
-            'is_recurring',
-            'recurring_year',
-            'created_at',
-            'updated_at'
-        ]
-        read_only_fields = ['created_at', 'updated_at']
-    
-    def get_company_name(self, obj):
-        """Get company name."""
-        return obj.company.name if obj.company else "Unknown Company"
-    
-    def get_location_name(self, obj):
-        """Get location name."""
-        return obj.location.name if obj.location else "Unknown Location"
-    
+        fields = '__all__'
+        read_only_fields = ('created_at', 'updated_at')
+
     def validate(self, data):
-        """
-        Validate the holiday data.
-        """
-        # If holiday is not recurring, recurring_year should be 0
-        if 'is_recurring' in data and not data['is_recurring'] and 'recurring_year' in data:
-            data['recurring_year'] = 0
+        # Ensure only one recurring type is selected
+        recurring_types = sum([
+            1 if data.get('is_recurring_weekly', False) else 0,
+            1 if data.get('is_recurring_monthly', False) else 0,
+            1 if data.get('is_recurring_yearly', False) else 0
+        ])
         
-        # If holiday is recurring, recurring_year should be valid
-        if 'is_recurring' in data and data['is_recurring'] and 'recurring_year' in data:
-            if data['recurring_year'] <= 0:
-                raise serializers.ValidationError("Recurring year must be greater than 0 for recurring holidays")
+        if recurring_types > 1:
+            raise serializers.ValidationError("Only one recurring type can be selected")
         
-        # Ensure location belongs to the selected company
-        if 'company' in data and 'location' in data:
-            if data['location'].company.id != data['company'].id:
-                raise serializers.ValidationError(
-                    f"Location '{data['location'].name}' does not belong to the selected company '{data['company'].name}'"
-                )
-        
+        # Date validation for various types
+        if data.get('is_recurring_weekly', False):
+            # Skip non_working_days validation for create_holidays endpoint
+            # This will be handled by the create_holidays action
+            request = self.context.get('request')
+            if request and request.path.endswith('/create-holidays/'):
+                pass  # Skip validation, will be handled in the action
+            # For other endpoints, validate non_working_days
+            elif not data.get('non_working_days'):
+                raise serializers.ValidationError("Non-working days must be specified for weekly recurring holidays")
+        elif data.get('is_recurring_monthly', False) or data.get('is_recurring_yearly', False) or not any([
+            data.get('is_recurring_weekly', False),
+            data.get('is_recurring_monthly', False),
+            data.get('is_recurring_yearly', False)
+        ]):
+            # For monthly, yearly, or non-recurring holidays, ensure date is provided
+            if not data.get('date'):
+                raise serializers.ValidationError("Date is required")
+                
+        # Validate end_date is after date if both provided
+        if data.get('date') and data.get('end_date') and data['end_date'] < data['date']:
+            raise serializers.ValidationError("End date must be after start date")
+            
         return data
     
-    def validate_date(self, value):
-        """
-        Validate that the date is not in the past.
-        """
-        from django.utils import timezone
-        today = timezone.now().date()
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
         
-        if value < today:
-            raise serializers.ValidationError("Holiday date cannot be in the past")
-        
-        return value
-    
-    def validate_recurring_year(self, value):
-        """
-        Validate that recurring_year is a positive integer.
-        """
-        if value < 0:
-            raise serializers.ValidationError("Recurring year cannot be negative")
-        return value
+        # Format non_working_days for better readability if present
+        if instance.is_recurring_weekly and instance.non_working_days:
+            days_list = [day.strip().capitalize() for day in instance.non_working_days.split(',')]
+            representation['non_working_days_display'] = ', '.join(days_list)
+            
+        # Add a formatted display of the recurrence type
+        if instance.is_recurring_weekly:
+            representation['recurrence_display'] = f"Weekly (every {instance.recurring_weekly} week(s))"
+        elif instance.is_recurring_monthly:
+            representation['recurrence_display'] = f"Monthly (every {instance.recurring_monthly} month(s))"
+        elif instance.is_recurring_yearly:
+            representation['recurrence_display'] = f"Yearly (every {instance.recurring_yearly} year(s))"
+        else:
+            representation['recurrence_display'] = "Not recurring"
+            
+        return representation

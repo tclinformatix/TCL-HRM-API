@@ -237,3 +237,4 @@ class WorkShiftViewSetTests(TestCase):
         
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('must be between 0 and 120', response.data['detail'])
+        

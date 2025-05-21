@@ -366,116 +366,157 @@ class Designation(models.Model):
     def __str__(self):
         return f"{self.title} ({self.company.name})"
     
+
 class Holiday(models.Model):
-    """
-    Model for company holidays with flexible recurring patterns
-    """
-    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='holidays')
-    location = models.ForeignKey(CompanyLocation, on_delete=models.CASCADE, related_name='holidays')
-    name = models.CharField(max_length=255, null=False, blank=False)
-    date = models.DateField()
-    description = models.TextField(blank=True)
+    """This model is for storing company holidays"""
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="holidays")
+    location = models.ForeignKey(CompanyLocation, on_delete=models.CASCADE, null=True, blank=True)
+    name = models.CharField(max_length=255)
+    date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+    description = models.TextField(null=True, blank=True)
     
     # Recurring pattern flags
-    is_recurring_yearly = models.BooleanField(default=False)
-    is_recurring_monthly = models.BooleanField(default=False)
     is_recurring_weekly = models.BooleanField(default=False)
+    is_recurring_monthly = models.BooleanField(default=False)
+    is_recurring_yearly = models.BooleanField(default=False)
     
-    # Frequency of recurrence (e.g., every 1 week, every 2 weeks, etc.)
-    recurring_year = models.PositiveIntegerField(default=0)
-    recurring_month = models.PositiveIntegerField(default=0)
-    recurring_week = models.PositiveIntegerField(default=0)
+    # Frequency values
+    recurring_weekly = models.IntegerField(default=0)
+    recurring_monthly = models.IntegerField(default=0)
+    recurring_yearly = models.IntegerField(default=0)
+    
+    # Store non-working days directly
+    non_working_days = models.CharField(
+        max_length=200, 
+        blank=True, 
+        null=True,
+        help_text="Days that are holidays (e.g., 'saturday,sunday')"
+    )
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-
-    def __str__(self):
-        date_str = self.date.strftime('%d %b %Y')
-        
-        # Show recurring pattern in description
-        if self.is_recurring_weekly:
-            weekday = self.date.strftime('%A')  # Get day name (Monday, Tuesday, etc.)
-            if self.recurring_week == 1:
-                pattern = f"Weekly ({weekday})"
-            else:
-                pattern = f"Every {self.recurring_week} weeks ({weekday})"
-            return f"{self.name} - {pattern} - {self.company.name}"
-        
-        elif self.is_recurring_monthly:
-            day = self.date.day
-            if self.recurring_month == 1:
-                pattern = f"Monthly (Day {day})"
-            else:
-                pattern = f"Every {self.recurring_month} months (Day {day})"
-            return f"{self.name} - {pattern} - {self.company.name}"
-            
-        elif self.is_recurring_yearly:
-            month_day = self.date.strftime('%d %b')
-            if self.recurring_year == 1:
-                pattern = f"Yearly ({month_day})"
-            else:
-                pattern = f"Every {self.recurring_year} years ({month_day})"
-            return f"{self.name} - {pattern} - {self.company.name}"
-        
-        # Non-recurring holiday
-        return f"{self.name} - {date_str} - {self.company.name}"
-    
-    @property
-    def is_recurring(self):
-        """Check if holiday has any recurring pattern."""
-        return self.is_recurring_weekly or self.is_recurring_monthly or self.is_recurring_yearly
     
     def clean(self):
-        """Validate holiday data."""
         from django.core.exceptions import ValidationError
         
+        # Basic validation
+        if self.end_date and self.date and self.end_date < self.date:
+            raise ValidationError("End date must be after start date")
+            
         # Ensure only one recurring type is selected
-        recurring_types = sum([
-            1 if self.is_recurring_yearly else 0,
+        recurring_count = sum([
+            1 if self.is_recurring_weekly else 0,
             1 if self.is_recurring_monthly else 0,
-            1 if self.is_recurring_weekly else 0
+            1 if self.is_recurring_yearly else 0
         ])
         
-        if recurring_types > 1:
-            raise ValidationError("A holiday can only have one recurring pattern (weekly, monthly, or yearly)")
-        
+        if recurring_count > 1:
+            raise ValidationError("Only one recurring type can be selected")
+            
         # Set appropriate recurring value based on type
-        if self.is_recurring_yearly:
-            if self.recurring_year <= 0:
-                self.recurring_year = 1  # Default to yearly
-            self.recurring_month = 0
-            self.recurring_week = 0
+        if self.is_recurring_weekly:
+            self.recurring_weekly = max(1, self.recurring_weekly)
+            self.recurring_monthly = 0
+            self.recurring_yearly = 0
         elif self.is_recurring_monthly:
-            if self.recurring_month <= 0:
-                self.recurring_month = 1  # Default to monthly
-            self.recurring_year = 0
-            self.recurring_week = 0
-        elif self.is_recurring_weekly:
-            if self.recurring_week <= 0:
-                self.recurring_week = 1  # Default to weekly
-            self.recurring_year = 0
-            self.recurring_month = 0
+            if not self.date:
+                raise ValidationError("Date is required for monthly recurring holidays")
+            self.recurring_monthly = max(1, self.recurring_monthly)
+            self.recurring_weekly = 0
+            self.recurring_yearly = 0
+            self.non_working_days = None
+        elif self.is_recurring_yearly:
+            if not self.date:
+                raise ValidationError("Date is required for yearly recurring holidays")
+            self.recurring_yearly = max(1, self.recurring_yearly)
+            self.recurring_weekly = 0
+            self.recurring_monthly = 0
+            self.non_working_days = None
         else:
             # Non-recurring holiday
-            self.recurring_year = 0
-            self.recurring_month = 0
-            self.recurring_week = 0
-        
-        # Verify location belongs to company
-        if self.location and self.company and self.location.company.id != self.company.id:
-            raise ValidationError(f"Location does not belong to the selected company")
+            if not self.date:
+                raise ValidationError("Date is required for non-recurring holidays")
+            self.recurring_weekly = 0
+            self.recurring_monthly = 0
+            self.recurring_yearly = 0
+            self.non_working_days = None
     
     def save(self, *args, **kwargs):
-        """Override save to run validation."""
         self.clean()
+        
+        # Auto-populate non_working_days from AttendanceSettings if it's empty and weekly recurring
+        if self.is_recurring_weekly and not self.non_working_days and self.company_id:
+            try:
+                settings = self.company.attendance_settings
+                all_days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
+                
+                # Convert working_days to a list
+                if isinstance(settings.working_days, list):
+                    working_days = settings.working_days
+                elif isinstance(settings.working_days, str):
+                    working_days = [d.strip() for d in settings.working_days.split(',')]
+                else:
+                    working_days = list(settings.working_days)
+                
+                # Set non-working days as days not in working_days
+                non_working = [day for day in all_days if day not in working_days]
+                self.non_working_days = ','.join(non_working)
+            except:
+                pass
+        
         super().save(*args, **kwargs)
     
-    class Meta:
-        verbose_name = 'Holiday'
-        verbose_name_plural = 'Holidays'
-        ordering = ['date']
-        indexes = [
-            models.Index(fields=['company', 'date']),
-            models.Index(fields=['location', 'date']),
-        ]
+    @staticmethod
+    def is_date_off(company, check_date):
+        """Check if a date is a holiday or non-working day"""
+        from django.db.models import Q
+        
+        # Get weekday name (lowercase)
+        day_name = check_date.strftime('%A').lower()
+        
+        # Check explicit holidays
+        is_holiday = Holiday.objects.filter(
+            company=company
+        ).filter(
+            # Single or multi-day holiday matches
+            Q(date=check_date, end_date__isnull=True) | 
+            Q(date__lte=check_date, end_date__gte=check_date) |
+            # Monthly recurring (same day of month)
+            Q(is_recurring_monthly=True, date__day=check_date.day) |
+            # Yearly recurring (same day and month)
+            Q(is_recurring_yearly=True, date__day=check_date.day, date__month=check_date.month)
+        ).exists()
+        
+        if is_holiday:
+            return True
+            
+        # Check weekly recurring holidays
+        weekly_holidays = Holiday.objects.filter(
+            company=company,
+            is_recurring_weekly=True
+        )
+        
+        for holiday in weekly_holidays:
+            if holiday.non_working_days:
+                non_working_days = [d.strip() for d in holiday.non_working_days.split(',')]
+                if day_name in non_working_days:
+                    return True
+        
+        return False
     
+    def __str__(self):
+        if self.is_recurring_weekly:
+            if self.non_working_days:
+                days_list = [d.strip().capitalize() for d in self.non_working_days.split(',')]
+                return f"{self.name} - Weekly ({', '.join(days_list)})"
+            return f"{self.name} - Weekly"
+        elif self.is_recurring_monthly and self.date:
+            return f"{self.name} - Monthly (Day {self.date.day})"
+        elif self.is_recurring_yearly and self.date:
+            return f"{self.name} - Yearly ({self.date.strftime('%d %b')})"
+        elif self.date:
+            if self.end_date:
+                return f"{self.name} ({self.date} to {self.end_date})"
+            return f"{self.name} ({self.date})"
+        return self.name
