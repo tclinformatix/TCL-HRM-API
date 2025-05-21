@@ -1,0 +1,49 @@
+from django.contrib import admin
+from .models import *
+# Register your models here.
+
+@admin.register(CompanyLeavePolicy)
+class CompanyLeavePolicyAdmin(admin.ModelAdmin):
+    list_display = ('company', 'leave_type', 'leave_days_per_year', 'max_carry_forward_days', 'is_paid', 'requires_approval')
+    search_fields = ('company__name', 'leave_type')
+    list_filter = ('company', 'is_paid', 'requires_approval')
+    ordering = ('company', 'leave_type')
+
+@admin.register(CompanyLeaveSignatoryLayer)
+class CompanyLeaveSignatoryLayerAdmin(admin.ModelAdmin):
+    list_display = ('company_leave_policy', 'signatory', 'signatory_department', 'signatory_layer')
+    search_fields = ('company_leave_policy__company__name', 'signatory__employee_id', 'signatory_department__department_name')
+    list_filter = ('company_leave_policy__company', 'signatory_department','signatory')
+    ordering = ('company_leave_policy', 'signatory_layer')
+
+@admin.register(LeaveRequest)
+class LeaveRequestAdmin(admin.ModelAdmin):
+    list_display = ('employee', 'leave_policy', 'leave_start_date', 'leave_end_date','status')
+    search_fields = ('employee__employee_id', 'leave_policy__leave_type', 'status')
+    list_filter = ('employee', 'leave_policy', 'status')
+    ordering = ('employee', 'leave_policy', 'leave_start_date')
+    list_editable = ('status',)
+    actions = ['approve_leave', 'reject_leave']
+    def approve_leave(self, request, queryset):
+        queryset.update(status='Approved')
+        self.message_user(request, "Selected leave requests have been approved.")
+    
+@admin.register(LeaveRequestApproval)
+class LeaveRequestApprovalAdmin(admin.ModelAdmin):
+    list_display = ('leave_request', 'signatory', 'status', 'updated_at')
+    search_fields = ('leave_request__employee__employee_id', 'signatory__signatory__employee_id', 'status')
+    list_filter = ('leave_request', 'signatory', 'status')
+    ordering = ('leave_request', 'signatory')
+    list_editable = ('status',)
+    actions = ['approve_leave', 'reject_leave']
+    def approve_leave(self, request, queryset):
+        queryset.update(status='Approved')
+        self.message_user(request, "Selected leave requests have been approved.")
+
+@admin.register(EmployeeLeaveBalance)
+class EmployeeLeaveBalanceAdmin(admin.ModelAdmin):
+    list_display = ('employee','year','leave_policy', 'leave_balance', 'carry_forward_balance')
+    search_fields = ('employee__employee_id', 'year', 'leave_policy__leave_type')
+    list_filter = ('employee', 'year', 'leave_policy')
+    ordering = ('employee', 'year', 'leave_policy')
+    list_editable = ('leave_balance', 'carry_forward_balance')

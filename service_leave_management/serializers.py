@@ -1,0 +1,131 @@
+from rest_framework import serializers
+from .models import (
+    CompanyLeavePolicy,
+    CompanyLeaveSignatoryLayer,
+    LeaveRequest,
+    LeaveRequestApproval,
+    EmployeeLeaveBalance
+)
+from business_company.models import CompanyDepartment
+from employee.models import EmployeeBasicInformation
+
+class CompanyLeavePolicySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CompanyLeavePolicy
+        fields = '__all__'
+        read_only_fields = ('created_at', 'updated_at')
+
+class CompanyLeaveSignatoryLayerSerializer(serializers.ModelSerializer):
+    signatory_name = serializers.SerializerMethodField()
+    signatory_department_name = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = CompanyLeaveSignatoryLayer
+        fields = '__all__'
+        read_only_fields = ('created_at', 'updated_at')
+    
+    def get_signatory_name(self, obj):
+        if obj.signatory:
+            return f"{obj.signatory.employee_first_name} {obj.signatory.employee_last_name}".strip()
+        return None
+    
+    def get_signatory_department_name(self, obj):
+        if obj.signatory_department:
+            return obj.signatory_department.name
+        return None
+
+class LeaveRequestSerializer(serializers.ModelSerializer):
+    employee_name = serializers.SerializerMethodField()
+    leave_type = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = LeaveRequest
+        fields = '__all__'
+        read_only_fields = ('created_at', 'updated_at', 'leave_days')
+    
+    def get_employee_name(self, obj):
+        return f"{obj.employee.employee_first_name} {obj.employee.employee_last_name}".strip()
+    
+    def get_leave_type(self, obj):
+        return obj.leave_policy.leave_type
+
+class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
+    signatory_layer = serializers.SerializerMethodField()
+    signatory_name = serializers.SerializerMethodField()
+    leave_request_details = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = LeaveRequestApproval
+        fields = '__all__'
+        read_only_fields = ('created_at', 'updated_at')
+    
+    def get_signatory_layer(self, obj):
+        return obj.signatory.signatory_layer
+    
+    def get_signatory_name(self, obj):
+        if obj.signatory.signatory:
+            signatory = obj.signatory.signatory
+            return f"{signatory.employee_first_name} {signatory.employee_last_name}".strip()
+        return None
+    
+    def get_leave_request_details(self, obj):
+        leave_request = obj.leave_request
+        return {
+            "id": leave_request.id,
+            "employee_id": leave_request.employee.employee_id,
+            "employee_name": f"{leave_request.employee.employee_first_name} {leave_request.employee.employee_last_name}".strip(),
+            "leave_type": leave_request.leave_policy.leave_type,
+            "start_date": leave_request.leave_start_date,
+            "end_date": leave_request.leave_end_date,
+            "days": leave_request.leave_days,
+            "status": leave_request.status
+        }
+
+
+class LeaveRequestDetailSerializer(serializers.ModelSerializer):
+    employee_name = serializers.SerializerMethodField()
+    leave_type = serializers.SerializerMethodField()
+    approvals = LeaveRequestApprovalSerializer(many=True, read_only=True)
+    company_name = serializers.SerializerMethodField()
+    department_name = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = LeaveRequest
+        fields = '__all__'
+        read_only_fields = ('created_at', 'updated_at', 'leave_days')
+    
+    def get_employee_name(self, obj):
+        return f"{obj.employee.employee_first_name} {obj.employee.employee_last_name}".strip()
+    
+    def get_leave_type(self, obj):
+        return obj.leave_policy.leave_type
+    
+    def get_company_name(self, obj):
+        if obj.employee.employee_company:
+            return obj.employee.employee_company.name
+        return None
+    
+    def get_department_name(self, obj):
+        if obj.employee.employee_department:
+            return obj.employee.employee_department.name
+        return None
+
+
+class EmployeeLeaveBalanceSerializer(serializers.ModelSerializer):
+    employee_name = serializers.SerializerMethodField()
+    leave_type = serializers.SerializerMethodField()
+    available_balance = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = EmployeeLeaveBalance
+        fields = '__all__'
+        read_only_fields = ('created_at', 'updated_at')
+    
+    def get_employee_name(self, obj):
+        return f"{obj.employee.employee_first_name} {obj.employee.employee_last_name}".strip()
+    
+    def get_leave_type(self, obj):
+        return obj.leave_policy.leave_type
+    
+    def get_available_balance(self, obj):
+        return obj.get_available_balance()

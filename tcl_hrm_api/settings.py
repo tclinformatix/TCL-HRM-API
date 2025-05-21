@@ -58,6 +58,7 @@ INSTALLED_APPS = [
     'system_manager',
     'audit',
     'attendance',
+    'service_leave_management',
 ]
 
 MIDDLEWARE = [
