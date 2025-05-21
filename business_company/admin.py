@@ -61,3 +61,7 @@ class DesignationAdmin(admin.ModelAdmin):
     list_display = ('company', 'title', 'department', 'created_at','designation_weight','is_management','is_executive')
     search_fields = ('company__name', 'name', 'department__name')
     list_filter = ('department__name', 'created_at','is_management','is_executive')
+
+@admin.register(Holiday)
+class HolidayAdmin(admin.ModelAdmin):
+    pass

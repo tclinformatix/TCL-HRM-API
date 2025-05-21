@@ -8,8 +8,11 @@ from .models import (
     EmployeeContactInformation,
     EmployeeMedicalHistory,
     EmployeePoliceCaseInformation,
-    EmployeeBankInformation
+    EmployeeBankInformation,
+    EmployeeWorkSchedule
 )
+from attendance.models import WorkShift
+from datetime import timezone
 
 class EmployeeBasicInformationSerializer(serializers.ModelSerializer):
     employee_full_name = serializers.SerializerMethodField()
@@ -220,3 +223,88 @@ class EmployeeDetailSerializer(serializers.ModelSerializer):
             return EmployeeBankInformationSerializer(bank_info).data
         except EmployeeBankInformation.DoesNotExist:
             return None
+
+
+
+
+class EmployeeWorkScheduleSerializer(serializers.ModelSerializer):
+    """
+    Serializer for the EmployeeWorkSchedule model.
+    """
+    employee_name = serializers.SerializerMethodField(read_only=True)
+    workshift_name = serializers.SerializerMethodField(read_only=True)
+    
+    class Meta:
+        model = EmployeeWorkSchedule
+        fields = [
+            'id',
+            'employee',
+            'employee_name',
+            'workshift',
+            'workshift_name',
+            'effective_from',
+            'effective_to',
+            'is_current',
+            'created_at',
+            'updated_at'
+        ]
+        read_only_fields = ['created_at', 'updated_at']
+    
+    def get_employee_name(self, obj):
+        """Get formatted employee name."""
+        first_name = obj.employee.employee_first_name or ""
+        middle_name = obj.employee.employee_middle_name or ""
+        last_name = obj.employee.employee_last_name or ""
+        
+        if middle_name:
+            full_name = f"{first_name} {middle_name} {last_name}".strip()
+        else:
+            full_name = f"{first_name} {last_name}".strip()
+            
+        return full_name if full_name else "Employee Name Not Available"
+    
+    def get_workshift_name(self, obj):
+        """Get workshift name."""
+        return obj.workshift.name if obj.workshift else "No Workshift"
+    
+    def validate(self, data):
+        """Validate the employee work schedule data."""
+        # Validate effective date range
+        if 'effective_from' in data and 'effective_to' in data:
+            if data['effective_from'] > data['effective_to']:
+                raise serializers.ValidationError("Effective from date must be before effective to date")
+        
+        # Validate overlapping schedules for the same employee
+        employee = data.get('employee')
+        effective_from = data.get('effective_from')
+        effective_to = data.get('effective_to')
+        
+        # Skip this validation if we don't have enough information
+        if employee and effective_from and effective_to:
+            # Get instance for update case
+            instance_id = self.instance.id if self.instance else None
+            
+            # Check for overlapping schedules
+            overlapping_schedules = EmployeeWorkSchedule.objects.filter(
+                employee=employee,
+                effective_from__lte=effective_to,
+                effective_to__gte=effective_from
+            )
+            
+            # Exclude current instance if we're updating
+            if instance_id:
+                overlapping_schedules = overlapping_schedules.exclude(id=instance_id)
+            
+            if overlapping_schedules.exists():
+                raise serializers.ValidationError(
+                    "This schedule overlaps with an existing schedule for this employee"
+                )
+        
+        # Fix the timezone usage issue
+        from django.utils import timezone
+        today = timezone.now().date()
+        
+        if effective_from and effective_to:
+            data['is_current'] = effective_from <= today <= effective_to
+        
+        return data

@@ -11,6 +11,7 @@ from .views import (
     EmployeePoliceCaseInformationViewSet,
     EmployeeBankInformationViewSet
 )
+from .employee_work_schedule_views import EmployeeWorkScheduleViewSet
 
 # Create the URL patterns for each viewset
 
@@ -96,6 +97,14 @@ employee_bank_info_routes = [
     path('<str:pk>/delete/', EmployeeBankInformationViewSet.as_view({'delete': 'delete_bank_info'}), name='employee-bank-delete'),
 ]
 
+employee_work_schedule_routes = [
+    path('fetch-all/', EmployeeWorkScheduleViewSet.as_view({'get': 'list_schedules'}), name='employee-schedule-fetch-all'),
+    path('<str:pk>/fetch-schedule/', EmployeeWorkScheduleViewSet.as_view({'get': 'get_schedule'}), name='employee-schedule-fetch'),
+    path('employee/<str:employee_code>/create/', EmployeeWorkScheduleViewSet.as_view({'post': 'create_employee_schedule'}), name='employee-schedule-create'),
+    path('employee/<str:employee_code>/update/', EmployeeWorkScheduleViewSet.as_view({'patch': 'update_employee_schedule'}), name='employee-schedule-update-by-employee'),
+    path('employee/<str:employee_code>/delete/', EmployeeWorkScheduleViewSet.as_view({'delete': 'delete_employee_schedule'}), name='employee-schedule-delete-by-employee'),
+    path('employee/<str:employee_code>/current/', EmployeeWorkScheduleViewSet.as_view({'get': 'get_current_schedule'}), name='employee-current-schedule'),
+]
 # Combine all routes under their respective paths
 urlpatterns = [
     path('employees/', include(employee_basic_info_routes)),
@@ -107,4 +116,5 @@ urlpatterns = [
     path('employee-medical-history/', include(employee_medical_history_routes)),
     path('employee-police-case-info/', include(employee_police_case_info_routes)),
     path('employee-bank-info/', include(employee_bank_info_routes)),
+    path('employee-work-schedule/', include(employee_work_schedule_routes)),
 ]

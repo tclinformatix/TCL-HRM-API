@@ -27,7 +27,7 @@ urlpatterns = [
     path('api/business_company/', include('business_company.urls')),
     path('api/employee/', include('employee.urls')),
     path('api/service_leave_management/', include('service_leave_management.urls')),
-    
+    path('api/service_attendance/',include('attendance.urls'))
 ]
 urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)

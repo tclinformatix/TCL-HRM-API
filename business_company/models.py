@@ -151,7 +151,7 @@ class Company(models.Model):
     
     # Contact and Location
     email = models.EmailField(blank=True)
-    phone = PhoneNumberField(blank=True)
+    phone = models.CharField(blank=True)
     website = models.URLField(blank=True)
     
     # Address
@@ -365,3 +365,27 @@ class Designation(models.Model):
     
     def __str__(self):
         return f"{self.title} ({self.company.name})"
+    
+class Holiday(models.Model):
+    """
+    This model is for storing holiday models
+    """
+    company=models.ForeignKey(Company,on_delete=models.CASCADE,related_name='holiday')
+    location=models.ForeignKey(CompanyLocation,on_delete=models.CASCADE)
+    name=models.CharField(max_length=255,null=False,blank=False)
+    date=models.DateField()
+    description=models.TextField()
+    is_recurring=models.BooleanField()
+    recurring_year=models.IntegerField()
+    created_at=models.DateTimeField(auto_now_add=True)
+    updated_at=models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        date_str = self.date.strftime('%d %b %Y')
+        recurring_indicator = " (Recurring)" if self.is_recurring else ""
+        return f"{self.name} - {date_str}{recurring_indicator} - {self.company.name}"
+
+    class Meta:
+        verbose_name='Holiday'
+        verbose_name_plural='Holidays'
+    

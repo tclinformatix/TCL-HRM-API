@@ -1,6 +1,7 @@
 from django.db import models
 from django_resized import ResizedImageField
 from business_company.models import *
+from attendance.models import WorkShift
 # Create your models here.
 def getEmployeePicturePath(instance, filename):
     return f'employee_photos/{instance.employee_id}/{filename}'
@@ -346,3 +347,20 @@ class EmployeeBankInformation(models.Model):
         return str(self.employee_id.employee_id)
 
 
+class EmployeeWorkSchedule(models.Model):
+    """
+    This model is for storing employee work schedule information
+    """
+    employee=models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE,related_name="employee_work_schedule")
+    workshift=models.ForeignKey(WorkShift,on_delete=models.CASCADE)
+    effective_from=models.DateField()
+    effective_to=models.DateField()
+    is_current=models.BooleanField()
+    created_at=models.DateTimeField(auto_now_add=True)
+    updated_at=models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.employee} - {self.workshift.name} ({self.effective_from} to {self.effective_to})"
+    class Meta:
+        verbose_name="Employee Work Schedule"
+        verbose_name_plural="Employee Work Schedules"
