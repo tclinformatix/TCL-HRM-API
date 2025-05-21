@@ -40,7 +40,7 @@ class ExternalContactAdmin(admin.ModelAdmin):
 
 @admin.register(CompanyLocation)
 class CompanyLocationAdmin(admin.ModelAdmin):
-    list_display = ('company','name', 'location_type', 'city', 'state_province', 'country', 'postal_code', 'created_at')
+    list_display = ('pk','company','name', 'location_type', 'city', 'state_province', 'country', 'postal_code', 'created_at')
     search_fields = ('company__name', 'location_type', 'city', 'state_province', 'country')
     list_filter = ('location_type', 'city', 'state_province', 'country', 'created_at')
 

@@ -11,6 +11,7 @@ from .views import (
     EmployeePoliceCaseInformationViewSet,
     EmployeeBankInformationViewSet
 )
+from .views_external_operations import ExternalOperationsViewSet
 from .employee_work_schedule_views import EmployeeWorkScheduleViewSet
 
 # Create the URL patterns for each viewset
@@ -105,8 +106,15 @@ employee_work_schedule_routes = [
     path('employee/<str:employee_code>/delete/', EmployeeWorkScheduleViewSet.as_view({'delete': 'delete_employee_schedule'}), name='employee-schedule-delete-by-employee'),
     path('employee/<str:employee_code>/current/', EmployeeWorkScheduleViewSet.as_view({'get': 'get_current_schedule'}), name='employee-current-schedule'),
 ]
+
+external_scripts_routes = [
+    path('write-basic-info-in-employee-info/', ExternalOperationsViewSet.as_view({'post': 'write_basic_info_in_Employee_info'}), name='write-basic-info-in-employee-info'),
+]
+
+
 # Combine all routes under their respective paths
 urlpatterns = [
+    path('external-scripts/', include(external_scripts_routes)),
     path('employees/', include(employee_basic_info_routes)),
     path('employee-personal-info/', include(employee_personal_info_routes)),
     path('employee-educational-info/', include(employee_educational_info_routes)),
