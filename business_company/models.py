@@ -368,24 +368,114 @@ class Designation(models.Model):
     
 class Holiday(models.Model):
     """
-    This model is for storing holiday models
+    Model for company holidays with flexible recurring patterns
     """
-    company=models.ForeignKey(Company,on_delete=models.CASCADE,related_name='holiday')
-    location=models.ForeignKey(CompanyLocation,on_delete=models.CASCADE)
-    name=models.CharField(max_length=255,null=False,blank=False)
-    date=models.DateField()
-    description=models.TextField()
-    is_recurring=models.BooleanField()
-    recurring_year=models.IntegerField()
-    created_at=models.DateTimeField(auto_now_add=True)
-    updated_at=models.DateTimeField(auto_now=True)
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='holidays')
+    location = models.ForeignKey(CompanyLocation, on_delete=models.CASCADE, related_name='holidays')
+    name = models.CharField(max_length=255, null=False, blank=False)
+    date = models.DateField()
+    description = models.TextField(blank=True)
+    
+    # Recurring pattern flags
+    is_recurring_yearly = models.BooleanField(default=False)
+    is_recurring_monthly = models.BooleanField(default=False)
+    is_recurring_weekly = models.BooleanField(default=False)
+    
+    # Frequency of recurrence (e.g., every 1 week, every 2 weeks, etc.)
+    recurring_year = models.PositiveIntegerField(default=0)
+    recurring_month = models.PositiveIntegerField(default=0)
+    recurring_week = models.PositiveIntegerField(default=0)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
         date_str = self.date.strftime('%d %b %Y')
-        recurring_indicator = " (Recurring)" if self.is_recurring else ""
-        return f"{self.name} - {date_str}{recurring_indicator} - {self.company.name}"
-
+        
+        # Show recurring pattern in description
+        if self.is_recurring_weekly:
+            weekday = self.date.strftime('%A')  # Get day name (Monday, Tuesday, etc.)
+            if self.recurring_week == 1:
+                pattern = f"Weekly ({weekday})"
+            else:
+                pattern = f"Every {self.recurring_week} weeks ({weekday})"
+            return f"{self.name} - {pattern} - {self.company.name}"
+        
+        elif self.is_recurring_monthly:
+            day = self.date.day
+            if self.recurring_month == 1:
+                pattern = f"Monthly (Day {day})"
+            else:
+                pattern = f"Every {self.recurring_month} months (Day {day})"
+            return f"{self.name} - {pattern} - {self.company.name}"
+            
+        elif self.is_recurring_yearly:
+            month_day = self.date.strftime('%d %b')
+            if self.recurring_year == 1:
+                pattern = f"Yearly ({month_day})"
+            else:
+                pattern = f"Every {self.recurring_year} years ({month_day})"
+            return f"{self.name} - {pattern} - {self.company.name}"
+        
+        # Non-recurring holiday
+        return f"{self.name} - {date_str} - {self.company.name}"
+    
+    @property
+    def is_recurring(self):
+        """Check if holiday has any recurring pattern."""
+        return self.is_recurring_weekly or self.is_recurring_monthly or self.is_recurring_yearly
+    
+    def clean(self):
+        """Validate holiday data."""
+        from django.core.exceptions import ValidationError
+        
+        # Ensure only one recurring type is selected
+        recurring_types = sum([
+            1 if self.is_recurring_yearly else 0,
+            1 if self.is_recurring_monthly else 0,
+            1 if self.is_recurring_weekly else 0
+        ])
+        
+        if recurring_types > 1:
+            raise ValidationError("A holiday can only have one recurring pattern (weekly, monthly, or yearly)")
+        
+        # Set appropriate recurring value based on type
+        if self.is_recurring_yearly:
+            if self.recurring_year <= 0:
+                self.recurring_year = 1  # Default to yearly
+            self.recurring_month = 0
+            self.recurring_week = 0
+        elif self.is_recurring_monthly:
+            if self.recurring_month <= 0:
+                self.recurring_month = 1  # Default to monthly
+            self.recurring_year = 0
+            self.recurring_week = 0
+        elif self.is_recurring_weekly:
+            if self.recurring_week <= 0:
+                self.recurring_week = 1  # Default to weekly
+            self.recurring_year = 0
+            self.recurring_month = 0
+        else:
+            # Non-recurring holiday
+            self.recurring_year = 0
+            self.recurring_month = 0
+            self.recurring_week = 0
+        
+        # Verify location belongs to company
+        if self.location and self.company and self.location.company.id != self.company.id:
+            raise ValidationError(f"Location does not belong to the selected company")
+    
+    def save(self, *args, **kwargs):
+        """Override save to run validation."""
+        self.clean()
+        super().save(*args, **kwargs)
+    
     class Meta:
-        verbose_name='Holiday'
-        verbose_name_plural='Holidays'
+        verbose_name = 'Holiday'
+        verbose_name_plural = 'Holidays'
+        ordering = ['date']
+        indexes = [
+            models.Index(fields=['company', 'date']),
+            models.Index(fields=['location', 'date']),
+        ]
     
