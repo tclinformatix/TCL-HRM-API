@@ -8,6 +8,7 @@ from django.utils import timezone
 import uuid
 from .serializers import EmployeeWorkScheduleSerializer
 from . models import EmployeeWorkSchedule,EmployeeBasicInformation
+from attendance.models import WorkShift
 
 class EmployeeWorkScheduleViewSet(viewsets.GenericViewSet):
     """
@@ -53,7 +54,7 @@ class EmployeeWorkScheduleViewSet(viewsets.GenericViewSet):
         except Exception as e:
             # Don't fail if logging fails - just print to console
             print(f"Error creating CRUD log: {str(e)}")
-    
+
     @action(detail=False, methods=['post'], url_path='employee/(?P<employee_code>[^/.]+)/create')
     def create_employee_schedule(self, request, employee_code=None):
         """Create a new employee work schedule for a specific employee."""

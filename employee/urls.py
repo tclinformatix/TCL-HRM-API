@@ -105,6 +105,7 @@ employee_work_schedule_routes = [
     path('employee/<str:employee_code>/delete/', EmployeeWorkScheduleViewSet.as_view({'delete': 'delete_employee_schedule'}), name='employee-schedule-delete-by-employee'),
     path('employee/<str:employee_code>/current/', EmployeeWorkScheduleViewSet.as_view({'get': 'get_current_schedule'}), name='employee-current-schedule'),
 ]
+
 # Combine all routes under their respective paths
 urlpatterns = [
     path('employees/', include(employee_basic_info_routes)),
