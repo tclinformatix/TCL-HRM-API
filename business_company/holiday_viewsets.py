@@ -188,14 +188,21 @@ class HolidayViewset(viewsets.ModelViewSet):
         
         return Response(response_data, status=status.HTTP_201_CREATED, headers=headers)
     
-    @action(detail=True, methods=['patch'], url_path='update-holiday')
-    def update_holiday(self, request, pk=None):
+    @action(detail=False, methods=['patch'], url_path='company/(?P<company_id>[^/.]+)/update-holiday/(?P<holiday_id>[^/.]+)')
+    def update_holiday(self, request, company_id=None, holiday_id=None):
         """
-        Update a specific holiday for a company.
+        Update a specific holiday for a company using company_id and holiday_id.
         This endpoint allows for partial updates to holiday records with special handling
         for weekly recurring holidays.
         """
-        instance = self.get_object()
+        try:
+            # Get the holiday instance filtered by both company_id and holiday_id
+            instance = Holiday.objects.get(id=holiday_id, company_id=company_id)
+        except Holiday.DoesNotExist:
+            return Response(
+                {"error": f"Holiday with ID {holiday_id} not found for company {company_id}"},
+                status=status.HTTP_404_NOT_FOUND
+            )
         
         # Store old data for logging
         old_data = HolidaySerializer(instance).data
@@ -287,12 +294,16 @@ class HolidayViewset(viewsets.ModelViewSet):
         
         serializer = self.get_serializer(instance, data=data, partial=True)
         serializer.is_valid(raise_exception=True)
-        self.perform_update(serializer)
+        
+        # Perform the update
+        serializer.save()
         
         # Log update operation
         changes = {
             'old': old_data,
-            'new': serializer.data
+            'new': serializer.data,
+            'company_id': company_id,
+            'holiday_id': holiday_id
         }
         self.create_log(
             request=request, 
@@ -309,6 +320,7 @@ class HolidayViewset(viewsets.ModelViewSet):
         
         # Add some helpful details to the response
         response_data = serializer.data
+        response_data['company_id'] = company_id
         
         if instance.is_recurring_weekly and instance.non_working_days:
             days_list = [day.strip().capitalize() for day in instance.non_working_days.split(',')]
@@ -319,115 +331,435 @@ class HolidayViewset(viewsets.ModelViewSet):
                 response_data['message'] = "Holiday updated with auto-populated non-working days"
                 
         return Response(response_data)
-    
-    def destroy(self, request, *args, **kwargs):
-        """
-        Delete a holiday
-        """
-        instance = self.get_object()
         
-        # Store data for logging
+    @action(detail=False, methods=['delete'], url_path='company/(?P<company_id>[^/.]+)/delete-holiday/(?P<holiday_id>[^/.]+)')
+    def delete_holiday_by_company_id(self, request, company_id=None, holiday_id=None):
+        """
+        Delete a specific holiday for a company using URL parameters.
+        """
+        try:
+            # Get the holiday instance filtered by both company_id and holiday_id
+            instance = Holiday.objects.get(id=holiday_id, company_id=company_id)
+        except Holiday.DoesNotExist:
+            return Response(
+                {"error": f"Holiday with ID {holiday_id} not found for company {company_id}"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        # Store data for logging before deletion
         old_data = HolidaySerializer(instance).data
         
-        self.perform_destroy(instance)
+        # Delete the holiday
+        instance.delete()
         
         # Log delete operation
         self.create_log(
-            request, 
-            'delete', 
-            'Holiday', 
+            request=request, 
+            action='DELETE', 
+            model_name='Holiday', 
             record_id=old_data.get('id'),
-            changes=old_data
+            changes={
+                'deleted_holiday': old_data,
+                'company_id': company_id,
+                'holiday_id': holiday_id
+            }
         )
         
-        return Response(status=status.HTTP_204_NO_CONTENT)
-    
-    @action(detail=False, methods=['get'])
-    def by_company(self, request):
+        return Response(
+            {
+                "message": f"Holiday '{old_data.get('name')}' deleted successfully",
+                "deleted_holiday_id": holiday_id,
+                "company_id": company_id
+            },
+            status=status.HTTP_200_OK
+        )
+
+
+    @action(detail=False, methods=['delete'], url_path='company/(?P<company_id>[^/.]+)/delete-all-holidays')
+    def delete_all_holidays(self, request, company_id=None):
         """
-        Get all holidays for a specific company
+        Delete all holidays for a specific company.
+        This will remove all holiday records associated with the given company.
         """
-        company_id = request.query_params.get('company_id')
-        if not company_id:
+        try:
+            # Verify company exists
+            company = Company.objects.get(id=company_id)
+        except Company.DoesNotExist:
             return Response(
-                {"error": "company_id is required"}, 
-                status=status.HTTP_400_BAD_REQUEST
+                {"error": f"Company with ID {company_id} not found"},
+                status=status.HTTP_404_NOT_FOUND
             )
-            
+        
+        # Get all holidays for the company
         holidays = Holiday.objects.filter(company_id=company_id)
-        serializer = self.get_serializer(holidays, many=True)
+        
+        if not holidays.exists():
+            return Response(
+                {
+                    "message": f"No holidays found for company {company_id}",
+                    "company_id": company_id,
+                    "deleted_count": 0
+                },
+                status=status.HTTP_200_OK
+            )
+        
+        # Store data for logging before deletion
+        holidays_data = []
+        for holiday in holidays:
+            holidays_data.append(HolidaySerializer(holiday).data)
+        
+        # Count holidays before deletion
+        holiday_count = holidays.count()
+        
+        # Delete all holidays for the company
+        holidays.delete()
+        
+        # Log delete operation
+        self.create_log(
+            request=request, 
+            action='DELETE_ALL', 
+            model_name='Holiday', 
+            record_id=None,
+            changes={
+                'deleted_holidays': holidays_data,
+                'company_id': company_id,
+                'deleted_count': holiday_count,
+                'company_name': company.name if hasattr(company, 'name') else 'Unknown'
+            }
+        )
+        
+        return Response(
+            {
+                "message": f"Successfully deleted {holiday_count} holidays for company '{company.name if hasattr(company, 'name') else company_id}'",
+                "company_id": company_id,
+                "deleted_count": holiday_count,
+                "deleted_holidays": holidays_data
+            },
+            status=status.HTTP_200_OK
+    )      
+    @action(detail=False, methods=['get'], url_path='company/(?P<company_id>[^/.]+)/holidays')
+    def get_company_holidays(self, request, company_id=None):
+        """
+        Get all holidays for a specific company with pagination and filtering.
+        """
+        try:
+            # Verify company exists
+            company = Company.objects.get(id=company_id)
+        except Company.DoesNotExist:
+            return Response(
+                {"error": f"Company with ID {company_id} not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        # Base queryset for the specific company
+        queryset = Holiday.objects.filter(company_id=company_id)
+        
+        # Apply filters (same as above)
+        location_id = request.query_params.get('location_id')
+        if location_id:
+            queryset = queryset.filter(location_id=location_id)
+        
+        holiday_type = request.query_params.get('type')
+        if holiday_type:
+            if holiday_type.lower() == 'weekly':
+                queryset = queryset.filter(is_recurring_weekly=True)
+            elif holiday_type.lower() == 'monthly':
+                queryset = queryset.filter(is_recurring_monthly=True)
+            elif holiday_type.lower() == 'yearly':
+                queryset = queryset.filter(is_recurring_yearly=True)
+            elif holiday_type.lower() == 'non_recurring':
+                queryset = queryset.filter(
+                    is_recurring_weekly=False,
+                    is_recurring_monthly=False,
+                    is_recurring_yearly=False
+                )
+        
+        # Date range filtering
+        start_date = request.query_params.get('start_date')
+        end_date = request.query_params.get('end_date')
+        if start_date and end_date:
+            try:
+                from django.db.models import Q
+                queryset = queryset.filter(
+                    Q(date__range=[start_date, end_date]) |
+                    Q(end_date__range=[start_date, end_date]) |
+                    Q(date__lte=start_date, end_date__gte=end_date)
+                )
+            except ValueError:
+                return Response(
+                    {"error": "Invalid date format. Use YYYY-MM-DD"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+        
+        # Search by name
+        name = request.query_params.get('name')
+        if name:
+            queryset = queryset.filter(name__icontains=name)
+        
+        # Order by date and name
+        queryset = queryset.order_by('-date', 'name')
+        
+        # Log the operation
+        self.create_log(
+            request=request, 
+            action='VIEW', 
+            model_name='Holiday',
+            changes={
+                'company_id': company_id,
+                'filters_applied': {
+                    'location_id': location_id,
+                    'type': holiday_type,
+                    'start_date': start_date,
+                    'end_date': end_date,
+                    'name': name
+                },
+                'total_results': queryset.count()
+            }
+        )
+        
+        # Apply pagination
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            
+            # Add summary to paginated response
+            summary = {
+                'total_holidays': queryset.count(),
+                'weekly_recurring': queryset.filter(is_recurring_weekly=True).count(),
+                'monthly_recurring': queryset.filter(is_recurring_monthly=True).count(),
+                'yearly_recurring': queryset.filter(is_recurring_yearly=True).count(),
+                'non_recurring': queryset.filter(
+                    is_recurring_weekly=False,
+                    is_recurring_monthly=False,
+                    is_recurring_yearly=False
+                ).count()
+            }
+            
+            # Get paginated response and add custom data
+            paginated_response = self.get_paginated_response(serializer.data)
+            paginated_response.data['company_id'] = company_id
+            paginated_response.data['company_name'] = company.name if hasattr(company, 'name') else 'Unknown'
+            paginated_response.data['summary'] = summary
+            
+            return paginated_response
+
+        # If no pagination
+        serializer = self.get_serializer(queryset, many=True)
+        
+        summary = {
+            'total_holidays': queryset.count(),
+            'weekly_recurring': queryset.filter(is_recurring_weekly=True).count(),
+            'monthly_recurring': queryset.filter(is_recurring_monthly=True).count(),
+            'yearly_recurring': queryset.filter(is_recurring_yearly=True).count(),
+            'non_recurring': queryset.filter(
+                is_recurring_weekly=False,
+                is_recurring_monthly=False,
+                is_recurring_yearly=False
+            ).count()
+        }
+        
+        return Response({
+            'company_id': company_id,
+            'company_name': company.name if hasattr(company, 'name') else 'Unknown',
+            'summary': summary,
+            'holidays': serializer.data
+        })
+    
+    @action(detail=False, methods=['get'], url_path='company/(?P<company_id>[^/.]+)/weekly-holidays')
+    def get_company_weekly_holidays(self, request, company_id=None):
+        """
+        Get all weekly recurring holidays for a specific company
+        """
+        try:
+            # Verify company exists
+            company = Company.objects.get(id=company_id)
+        except Company.DoesNotExist:
+            return Response(
+                {"error": f"Company with ID {company_id} not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        # Get weekly recurring holidays for the specific company
+        queryset = Holiday.objects.filter(
+            company_id=company_id,
+            is_recurring_weekly=True
+        )
+        
+        # Additional filtering options
+        location_id = request.query_params.get('location_id')
+        if location_id:
+            queryset = queryset.filter(location_id=location_id)
+        
+        name = request.query_params.get('name')
+        if name:
+            queryset = queryset.filter(name__icontains=name)
+        
+        # Order by name
+        queryset = queryset.order_by('name')
+        
+        serializer = self.get_serializer(queryset, many=True)
         
         # Log action
         self.create_log(
-            request, 
-            'view', 
-            'Holiday',
-            changes={"company_id": company_id}
+            request=request, 
+            action='VIEW', 
+            model_name='Holiday', 
+            changes={
+                "type": "weekly",
+                "company_id": company_id,
+                "total_results": queryset.count()
+            }
         )
         
-        return Response(serializer.data)
-    
-    @action(detail=False, methods=['get'])
-    def weekly(self, request):
+        return Response({
+            'company_id': company_id,
+            'company_name': company.name if hasattr(company, 'name') else 'Unknown',
+            'holiday_type': 'weekly_recurring',
+            'total_count': queryset.count(),
+            'holidays': serializer.data
+        })
+
+    @action(detail=False, methods=['get'], url_path='company/(?P<company_id>[^/.]+)/monthly-holidays')
+    def get_company_monthly_holidays(self, request, company_id=None):
         """
-        Get all weekly recurring holidays
+        Get all monthly recurring holidays for a specific company
         """
-        company_id = request.query_params.get('company_id')
-        queryset = Holiday.objects.filter(is_recurring_weekly=True)
+        try:
+            # Verify company exists
+            company = Company.objects.get(id=company_id)
+        except Company.DoesNotExist:
+            return Response(
+                {"error": f"Company with ID {company_id} not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
         
-        if company_id:
-            queryset = queryset.filter(company_id=company_id)
-            
+        # Get monthly recurring holidays for the specific company
+        queryset = Holiday.objects.filter(
+            company_id=company_id,
+            is_recurring_monthly=True
+        )
+        
+        # Additional filtering options
+        location_id = request.query_params.get('location_id')
+        if location_id:
+            queryset = queryset.filter(location_id=location_id)
+        
+        name = request.query_params.get('name')
+        if name:
+            queryset = queryset.filter(name__icontains=name)
+        
+        # Filter by specific day of month
+        day_of_month = request.query_params.get('day')
+        if day_of_month:
+            queryset = queryset.filter(date__day=day_of_month)
+        
+        # Order by date (day of month) and name
+        queryset = queryset.order_by('date__day', 'name')
+        
         serializer = self.get_serializer(queryset, many=True)
         
         # Log action
-        self.create_log(request, 'view', 'Holiday', changes={"type": "weekly"})
+        self.create_log(
+            request=request, 
+            action='VIEW', 
+            model_name='Holiday', 
+            changes={
+                "type": "monthly",
+                "company_id": company_id,
+                "total_results": queryset.count()
+            }
+        )
         
-        return Response(serializer.data)
-    
-    @action(detail=False, methods=['get'])
-    def monthly(self, request):
+        return Response({
+            'company_id': company_id,
+            'company_name': company.name if hasattr(company, 'name') else 'Unknown',
+            'holiday_type': 'monthly_recurring',
+            'total_count': queryset.count(),
+            'holidays': serializer.data
+        })
+
+    @action(detail=False, methods=['get'], url_path='company/(?P<company_id>[^/.]+)/yearly-holidays')
+    def get_company_yearly_holidays(self, request, company_id=None):
         """
-        Get all monthly recurring holidays
+        Get all yearly recurring holidays for a specific company
         """
-        company_id = request.query_params.get('company_id')
-        queryset = Holiday.objects.filter(is_recurring_monthly=True)
+        try:
+            # Verify company exists
+            company = Company.objects.get(id=company_id)
+        except Company.DoesNotExist:
+            return Response(
+                {"error": f"Company with ID {company_id} not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
         
-        if company_id:
-            queryset = queryset.filter(company_id=company_id)
-            
+        # Get yearly recurring holidays for the specific company
+        queryset = Holiday.objects.filter(
+            company_id=company_id,
+            is_recurring_yearly=True
+        )
+        
+        # Additional filtering options
+        location_id = request.query_params.get('location_id')
+        if location_id:
+            queryset = queryset.filter(location_id=location_id)
+        
+        name = request.query_params.get('name')
+        if name:
+            queryset = queryset.filter(name__icontains=name)
+        
+        # Filter by specific month
+        month = request.query_params.get('month')
+        if month:
+            queryset = queryset.filter(date__month=month)
+        
+        # Filter by date range (for yearly holidays in specific date range)
+        start_date = request.query_params.get('start_date')
+        end_date = request.query_params.get('end_date')
+        if start_date and end_date:
+            try:
+                from django.db.models import Q
+                queryset = queryset.filter(
+                    Q(date__month__gte=start_date.split('-')[1], date__day__gte=start_date.split('-')[2]) &
+                    Q(date__month__lte=end_date.split('-')[1], date__day__lte=end_date.split('-')[2])
+                )
+            except (ValueError, IndexError):
+                return Response(
+                    {"error": "Invalid date format. Use YYYY-MM-DD"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+        
+        # Order by date (month and day) and name
+        queryset = queryset.order_by('date__month', 'date__day', 'name')
+        
         serializer = self.get_serializer(queryset, many=True)
         
         # Log action
-        self.create_log(request, 'view', 'Holiday', changes={"type": "monthly"})
+        self.create_log(
+            request=request, 
+            action='VIEW', 
+            model_name='Holiday', 
+            changes={
+                "type": "yearly",
+                "company_id": company_id,
+                "total_results": queryset.count()
+            }
+        )
         
-        return Response(serializer.data)
+        return Response({
+            'company_id': company_id,
+            'company_name': company.name if hasattr(company, 'name') else 'Unknown',
+            'holiday_type': 'yearly_recurring',
+            'total_count': queryset.count(),
+            'holidays': serializer.data
+        })
     
-    @action(detail=False, methods=['get'])
-    def yearly(self, request):
-        """
-        Get all yearly recurring holidays
-        """
-        company_id = request.query_params.get('company_id')
-        queryset = Holiday.objects.filter(is_recurring_yearly=True)
-        
-        if company_id:
-            queryset = queryset.filter(company_id=company_id)
-            
-        serializer = self.get_serializer(queryset, many=True)
-        
-        # Log action
-        self.create_log(request, 'view', 'Holiday', changes={"type": "yearly"})
-        
-        return Response(serializer.data)
-    
-    @action(detail=False, methods=['get'])
+    @action(detail=False, methods=['post'], url_path='check-date')
     def check_date(self, request):
         """
         Check if a specific date is a holiday for a company
         """
-        company_id = request.query_params.get('company_id')
-        date_str = request.query_params.get('date')
+        company_id = request.data.get('company_id')
+        date_str = request.data.get('date')
         
         if not company_id or not date_str:
             return Response(
@@ -443,9 +775,9 @@ class HolidayViewset(viewsets.ModelViewSet):
             
             # Log action
             self.create_log(
-                request, 
-                'view', 
-                'Holiday',
+                request=request, 
+                action='VIEW', 
+                model_name='Holiday',
                 changes={"company_id": company_id, "date": date_str, "is_holiday": is_off}
             )
             
@@ -466,66 +798,3 @@ class HolidayViewset(viewsets.ModelViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
     
-    @action(detail=False, methods=['post'])
-    def update_non_working_days(self, request):
-        """
-        Update non-working days for weekly recurring holidays
-        """
-        company_id = request.data.get('company_id')
-        non_working_days = request.data.get('non_working_days')
-        
-        if not company_id or not non_working_days:
-            return Response(
-                {"error": "company_id and non_working_days are required"}, 
-                status=status.HTTP_400_BAD_REQUEST
-            )
-            
-        # Validate non_working_days format
-        valid_days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
-        if isinstance(non_working_days, list):
-            for day in non_working_days:
-                if day.lower() not in valid_days:
-                    return Response(
-                        {"error": f"Invalid day: {day}. Must be one of {valid_days}"}, 
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
-            non_working_days_str = ','.join(non_working_days)
-        elif isinstance(non_working_days, str):
-            non_working_days_str = non_working_days
-        else:
-            return Response(
-                {"error": "non_working_days must be a string or list"}, 
-                status=status.HTTP_400_BAD_REQUEST
-            )
-            
-        try:
-            # Update or create weekly recurring holiday
-            holiday, created = Holiday.objects.update_or_create(
-                company_id=company_id,
-                is_recurring_weekly=True,
-                defaults={
-                    'name': 'Weekly Non-Working Days',
-                    'non_working_days': non_working_days_str,
-                    'recurring_weekly': 1
-                }
-            )
-            
-            # Log action
-            action_type = 'create' if created else 'update'
-            self.create_log(
-                request, 
-                action_type, 
-                'Holiday',
-                record_id=holiday.id,
-                changes={"non_working_days": non_working_days_str}
-            )
-            
-            serializer = self.get_serializer(holiday)
-            return Response(serializer.data)
-            
-        except Exception as e:
-            return Response(
-                {"error": str(e)}, 
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-
