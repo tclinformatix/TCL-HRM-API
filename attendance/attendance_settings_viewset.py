@@ -9,6 +9,7 @@ from audit.models import CRUDLog
 from .serializers import AttendanceSettingsSerializer
 from rest_framework.permissions import AllowAny
 from decimal import Decimal
+from business_company.models import Company
 
 class AttendanceSettingsViewSet(viewsets.ModelViewSet):
     """
@@ -68,7 +69,7 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
             self.create_log(
                 request=request,
                 action='READ',
-                model_name='EmployeeWorkSchedule',
+                model_name='AttendanceSettings',
                 record_id=None,
                 changes={'query_params': request.query_params.dict()}
             )
@@ -77,25 +78,46 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @action(detail=True, methods=['get'], url_path='get-attendance-settings-id')
-    def get_attendance_settings_by_id(self, request, pk=None):
-        """Retrieve a specific attendance settings by ID."""
+    @action(detail=False, methods=['get'], url_path='company/(?P<company_id>[^/.]+)/get-attendance-settings-id')
+    def get_attendance_settings_by_company(self, request, company_id=None):
+        """Retrieve attendance settings for a specific company."""
         try:
-            instance = self.get_object()
-            serializer = self.get_serializer(instance)
+            # Verify company exists and get attendance settings
+            company = Company.objects.get(id=company_id)
+            attendance_settings = company.attendance_settings
+            
+            serializer = self.get_serializer(attendance_settings)
             
             # Log the read action
             self.create_log(
                 request=request,
                 action='READ',
-                model_name='EmployeeWorkSchedule',
-                record_id=instance.id,
-                changes={'id': instance.id}
+                model_name='AttendanceSettings',
+                record_id=attendance_settings.id,
+                changes={'company_id': company_id}
             )
             
-            return Response(serializer.data)
+            return Response({
+                'company_id': company_id,
+                'company_name': company.name if hasattr(company, 'name') else 'Unknown',
+                'attendance_settings': serializer.data
+            })
+            
+        except Company.DoesNotExist:
+            return Response(
+                {"error": f"Company with ID {company_id} not found"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+        except AttributeError:
+            return Response(
+                {"error": f"No attendance settings found for company {company_id}"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
         except Exception as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": str(e)}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
     
     @action(detail=False, methods=['post'], url_path='create-attendance-settings')
     def create_attendance_settings(self, request):
