@@ -16,7 +16,7 @@ class CompanyGroupAdmin(admin.ModelAdmin):
 
 @admin.register(Company)
 class CompanyAdmin(admin.ModelAdmin):
-    list_display = ('name', 'company_type', 'company_group', 'city','status', 'created_at')
+    list_display = ('pk','name', 'company_type', 'company_group', 'city','status', 'created_at')
     search_fields = ('name', 'industries__name', 'company_group__name', 'city')
     list_filter = ('industries', 'company_group', 'city', 'created_at')
 
