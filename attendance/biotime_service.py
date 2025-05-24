@@ -357,6 +357,8 @@ class BiotimeService:
                     notes += f"Total punches: {len(sorted_punches)} (IN: {len(check_ins)}, OUT: {len(check_outs)}). "
                     notes += f"Break time: {break_minutes} minutes"
 
+                    print(notes)
+
                     # Create or update attendance record
                     attendance_record, created = AttendanceRecord.objects.update_or_create(
                         employee=employee,

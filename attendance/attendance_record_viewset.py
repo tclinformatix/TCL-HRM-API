@@ -147,7 +147,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             date_str = request.data.get('date')
             check_in_time = request.data.get('check_in_time')
             check_out_time = request.data.get('check_out_time')
-            status = request.data.get('status', 'present')
+            _status = request.data.get('status', 'present')
             check_in_method = request.data.get('check_in_method','biometric')
             check_out_method = request.data.get('check_out_method','biometric')
             check_in_location = request.data.get('check_in_location','Manual Entry')
@@ -192,7 +192,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
             except EmployeeBasicInformation.DoesNotExist:
                 return Response(
-                    {"detail": f"Employee with ID: {employee_id} not found."},
+                    {'detail': f"Employee with ID: {employee_id} not found."},
                     status=status.HTTP_404_NOT_FOUND
                 )
 
@@ -239,7 +239,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     defaults={
                         'check_in_time': check_in_datetime,
                         'check_out_time': check_out_datetime if check_out_time else None,
-                        'status': status,
+                        'status': _status,
                         'check_in_method': check_in_method,
                         'check_out_method': check_out_method if check_out_time else None,
                         'check_in_location': check_in_location,
@@ -381,7 +381,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 # Log the bulk action
                 self.create_log(
                     request=request,
-                    action='BULK_CREATE_UPDATE',
+                    action='CREATE',
                     model_name='AttendanceRecord',
                     changes={
                         'created_count': len(created_records),
