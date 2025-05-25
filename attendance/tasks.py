@@ -78,7 +78,7 @@ def process_company_attendance(company_id: str, date: str = None):
             }
         
         # Initialize BioTime service and process attendance
-        biotime_service = BiotimeService()
+        biotime_service = BiotimeService(company_id)
         result = biotime_service.process_attendance_for_date(date, company_id)
         
         # Mark absent employees who didn't punch in (only if not a holiday)

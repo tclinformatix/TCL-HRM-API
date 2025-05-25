@@ -19,3 +19,7 @@ class AttendanceRecordAdmin(admin.ModelAdmin):
 @admin.register(AttendanceRegularizationRequest)
 class AttendanceRegularizationRequestAdmin(admin.ModelAdmin):
     pass
+
+@admin.register(BioTime)
+class BioTimeAdmin(admin.ModelAdmin):
+    pass

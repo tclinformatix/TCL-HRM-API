@@ -419,7 +419,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 )
             
             # Initialize BioTime service
-            biotime_service = BiotimeService()
+            print(company_id)
+            biotime_service = BiotimeService(company_id)
             
             # Fetch and process attendance
             result = biotime_service.process_attendance_for_date(date_str, company_id)

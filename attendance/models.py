@@ -173,3 +173,19 @@ class AttendanceRegularizationRequest(models.Model):
     class Meta:
         verbose_name="AttendanceRegularizationRequest"
         verbose_name_plural="AttendanceRegularizationRequests"
+
+class BioTime(models.Model):
+
+    company = models.OneToOneField(Company, on_delete=models.CASCADE, related_name='bio_time')
+    terminals = models.JSONField(default = list,null=True,blank=True)
+    strict_attendance = models.BooleanField(default=False)
+
+    #apis for biotime
+    bio_time_base_url = models.CharField(max_length=1000,null=True,blank=True)
+    bio_time_username = models.CharField(max_length=100,null=True,blank=True)
+    bio_time_password = models.CharField(max_length=100, null=True, blank=True)
+    bio_time_auth_url = models.CharField(max_length=1000,null=True,blank=True)
+    bio_time_transaction_url = models.CharField(max_length=1000,null=True,blank=True)
+
+
+
