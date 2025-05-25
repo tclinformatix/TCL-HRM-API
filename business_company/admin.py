@@ -65,3 +65,15 @@ class DesignationAdmin(admin.ModelAdmin):
 @admin.register(Holiday)
 class HolidayAdmin(admin.ModelAdmin):
     pass
+
+@admin.register(EmployeeIDCreationSettings)
+class EmployeeIDCreationSettingsAdmin(admin.ModelAdmin):
+    list_display = ('company__name', 'use_company_prefix','use_location_prefix','use_department_prefix', 'id_length', 'last_generated_number', 'is_active')
+    search_fields = ('company__name',)
+    list_filter = ('company__name', 'created_at')
+
+@admin.register(EmployeeIDHistory)
+class EmployeeIDHistoryAdmin(admin.ModelAdmin):
+    list_display = ('settings', 'employee_id', 'sequence_number', 'location', 'department')
+    search_fields = ('settings__company__name', 'employee_id', 'location__name', 'department__name')
+    list_filter = ('settings__company__name', 'location__name', 'department__name', 'created_at')

@@ -4,10 +4,11 @@ from rest_framework.permissions import IsAuthenticated,AllowAny
 from rest_framework.response import Response
 from django.db import transaction, IntegrityError
 from audit.models import CRUDLog
+from utils.employee_id import EmployeeID
 from django_countries.fields import Country
 from .models import (
     Industry, Company, CompanyLocation,
-    CompanyDepartment, Designation
+    CompanyDepartment, Designation,EmployeeIDCreationSettings,EmployeeIDHistory
 )
 from .serializers import (
     IndustrySerializer, CompanySerializer,
@@ -539,3 +540,47 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({'message': 'Designation deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
         except Designation.DoesNotExist:
             return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
+
+class EmployeeIDSettings(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for Designation model providing CRUD operations.
+    """
+    
+    queryset = EmployeeIDCreationSettings.objects.all()
+    permission_classes = [IsAuthenticated]
+    
+    @action(detail=False, methods=['POST'], url_path='get-preview-by-location', url_name='get-preview-by-location')
+    def get_preview_of_employee_id_settings_by_location(self, request, *args, **kwargs):
+        """
+        Retrieves a preview of the next employee ID based on the provided settings and location.
+        """
+        get_location_id = request.data.get('location_id')
+        
+        if not get_location_id:
+            return Response(
+                {'error': 'Location ID is required within the request data'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        else:
+            try:
+                location= CompanyLocation.objects.get(pk=get_location_id)
+                settings = EmployeeIDCreationSettings.objects.get(company=location.company)
+                if settings:
+                    preview = EmployeeID.get_preview_of_employee_id_settings_by_location(settings, location)
+                    print(f"Next ID: {preview['preview_id']}")
+                    print(f"Analysis found {preview['analysis']['matching_count']} existing IDs")
+                    print(f"Highest existing number: {preview['analysis']['max_number']}")
+                    # new_employee_id
+                    return Response(
+                        preview,
+                        status=status.HTTP_200_OK
+                    )
+            except CompanyLocation.DoesNotExist:
+                return Response({'error': 'Location not found with this ID'}, status=status.HTTP_404_NOT_FOUND)
+            except EmployeeIDCreationSettings.DoesNotExist:
+                return Response({'error': 'Employee ID settings not found for this company'}, status=status.HTTP_404_NOT_FOUND)    
+            
+            return Response(
+                {'message': 'Location ID received successfully'},
+                status=status.HTTP_200_OK
+            )
