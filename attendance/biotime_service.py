@@ -239,25 +239,29 @@ class BiotimeService:
                     check_ins = []
                     check_outs = []
                     # Assuming punch_state: '0' or 0 = Check In, '1' or 1 = Check Out
-                    for punch in sorted_punches:
-                        punch_state = str(punch.get('punch_state', '0'))  # Default to IN if not specified
-                        punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                    # for punch in sorted_punches:
+                    #     punch_state = str(punch.get('punch_state', '0'))  # Default to IN if not specified
+                    #     punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
                         
-                        if punch_state == '0':  # Check In
-                            check_ins.append(punch_time)
-                        else:  # Check Out
-                            check_outs.append(punch_time)
+                    #     if punch_state == '0':  # Check In
+                    #         check_ins.append(punch_time)
+                    #     else:  # Check Out
+                    #         check_outs.append(punch_time)
 
                     # If no punch states are available, use alternate logic
-                    if not check_ins and not check_outs:
-                        # Assume odd punches are IN, even punches are OUT
-                        for i, punch in enumerate(sorted_punches):
-                            punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
-                            if i % 2 == 0:  # Even index (0, 2, 4...) = IN
-                                check_ins.append(punch_time)
-                            else:  # Odd index (1, 3, 5...) = OUT
-                                check_outs.append(punch_time)
+                    # if not check_ins and not check_outs:
+                    # Assume odd punches are IN, even punches are OUT
+                    for i, punch in enumerate(sorted_punches):
+                        punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                        if i % 2 == 0:  # Even index (0, 2, 4...) = IN
+                            check_ins.append(punch_time)
+                        else:  # Odd index (1, 3, 5...) = OUT
+                            check_outs.append(punch_time)
 
+                    print("Printing check in array")
+                    print(check_ins)
+                    print("Printing checkout array")
+                    print(check_outs)
                     check_in_time = check_ins[0] if check_ins else None
                     check_out_time = check_outs[-1] if check_outs else check_ins[-1] if len(check_ins) > 1 else None
                     
