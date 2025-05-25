@@ -197,7 +197,7 @@ class BiotimeService:
         return deduped_records
     
     def process_employee_attendance(self, biotime_records: List[Dict], date: str, company_id: Optional[str] = None, strict_attendance=False):
-        
+
         """Process BioTime records and create/update AttendanceRecord entries."""
         processed_count = 0
         error_count = 0
@@ -364,6 +364,7 @@ class BiotimeService:
                                     # Standard work minutes (excluding scheduled break)
                                     standard_shift_duration = (shift_end - shift_start).total_seconds() / 60
                                     standard_work_minutes = int(standard_shift_duration - work_shift.break_duration_minutes)
+                                    standard_work_hours = standard_work_minutes / 60
                                     
                                     # Calculate break time taken (time between sessions)
                                     if len(work_sessions) > 1:
@@ -374,6 +375,11 @@ class BiotimeService:
                                     
                                     # Working hours
                                     working_hours = total_working_minutes / 60
+
+                                    tolerance = 0.5
+                                    if working_hours > 0:
+                                        if abs(working_hours - (standard_work_hours/2)) <= tolerance:
+                                            status = "half day"
                                     
                                     # Overtime calculation (only if not live calculation)
                                     if check_out_time is not None:
@@ -476,8 +482,14 @@ class BiotimeService:
                                             # Standard work minutes (excluding scheduled break)
                                             standard_shift_duration = (shift_end - shift_start).total_seconds() / 60
                                             standard_work_minutes = int(standard_shift_duration - work_shift.break_duration_minutes)
+                                            standard_work_hours = standard_work_minutes / 60
                                             
                                             working_hours = total_working_minutes / 60
+
+                                            tolerance = 0.5
+                                            if working_hours > 0:
+                                                if abs(working_hours - (standard_work_hours/2)) <= tolerance:
+                                                    status = "half day"
                                             
                                             # Calculate overtime (only if they actually checked out or it's a past date)
                                             if attendance_date != datetime.datetime.now().date() or check_out_time:
