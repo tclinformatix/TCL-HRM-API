@@ -114,7 +114,7 @@ class AttendanceRecord(models.Model):
         related_name="attendance_records"
     )
     date=models.DateField(auto_now=False, auto_now_add=False)  
-    check_in_time=models.DateTimeField(auto_now=False, auto_now_add=False)  
+    check_in_time=models.DateTimeField(auto_now=False, auto_now_add=False,null=True,blank=True)  
     check_out_time=models.DateTimeField(auto_now=False, auto_now_add=False,null=True,blank=True) 
     status=models.CharField(max_length=255,choices=ATTENDANCE_STATUS)
     check_in_method=models.CharField(max_length=255,choices=ATTENDANCE_METHOD_CHOICES)

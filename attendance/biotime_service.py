@@ -214,6 +214,7 @@ class BiotimeService:
             for emp_code, punches in employee_punches.items():
                 try:
                     # Get employee
+                    emp_code = f"TCL{emp_code}"
                     try:
                         employee = EmployeeBasicInformation.objects.get(employee_id=emp_code)
                     except EmployeeBasicInformation.DoesNotExist:
