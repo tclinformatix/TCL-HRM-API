@@ -14,6 +14,7 @@ from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
 from .biotime_service import BiotimeService
 from business_company.models import Company, Holiday
+from django.db.models import Sum, Avg, Count
 
 class AttendanceRecordViewSet(viewsets.ModelViewSet):
     """
@@ -577,6 +578,86 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'unrecorded_days': total_days - attendance_records.count()
                 },
                 'attendance_records': serializer.data
+            })
+            
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        
+    @action(detail=False, methods=['get'], url_path='employee-weekly-worked-hours')
+    def employee_weekly_worked_hours(self, request):
+        """Get daily worked hours for an employee for a specific week."""
+        try:
+            employee_id = request.query_params.get('employee_id')
+            week_start = request.query_params.get('week_start') 
+            
+            if not all([employee_id, week_start]):
+                return Response(
+                    {"detail": "employee_id and week_start are required."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Parse week start date
+            try:
+                start_date = datetime.strptime(week_start, '%Y-%m-%d').date()
+                end_date = start_date + timedelta(days=6)
+            except ValueError:
+                return Response(
+                    {"detail": "Invalid week_start format. Use YYYY-MM-DD."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get employee
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response(
+                    {"detail": f"Employee with ID {employee_id} not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Get attendance records for the week
+            attendance_records = AttendanceRecord.objects.filter(
+                employee=employee,
+                date__gte=start_date,
+                date__lte=end_date
+            ).order_by('date')
+            
+            # Calculate daily worked hours from actual check-in/check-out times
+            daily_worked_hours = []
+            total_weekly_hours = 0
+            
+            for record in attendance_records:
+                daily_hours = 0
+                
+                # Always calculate from check-in/check-out times if available
+                if record.check_in_time and record.check_out_time:
+                    time_diff = record.check_out_time - record.check_in_time
+                    daily_hours = round(time_diff.total_seconds() / 3600, 2)
+                
+                # Only fallback to stored workhours if no check times
+                elif record.workhours and record.workhours > 0:
+                    daily_hours = float(record.workhours)
+                
+                total_weekly_hours += daily_hours
+                
+                daily_worked_hours.append({
+                    'date': record.date.strftime('%Y-%m-%d'),
+                    'day_name': record.date.strftime('%A'),
+                    'daily_worked_hours': round(daily_hours, 2),
+                    'status': record.status,
+                    'check_in_time': record.check_in_time.strftime('%H:%M:%S') if record.check_in_time else None,
+                    'check_out_time': record.check_out_time.strftime('%H:%M:%S') if record.check_out_time else None,
+                    'stored_workhours': float(record.workhours) if record.workhours else 0
+                })
+            
+            return Response({
+                'employee_id': employee_id,
+                'employee_name': employee.employee_full_name(),
+                'week_start': start_date.strftime('%Y-%m-%d'),
+                'week_end': end_date.strftime('%Y-%m-%d'),
+                'daily_worked_hours': daily_worked_hours,
+                'total_weekly_hours': round(total_weekly_hours, 2),
+                'days_worked': len(daily_worked_hours)
             })
             
         except Exception as e:

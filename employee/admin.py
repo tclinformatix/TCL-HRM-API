@@ -244,4 +244,11 @@ class EmployeeBankInformationAdmin(admin.ModelAdmin):
 
 @admin.register(EmployeeWorkSchedule)
 class EmployeeWorkScheduleAdmin(admin.ModelAdmin):
-    pass
+    list_display = [
+        'employee',
+        'workshift',
+        'effective_from',
+        'effective_to',
+        'is_current',
+        'created_at'
+    ]
