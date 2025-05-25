@@ -621,116 +621,42 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 date__lte=end_date
             ).order_by('date')
             
-            # Calculate daily worked hours for each day in the week
+            # Calculate daily worked hours from actual check-in/check-out times
             daily_worked_hours = []
             total_weekly_hours = 0
             
-            # Create a dictionary for quick lookup
-            records_by_date = {record.date: record for record in attendance_records}
-            
-            # Generate daily breakdown for all 7 days
-            for i in range(7):
-                current_date = start_date + timedelta(days=i)
-                day_name = current_date.strftime('%A')
+            for record in attendance_records:
+                daily_hours = 0
                 
-                # Check if we have a record for this date
-                if current_date in records_by_date:
-                    record = records_by_date[current_date]
-                    daily_hours = 0
-                    calculation_method = "no_data"
-                    break_minutes_applied = 0
-                    
-                    # First check if we have stored workhours (from BioTime sync or manual entry)
-                    if record.workhours and record.workhours > 0:
-                        daily_hours = float(record.workhours)
-                        calculation_method = "stored_workhours"
-                    
-                    # If no stored hours, calculate from check-in/check-out times
-                    elif record.check_in_time and record.check_out_time:
-                        try:
-                            # Use same calculation logic as serializer
-                            time_diff = record.check_out_time - record.check_in_time
-                            total_minutes = int(time_diff.total_seconds() / 60)
-                            raw_hours = round(total_minutes / 60, 2)
-                            
-                            # Get break minutes from work schedule
-                            work_schedule = EmployeeWorkSchedule.objects.filter(
-                                employee=record.employee,
-                                is_current=True,
-                                effective_from__lte=record.date,
-                                effective_to__gte=record.date
-                            ).first()
-                            
-                            if work_schedule and work_schedule.workshift:
-                                break_minutes_applied = getattr(work_schedule.workshift, 'break_duration_minutes', 60)
-                            else:
-                                # Default break logic
-                                break_minutes_applied = 60 if raw_hours > 6 else 0
-                            
-                            # Calculate net working hours
-                            net_working_minutes = max(0, total_minutes - break_minutes_applied)
-                            daily_hours = round(net_working_minutes / 60, 2)
-                            calculation_method = f"calculated_from_times"
-                            
-                        except Exception as e:
-                            # Fallback calculation
-                            time_diff = record.check_out_time - record.check_in_time
-                            raw_hours = time_diff.total_seconds() / 3600
-                            daily_hours = max(0, raw_hours - (1 if raw_hours > 6 else 0))
-                            calculation_method = "fallback_calculation"
-                            break_minutes_applied = 60 if raw_hours > 6 else 0
-                    
-                    # Add to total
-                    total_weekly_hours += daily_hours
-                    
-                    # Create daily entry
-                    daily_worked_hours.append({
-                        'date': current_date.strftime('%Y-%m-%d'),
-                        'day_name': day_name,
-                        'daily_worked_hours': round(daily_hours, 2),
-                        'status': getattr(record, 'status', 'unknown'),
-                        'check_in_time': record.check_in_time.strftime('%H:%M:%S') if record.check_in_time else None,
-                        'check_out_time': record.check_out_time.strftime('%H:%M:%S') if record.check_out_time else None,
-                        'raw_hours': round((record.check_out_time - record.check_in_time).total_seconds() / 3600, 2) if record.check_in_time and record.check_out_time else 0,
-                        'break_minutes_applied': break_minutes_applied,
-                        'calculation_method': calculation_method,
-                        'stored_workhours': float(record.workhours) if record.workhours else 0,
-                        'has_attendance_record': True,
-                        'notes': getattr(record, 'notes', '') or ''
-                    })
-                else:
-                    # No attendance record for this date
-                    daily_worked_hours.append({
-                        'date': current_date.strftime('%Y-%m-%d'),
-                        'day_name': day_name,
-                        'daily_worked_hours': 0,
-                        'status': 'no_record',
-                        'check_in_time': None,
-                        'check_out_time': None,
-                        'raw_hours': 0,
-                        'break_minutes_applied': 0,
-                        'calculation_method': 'no_record',
-                        'stored_workhours': 0,
-                        'has_attendance_record': False,
-                        'notes': 'No attendance record found'
-                    })
+                # Always calculate from check-in/check-out times if available
+                if record.check_in_time and record.check_out_time:
+                    time_diff = record.check_out_time - record.check_in_time
+                    daily_hours = round(time_diff.total_seconds() / 3600, 2)
+                
+                # Only fallback to stored workhours if no check times
+                elif record.workhours and record.workhours > 0:
+                    daily_hours = float(record.workhours)
+                
+                total_weekly_hours += daily_hours
+                
+                daily_worked_hours.append({
+                    'date': record.date.strftime('%Y-%m-%d'),
+                    'day_name': record.date.strftime('%A'),
+                    'daily_worked_hours': round(daily_hours, 2),
+                    'status': record.status,
+                    'check_in_time': record.check_in_time.strftime('%H:%M:%S') if record.check_in_time else None,
+                    'check_out_time': record.check_out_time.strftime('%H:%M:%S') if record.check_out_time else None,
+                    'stored_workhours': float(record.workhours) if record.workhours else 0
+                })
             
             return Response({
                 'employee_id': employee_id,
                 'employee_name': employee.employee_full_name(),
-                'week_period': {
-                    'start_date': start_date.strftime('%Y-%m-%d'),
-                    'end_date': end_date.strftime('%Y-%m-%d'),
-                    'week_number': start_date.isocalendar()[1]
-                },
+                'week_start': start_date.strftime('%Y-%m-%d'),
+                'week_end': end_date.strftime('%Y-%m-%d'),
                 'daily_worked_hours': daily_worked_hours,
-                'summary': {
-                    'total_weekly_hours': round(total_weekly_hours, 2),
-                    'days_with_records': len([d for d in daily_worked_hours if d['has_attendance_record']]),
-                    'days_without_records': len([d for d in daily_worked_hours if not d['has_attendance_record']]),
-                    'total_working_days': len([d for d in daily_worked_hours if d['daily_worked_hours'] > 0]),
-                    'average_daily_hours': round(total_weekly_hours / len([d for d in daily_worked_hours if d['daily_worked_hours'] > 0]), 2) if any(d['daily_worked_hours'] > 0 for d in daily_worked_hours) else 0
-                }
+                'total_weekly_hours': round(total_weekly_hours, 2),
+                'days_worked': len(daily_worked_hours)
             })
             
         except Exception as e:

@@ -40,7 +40,6 @@ class AttendanceRegularizationRequestAdmin(admin.ModelAdmin):
         'date',
         'requested_check_in_time',
         'requested_check_out_time',
-        'has_reviewer_comments',
         'reviewed_at',
         'created_at'
     ]
