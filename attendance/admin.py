@@ -35,10 +35,6 @@ class AttendanceRecordAdmin(admin.ModelAdmin):
 
 @admin.register(AttendanceRegularizationRequest)
 class AttendanceRegularizationRequestAdmin(admin.ModelAdmin):
-    pass
-
-@admin.register(BioTime)
-class BioTimeAdmin(admin.ModelAdmin):
    list_display = [
         'employee',
         'date',
@@ -47,3 +43,7 @@ class BioTimeAdmin(admin.ModelAdmin):
         'reviewed_at',
         'created_at'
     ]
+
+@admin.register(BioTime)
+class BioTimeAdmin(admin.ModelAdmin):
+   pass
