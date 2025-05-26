@@ -1,4 +1,4 @@
-from business_company.models import EmployeeIDCreationSettings,EmployeeIDHistory
+from business_company.models import EmployeeIDCreationSettings
 
 class EmployeeID:
     

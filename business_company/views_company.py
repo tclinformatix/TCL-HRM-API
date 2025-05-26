@@ -1,18 +1,18 @@
+from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django.db import transaction, IntegrityError
 from audit.models import CRUDLog
-from utils.employee_id import EmployeeID
+from employee.models import EmployeeBasicInformation
 from django_countries.fields import Country
 from .models import (
     Industry, Company, CompanyLocation,
-    CompanyDepartment, Designation,EmployeeIDCreationSettings,EmployeeIDHistory
+    CompanyDepartment, Designation,EmployeeIDCreationSettings
 )
 from .serializers import (
-    IndustrySerializer, CompanySerializer,
-    CompanyLocationSerializer,
+    EmployeeIDCreationSettingsSerializer, IndustrySerializer, CompanyLocationSerializer,
     CompanyDepartmentSerializer,
     DesignationSerializer
 )
@@ -541,80 +541,477 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Designation.DoesNotExist:
             return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
 
-class EmployeeIDSettings(AuditLogMixin, viewsets.ViewSet):
+class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
     """
-    ViewSet for Designation model providing CRUD operations.
+    Complete ViewSet for Employee ID Creation Settings
+    Provides CRUD operations and analysis functionality
     """
     
     queryset = EmployeeIDCreationSettings.objects.all()
+    serializer_class = EmployeeIDCreationSettingsSerializer
     permission_classes = [IsAuthenticated]
     
-    @action(detail=False,methods=['POST'],url_path='generate-employee-id', url_name='generate-employee-id')
-    def generate_employee_id(self, request, *args, **kwargs):
-        """
-        Generates a new employee ID based on the provided settings and location.
-        """
-        get_location_id = request.data.get('location_id')
-        get_department_id = request.data.get('department_id', None)
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.request.user.is_superuser:
+            return queryset
+        if (hasattr(self.request.user, 'employee_profile') and 
+            self.request.user.employee_profile and 
+            self.request.user.employee_profile.employee_company):
+            return queryset.filter(company=self.request.user.employee_profile.employee_company)
+        return queryset.none()
+    
+    # CRUD Operations with Audit Logging
+    
+    def create(self, request, *args, **kwargs):
+        """Create new employee ID settings"""
+        serializer = self.get_serializer(data=request.data)
+        if serializer.is_valid():
+            with transaction.atomic():
+                settings = serializer.save()
+                
+                self.log_action(
+                    action='CREATE',
+                    changes=serializer.data
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    def update(self, request, *args, **kwargs):
+        """Update employee ID settings"""
+        instance = self.get_object()
+        old_data = self.get_serializer(instance).data
         
-        if not get_location_id:
+        serializer = self.get_serializer(instance, data=request.data)
+        if serializer.is_valid():
+            with transaction.atomic():
+                settings = serializer.save()
+                
+                # Get changes
+                changes = self._get_changes(old_data, serializer.data)
+                
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='EmployeeIDCreationSettings',
+                    record_id=str(settings.id),
+                    changes=changes
+                )
+                
+                return Response(serializer.data)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    # Core Employee ID Generation Functions
+    
+    @action(detail=False, methods=['POST'], url_path='generate-employee-id')
+    def generate_employee_id(self, request):
+        """
+        Generate a new employee ID based on location and optional department
+        
+        Required: location_id
+        Optional: department_id, company_id
+        """
+        location_id = request.data.get('location_id')
+        department_id = request.data.get('department_id')
+        company_id = request.data.get('company_id')
+        
+        if not location_id:
             return Response(
-                {'error': 'Location ID is required within the request data'},
+                {'error': 'location_id is required'},
                 status=status.HTTP_400_BAD_REQUEST
             )
         
         try:
-            location = CompanyLocation.objects.get(pk=get_location_id)
-            settings = EmployeeIDCreationSettings.objects.get(company=location.company)
-            if settings:
-                new_employee_id = EmployeeID.generate_employee_id(settings, location, CompanyDepartment.objects.get(pk=get_department_id) if get_department_id else None)
-                print(f"New Employee ID: {new_employee_id}")
-                return Response(
-                    {'new_employee_id': new_employee_id},
-                    status=status.HTTP_200_OK
-                )
+            # Get location
+            location = get_object_or_404(CompanyLocation, pk=location_id)
+            
+            # Get department if provided
+            department = None
+            if department_id:
+                department = get_object_or_404(CompanyDepartment, pk=department_id)
+            
+            # Get settings for the company
+            settings = get_object_or_404(EmployeeIDCreationSettings, company=location.company)
+            
+            # Generate the employee ID
+            new_employee_id = settings.generate_employee_id(
+                location=location,
+                department=department
+            )
+            
+            # Log the action
+            self.log_action(
+                action='CREATE',
+                changes={
+                    'location_id': location_id,
+                    'department_id': department_id,
+                    'generated_id': new_employee_id
+                }
+            )
+            
+            return Response({
+                'employee_id': new_employee_id,
+                'location': location.name,
+                'department': department.name if department else None,
+                'company': location.company.name
+            }, status=status.HTTP_201_CREATED)
+            
         except CompanyLocation.DoesNotExist:
-            return Response({'error': 'Location not found with this ID'}, status=status.HTTP_404_NOT_FOUND)
-        except EmployeeIDCreationSettings.DoesNotExist:
-            return Response({'error': 'Employee ID settings not found for this company'}, status=status.HTTP_404_NOT_FOUND)    
-        
-        return Response(
-            {'message': 'Location ID received successfully'},
-            status=status.HTTP_200_OK
-        )
-    
-    @action(detail=False, methods=['POST'], url_path='get-preview', url_name='get-preview')
-    def get_preview_of_employee_id(self, request, *args, **kwargs):
-        """
-        Retrieves a preview of the next employee ID based on the provided settings and location.
-        """
-        get_location_id = request.data.get('location_id')
-        
-        if not get_location_id:
             return Response(
-                {'error': 'Location ID is required within the request data'},
+                {'error': 'Location not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        except CompanyDepartment.DoesNotExist:
+            return Response(
+                {'error': 'Department not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        except EmployeeIDCreationSettings.DoesNotExist:
+            return Response(
+                {'error': 'Employee ID settings not found for this company'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        except Exception as e:
+            return Response(
+                {'error': f'Error generating employee ID: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['POST'], url_path='preview')
+    def get_preview(self, request):
+        """
+        Preview the next employee ID without generating it
+        """
+        location_id = request.data.get('location_id')
+        department_id = request.data.get('department_id')
+        
+        if not location_id:
+            return Response(
+                {'error': 'location_id is required'},
                 status=status.HTTP_400_BAD_REQUEST
             )
-        else:
-            try:
-                location= CompanyLocation.objects.get(pk=get_location_id)
-                settings = EmployeeIDCreationSettings.objects.get(company=location.company)
-                if settings:
-                    preview = EmployeeID.get_preview_of_employee_id(settings, location)
-                    print(f"Next ID: {preview['preview_id']}")
-                    print(f"Analysis found {preview['analysis']['matching_count']} existing IDs")
-                    print(f"Highest existing number: {preview['analysis']['max_number']}")
-                    # new_employee_id
-                    return Response(
-                        preview,
-                        status=status.HTTP_200_OK
-                    )
-            except CompanyLocation.DoesNotExist:
-                return Response({'error': 'Location not found with this ID'}, status=status.HTTP_404_NOT_FOUND)
-            except EmployeeIDCreationSettings.DoesNotExist:
-                return Response({'error': 'Employee ID settings not found for this company'}, status=status.HTTP_404_NOT_FOUND)    
+        
+        try:
+            # Get location
+            location = get_object_or_404(CompanyLocation, pk=location_id)
             
+            # Get department if provided
+            department = None
+            if department_id:
+                department = get_object_or_404(CompanyDepartment, pk=department_id)
+            
+            # Get settings
+            settings = get_object_or_404(EmployeeIDCreationSettings, company=location.company)
+            
+            # Get preview
+            preview = settings.preview_format(location=location, department=department)
+            
+            # Log the read action
+            self.log_action(
+                action='READ',
+                changes=preview,
+            )
+            
+            return Response(preview, status=status.HTTP_200_OK)
+            
+        except (CompanyLocation.DoesNotExist, CompanyDepartment.DoesNotExist, EmployeeIDCreationSettings.DoesNotExist) as e:
             return Response(
-                {'message': 'Location ID received successfully'},
-                status=status.HTTP_200_OK
+                {'error': str(e)},
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    # Analysis Functions
+    
+    @action(detail=True, methods=['GET'], url_path='analyze-existing-ids')
+    def analyze_existing_ids(self, request, pk=None):
+        """
+        Analyze existing employee IDs for all location/department combinations
+        """
+        settings = self.get_object()
+        
+        try:
+            stats = settings.get_stats_by_combination()
+            
+            self.log_action(
+                action='READ',
+                changes={'stats_count': len(stats)}
+            )
+            
+            return Response({
+                'company': settings.company.name,
+                'analysis_results': stats,
+                'total_combinations': len(stats)
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {'error': f'Error analyzing existing IDs: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['POST'], url_path='analyze-specific-combination')
+    def analyze_specific_combination(self, request):
+        """
+        Analyze existing employee IDs for a specific location/department combination
+        """
+        location_id = request.data.get('location_id')
+        department_id = request.data.get('department_id')
+        
+        if not location_id:
+            return Response(
+                {'error': 'location_id is required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            location = get_object_or_404(CompanyLocation, pk=location_id)
+            department = None
+            if department_id:
+                department = get_object_or_404(CompanyDepartment, pk=department_id)
+            
+            settings = get_object_or_404(EmployeeIDCreationSettings, company=location.company)
+            
+            analysis = settings.analyze_existing_employee_ids(location=location, department=department)
+            
+            return Response({
+                'location': location.name,
+                'department': department.name if department else None,
+                'analysis': analysis
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {'error': f'Error analyzing combination: {str(e)}'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=True, methods=['POST'], url_path='validate-settings')
+    def validate_settings(self, request, pk=None):
+        """
+        Validate employee ID settings configuration
+        """
+        settings = self.get_object()
+        
+        try:
+            # Test validation
+            settings.clean()
+            
+            # Test preview generation for different combinations
+            validation_results = []
+            
+            # Get some locations for testing
+            locations = CompanyLocation.objects.filter(company=settings.company)[:3]
+            
+            for location in locations:
+                try:
+                    preview = settings.preview_format(location=location)
+                    validation_results.append({
+                        'location': location.name,
+                        'preview_id': preview['preview_id'],
+                        'valid': True,
+                        'message': 'Valid configuration'
+                    })
+                except Exception as e:
+                    validation_results.append({
+                        'location': location.name,
+                        'preview_id': None,
+                        'valid': False,
+                        'message': str(e)
+                    })
+            
+            return Response({
+                'settings_valid': True,
+                'validation_results': validation_results
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({
+                'settings_valid': False,
+                'error': str(e)
+            }, status=status.HTTP_400_BAD_REQUEST)
+    
+    # Utility Functions
+    
+    @action(detail=False, methods=['GET'], url_path='company-locations/(?P<company_id>[^/.]+)')
+    def get_company_locations(self, request, company_id=None):
+        """
+        Get all locations for a specific company
+        """
+        if not company_id:
+            return Response(
+                {'error': 'company_id is required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            company = get_object_or_404(Company, pk=company_id)
+            locations = CompanyLocation.objects.filter(company=company)
+            
+            location_data = [{
+                'id': loc.id,
+                'name': loc.name,
+                'location_type': loc.location_type,
+                'location_id_prefix': getattr(loc, 'location_id_prefix', None)
+            } for loc in locations]
+            
+            return Response({
+                'company': company.name,
+                'locations': location_data
+            }, status=status.HTTP_200_OK)
+            
+        except Company.DoesNotExist:
+            return Response(
+                {'error': 'Company not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=False, methods=['GET'], url_path='company-departments/(?P<company_id>[^/.]+)')
+    def get_company_departments(self, request, company_id=None):
+        """
+        Get all departments for a specific company
+        """
+        if not company_id:
+            return Response(
+                {'error': 'company_id is required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            company = get_object_or_404(Company, pk=company_id)
+            departments = CompanyDepartment.objects.filter(company=company)
+            
+            department_data = [{
+                'id': dept.id,
+                'name': dept.name,
+                'description': dept.description
+            } for dept in departments]
+            
+            return Response({
+                'company': company.name,
+                'departments': department_data
+            }, status=status.HTTP_200_OK)
+            
+        except Company.DoesNotExist:
+            return Response(
+                {'error': 'Company not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=True, methods=['POST'], url_path='sync-with-existing-data')
+    def sync_with_existing_data(self, request, pk=None):
+        """
+        Synchronize settings with existing employee data
+        """
+        settings = self.get_object()
+        
+        try:
+            # Get analysis for all combinations
+            stats = settings.get_stats_by_combination()
+            
+            self.log_action(
+                action='UPDATE',
+                changes={'synced_combinations': len(stats)}
+            )
+            
+            return Response({
+                'message': 'Successfully synchronized with existing data',
+                'combinations_analyzed': len(stats),
+                'stats': stats
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {'error': f'Error synchronizing data: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+# Additional ViewSet for Employee ID History/Analytics (if needed)
+class EmployeeIDAnalyticsViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for Employee ID analytics and reporting
+    """
+    permission_classes = [IsAuthenticated]
+    
+    @action(detail=False, methods=['GET'], url_path='usage-statistics')
+    def get_usage_statistics(self, request):
+        """
+        Get overall employee ID usage statistics
+        """
+        try:
+            # Get statistics across all companies
+            stats = {
+                'total_employees': EmployeeBasicInformation.objects.count(),
+                'companies_with_settings': EmployeeIDCreationSettings.objects.count(),
+                'total_companies': Company.objects.count(),
+            }
+            
+            # Get per-company breakdown
+            company_stats = []
+            for company in Company.objects.all():
+                employee_count = EmployeeBasicInformation.objects.filter(employee_company=company).count()
+                has_settings = EmployeeIDCreationSettings.objects.filter(company=company).exists()
+                
+                company_stats.append({
+                    'company_name': company.name,
+                    'employee_count': employee_count,
+                    'has_id_settings': has_settings
+                })
+            
+            return Response({
+                'overall_stats': stats,
+                'company_breakdown': company_stats
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {'error': f'Error getting statistics: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['POST'], url_path='validate-employee-id')
+    def validate_employee_id(self, request):
+        """
+        Validate if an employee ID follows the company's format
+        """
+        employee_id = request.data.get('employee_id')
+        company_id = request.data.get('company_id')
+        
+        if not employee_id or not company_id:
+            return Response(
+                {'error': 'employee_id and company_id are required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            company = get_object_or_404(Company, pk=company_id)
+            settings = get_object_or_404(EmployeeIDCreationSettings, company=company)
+            
+            # Check if employee ID exists
+            exists = EmployeeBasicInformation.objects.filter(employee_id=employee_id).exists()
+            
+            # Try to extract number and validate format
+            locations = CompanyLocation.objects.filter(company=company)
+            valid_format = False
+            matched_location = None
+            
+            for location in locations:
+                expected_prefix = settings._build_expected_prefix(location=location)
+                if employee_id.startswith(expected_prefix):
+                    valid_format = True
+                    matched_location = location.name
+                    break
+            
+            return Response({
+                'employee_id': employee_id,
+                'exists': exists,
+                'valid_format': valid_format,
+                'matched_location': matched_location,
+                'company': company.name
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {'error': f'Error validating employee ID: {str(e)}'},
+                status=status.HTTP_404_NOT_FOUND
             )

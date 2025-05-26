@@ -842,39 +842,3 @@ class EmployeeIDCreationSettings(models.Model):
         preview = self.preview_format()
         return f"{self.company.name} - Employee ID Settings - Next: {preview['preview_id']}"
 
-class EmployeeIDHistory(models.Model):
-    """Track employee ID generation history"""
-    
-    settings = models.ForeignKey(
-        EmployeeIDCreationSettings,
-        on_delete=models.CASCADE,
-        related_name='id_history'
-    )
-    
-    employee_id = models.CharField(max_length=50)
-    sequence_number = models.PositiveIntegerField()
-    
-    location = models.ForeignKey(
-        CompanyLocation,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True
-    )
-    
-    department = models.ForeignKey(
-        CompanyDepartment,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True
-    )
-    
-    created_at = models.DateTimeField(auto_now_add=True)
-    
-    class Meta:
-        verbose_name = "Employee ID History"
-        verbose_name_plural = "Employee ID Histories"
-        ordering = ['-created_at']
-    
-    def __str__(self):
-        return f"{self.employee_id} - {self.sequence_number}"
-    
