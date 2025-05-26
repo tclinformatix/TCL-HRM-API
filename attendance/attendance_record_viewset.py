@@ -74,6 +74,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
+            if not company_id:
+                return Response(
+                    {"detail": "Company ID is required."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
             # Parsing date
             try:
                 target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
@@ -87,6 +93,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             queryset = AttendanceRecord.objects.filter(date=target_date)
             
             # Apply filters
+            if company_id:
+                queryset = queryset.filter(employee__employee_company__id=company_id)
             if employee_id:
                 queryset = queryset.filter(employee__employee_id=employee_id)
             if department_id:
@@ -94,46 +102,113 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             if status_filter:
                 queryset = queryset.filter(status=status_filter)
             
-            # Order by check-in time
-            queryset = queryset.order_by('check_in_time')
+            # Order by check-in time, then by employee name
+            queryset = queryset.order_by('check_in_time', 'employee__employee_first_name')
             
             serializer = self.get_serializer(queryset, many=True)
 
+            # Holiday information
             is_holiday = False
             holiday_name = None
+            holiday_info = None
+            company = None
 
             if company_id:
                 try:
                     company = Company.objects.get(id=company_id)
                     is_holiday = Holiday.is_date_off(company, target_date)
                     if is_holiday:
-                        # Try to get holiday name
+                        # Try to get holiday details
+                        from django.db.models import Q
                         holiday = Holiday.objects.filter(
                             company_id=company_id
                         ).filter(
-                            Q(date=target_date) | 
+                            Q(date=target_date, end_date__isnull=True) | 
                             Q(date__lte=target_date, end_date__gte=target_date) |
                             Q(is_recurring_monthly=True, date__day=target_date.day) |
                             Q(is_recurring_yearly=True, date__day=target_date.day, date__month=target_date.month)
                         ).first()
+                        
+                        # If not found, check weekly recurring holidays
+                        if not holiday:
+                            day_name = target_date.strftime('%A').lower()
+                            holiday = Holiday.objects.filter(
+                                company_id=company_id,
+                                is_recurring_weekly=True,
+                                non_working_days__icontains=day_name
+                            ).first()
+                        
                         if holiday:
                             holiday_name = holiday.name
-                except:
+                            holiday_type = 'weekly' if holiday.is_recurring_weekly else \
+                                        'monthly' if holiday.is_recurring_monthly else \
+                                        'yearly' if holiday.is_recurring_yearly else 'one-time'
+                            
+                            holiday_info = {
+                                'name': holiday.name,
+                                'type': holiday_type,
+                                'description': holiday.description or ''
+                            }
+                except Company.DoesNotExist:
                     pass
+                except Exception:
+                    pass
+            
+            # Get summary statistics
+            total_records = queryset.count()
+            
+            # Status breakdown
+            status_breakdown = {}
+            for status_code, status_display in AttendanceRecord.ATTENDANCE_STATUS:
+                count = queryset.filter(status=status_code).count()
+                if count > 0:
+                    status_breakdown[status_code] = {
+                        'count': count,
+                        'display': status_display
+                    }
+            
+            # Department breakdown (if not filtering by specific department)
+            department_breakdown = {}
+            if not department_id:
+                departments = queryset.values_list('employee__employee_department__name', flat=True).distinct()
+                for dept in departments:
+                    if dept:
+                        dept_count = queryset.filter(employee__employee_department__name=dept).count()
+                        department_breakdown[dept] = dept_count
             
             # Log the read action
             self.create_log(
                 request=request,
                 action='READ',
                 model_name='AttendanceRecord',
-                changes={'query_params': request.query_params.dict()}
+                changes={
+                    'query_params': request.query_params.dict(),
+                    'total_records': total_records
+                }
             )
             
             return Response({
                 'date': date_str,
+                'is_weekend': target_date.weekday() >= 5,
+                'weekday': target_date.strftime('%A'),
                 'is_holiday': is_holiday,
                 'holiday_name': holiday_name,
-                'total_records': queryset.count(),
+                'holiday_info': holiday_info,
+                'company': {
+                    'id': company.id,
+                    'name': company.name
+                } if company else None,
+                'filters_applied': {
+                    'company_id': company_id,
+                    'employee_id': employee_id,
+                    'department_id': department_id,
+                    'status': status_filter
+                },
+                'summary': {
+                    'total_records': total_records,
+                    'status_breakdown': status_breakdown,
+                    'department_breakdown': department_breakdown
+                },
                 'attendance_records': serializer.data
             })
             
