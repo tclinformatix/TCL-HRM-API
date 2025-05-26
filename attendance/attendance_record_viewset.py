@@ -56,6 +56,18 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             )
         except Exception as e:
             print(f"Error creating CRUD log: {str(e)}")
+
+    def get_week_day_number(self, day_name):
+        days = {
+            'monday': 0,
+            'tuesday': 1,
+            'wednesday': 2,
+            'thursday': 3,
+            'friday': 4,
+            'saturday': 5,
+            'sunday': 6
+        }
+        return days.get(day_name.lower())
     
     @action(detail=False, methods=['GET'], url_path='list-by-date',url_name='list-by-date')
     def list_by_date(self, request):
@@ -417,13 +429,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             while current_date <= end_date:
                 # Find attendance record for this date
                 attendance_record = attendance_records.filter(date=current_date).first()
-                
                 # Get weekday name
                 weekday = current_date.strftime('%A')
-                
-                # Check if it's a weekend (Saturday=5, Sunday=6)
-                is_weekend = current_date.weekday() >= 4
-                
+
+
                 # Check if it's a company holiday
                 is_holiday = Holiday.is_date_off(company, current_date)
                 
@@ -465,7 +474,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         }
                 
                 # Determine if it's a non-working day (weekend OR holiday)
-                is_non_working_day = is_weekend or is_holiday
+                is_non_working_day = is_holiday
                 
                 # Count working days (exclude weekends and holidays)
                 if not is_non_working_day:
@@ -478,7 +487,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'name': holiday_info['name'] if holiday_info else 'Holiday',
                         'type': holiday_info['type'] if holiday_info else 'unknown'
                     })
-                if is_weekend:
+                if is_holiday:
                     weekend_days.append(current_date.strftime('%Y-%m-%d'))
                 
                 if attendance_record:
@@ -539,7 +548,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                                 'regular_hours': f"{regular_hours:.2f}",
                                 'overtime_hours': f"{overtime_hours:.2f}",
                                 'status': attendance_record.status,
-                                'is_weekend': is_weekend,
+                                'is_weekend': is_holiday,
                                 'is_holiday': is_holiday,
                                 'is_non_working_day': is_non_working_day,
                                 'holiday_info': holiday_info,
@@ -565,7 +574,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                                 'regular_hours': f"{regular_hours:.2f}",
                                 'overtime_hours': f"{overtime_hours:.2f}",
                                 'status': attendance_record.status,
-                                'is_weekend': is_weekend,
+                                'is_weekend': is_holiday,
                                 'is_holiday': is_holiday,
                                 'is_non_working_day': is_non_working_day,
                                 'holiday_info': holiday_info,
@@ -588,7 +597,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             'regular_hours': f"{regular_hours:.2f}",
                             'overtime_hours': f"{overtime_hours:.2f}",
                             'status': attendance_record.status,
-                            'is_weekend': is_weekend,
+                            'is_weekend': is_holiday,
                             'is_holiday': is_holiday,
                             'is_non_working_day': is_non_working_day,
                             'holiday_info': holiday_info,
@@ -610,12 +619,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'total_worked_hours': '0.00',
                         'regular_hours': '0.00',
                         'overtime_hours': '0.00',
-                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
-                        'is_weekend': is_weekend,
+                        'status': 'holiday' if is_holiday else ('weekend' if is_holiday else 'no_record'),
+                        'is_weekend': is_holiday,
                         'is_holiday': is_holiday,
                         'is_non_working_day': is_non_working_day,
                         'holiday_info': holiday_info,
-                        'notes': holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'No attendance record'),
+                        'notes': holiday_info['name'] if holiday_info else ('Weekend' if is_holiday else 'No attendance record'),
                         'check_in_location': 'N/A',
                         'check_out_location': 'N/A'
                     }
@@ -978,7 +987,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         try:
             employee_id = request.query_params.get('employee_id')
             report_date = request.query_params.get('date')  # Format: YYYY-MM-DD
-            strict_attendance = request.query_params.get('strict_attendance', 'true').lower() == 'true'
+            strict_attendance = request.query_params.get('strict_attendance', 'false').lower() == 'true'
             
             if not all([employee_id, report_date]):
                 return Response(
