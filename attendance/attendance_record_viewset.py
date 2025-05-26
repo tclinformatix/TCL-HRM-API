@@ -718,9 +718,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @action(detail=False, methods=['get'], url_path='employee-weekly-worked-hours')
-    def employee_weekly_worked_hours(self, request):
-        """Get daily worked hours for an employee for a specific week."""
+    @action(detail=False, methods=['get'], url_path='employee-weekly-report')
+    def employee_weekly_report(self, request):
+        """Get Weekly report of an employee."""
         try:
             employee_id = request.query_params.get('employee_id')
             week_start = request.query_params.get('week_start') 
@@ -794,6 +794,86 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 'total_weekly_hours': round(total_weekly_hours, 2),
                 'days_worked': len(daily_worked_hours)
             })
+            
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=False, methods=['get'], url_path='employee-daily-report')
+    def employee_daily_report(self, request):
+        """Get daily attendance report of an employee"""
+        try:
+            employee_id = request.query_params.get('employee_id')
+            date = request.query_params.get('date')  # Format: YYYY-MM-DD
+            
+            if not all([employee_id, date]):
+                return Response(
+                    {"detail": "employee_id and date are required."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Parse date
+            try:
+                attendance_date = datetime.strptime(date, '%Y-%m-%d').date()
+            except ValueError:
+                return Response(
+                    {"detail": "Invalid date format. Use YYYY-MM-DD."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get employee
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response(
+                    {"detail": f"Employee with ID {employee_id} not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Get attendance record for specific date
+            try:
+                attendance_record = AttendanceRecord.objects.get(
+                    employee=employee,
+                    date=attendance_date
+                )
+            except AttendanceRecord.DoesNotExist:
+                return Response(
+                    {"detail": f"No attendance record found for {employee_id} on {date}."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Calculate working hours
+            daily_working_hours = 0
+            
+            if attendance_record.check_in_time and attendance_record.check_out_time:
+                time_diff = attendance_record.check_out_time - attendance_record.check_in_time
+                daily_working_hours = time_diff.total_seconds() / 3600
+            elif attendance_record.workhours:
+                daily_working_hours = float(attendance_record.workhours)
+            
+            # Response structure
+            response_data = {
+                'employee_id': employee_id,
+                'employee_name': employee.employee_full_name(),
+                'date': attendance_date.strftime('%Y-%m-%d'),
+                'day_name': attendance_date.strftime('%A'),
+                'attendance_details': {
+                    'status': attendance_record.status,
+                    'check_in_time': attendance_record.check_in_time.strftime('%H:%M:%S') if attendance_record.check_in_time else None,
+                    'check_out_time': attendance_record.check_out_time.strftime('%H:%M:%S') if attendance_record.check_out_time else None,
+                    'daily_working_hours': daily_working_hours,
+                    'stored_workhours': float(attendance_record.workhours) if attendance_record.workhours else 0,
+                    'overtime_hours': float(attendance_record.overtime_hours) if attendance_record.overtime_hours else 0,
+                    'is_regularized': attendance_record.is_regularized
+                },
+                'check_details': {
+                    'check_in_method': attendance_record.check_in_method,
+                    'check_out_method': attendance_record.check_out_method,
+                    'check_in_location': attendance_record.check_in_location,
+                    'check_out_location': attendance_record.check_out_location
+                }
+            }
+            
+            return Response(response_data)
             
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
