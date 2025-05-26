@@ -15,6 +15,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 from datetime import timedelta
 
+load_dotenv()
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 # Load project environment variable from .env file
@@ -51,6 +53,7 @@ INSTALLED_APPS = [
     'rest_framework_simplejwt.token_blacklist',
     'django_countries',
     'django_celery_beat',
+    'corsheaders',
     # Applications
     'business_company',
     'employee',
@@ -64,6 +67,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'corsheaders.middleware.CorsMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -77,11 +81,27 @@ MIDDLEWARE = [
 ROOT_URLCONF = 'tcl_hrm_api.urls'
 
 
+
+# Update CORS settings
+if project_environment == 'development':
+    CORS_ALLOWED_ORIGINS = [
+        "http://localhost:2186",
+        "http://localhost:3000",  # React frontend domain
+        "http://192.168.68.109:3000",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:8000",
+        "http://localhost:5173",
+    ]
+elif project_environment == 'production':
+    CORS_ALLOWED_ORIGINS = [
+        "http://localhost:2186",  # React frontend domain
+    ]
+
 # CORS Settings
 if DEBUG==True:
-    CORS_ORIGIN_ALLOW_ALL = True
+    CORS_ALLOW_ALL_ORIGINS = True
 else:
-    CORS_ORIGIN_ALLOW_ALL = False
+    CORS_ALLOW_ALL_ORIGINS = False
 
 CORS_ALLOW_CREDENTIALS = True
 
@@ -243,6 +263,20 @@ elif project_environment=='production':
         'SLIDING_TOKEN_REFRESH_LIFETIME': timedelta(days=1),
     }
 
+
+if project_environment=='development':
+    CSRF_TRUSTED_ORIGINS = [
+        'http://localhost:3000',
+        'http://192.168.68.109:3000',
+        'http://127.0.0.1:3000',
+        'http://127.0.0.1:8000',
+        "http://localhost:5173",
+    ]
+elif project_environment=='production':
+    CSRF_TRUSTED_ORIGINS = [
+    'http://localhost:2186',
+
+    ]
 
 # Internationalization
 # https://docs.djangoproject.com/en/5.2/topics/i18n/
