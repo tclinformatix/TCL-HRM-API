@@ -299,7 +299,7 @@ class CompanyLocation(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE)
     name = models.CharField(max_length=255)
     location_type = models.CharField(max_length=10, choices=LOCATION_TYPES, default='HQ')
-    location_id_prefix=models.IntegerField(default=0, help_text="Enter the location ID prefix which will be used to generate the Employee ID",null=False, blank=False)
+    location_id_prefix=models.CharField(default='0', help_text="Enter the location ID prefix which will be used to generate the Employee ID",null=False, blank=False)
     
     address_line1 = models.CharField(max_length=255)
     address_line2 = models.CharField(max_length=255, blank=True)
@@ -344,6 +344,8 @@ class CompanyDepartment(models.Model):
     department_type = models.ManyToManyField(DepartmentType,null=True, blank=True)
     description = models.TextField(blank=True)
     parent_department = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, verbose_name='Parent Department')
+    
+    department_id_prefix=models.CharField(default='0', help_text="Enter the department ID prefix which will be used to generate the Employee ID",null=False, blank=False)
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -490,11 +492,8 @@ class EmployeeIDCreationSettings(models.Model):
         help_text="Analyze existing employee IDs to determine next sequence number"
     )
     
-    # Tracking (now updated based on existing data analysis)
-    last_generated_number = models.PositiveIntegerField(
-        default=0,
-        help_text="Last generated sequence number (auto-updated from existing data)"
-    )
+    # REMOVED: last_generated_number field as it causes conflicts
+    # We now rely purely on existing data analysis
     
     # Validation settings
     allow_duplicates = models.BooleanField(
@@ -563,7 +562,10 @@ class EmployeeIDCreationSettings(models.Model):
         if not self.use_department_prefix or not department:
             return ""
         
-        prefix = department.name[:3] if department.name else ""
+        if hasattr(department, 'department_id_prefix') and department.department_id_prefix:
+            prefix = str(department.department_id_prefix)
+        else:
+            prefix = department.name[:3] if department.name else ""
         return self._format_case(prefix)
     
     def _format_case(self, text):
@@ -595,17 +597,16 @@ class EmployeeIDCreationSettings(models.Model):
             return None
         
         try:
-            # Remove the expected prefix if provided
+            # If we have an expected prefix, remove it and get the number
             if expected_prefix:
-                # Create a regex pattern that accounts for separators
-                prefix_pattern = re.escape(expected_prefix)
-                # Replace escaped separators with flexible separator pattern
-                prefix_pattern = prefix_pattern.replace(r'\-', r'[-_]?').replace(r'\_', r'[-_]?')
-                
-                # Try to match and extract number after prefix
-                match = re.search(rf'^{prefix_pattern}(\d+)$', employee_id, re.IGNORECASE)
-                if match:
-                    return int(match.group(1))
+                if employee_id.startswith(expected_prefix):
+                    # Remove the prefix and get the remaining part
+                    remaining = employee_id[len(expected_prefix):]
+                    # Extract the first number found
+                    numbers = re.findall(r'\d+', remaining)
+                    if numbers:
+                        return int(numbers[0])  # Take the first number after prefix
+                return None  # Doesn't match expected prefix
             
             # Fallback: extract the last sequence of digits
             numbers = re.findall(r'\d+', employee_id)
@@ -621,6 +622,7 @@ class EmployeeIDCreationSettings(models.Model):
     def analyze_existing_employee_ids(self, location=None, department=None):
         """
         Analyze existing employee IDs to determine the highest sequence number
+        for the SPECIFIC prefix combination
         
         Args:
             location: CompanyLocation instance (optional)
@@ -631,7 +633,7 @@ class EmployeeIDCreationSettings(models.Model):
         """
         from employee.models import EmployeeBasicInformation
         
-        # Get expected prefix pattern for this combination
+        # Get expected prefix pattern for this specific combination
         expected_prefix = self._build_expected_prefix(location, department)
         
         # Get all employees from this company
@@ -639,19 +641,17 @@ class EmployeeIDCreationSettings(models.Model):
             employee_company=self.company
         )
         
-        # If we're looking for specific location/department combinations, filter further
-        if location and self.use_location_prefix:
-            existing_employees = existing_employees.filter(employee_working_location=location)
-        
-        if department and self.use_department_prefix:
-            existing_employees = existing_employees.filter(employee_department=department)
-        
         max_number = 0
         matching_ids = []
         analyzed_ids = []
         
         for employee in existing_employees:
             employee_id = employee.employee_id
+            
+            # FIXED: Only analyze IDs that START with the expected prefix
+            if expected_prefix and not employee_id.startswith(expected_prefix):
+                continue  # Skip IDs that don't match the prefix pattern
+            
             extracted_number = self._extract_number_from_employee_id(employee_id, expected_prefix)
             
             analyzed_ids.append({
@@ -660,6 +660,7 @@ class EmployeeIDCreationSettings(models.Model):
                 'matches_pattern': extracted_number is not None
             })
             
+            # Only count IDs that match the EXACT prefix pattern
             if extracted_number is not None:
                 matching_ids.append(employee_id)
                 max_number = max(max_number, extracted_number)
@@ -678,10 +679,9 @@ class EmployeeIDCreationSettings(models.Model):
         company_prefix = self.get_company_prefix()
         location_prefix = self.get_location_prefix(location)
         department_prefix = self.get_department_prefix(department)
-        
+
         # Build prefix according to format (without the number part)
         prefix_format = self.id_format.replace('{id_number}', '')
-        
         try:
             expected_prefix = prefix_format.format(
                 company_prefix=company_prefix,
@@ -692,34 +692,25 @@ class EmployeeIDCreationSettings(models.Model):
             # Fallback: just concatenate available prefixes
             parts = [p for p in [company_prefix, location_prefix, department_prefix] if p]
             expected_prefix = (self.separator or '').join(parts)
-        
         return expected_prefix
     
     def get_next_number(self, location=None, department=None):
         """
-        Get the next available number in sequence, considering existing employee IDs
+        Get the next available number in sequence for the SPECIFIC prefix combination
         
         Args:
             location: CompanyLocation instance (optional)
             department: CompanyDepartment instance (optional)
             
         Returns:
-            int: Next available sequence number
+            int: Next available sequence number for this specific prefix combination
         """
-        if self.analyze_existing_ids:
-            # Analyze existing IDs to find the highest number
-            analysis = self.analyze_existing_employee_ids(location, department)
-            existing_max = analysis['max_number']
-            
-            # Use the higher of: existing max + 1, last generated + 1, or starting number
-            next_number = max(
-                existing_max + 1,
-                self.last_generated_number + 1,
-                self.starting_number
-            )
-        else:
-            # Use the traditional approach
-            next_number = max(self.last_generated_number + 1, self.starting_number)
+        # Always analyze existing IDs for the specific prefix combination
+        analysis = self.analyze_existing_employee_ids(location, department)
+        existing_max = analysis['max_number']
+        
+        # Use the higher of: existing max + 1 or starting number
+        next_number = max(existing_max + 1, self.starting_number)
         
         return next_number
     
@@ -743,7 +734,7 @@ class EmployeeIDCreationSettings(models.Model):
         """
         from employee.models import EmployeeBasicInformation
         
-        # Get prefixes
+        # Get prefixes for this specific combination
         company_prefix = self.get_company_prefix()
         location_prefix = self.get_location_prefix(location)
         department_prefix = self.get_department_prefix(department)
@@ -753,6 +744,7 @@ class EmployeeIDCreationSettings(models.Model):
         attempts = 0
         
         while attempts < max_attempts:
+            # Get next number for this specific prefix combination
             next_number = self.get_next_number(location, department)
             formatted_number = self.format_number(next_number)
             
@@ -771,28 +763,13 @@ class EmployeeIDCreationSettings(models.Model):
             
             # Check if ID already exists (unless duplicates are allowed)
             if self.allow_duplicates or not EmployeeBasicInformation.objects.filter(employee_id=employee_id).exists():
-                # Update last generated number
-                self.last_generated_number = next_number
-                self.save(update_fields=['last_generated_number', 'updated_at'])
+                # No need to update any tracking field - we rely on existing data
                 return employee_id
             
-            # If ID exists, increment and try again
-            self.last_generated_number = next_number
+            # If ID exists, this shouldn't happen with our logic, but increment attempts
             attempts += 1
         
         raise ValueError(f"Could not generate unique employee ID after {max_attempts} attempts")
-    
-    def sync_with_existing_data(self):
-        """
-        Synchronize the last_generated_number with existing employee data
-        This should be called when settings are updated or periodically
-        """
-        analysis = self.analyze_existing_employee_ids()
-        if analysis['max_number'] > self.last_generated_number:
-            self.last_generated_number = analysis['max_number']
-            self.save(update_fields=['last_generated_number', 'updated_at'])
-        
-        return analysis
     
     def preview_format(self, location=None, department=None):
         """
@@ -805,7 +782,7 @@ class EmployeeIDCreationSettings(models.Model):
         location_prefix = self.get_location_prefix(location)
         department_prefix = self.get_department_prefix(department)
         
-        # Get next number (this will analyze existing data if enabled)
+        # Get next number for this specific combination
         next_number = self.get_next_number(location, department)
         sample_number = self.format_number(next_number)
         
@@ -816,9 +793,8 @@ class EmployeeIDCreationSettings(models.Model):
             id_number=sample_number
         )
         
-        analysis = None
-        if self.analyze_existing_ids:
-            analysis = self.analyze_existing_employee_ids(location, department)
+        # Get analysis for this specific combination
+        analysis = self.analyze_existing_employee_ids(location, department)
         
         return {
             'preview_id': preview_id,
@@ -830,6 +806,37 @@ class EmployeeIDCreationSettings(models.Model):
                 'department': department_prefix
             }
         }
+    
+    def get_stats_by_combination(self):
+        """
+        Get statistics for all location/department combinations
+        """
+        from employee.models import EmployeeBasicInformation
+        from business_company.models import CompanyLocation, CompanyDepartment
+        
+        stats = []
+        
+        # Get all locations for this company
+        locations = CompanyLocation.objects.filter(company=self.company)
+        departments = CompanyDepartment.objects.filter(company=self.company) if self.use_department_prefix else [None]
+        
+        if not self.use_location_prefix:
+            locations = [None]
+        
+        for location in locations:
+            for department in departments:
+                analysis = self.analyze_existing_employee_ids(location, department)
+                
+                stats.append({
+                    'location': location.name if location else 'No Location',
+                    'department': department.name if department else 'No Department',
+                    'expected_prefix': analysis['expected_prefix'],
+                    'max_number': analysis['max_number'],
+                    'matching_count': analysis['matching_count'],
+                    'next_number': self.get_next_number(location, department)
+                })
+        
+        return stats
     
     def __str__(self):
         preview = self.preview_format()

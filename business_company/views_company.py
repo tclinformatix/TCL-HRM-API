@@ -549,8 +549,42 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ViewSet):
     queryset = EmployeeIDCreationSettings.objects.all()
     permission_classes = [IsAuthenticated]
     
-    @action(detail=False, methods=['POST'], url_path='get-preview-by-location', url_name='get-preview-by-location')
-    def get_preview_of_employee_id_settings_by_location(self, request, *args, **kwargs):
+    @action(detail=False,methods=['POST'],url_path='generate-employee-id', url_name='generate-employee-id')
+    def generate_employee_id(self, request, *args, **kwargs):
+        """
+        Generates a new employee ID based on the provided settings and location.
+        """
+        get_location_id = request.data.get('location_id')
+        get_department_id = request.data.get('department_id', None)
+        
+        if not get_location_id:
+            return Response(
+                {'error': 'Location ID is required within the request data'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            location = CompanyLocation.objects.get(pk=get_location_id)
+            settings = EmployeeIDCreationSettings.objects.get(company=location.company)
+            if settings:
+                new_employee_id = EmployeeID.generate_employee_id(settings, location, CompanyDepartment.objects.get(pk=get_department_id) if get_department_id else None)
+                print(f"New Employee ID: {new_employee_id}")
+                return Response(
+                    {'new_employee_id': new_employee_id},
+                    status=status.HTTP_200_OK
+                )
+        except CompanyLocation.DoesNotExist:
+            return Response({'error': 'Location not found with this ID'}, status=status.HTTP_404_NOT_FOUND)
+        except EmployeeIDCreationSettings.DoesNotExist:
+            return Response({'error': 'Employee ID settings not found for this company'}, status=status.HTTP_404_NOT_FOUND)    
+        
+        return Response(
+            {'message': 'Location ID received successfully'},
+            status=status.HTTP_200_OK
+        )
+    
+    @action(detail=False, methods=['POST'], url_path='get-preview', url_name='get-preview')
+    def get_preview_of_employee_id(self, request, *args, **kwargs):
         """
         Retrieves a preview of the next employee ID based on the provided settings and location.
         """
@@ -566,7 +600,7 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ViewSet):
                 location= CompanyLocation.objects.get(pk=get_location_id)
                 settings = EmployeeIDCreationSettings.objects.get(company=location.company)
                 if settings:
-                    preview = EmployeeID.get_preview_of_employee_id_settings_by_location(settings, location)
+                    preview = EmployeeID.get_preview_of_employee_id(settings, location)
                     print(f"Next ID: {preview['preview_id']}")
                     print(f"Analysis found {preview['analysis']['matching_count']} existing IDs")
                     print(f"Highest existing number: {preview['analysis']['max_number']}")
