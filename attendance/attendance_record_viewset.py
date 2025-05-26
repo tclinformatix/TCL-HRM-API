@@ -502,6 +502,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         try:
             employee_id = request.query_params.get('employee_id')
             month = request.query_params.get('month')  # Format: YYYY-MM
+            strict_attendance = request.query_params.get('strict_attendance', 'false').lower() == 'true'
             
             if not all([employee_id, month]):
                 return Response(
@@ -532,6 +533,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
+            # Get company for holiday checking
+            company = employee.employee_company
+            if not company:
+                return Response(
+                    {"detail": "Employee has no associated company."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
             # Get attendance records for the month
             start_date = date(year, month_num, 1)
             if month_num == 12:
@@ -543,6 +552,22 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 employee=employee,
                 date__range=[start_date, end_date]
             ).order_by('date')
+            
+            # Initialize BiotimeService if strict_attendance is enabled
+            biotime_service = None
+            if strict_attendance:
+                try:
+                    company_id = company.id
+                    biotime_service = BiotimeService(company_id)
+                    # Authenticate once for the month
+                    if not biotime_service.authenticate():
+                        # If authentication fails, fall back to non-strict mode
+                        strict_attendance = False
+                        biotime_service = None
+                except Exception as e:
+                    # If BiotimeService initialization fails, fall back to non-strict mode
+                    strict_attendance = False
+                    biotime_service = None
             
             # Get employee's work schedule for the month
             work_schedule = EmployeeWorkSchedule.objects.filter(
@@ -573,6 +598,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             total_regular_hours = 0
             total_overtime_hours = 0
             
+            # Holiday tracking
+            holiday_days = []
+            weekend_days = []
+            working_days_count = 0
+            
             # Create a record for each day of the month
             current_date = start_date
             while current_date <= end_date:
@@ -582,11 +612,67 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 # Get weekday name
                 weekday = current_date.strftime('%A')
                 
-                if attendance_record:
-                    # Format times
-                    clock_in = attendance_record.check_in_time.strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--'
-                    clock_out = attendance_record.check_out_time.strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--'
+                # Check if it's a weekend (Saturday=5, Sunday=6)
+                is_weekend = current_date.weekday() >= 4
+                
+                # Check if it's a company holiday
+                is_holiday = Holiday.is_date_off(company, current_date)
+                
+                # Get holiday details if it's a holiday
+                holiday_info = None
+                if is_holiday:
+                    # Find the specific holiday record
+                    from django.db.models import Q
+                    holiday_record = Holiday.objects.filter(
+                        company=company
+                    ).filter(
+                        # Single or multi-day holiday matches
+                        Q(date=current_date, end_date__isnull=True) | 
+                        Q(date__lte=current_date, end_date__gte=current_date) |
+                        # Monthly recurring (same day of month)
+                        Q(is_recurring_monthly=True, date__day=current_date.day) |
+                        # Yearly recurring (same day and month)
+                        Q(is_recurring_yearly=True, date__day=current_date.day, date__month=current_date.month)
+                    ).first()
                     
+                    # If not found, check weekly recurring holidays
+                    if not holiday_record:
+                        day_name = current_date.strftime('%A').lower()
+                        holiday_record = Holiday.objects.filter(
+                            company=company,
+                            is_recurring_weekly=True,
+                            non_working_days__icontains=day_name
+                        ).first()
+                    
+                    if holiday_record:
+                        holiday_type = 'weekly' if holiday_record.is_recurring_weekly else \
+                                    'monthly' if holiday_record.is_recurring_monthly else \
+                                    'yearly' if holiday_record.is_recurring_yearly else 'one-time'
+                        
+                        holiday_info = {
+                            'name': holiday_record.name,
+                            'type': holiday_type,
+                            'description': holiday_record.description or ''
+                        }
+                
+                # Determine if it's a non-working day (weekend OR holiday)
+                is_non_working_day = is_weekend or is_holiday
+                
+                # Count working days (exclude weekends and holidays)
+                if not is_non_working_day:
+                    working_days_count += 1
+                
+                # Track holiday and weekend days for summary
+                if is_holiday:
+                    holiday_days.append({
+                        'date': current_date.strftime('%Y-%m-%d'),
+                        'name': holiday_info['name'] if holiday_info else 'Holiday',
+                        'type': holiday_info['type'] if holiday_info else 'unknown'
+                    })
+                if is_weekend:
+                    weekend_days.append(current_date.strftime('%Y-%m-%d'))
+                
+                if attendance_record:
                     # Calculate worked hours
                     worked_hours = attendance_record.workhours or 0
                     overtime_hours = attendance_record.overtime_hours or 0
@@ -597,31 +683,113 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     total_regular_hours += regular_hours
                     total_overtime_hours += overtime_hours
                     
-                    # Determine if it's a working day or weekend/holiday
-                    is_weekend = current_date.weekday() >= 5  # Saturday = 5, Sunday = 6
-                    
-                    record_data = {
-                        'employee_id': employee.employee_id,
-                        'first_name': employee.employee_first_name,
-                        'department_name': employee.employee_department.department_name if employee.employee_department else 'N/A',
-                        'date': current_date.strftime('%Y-%m-%d'),
-                        'weekday': weekday,
-                        'clock_in': clock_in,
-                        'clock_out': clock_out,
-                        'duty_duration_hours': f"{duty_duration_hours:.2f}",
-                        'total_worked_hours': f"{worked_hours:.2f}",
-                        'regular_hours': f"{regular_hours:.2f}",
-                        'overtime_hours': f"{overtime_hours:.2f}",
-                        'status': attendance_record.status,
-                        'is_weekend': is_weekend,
-                        'notes': attendance_record.notes or '',
-                        'check_in_location': attendance_record.check_in_location or 'N/A',
-                        'check_out_location': attendance_record.check_out_location or 'N/A'
-                    }
+                    if strict_attendance and biotime_service:
+                        # Fetch all punch records for this date
+                        try:
+                            date_str = current_date.strftime('%Y-%m-%d')
+                            biotime_records = biotime_service.fetch_all_records(date_str)
+                            
+                            # Filter records for this specific employee
+                            emp_code = employee_id
+                            if company.employee_id_prefix:
+                                # Remove prefix if it exists for matching
+                                prefix = company.employee_id_prefix
+                                if emp_code.startswith(prefix):
+                                    emp_code = emp_code[len(prefix):]
+                            
+                            employee_punches = [
+                                record for record in biotime_records 
+                                if record.get('emp_code') == emp_code
+                            ]
+                            
+                            # Sort punches by time
+                            sorted_punches = sorted(employee_punches, key=lambda x: x['punch_time'])
+                            
+                            # Format all punch times
+                            all_punches = []
+                            for punch in sorted_punches:
+                                punch_datetime = datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                                all_punches.append({
+                                    'time': punch_datetime.strftime('%H:%M:%S'),
+                                    'location': punch.get('area_alias', 'Unknown'),
+                                    'terminal': punch.get('terminal_alias', 'Unknown')
+                                })
+                            
+                            record_data = {
+                                'employee_id': employee.employee_id,
+                                'first_name': employee.employee_first_name,
+                                'department_name': employee.employee_department.department_name if employee.employee_department else 'N/A',
+                                'date': current_date.strftime('%Y-%m-%d'),
+                                'weekday': weekday,
+                                'clock_in': attendance_record.check_in_time.strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                                'clock_out': attendance_record.check_out_time.strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                                'all_punches': all_punches,  # All punch times with details
+                                'total_punches': len(all_punches),
+                                'duty_duration_hours': f"{duty_duration_hours:.2f}",
+                                'total_worked_hours': f"{worked_hours:.2f}",
+                                'regular_hours': f"{regular_hours:.2f}",
+                                'overtime_hours': f"{overtime_hours:.2f}",
+                                'status': attendance_record.status,
+                                'is_weekend': is_weekend,
+                                'is_holiday': is_holiday,
+                                'is_non_working_day': is_non_working_day,
+                                'holiday_info': holiday_info,
+                                'notes': attendance_record.notes or '',
+                                'check_in_location': attendance_record.check_in_location or 'N/A',
+                                'check_out_location': attendance_record.check_out_location or 'N/A'
+                            }
+                        except Exception as e:
+                            # If fetching punch data fails, fall back to regular format
+                            record_data = {
+                                'employee_id': employee.employee_id,
+                                'first_name': employee.employee_first_name,
+                                'department_name': employee.employee_department.department_name if employee.employee_department else 'N/A',
+                                'date': current_date.strftime('%Y-%m-%d'),
+                                'weekday': weekday,
+                                'clock_in': attendance_record.check_in_time.strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                                'clock_out': attendance_record.check_out_time.strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                                'all_punches': [],
+                                'total_punches': 0,
+                                'punch_fetch_error': str(e),
+                                'duty_duration_hours': f"{duty_duration_hours:.2f}",
+                                'total_worked_hours': f"{worked_hours:.2f}",
+                                'regular_hours': f"{regular_hours:.2f}",
+                                'overtime_hours': f"{overtime_hours:.2f}",
+                                'status': attendance_record.status,
+                                'is_weekend': is_weekend,
+                                'is_holiday': is_holiday,
+                                'is_non_working_day': is_non_working_day,
+                                'holiday_info': holiday_info,
+                                'notes': attendance_record.notes or '',
+                                'check_in_location': attendance_record.check_in_location or 'N/A',
+                                'check_out_location': attendance_record.check_out_location or 'N/A'
+                            }
+                    else:
+                        # Regular format (non-strict mode)
+                        record_data = {
+                            'employee_id': employee.employee_id,
+                            'first_name': employee.employee_first_name,
+                            'department_name': employee.employee_department.department_name if employee.employee_department else 'N/A',
+                            'date': current_date.strftime('%Y-%m-%d'),
+                            'weekday': weekday,
+                            'clock_in': attendance_record.check_in_time.strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                            'clock_out': attendance_record.check_out_time.strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                            'duty_duration_hours': f"{duty_duration_hours:.2f}",
+                            'total_worked_hours': f"{worked_hours:.2f}",
+                            'regular_hours': f"{regular_hours:.2f}",
+                            'overtime_hours': f"{overtime_hours:.2f}",
+                            'status': attendance_record.status,
+                            'is_weekend': is_weekend,
+                            'is_holiday': is_holiday,
+                            'is_non_working_day': is_non_working_day,
+                            'holiday_info': holiday_info,
+                            'notes': attendance_record.notes or '',
+                            'check_in_location': attendance_record.check_in_location or 'N/A',
+                            'check_out_location': attendance_record.check_out_location or 'N/A'
+                        }
                 else:
                     # No attendance record for this date
-                    is_weekend = current_date.weekday() >= 5
-                    record_data = {
+                    base_record = {
                         'employee_id': employee.employee_id,
                         'first_name': employee.employee_first_name,
                         'department_name': employee.employee_department.department_name if employee.employee_department else 'N/A',
@@ -633,30 +801,44 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'total_worked_hours': '0.00',
                         'regular_hours': '0.00',
                         'overtime_hours': '0.00',
-                        'status': 'no_record',
+                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
                         'is_weekend': is_weekend,
-                        'notes': 'No attendance record',
+                        'is_holiday': is_holiday,
+                        'is_non_working_day': is_non_working_day,
+                        'holiday_info': holiday_info,
+                        'notes': holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'No attendance record'),
                         'check_in_location': 'N/A',
                         'check_out_location': 'N/A'
                     }
+                    
+                    if strict_attendance:
+                        base_record.update({
+                            'all_punches': [],
+                            'total_punches': 0
+                        })
+                    
+                    record_data = base_record
                 
                 detailed_records.append(record_data)
                 current_date += timedelta(days=1)
             
             # Calculate summary statistics
             total_days = (end_date - start_date).days + 1
-            working_days = len([r for r in detailed_records if not r['is_weekend']])
-            weekends = len([r for r in detailed_records if r['is_weekend']])
+            weekends = len(weekend_days)
+            holidays = len(holiday_days)
             
+            # Get attendance statistics (only from actual attendance records)
             present_days = attendance_records.filter(status='present').count()
             absent_days = attendance_records.filter(status='absent').count()
             late_days = attendance_records.filter(status='late').count()
             half_days = attendance_records.filter(status='half day').count()
             on_leave_days = attendance_records.filter(status='on leave').count()
-            no_record_days = total_days - attendance_records.count()
             
-            # Calculate attendance percentage
-            attendance_percentage = (present_days / working_days * 100) if working_days > 0 else 0
+            # Days with no attendance records (excluding holidays and weekends)
+            no_record_days = working_days_count - attendance_records.count()
+            
+            # Calculate attendance percentage based on working days only
+            attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
             
             # Log the report generation
             self.create_log(
@@ -667,26 +849,33 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'report_type': 'detailed_monthly',
                     'employee_id': employee_id,
                     'month': month,
-                    'total_records': len(detailed_records)
+                    'strict_attendance': strict_attendance,
+                    'total_records': len(detailed_records),
+                    'working_days': working_days_count,
+                    'holidays': holidays,
+                    'weekends': weekends
                 }
             )
             
-            return Response({
+            response_data = {
+                'strict_attendance_mode': strict_attendance,
                 'employee_info': {
                     'employee_id': employee.employee_id,
                     'full_name': employee.employee_full_name(),
                     'first_name': employee.employee_first_name,
                     'last_name': employee.employee_last_name,
                     'department': employee.employee_department.department_name if employee.employee_department else 'N/A',
-                    'company': employee.employee_company.name if employee.employee_company else 'N/A'
+                    'company': company.name if company else 'N/A'
                 },
                 'report_period': {
                     'month': month,
                     'start_date': start_date.strftime('%Y-%m-%d'),
                     'end_date': end_date.strftime('%Y-%m-%d'),
                     'total_days': total_days,
-                    'working_days': working_days,
-                    'weekends': weekends
+                    'working_days': working_days_count,
+                    'weekends': weekends,
+                    'holidays': holidays,
+                    'non_working_days': weekends + holidays
                 },
                 'work_schedule': {
                     'duty_duration_hours': f"{duty_duration_hours:.2f}",
@@ -696,24 +885,36 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 },
                 'summary': {
                     'total_days': total_days,
-                    'working_days': working_days,
+                    'working_days': working_days_count,
                     'weekends': weekends,
+                    'holidays': holidays,
+                    'non_working_days': weekends + holidays,
                     'present_days': present_days,
                     'absent_days': absent_days,
                     'late_days': late_days,
                     'half_days': half_days,
                     'on_leave_days': on_leave_days,
-                    'no_record_days': no_record_days,
+                    'no_record_days': max(0, no_record_days),
                     'attendance_percentage': f"{attendance_percentage:.1f}%"
                 },
                 'time_summary': {
                     'total_worked_hours': f"{total_worked_hours:.2f}",
                     'total_regular_hours': f"{total_regular_hours:.2f}",
                     'total_overtime_hours': f"{total_overtime_hours:.2f}",
-                    'average_daily_hours': f"{total_worked_hours / working_days:.2f}" if working_days > 0 else "0.00"
+                    'average_daily_hours': f"{total_worked_hours / working_days_count:.2f}" if working_days_count > 0 else "0.00"
+                },
+                'holiday_details': {
+                    'total_holidays': len(holiday_days),
+                    'holiday_list': holiday_days
+                },
+                'weekend_details': {
+                    'total_weekends': len(weekend_days),
+                    'weekend_dates': weekend_days
                 },
                 'detailed_attendance': detailed_records
-            })
+            }
+            
+            return Response(response_data)
             
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
