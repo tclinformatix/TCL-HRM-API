@@ -201,7 +201,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             return Response({
                 'date': date_str,
-                'is_weekend': target_date.weekday() >= 5,
                 'weekday': target_date.strftime('%A'),
                 'is_holiday': is_holiday,
                 'holiday_name': holiday_name,
