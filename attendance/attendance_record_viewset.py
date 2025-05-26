@@ -919,12 +919,13 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @action(detail=False, methods=['get'], url_path='employee-weekly-report')
+    @action(detail=False, methods=['GET'], url_path='employee-weekly-report')
     def employee_weekly_report(self, request):
-        """Get Weekly report of an employee."""
+        """Get weekly attendance report for an employee."""
         try:
             employee_id = request.query_params.get('employee_id')
-            week_start = request.query_params.get('week_start') 
+            week_start = request.query_params.get('date')  # Format: YYYY-MM-DD
+            strict_attendance = request.query_params.get('strict_attendance', 'true').lower() == 'true'
             
             if not all([employee_id, week_start]):
                 return Response(
@@ -942,13 +943,24 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            # Get employee
+            # Get employee with related data
             try:
-                employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+                employee = EmployeeBasicInformation.objects.select_related(
+                    'employee_department',
+                    'employee_company'
+                ).get(employee_id=employee_id)
             except EmployeeBasicInformation.DoesNotExist:
                 return Response(
                     {"detail": f"Employee with ID {employee_id} not found."},
                     status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Get company for biotime service
+            company = employee.employee_company
+            if not company:
+                return Response(
+                    {"detail": "Employee has no associated company."},
+                    status=status.HTTP_400_BAD_REQUEST
                 )
             
             # Get attendance records for the week
@@ -958,55 +970,208 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 date__lte=end_date
             ).order_by('date')
             
-            # Calculate daily worked hours from actual check-in/check-out times
-            daily_worked_hours = []
+            # Initialize BiotimeService if strict_attendance is enabled
+            biotime_service = None
+            if strict_attendance:
+                try:
+                    company_id = company.id
+                    biotime_service = BiotimeService(company_id)
+                    # Authenticate once for the week
+                    if not biotime_service.authenticate():
+                        # If authentication fails, fall back to non-strict mode
+                        strict_attendance = False
+                        biotime_service = None
+                except Exception as e:
+                    # If BiotimeService initialization fails, fall back to non-strict mode
+                    strict_attendance = False
+                    biotime_service = None
+            
+            # Process each day of the week
+            daily_records = []
             total_weekly_hours = 0
+            total_regular_hours = 0
+            total_overtime_hours = 0
             
-            for record in attendance_records:
+            current_date = start_date
+            while current_date <= end_date:
+                # Find attendance record for this date
+                attendance_record = attendance_records.filter(date=current_date).first()
+                
+                # Get weekday name
+                weekday = current_date.strftime('%A')
+                
+                # Initialize daily data
                 daily_hours = 0
+                overtime_hours = 0
+                regular_hours = 0
+                all_punches = []
+                punch_fetch_error = None
                 
-                # Always calculate from check-in/check-out times if available
-                if record.check_in_time and record.check_out_time:
-                    time_diff = record.check_out_time - record.check_in_time
-                    daily_hours = round(time_diff.total_seconds() / 3600, 2)
+                if attendance_record:
+                    # Calculate worked hours
+                    worked_hours = attendance_record.workhours or 0
+                    overtime_hours = attendance_record.overtime_hours or 0
+                    regular_hours = max(0, worked_hours - overtime_hours)
+                    daily_hours = worked_hours
+                    
+                    # Add to weekly totals
+                    total_weekly_hours += daily_hours
+                    total_regular_hours += regular_hours
+                    total_overtime_hours += overtime_hours
+                    
+                    # Fetch punch data if strict_attendance is enabled
+                    if strict_attendance and biotime_service:
+                        try:
+                            date_str = current_date.strftime('%Y-%m-%d')
+                            biotime_records = biotime_service.fetch_all_records(date_str)
+                            
+                            # Filter records for this specific employee
+                            emp_code = employee_id
+                            if company.employee_id_prefix:
+                                prefix = company.employee_id_prefix
+                                if emp_code.startswith(prefix):
+                                    emp_code = emp_code[len(prefix):]
+                            
+                            employee_punches = [
+                                record for record in biotime_records 
+                                if record.get('emp_code') == emp_code
+                            ]
+                            
+                            # Sort punches by time
+                            sorted_punches = sorted(employee_punches, key=lambda x: x['punch_time'])
+                            
+                            # Format all punch times with location and terminal details
+                            for punch in sorted_punches:
+                                punch_datetime = datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                                all_punches.append({
+                                    'time': punch_datetime.strftime('%H:%M:%S'),
+                                    'location': punch.get('area_alias', 'Unknown'),
+                                    'terminal': punch.get('terminal_alias', 'Unknown')
+                                })
+                                
+                        except Exception as e:
+                            punch_fetch_error = f"Error fetching punch data: {str(e)}"
+                    
+                    # Create daily record
+                    daily_record = {
+                        'date': current_date.strftime('%Y-%m-%d'),
+                        'weekday': weekday,
+                        'clock_in': attendance_record.check_in_time.strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                        'clock_out': attendance_record.check_out_time.strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                        'total_worked_hours': f"{daily_hours:.2f}",
+                        'regular_hours': f"{regular_hours:.2f}",
+                        'overtime_hours': f"{overtime_hours:.2f}",
+                        'status': attendance_record.status,
+                        'notes': attendance_record.notes or '',
+                        'check_in_location': attendance_record.check_in_location or 'N/A',
+                        'check_out_location': attendance_record.check_out_location or 'N/A'
+                    }
+                    
+                    # Add punch data if strict_attendance is enabled
+                    if strict_attendance:
+                        daily_record.update({
+                            'all_punches': all_punches,
+                            'total_punches': len(all_punches),
+                            'punch_fetch_error': punch_fetch_error
+                        })
+                        
+                else:
+                    # No attendance record for this date
+                    daily_record = {
+                        'date': current_date.strftime('%Y-%m-%d'),
+                        'weekday': weekday,
+                        'clock_in': '--:--:--',
+                        'clock_out': '--:--:--',
+                        'total_worked_hours': '0.00',
+                        'regular_hours': '0.00',
+                        'overtime_hours': '0.00',
+                        'status': 'no_record',
+                        'notes': 'No attendance record',
+                        'check_in_location': 'N/A',
+                        'check_out_location': 'N/A'
+                    }
+                    
+                    # Add punch data if strict_attendance is enabled
+                    if strict_attendance:
+                        daily_record.update({
+                            'all_punches': [],
+                            'total_punches': 0,
+                            'punch_fetch_error': None
+                        })
                 
-                # Only fallback to stored workhours if no check times
-                elif record.workhours and record.workhours > 0:
-                    daily_hours = float(record.workhours)
-                
-                total_weekly_hours += daily_hours
-                
-                daily_worked_hours.append({
-                    'date': record.date.strftime('%Y-%m-%d'),
-                    'day_name': record.date.strftime('%A'),
-                    'daily_worked_hours': round(daily_hours, 2),
-                    'status': record.status,
-                    'check_in_time': record.check_in_time.strftime('%H:%M:%S') if record.check_in_time else None,
-                    'check_out_time': record.check_out_time.strftime('%H:%M:%S') if record.check_out_time else None,
-                    'stored_workhours': float(record.workhours) if record.workhours else 0
-                })
+                daily_records.append(daily_record)
+                current_date += timedelta(days=1)
             
-            return Response({
-                'employee_id': employee_id,
-                'employee_name': employee.employee_full_name(),
-                'week_start': start_date.strftime('%Y-%m-%d'),
-                'week_end': end_date.strftime('%Y-%m-%d'),
-                'daily_worked_hours': daily_worked_hours,
-                'total_weekly_hours': round(total_weekly_hours, 2),
-                'days_worked': len(daily_worked_hours)
-            })
+            # Calculate summary statistics
+            present_days = attendance_records.filter(status='present').count()
+            absent_days = attendance_records.filter(status='absent').count()
+            late_days = attendance_records.filter(status='late').count()
+            half_days = attendance_records.filter(status='half day').count()
+            on_leave_days = attendance_records.filter(status='on leave').count()
+            
+            # Log the report generation
+            self.create_log(
+                request=request,
+                action='REPORT',
+                model_name='AttendanceRecord',
+                changes={
+                    'report_type': 'weekly_attendance',
+                    'employee_id': employee_id,
+                    'week_start': week_start,
+                    'week_end': end_date.strftime('%Y-%m-%d'),
+                    'strict_attendance': strict_attendance,
+                    'total_records': len(daily_records),
+                    'days_worked': present_days
+                }
+            )
+            
+            response_data = {
+                'strict_attendance_mode': strict_attendance,
+                'employee_info': {
+                    'employee_id': employee.employee_id,
+                    'full_name': employee.employee_full_name(),
+                    'first_name': employee.employee_first_name,
+                    'last_name': employee.employee_last_name,
+                    'department': employee.employee_department.department_name if employee.employee_department else 'N/A',
+                    'company': company.name if company else 'N/A'
+                },
+                'report_period': {
+                    'week_start': start_date.strftime('%Y-%m-%d'),
+                    'week_end': end_date.strftime('%Y-%m-%d'),
+                    'total_days': 7
+                },
+                'summary': {
+                    'total_days': 7,
+                    'present_days': present_days,
+                    'absent_days': absent_days,
+                    'late_days': late_days,
+                    'half_days': half_days,
+                    'on_leave_days': on_leave_days,
+                    'no_record_days': 7 - attendance_records.count()
+                },
+                'time_summary': {
+                    'total_worked_hours': f"{total_weekly_hours:.2f}",
+                    'total_regular_hours': f"{total_regular_hours:.2f}",
+                    'total_overtime_hours': f"{total_overtime_hours:.2f}",
+                    'average_daily_hours': f"{total_weekly_hours / 7:.2f}"
+                },
+                'daily_attendance': daily_records
+            }
+            
+            return Response(response_data)
             
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @action(detail=False, methods=['get'], url_path='employee-daily-report')
+    @action(detail=False, methods=['GET'], url_path='employee-daily-report')
     def employee_daily_report(self, request):
-        """Get daily attendance report of an employee"""
+        """Get daily attendance report with all punch times for an employee."""
         try:
             employee_id = request.query_params.get('employee_id')
-            date = request.query_params.get('date')  # Format: YYYY-MM-DD
+            report_date = request.query_params.get('date')  # Format: YYYY-MM-DD
+            strict_attendance = request.query_params.get('strict_attendance', 'true').lower() == 'true'
             
-            if not all([employee_id, date]):
+            if not all([employee_id, report_date]):
                 return Response(
                     {"detail": "employee_id and date are required."},
                     status=status.HTTP_400_BAD_REQUEST
@@ -1014,65 +1179,143 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Parse date
             try:
-                attendance_date = datetime.strptime(date, '%Y-%m-%d').date()
+                target_date = datetime.strptime(report_date, '%Y-%m-%d').date()
             except ValueError:
                 return Response(
                     {"detail": "Invalid date format. Use YYYY-MM-DD."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            # Get employee
+            # Get employee with related data
             try:
-                employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+                employee = EmployeeBasicInformation.objects.select_related(
+                    'employee_department',
+                    'employee_company'
+                ).get(employee_id=employee_id)
             except EmployeeBasicInformation.DoesNotExist:
                 return Response(
                     {"detail": f"Employee with ID {employee_id} not found."},
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Get attendance record for specific date
-            try:
-                attendance_record = AttendanceRecord.objects.get(
-                    employee=employee,
-                    date=attendance_date
-                )
-            except AttendanceRecord.DoesNotExist:
+            # Get company for biotime service
+            company = employee.employee_company
+            if not company:
                 return Response(
-                    {"detail": f"No attendance record found for {employee_id} on {date}."},
-                    status=status.HTTP_404_NOT_FOUND
+                    {"detail": "Employee has no associated company."},
+                    status=status.HTTP_400_BAD_REQUEST
                 )
             
-            # Calculate working hours
-            daily_working_hours = 0
+            # Get attendance record for the date
+            attendance_record = AttendanceRecord.objects.filter(
+                employee=employee,
+                date=target_date
+            ).first()
             
-            if attendance_record.check_in_time and attendance_record.check_out_time:
-                time_diff = attendance_record.check_out_time - attendance_record.check_in_time
-                daily_working_hours = time_diff.total_seconds() / 3600
-            elif attendance_record.workhours:
-                daily_working_hours = float(attendance_record.workhours)
+            # Initialize BiotimeService if strict_attendance is enabled
+            biotime_service = None
+            all_punches = []
+            punch_fetch_error = None
             
-            # Response structure
+            if strict_attendance:
+                try:
+                    company_id = company.id
+                    biotime_service = BiotimeService(company_id)
+                    # Authenticate with biotime service
+                    if biotime_service.authenticate():
+                        date_str = target_date.strftime('%Y-%m-%d')
+                        biotime_records = biotime_service.fetch_all_records(date_str)
+                        
+                        # Filter records for this specific employee
+                        emp_code = employee_id
+                        if company.employee_id_prefix:
+                            prefix = company.employee_id_prefix
+                            if emp_code.startswith(prefix):
+                                emp_code = emp_code[len(prefix):]
+                        
+                        employee_punches = [
+                            record for record in biotime_records 
+                            if record.get('emp_code') == emp_code
+                        ]
+                        
+                        # Sort punches by time
+                        sorted_punches = sorted(employee_punches, key=lambda x: x['punch_time'])
+                        
+                        # Format all punch times with location and terminal details
+                        for punch in sorted_punches:
+                            punch_datetime = datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                            all_punches.append({
+                                'time': punch_datetime.strftime('%H:%M:%S'),
+                                'location': punch.get('area_alias', 'Unknown'),
+                                'terminal': punch.get('terminal_alias', 'Unknown')
+                            })
+                            
+                    else:
+                        punch_fetch_error = "Failed to authenticate with biotime service"
+                        strict_attendance = False
+                        
+                except Exception as e:
+                    punch_fetch_error = f"Error fetching punch data: {str(e)}"
+                    strict_attendance = False
+            
+            # Get basic attendance info
+            worked_hours = 0
+            overtime_hours = 0
+            regular_hours = 0
+            
+            if attendance_record:
+                worked_hours = attendance_record.workhours or 0
+                overtime_hours = attendance_record.overtime_hours or 0
+                regular_hours = max(0, worked_hours - overtime_hours)
+            
+            # Log the report generation
+            self.create_log(
+                request=request,
+                action='REPORT',
+                model_name='AttendanceRecord',
+                changes={
+                    'report_type': 'daily_attendance',
+                    'employee_id': employee_id,
+                    'date': report_date,
+                    'strict_attendance': strict_attendance,
+                    'total_punches': len(all_punches)
+                }
+            )
+            
             response_data = {
-                'employee_id': employee_id,
-                'employee_name': employee.employee_full_name(),
-                'date': attendance_date.strftime('%Y-%m-%d'),
-                'day_name': attendance_date.strftime('%A'),
-                'attendance_details': {
-                    'status': attendance_record.status,
-                    'check_in_time': attendance_record.check_in_time.strftime('%H:%M:%S') if attendance_record.check_in_time else None,
-                    'check_out_time': attendance_record.check_out_time.strftime('%H:%M:%S') if attendance_record.check_out_time else None,
-                    'daily_working_hours': daily_working_hours,
-                    'stored_workhours': float(attendance_record.workhours) if attendance_record.workhours else 0,
-                    'overtime_hours': float(attendance_record.overtime_hours) if attendance_record.overtime_hours else 0,
-                    'is_regularized': attendance_record.is_regularized
+                'strict_attendance_mode': strict_attendance,
+                'employee_info': {
+                    'employee_id': employee.employee_id,
+                    'full_name': employee.employee_full_name(),
+                    'first_name': employee.employee_first_name,
+                    'last_name': employee.employee_last_name,
+                    'department': employee.employee_department.department_name if employee.employee_department else 'N/A',
+                    'company': company.name if company else 'N/A'
                 },
-                'check_details': {
-                    'check_in_method': attendance_record.check_in_method,
-                    'check_out_method': attendance_record.check_out_method,
-                    'check_in_location': attendance_record.check_in_location,
-                    'check_out_location': attendance_record.check_out_location
+                'report_date': {
+                    'date': target_date.strftime('%Y-%m-%d'),
+                    'weekday': target_date.strftime('%A')
+                },
+                'attendance_data': {
+                    'clock_in': attendance_record.check_in_time.strftime('%H:%M:%S') if attendance_record and attendance_record.check_in_time else '--:--:--',
+                    'clock_out': attendance_record.check_out_time.strftime('%H:%M:%S') if attendance_record and attendance_record.check_out_time else '--:--:--',
+                    'total_worked_hours': f"{worked_hours:.2f}",
+                    'regular_hours': f"{regular_hours:.2f}",
+                    'overtime_hours': f"{overtime_hours:.2f}",
+                    'status': attendance_record.status if attendance_record else 'no_record',
+                    'notes': attendance_record.notes if attendance_record else '',
+                    'check_in_location': attendance_record.check_in_location if attendance_record else 'N/A',
+                    'check_out_location': attendance_record.check_out_location if attendance_record else 'N/A'
                 }
             }
+            
+            # Add punch data only if strict_attendance is enabled
+            if strict_attendance:
+                response_data['punch_details'] = {
+                    'all_punch_times': all_punches,
+                    'total_punches': len(all_punches),
+                    'punch_fetch_error': punch_fetch_error
+                }
             
             return Response(response_data)
             
