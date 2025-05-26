@@ -147,7 +147,7 @@ class SignupView(views.APIView):
             contact_info = EmployeeContactInformation.objects.get(employee_id=user.employee_profile)
             # Get emails to send verification code
             personal_email = contact_info.employee_personal_email
-            work_email = contact_info.employee_office_email
+            work_email = contact_info.employee_office_email if contact_info.employee_office_email else ''
             
             print(f"Verification code for {user.username}: {code}")
             print(f"Would send to: {personal_email} and {work_email}")
