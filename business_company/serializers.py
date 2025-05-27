@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from .models import (
-    Industry, CompanyGroup, Company, CompanyRelationship,
+    EmployeeIDCreationSettings, Industry, CompanyGroup, Company, CompanyRelationship,
     CompanyDocument, ExternalContact, CompanyLocation,
     DepartmentType, CompanyDepartment, Designation,Holiday
 )
@@ -116,6 +116,22 @@ class DesignationSerializer(serializers.ModelSerializer):
     def validate_designation_weight(self, value):
         if value < 0:
             raise serializers.ValidationError("Designation weight must be non-negative.")
+        return value
+class EmployeeIDCreationSettingsSerializer(serializers.ModelSerializer):
+    """Simple serializer for Employee ID Creation Settings"""
+    
+    # Just add company name for display
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    
+    class Meta:
+        model = EmployeeIDCreationSettings
+        fields = '__all__'
+        read_only_fields = ['id', 'created_at', 'updated_at']
+    
+    def validate_id_format(self, value):
+        """Ensure ID format has required placeholder"""
+        if '{id_number}' not in value:
+            raise serializers.ValidationError("ID format must contain {id_number}")
         return value
 
 class HolidaySerializer(serializers.ModelSerializer):

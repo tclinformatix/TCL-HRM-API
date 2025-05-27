@@ -1,4 +1,7 @@
+import re
 from django.db import models
+from django.core.validators import MinValueValidator, MaxValueValidator
+from django.core.exceptions import ValidationError
 from django.contrib.auth.models import User
 from django.utils.translation import gettext_lazy as _
 from django.core.validators import RegexValidator, MinValueValidator
@@ -193,7 +196,6 @@ class Company(models.Model):
         if not self.company_group:
             return Company.objects.none()
         return Company.objects.filter(company_group=self.company_group).exclude(id=self.id)
-
 class CompanyRelationship(models.Model):
     """Defines relationships between companies (partnerships, subsidiaries, etc.)"""
     RELATIONSHIP_TYPES = [
@@ -297,7 +299,7 @@ class CompanyLocation(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE)
     name = models.CharField(max_length=255)
     location_type = models.CharField(max_length=10, choices=LOCATION_TYPES, default='HQ')
-    location_id_prefix=models.IntegerField(default=0, help_text="Enter the location ID prefix which will be used to generate the Employee ID",null=False, blank=False)
+    location_id_prefix=models.CharField(default='0', help_text="Enter the location ID prefix which will be used to generate the Employee ID",null=False, blank=False)
     
     address_line1 = models.CharField(max_length=255)
     address_line2 = models.CharField(max_length=255, blank=True)
@@ -342,6 +344,8 @@ class CompanyDepartment(models.Model):
     department_type = models.ManyToManyField(DepartmentType,null=True, blank=True)
     description = models.TextField(blank=True)
     parent_department = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, verbose_name='Parent Department')
+    
+    department_id_prefix=models.CharField(default='0', help_text="Enter the department ID prefix which will be used to generate the Employee ID",null=False, blank=False)
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -506,17 +510,460 @@ class Holiday(models.Model):
         return False
     
     def __str__(self):
-        if self.is_recurring_weekly:
-            if self.non_working_days:
-                days_list = [d.strip().capitalize() for d in self.non_working_days.split(',')]
-                return f"{self.name} - Weekly ({', '.join(days_list)})"
-            return f"{self.name} - Weekly"
-        elif self.is_recurring_monthly and self.date:
-            return f"{self.name} - Monthly (Day {self.date.day})"
-        elif self.is_recurring_yearly and self.date:
-            return f"{self.name} - Yearly ({self.date.strftime('%d %b')})"
-        elif self.date:
-            if self.end_date:
-                return f"{self.name} ({self.date} to {self.end_date})"
-            return f"{self.name} ({self.date})"
-        return self.name
+        date_str = self.date.strftime('%d %b %Y')
+        recurring_indicator = " (Recurring)" if self.is_recurring else ""
+        return f"{self.name} - {date_str}{recurring_indicator} - {self.company.name}"
+
+    class Meta:
+        verbose_name='Holiday'
+        verbose_name_plural='Holidays'
+
+class EmployeeIDCreationSettings(models.Model):
+    """Settings for generating employee IDs with integration to existing data"""
+    
+    ID_FORMAT_CHOICES = [
+        ('{company_prefix}{location_prefix}{department_prefix}{id_number}', 'All Prefixes + Number'),
+        ('{company_prefix}{location_prefix}{id_number}', 'Company + Location + Number'),
+        ('{company_prefix}{department_prefix}{id_number}', 'Company + Department + Number'),
+        ('{company_prefix}{id_number}', 'Company + Number'),
+        ('{location_prefix}{department_prefix}{id_number}', 'Location + Department + Number'),
+        ('{location_prefix}{id_number}', 'Location + Number'),
+        ('{department_prefix}{id_number}', 'Department + Number'),
+        ('{id_number}', 'Number Only'),
+        ('{company_prefix}-{location_prefix}-{department_prefix}-{id_number}', 'All Prefixes with Hyphens'),
+        ('{company_prefix}-{location_prefix}-{id_number}', 'Company-Location-Number'),
+        ('{company_prefix}-{department_prefix}-{id_number}', 'Company-Department-Number'),
+        ('{company_prefix}-{id_number}', 'Company-Number'),
+    ]
+    
+    PADDING_CHOICES = [
+        ('0', 'Zero Padding (001, 002, 003)'),
+        ('none', 'No Padding (1, 2, 3)'),
+    ]
+    
+    company = models.OneToOneField(
+        Company, 
+        on_delete=models.CASCADE, 
+        related_name='employee_id_settings',
+        help_text="Company for which these settings apply"
+    )
+    
+    # Prefix control settings
+    use_company_prefix = models.BooleanField(
+        default=True, 
+        help_text="Whether to include company prefix in employee IDs"
+    )
+    use_location_prefix = models.BooleanField(
+        default=True, 
+        help_text="Whether to include location prefix in employee IDs"
+    )
+    use_department_prefix = models.BooleanField(
+        default=False, 
+        help_text="Whether to include department prefix in employee IDs"
+    )
+    
+    # ID format and structure
+    id_format = models.CharField(
+        max_length=100,
+        choices=ID_FORMAT_CHOICES,
+        default='{company_prefix}{location_prefix}{id_number}',
+        help_text="Format template for employee ID generation"
+    )
+    
+    # Numeric part settings
+    id_length = models.PositiveIntegerField(
+        default=4,
+        validators=[MinValueValidator(1), MaxValueValidator(10)],
+        help_text="Length of the numeric part of the employee ID"
+    )
+    
+    padding_type = models.CharField(
+        max_length=10,
+        choices=PADDING_CHOICES,
+        default='0',
+        help_text="How to pad the numeric part"
+    )
+    
+    # Starting number settings
+    starting_number = models.PositiveIntegerField(
+        default=1,
+        validators=[MinValueValidator(1)],
+        help_text="Starting number for employee ID sequence"
+    )
+    
+    # Advanced settings
+    separator = models.CharField(
+        max_length=5,
+        default='',
+        blank=True,
+        help_text="Separator between prefix parts (e.g., '-', '_', or leave empty)"
+    )
+    
+    case_format = models.CharField(
+        max_length=10,
+        choices=[
+            ('upper', 'UPPERCASE'),
+            ('lower', 'lowercase'),
+            ('title', 'Title Case'),
+            ('original', 'Original Case'),
+        ],
+        default='upper',
+        help_text="Case format for prefixes"
+    )
+    
+    # Integration settings
+    analyze_existing_ids = models.BooleanField(
+        default=True,
+        help_text="Analyze existing employee IDs to determine next sequence number"
+    )
+    
+    # REMOVED: last_generated_number field as it causes conflicts
+    # We now rely purely on existing data analysis
+    
+    # Validation settings
+    allow_duplicates = models.BooleanField(
+        default=False,
+        help_text="Allow duplicate employee IDs (not recommended)"
+    )
+    
+    # Status
+    is_active = models.BooleanField(
+        default=True,
+        help_text="Whether this setting is currently active"
+    )
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Employee ID Creation Setting"
+        verbose_name_plural = "Employee ID Creation Settings"
+    
+    def clean(self):
+        """Validate the model fields"""
+        super().clean()
+        
+        # Validate ID format contains required placeholders
+        if '{id_number}' not in self.id_format:
+            raise ValidationError("ID format must contain {id_number} placeholder")
+        
+        # Check if format matches prefix settings
+        format_requires_company = '{company_prefix}' in self.id_format
+        format_requires_location = '{location_prefix}' in self.id_format
+        format_requires_department = '{department_prefix}' in self.id_format
+        
+        if format_requires_company and not self.use_company_prefix:
+            raise ValidationError("ID format requires company prefix but 'use_company_prefix' is disabled")
+        
+        if format_requires_location and not self.use_location_prefix:
+            raise ValidationError("ID format requires location prefix but 'use_location_prefix' is disabled")
+        
+        if format_requires_department and not self.use_department_prefix:
+            raise ValidationError("ID format requires department prefix but 'use_department_prefix' is disabled")
+    
+    def get_company_prefix(self):
+        """Get company prefix based on settings"""
+        if not self.use_company_prefix or not self.company:
+            return ""
+        
+        prefix = self.company.employee_id_prefix if hasattr(self.company, 'employee_id_prefix') and self.company.employee_id_prefix else self.company.name[:3]
+        return self._format_case(prefix)
+    
+    def get_location_prefix(self, location):
+        """Get location prefix based on settings"""
+        if not self.use_location_prefix or not location:
+            return ""
+        
+        # Use location_id_prefix if available, otherwise use first 2-3 chars of name
+        if hasattr(location, 'location_id_prefix') and location.location_id_prefix:
+            prefix = str(location.location_id_prefix)
+        else:
+            prefix = location.name[:3] if location.name else ""
+        
+        return self._format_case(prefix)
+    
+    def get_department_prefix(self, department):
+        """Get department prefix based on settings"""
+        if not self.use_department_prefix or not department:
+            return ""
+        
+        if hasattr(department, 'department_id_prefix') and department.department_id_prefix:
+            prefix = str(department.department_id_prefix)
+        else:
+            prefix = department.name[:3] if department.name else ""
+        return self._format_case(prefix)
+    
+    def _format_case(self, text):
+        """Apply case formatting to text"""
+        if not text:
+            return ""
+        
+        if self.case_format == 'upper':
+            return text.upper()
+        elif self.case_format == 'lower':
+            return text.lower()
+        elif self.case_format == 'title':
+            return text.title()
+        else:  # original
+            return text
+    
+    def _extract_number_from_employee_id(self, employee_id, expected_prefix=""):
+        """
+        Extract the numeric part from an existing employee ID
+        
+        Args:
+            employee_id: The employee ID string
+            expected_prefix: The expected prefix pattern
+            
+        Returns:
+            int or None: The extracted number, or None if not found
+        """
+        if not employee_id:
+            return None
+        
+        try:
+            # If we have an expected prefix, remove it and get the number
+            if expected_prefix:
+                if employee_id.startswith(expected_prefix):
+                    # Remove the prefix and get the remaining part
+                    remaining = employee_id[len(expected_prefix):]
+                    # Extract the first number found
+                    numbers = re.findall(r'\d+', remaining)
+                    if numbers:
+                        return int(numbers[0])  # Take the first number after prefix
+                return None  # Doesn't match expected prefix
+            
+            # Fallback: extract the last sequence of digits
+            numbers = re.findall(r'\d+', employee_id)
+            if numbers:
+                # Return the last (usually longest) number found
+                return int(numbers[-1])
+                
+        except (ValueError, AttributeError):
+            pass
+        
+        return None
+    
+    def analyze_existing_employee_ids(self, location=None, department=None):
+        """
+        Analyze existing employee IDs to determine the highest sequence number
+        for the SPECIFIC prefix combination
+        
+        Args:
+            location: CompanyLocation instance (optional)
+            department: CompanyDepartment instance (optional)
+            
+        Returns:
+            dict: Analysis results including max number found and matching IDs
+        """
+        from employee.models import EmployeeBasicInformation
+        
+        # Get expected prefix pattern for this specific combination
+        expected_prefix = self._build_expected_prefix(location, department)
+        
+        # Get all employees from this company
+        existing_employees = EmployeeBasicInformation.objects.filter(
+            employee_company=self.company
+        )
+        
+        max_number = 0
+        matching_ids = []
+        analyzed_ids = []
+        
+        for employee in existing_employees:
+            employee_id = employee.employee_id
+            
+            # FIXED: Only analyze IDs that START with the expected prefix
+            if expected_prefix and not employee_id.startswith(expected_prefix):
+                continue  # Skip IDs that don't match the prefix pattern
+            
+            extracted_number = self._extract_number_from_employee_id(employee_id, expected_prefix)
+            
+            analyzed_ids.append({
+                'employee_id': employee_id,
+                'extracted_number': extracted_number,
+                'matches_pattern': extracted_number is not None
+            })
+            
+            # Only count IDs that match the EXACT prefix pattern
+            if extracted_number is not None:
+                matching_ids.append(employee_id)
+                max_number = max(max_number, extracted_number)
+        
+        return {
+            'max_number': max_number,
+            'matching_ids': matching_ids,
+            'total_analyzed': len(analyzed_ids),
+            'matching_count': len(matching_ids),
+            'expected_prefix': expected_prefix,
+            'analyzed_details': analyzed_ids
+        }
+    
+    def _build_expected_prefix(self, location=None, department=None):
+        """Build the expected prefix for the given location/department combination"""
+        company_prefix = self.get_company_prefix()
+        location_prefix = self.get_location_prefix(location)
+        department_prefix = self.get_department_prefix(department)
+
+        # Build prefix according to format (without the number part)
+        prefix_format = self.id_format.replace('{id_number}', '')
+        try:
+            expected_prefix = prefix_format.format(
+                company_prefix=company_prefix,
+                location_prefix=location_prefix,
+                department_prefix=department_prefix
+            )
+        except KeyError:
+            # Fallback: just concatenate available prefixes
+            parts = [p for p in [company_prefix, location_prefix, department_prefix] if p]
+            expected_prefix = (self.separator or '').join(parts)
+        return expected_prefix
+    
+    def get_next_number(self, location=None, department=None):
+        """
+        Get the next available number in sequence for the SPECIFIC prefix combination
+        
+        Args:
+            location: CompanyLocation instance (optional)
+            department: CompanyDepartment instance (optional)
+            
+        Returns:
+            int: Next available sequence number for this specific prefix combination
+        """
+        # Always analyze existing IDs for the specific prefix combination
+        analysis = self.analyze_existing_employee_ids(location, department)
+        existing_max = analysis['max_number']
+        
+        # Use the higher of: existing max + 1 or starting number
+        next_number = max(existing_max + 1, self.starting_number)
+        
+        return next_number
+    
+    def format_number(self, number):
+        """Format the number part according to settings"""
+        if self.padding_type == '0':
+            return str(number).zfill(self.id_length)
+        else:
+            return str(number)
+    
+    def generate_employee_id(self, location=None, department=None):
+        """
+        Generate a new employee ID based on current settings and existing data analysis
+        
+        Args:
+            location: CompanyLocation instance (optional)
+            department: CompanyDepartment instance (optional)
+            
+        Returns:
+            str: Generated employee ID
+        """
+        from employee.models import EmployeeBasicInformation
+        
+        # Get prefixes for this specific combination
+        company_prefix = self.get_company_prefix()
+        location_prefix = self.get_location_prefix(location)
+        department_prefix = self.get_department_prefix(department)
+        
+        # Generate unique ID
+        max_attempts = 1000  # Prevent infinite loop
+        attempts = 0
+        
+        while attempts < max_attempts:
+            # Get next number for this specific prefix combination
+            next_number = self.get_next_number(location, department)
+            formatted_number = self.format_number(next_number)
+            
+            # Apply format template
+            employee_id = self.id_format.format(
+                company_prefix=company_prefix,
+                location_prefix=location_prefix,
+                department_prefix=department_prefix,
+                id_number=formatted_number
+            )
+            
+            # Add separator if specified and not already in format
+            if self.separator and self.separator not in self.id_format:
+                parts = [p for p in [company_prefix, location_prefix, department_prefix, formatted_number] if p]
+                employee_id = self.separator.join(parts)
+            
+            # Check if ID already exists (unless duplicates are allowed)
+            if self.allow_duplicates or not EmployeeBasicInformation.objects.filter(employee_id=employee_id).exists():
+                # No need to update any tracking field - we rely on existing data
+                return employee_id
+            
+            # If ID exists, this shouldn't happen with our logic, but increment attempts
+            attempts += 1
+        
+        raise ValueError(f"Could not generate unique employee ID after {max_attempts} attempts")
+    
+    def preview_format(self, location=None, department=None):
+        """
+        Preview what an employee ID would look like with current settings
+        
+        Returns:
+            dict: Preview information including next ID and analysis
+        """
+        company_prefix = self.get_company_prefix()
+        location_prefix = self.get_location_prefix(location)
+        department_prefix = self.get_department_prefix(department)
+        
+        # Get next number for this specific combination
+        next_number = self.get_next_number(location, department)
+        sample_number = self.format_number(next_number)
+        
+        preview_id = self.id_format.format(
+            company_prefix=company_prefix,
+            location_prefix=location_prefix,
+            department_prefix=department_prefix,
+            id_number=sample_number
+        )
+        
+        # Get analysis for this specific combination
+        analysis = self.analyze_existing_employee_ids(location, department)
+        
+        return {
+            'preview_id': preview_id,
+            'next_number': next_number,
+            'analysis': analysis,
+            'prefixes': {
+                'company': company_prefix,
+                'location': location_prefix,
+                'department': department_prefix
+            }
+        }
+    
+    def get_stats_by_combination(self):
+        """
+        Get statistics for all location/department combinations
+        """
+        from employee.models import EmployeeBasicInformation
+        from business_company.models import CompanyLocation, CompanyDepartment
+        
+        stats = []
+        
+        # Get all locations for this company
+        locations = CompanyLocation.objects.filter(company=self.company)
+        departments = CompanyDepartment.objects.filter(company=self.company) if self.use_department_prefix else [None]
+        
+        if not self.use_location_prefix:
+            locations = [None]
+        
+        for location in locations:
+            for department in departments:
+                analysis = self.analyze_existing_employee_ids(location, department)
+                
+                stats.append({
+                    'location': location.name if location else 'No Location',
+                    'department': department.name if department else 'No Department',
+                    'expected_prefix': analysis['expected_prefix'],
+                    'max_number': analysis['max_number'],
+                    'matching_count': analysis['matching_count'],
+                    'next_number': self.get_next_number(location, department)
+                })
+        
+        return stats
+    
+    def __str__(self):
+        preview = self.preview_format()
+        return f"{self.company.name} - Employee ID Settings - Next: {preview['preview_id']}"
+
