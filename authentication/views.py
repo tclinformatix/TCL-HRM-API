@@ -776,7 +776,7 @@ class PasswordResetRequestView(views.APIView):
                 }
             else:
                 # User without employee profile (e.g. admin)
-                to_emails = [user.email]
+                to_emails = [user.email] if user.email else []
                 context_data = {
                     'reset_code': code,
                     'user_id': user.id,
