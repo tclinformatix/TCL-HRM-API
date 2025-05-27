@@ -1,949 +1,910 @@
-# 🏢 HRM Payroll System - Complete Documentation
-
-## 📋 Table of Contents
-- [Overview](#overview)
-- [System Architecture](#system-architecture)
-- [Database Models](#database-models)
-- [Workflow & User Stories](#workflow--user-stories)
-- [Entity Relationship Diagram](#entity-relationship-diagram)
-- [Implementation Guidelines](#implementation-guidelines)
-- [API Access Patterns](#api-access-patterns)
-
-## 🌍 Overview
-
-This payroll system is designed for **worldwide deployment** with support for multiple currencies, tax systems, payment methods, and regulatory compliance. The system handles complete payroll processing from employee salary structure setup to final payment disbursement with comprehensive audit trails.
-
-### Key Features
-- ✅ **Multi-currency support** - USD, EUR, GBP, BDT, INR, AED, etc.
-- ✅ **Flexible pay frequencies** - Weekly, bi-weekly, monthly, quarterly, annually
-- ✅ **Progressive tax calculations** - Supports complex tax bracket systems
-- ✅ **Multi-company support** - Sister concerns and group companies
-- ✅ **Comprehensive audit trails** - Every change is logged
-- ✅ **Approval workflows** - Multi-level approvals for sensitive operations
-- ✅ **Global payment methods** - Bank transfers, mobile money, digital wallets
-
----
-
-## 🏗️ System Architecture
-
-### Model Categories
-
-#### 1. **Configuration Models** 🔧
-Configure company-wide payroll settings and pay periods.
-
-#### 2. **Salary Structure Models** 💰
-Define salary grades, allowances, deductions, and templates.
-
-#### 3. **Employee Assignment Models** 👥
-Assign salary structures and individual components to employees.
-
-#### 4. **Processing Models** ⚙️
-Handle payroll calculations, overtime, bonuses, loans, and advances.
-
-#### 5. **Payment Models** 💳
-Manage payment methods and disbursement preferences.
-
----
-
-## 📊 Database Models
-
-### 🔧 Configuration Models
-
-#### `PayrollSettings` (PK: id)
-**Purpose**: Company-specific payroll configuration
-**Stores**: 
-- Payroll frequency (weekly/monthly/etc.)
-- Currency settings (USD, EUR, BDT, etc.)
-- Overtime calculation rules
-- Tax calculation preferences
-- Payment scheduling rules
-
-**Relationships**:
-- **OneToOne** → Company (FK: company_id)
-
-#### `PayPeriod` (PK: id)
-**Purpose**: Defines time periods for payroll processing
-**Stores**:
-- Period dates (start, end, payment date)
-- Processing status (OPEN → PROCESSING → CLOSED → FINALIZED)
-- Audit timestamps
-
-**Relationships**:
-- **ForeignKey** → Company (FK: company_id)
-
-### 💰 Salary Structure Models
-
-#### `SalaryGrade` (PK: id)
-**Purpose**: Salary bands/levels for organizational hierarchy
-**Stores**: Grade names, salary ranges (min/max), descriptions
-**Relationships**:
-- **ForeignKey** → Company (FK: company_id)
-
-#### `AllowanceType` (PK: id)
-**Purpose**: Types of allowances (housing, transport, medical, etc.)
-**Stores**: 
-- Allowance names and codes
-- Calculation methods (FIXED, PERCENTAGE, HOURLY, VARIABLE)
-- Tax implications
-- Default amounts
-
-**Relationships**:
-- **ForeignKey** → Company (FK: company_id)
-
-#### `DeductionType` (PK: id)
-**Purpose**: Types of deductions (tax, insurance, loans, etc.)
-**Stores**:
-- Deduction names and categories
-- Calculation methods (FIXED, PERCENTAGE, PROGRESSIVE)
-- Maximum deduction limits
-
-**Relationships**:
-- **ForeignKey** → Company (FK: company_id)
-
-#### `SalaryStructure` (PK: id)
-**Purpose**: Template salary structures for employee assignments
-**Stores**: Structure names, base salaries, descriptions
-**Relationships**:
-- **ForeignKey** → Company (FK: company_id)
-- **ForeignKey** → SalaryGrade (FK: salary_grade_id)
-- **ManyToMany** → AllowanceType (through SalaryStructureAllowance)
-- **ManyToMany** → DeductionType (through SalaryStructureDeduction)
-
-#### `SalaryStructureAllowance` (PK: id)
-**Purpose**: M2M through table linking salary structures to allowances
-**Stores**: Allowance amounts, percentage flags
-**Relationships**:
-- **ForeignKey** → SalaryStructure (FK: salary_structure_id)
-- **ForeignKey** → AllowanceType (FK: allowance_type_id)
-
-#### `SalaryStructureDeduction` (PK: id)
-**Purpose**: M2M through table linking salary structures to deductions
-**Stores**: Deduction amounts, percentage flags
-**Relationships**:
-- **ForeignKey** → SalaryStructure (FK: salary_structure_id)
-- **ForeignKey** → DeductionType (FK: deduction_type_id)
-
-### 👥 Employee Assignment Models
-
-#### `EmployeeSalaryStructure` (PK: id)
-**Purpose**: Assigns salary structures to employees with effective dates
-**Stores**: Effective dates, custom base salary overrides, remarks
-**Relationships**:
-- **ForeignKey** → EmployeeBasicInformation (FK: employee_id)
-- **ForeignKey** → SalaryStructure (FK: salary_structure_id)
-
-#### `EmployeeAllowance` (PK: id)
-**Purpose**: Individual allowances for specific employees
-**Stores**: Allowance amounts, effective dates, active status
-**Relationships**:
-- **ForeignKey** → EmployeeBasicInformation (FK: employee_id)
-- **ForeignKey** → AllowanceType (FK: allowance_type_id)
-
-#### `EmployeeDeduction` (PK: id)
-**Purpose**: Individual deductions for specific employees
-**Stores**: Deduction amounts, effective dates, active status
-**Relationships**:
-- **ForeignKey** → EmployeeBasicInformation (FK: employee_id)
-- **ForeignKey** → DeductionType (FK: deduction_type_id)
-
-### 📈 Tax & Compliance Models
-
-#### `TaxBracket` (PK: id)
-**Purpose**: Progressive tax calculation brackets
-**Stores**: Tax brackets (min/max amounts), tax rates, effective dates
-**Relationships**:
-- **ForeignKey** → Company (FK: company_id)
-
-### ⏰ Overtime & Bonus Models
-
-#### `OvertimeType` (PK: id)
-**Purpose**: Types of overtime work
-**Stores**: Overtime names, calculation methods, rate multipliers
-**Relationships**:
-- **ForeignKey** → Company (FK: company_id)
-
-#### `OvertimeRecord` (PK: id)
-**Purpose**: Individual overtime work records
-**Stores**: Hours worked, rates, amounts, approval status
-**Relationships**:
-- **ForeignKey** → EmployeeBasicInformation (FK: employee_id)
-- **ForeignKey** → OvertimeType (FK: overtime_type_id)
-- **ForeignKey** → PayPeriod (FK: pay_period_id)
-- **ForeignKey** → EmployeeBasicInformation (FK: approved_by_id)
-
-#### `BonusType` (PK: id)
-**Purpose**: Types of bonuses
-**Stores**: Bonus names, calculation methods, default amounts
-**Relationships**:
-- **ForeignKey** → Company (FK: company_id)
-
-#### `BonusRecord` (PK: id)
-**Purpose**: Individual bonus records
-**Stores**: Bonus amounts, dates, approval status
-**Relationships**:
-- **ForeignKey** → EmployeeBasicInformation (FK: employee_id)
-- **ForeignKey** → BonusType (FK: bonus_type_id)
-- **ForeignKey** → PayPeriod (FK: pay_period_id)
-- **ForeignKey** → EmployeeBasicInformation (FK: approved_by_id)
-
-### 💳 Loan & Advance Models
-
-#### `LoanType` (PK: id)
-**Purpose**: Types of employee loans
-**Stores**: Loan names, max amounts, interest rates, repayment terms
-**Relationships**:
-- **ForeignKey** → Company (FK: company_id)
-
-#### `EmployeeLoan` (PK: id)
-**Purpose**: Individual employee loans
-**Stores**: Loan amounts, terms, balances, repayment schedules
-**Relationships**:
-- **ForeignKey** → EmployeeBasicInformation (FK: employee_id)
-- **ForeignKey** → LoanType (FK: loan_type_id)
-- **ForeignKey** → EmployeeBasicInformation (FK: approved_by_id)
-
-#### `LoanRepayment` (PK: id)
-**Purpose**: Loan repayment transaction records
-**Stores**: Payment amounts, principal/interest breakdown
-**Relationships**:
-- **ForeignKey** → EmployeeLoan (FK: loan_id)
-- **ForeignKey** → PayPeriod (FK: pay_period_id)
-
-#### `SalaryAdvance` (PK: id)
-**Purpose**: Salary advance records
-**Stores**: Advance amounts, recovery schedules, balances
-**Relationships**:
-- **ForeignKey** → EmployeeBasicInformation (FK: employee_id)
-- **ForeignKey** → PayPeriod (FK: recovery_start_period_id)
-- **ForeignKey** → EmployeeBasicInformation (FK: approved_by_id)
-
-### ⚙️ Payroll Processing Models
-
-#### `PayrollRun` (PK: id)
-**Purpose**: Main payroll processing batches
-**Stores**: Run names, totals, status, processing timestamps
-**Relationships**:
-- **ForeignKey** → Company (FK: company_id)
-- **ForeignKey** → PayPeriod (FK: pay_period_id)
-- **ForeignKey** → EmployeeBasicInformation (FK: approved_by_id)
-
-#### `PayrollRecord` (PK: id)
-**Purpose**: Individual employee payroll calculations
-**Stores**: Salary components, totals, working days, payment status
-**Relationships**:
-- **ForeignKey** → PayrollRun (FK: payroll_run_id)
-- **ForeignKey** → EmployeeBasicInformation (FK: employee_id)
-
-#### `PayrollLineItem` (PK: id)
-**Purpose**: Detailed breakdown of payroll components
-**Stores**: Line item types, descriptions, amounts
-**Relationships**:
-- **ForeignKey** → PayrollRecord (FK: payroll_record_id)
-- **ForeignKey** → AllowanceType (FK: allowance_type_id) [nullable]
-- **ForeignKey** → DeductionType (FK: deduction_type_id) [nullable]
-- **ForeignKey** → OvertimeRecord (FK: overtime_record_id) [nullable]
-- **ForeignKey** → BonusRecord (FK: bonus_record_id) [nullable]
-- **ForeignKey** → EmployeeLoan (FK: loan_id) [nullable]
-- **ForeignKey** → SalaryAdvance (FK: advance_id) [nullable]
-
-### 💳 Payment Models
-
-#### `PaymentMethod` (PK: id)
-**Purpose**: Employee payment preferences and bank details
-**Stores**: Payment method types, credentials (bank details, mobile money, etc.)
-**Relationships**:
-- **ForeignKey** → EmployeeBasicInformation (FK: employee_id)
-
----
-
-## 🔄 Workflow & User Stories
-
-### 🏢 **Company Setup Phase**
-
-#### **User Story 1: System Administrator**
-*"As a system administrator, I want to configure company payroll settings so that the system operates according to our business rules."*
-
-**Workflow:**
-1. Create `PayrollSettings` for company
-2. Set currency, pay frequency, overtime rules
-3. Configure tax calculation preferences
-4. Set payment scheduling rules
-
-**Models Used**: `PayrollSettings`
-
----
-
-#### **User Story 2: HR Manager**
-*"As an HR manager, I want to define salary grades and allowance types so that I can create consistent compensation structures."*
-
-**Workflow:**
-1. Create `SalaryGrade` records (Grade A, B, C, etc.)
-2. Define `AllowanceType` records (Housing, Transport, Medical)
-3. Define `DeductionType` records (Tax, Insurance, Provident Fund)
-4. Set up `TaxBracket` for progressive taxation
-
-**Models Used**: `SalaryGrade`, `AllowanceType`, `DeductionType`, `TaxBracket`
-
----
-
-### 🏗️ **Structure Creation Phase**
-
-#### **User Story 3: Compensation Manager**
-*"As a compensation manager, I want to create salary structure templates so that I can quickly assign standardized packages to employees."*
-
-**Workflow:**
-1. Create `SalaryStructure` (e.g., "Junior Developer Package")
-2. Link to appropriate `SalaryGrade`
-3. Add allowances via `SalaryStructureAllowance`
-4. Add deductions via `SalaryStructureDeduction`
-
-**Models Used**: `SalaryStructure`, `SalaryStructureAllowance`, `SalaryStructureDeduction`
-
----
-
-### 👥 **Employee Assignment Phase**
-
-#### **User Story 4: HR Officer**
-*"As an HR officer, I want to assign salary structures to employees so that their compensation is properly configured."*
-
-**Workflow:**
-1. Create `EmployeeSalaryStructure` linking employee to structure
-2. Set effective dates
-3. Override base salary if needed
-4. Add individual `EmployeeAllowance` for special cases
-5. Add individual `EmployeeDeduction` for specific needs
-
-**Models Used**: `EmployeeSalaryStructure`, `EmployeeAllowance`, `EmployeeDeduction`
-
----
-
-#### **User Story 5: Employee**
-*"As an employee, I want to set up my payment method so that I receive my salary through my preferred channel."*
-
-**Workflow:**
-1. Create `PaymentMethod` record
-2. Choose method type (Bank/Mobile Money/E-Wallet)
-3. Provide required credentials
-4. Set as primary payment method
-
-**Models Used**: `PaymentMethod`
-
----
-
-### ⏰ **Ongoing Operations Phase**
-
-#### **User Story 6: Employee**
-*"As an employee, I want to record my overtime work so that I get compensated for extra hours."*
-
-**Workflow:**
-1. Create `OvertimeRecord` for worked hours
-2. Select `OvertimeType` (Regular/Holiday/Emergency)
-3. System calculates amount based on rate multiplier
-4. Submit for manager approval
-
-**Models Used**: `OvertimeRecord`, `OvertimeType`
-
----
-
-#### **User Story 7: Manager**
-*"As a manager, I want to approve overtime and bonus requests so that my team gets proper compensation."*
-
-**Workflow:**
-1. Review pending `OvertimeRecord` entries
-2. Approve/reject with comments
-3. Create `BonusRecord` for performance rewards
-4. Set bonus amounts and approval status
-
-**Models Used**: `OvertimeRecord`, `BonusRecord`, `BonusType`
-
----
-
-#### **User Story 8: Employee**
-*"As an employee, I want to apply for a loan so that I can get financial assistance from the company."*
-
-**Workflow:**
-1. Check available `LoanType` options
-2. Create `EmployeeLoan` application
-3. Set loan amount, terms, and repayment schedule
-4. Submit for approval
-
-**Models Used**: `LoanType`, `EmployeeLoan`
-
----
-
-#### **User Story 9: Employee**
-*"As an employee, I want to request a salary advance so that I can handle emergency expenses."*
-
-**Workflow:**
-1. Create `SalaryAdvance` request
-2. Set advance amount and recovery schedule
-3. Link to future `PayPeriod` for recovery
-4. Submit for approval
-
-**Models Used**: `SalaryAdvance`, `PayPeriod`
-
----
-
-### 💰 **Payroll Processing Phase**
-
-#### **User Story 10: Payroll Officer**
-*"As a payroll officer, I want to process monthly payroll so that all employees receive their correct compensation."*
-
-**Workflow:**
-1. Create `PayPeriod` for the month
-2. Set period dates and payment date
-3. Change status from OPEN → PROCESSING
-4. Create `PayrollRun` for the period
-5. Generate `PayrollRecord` for each employee
-6. Calculate salary components automatically
-7. Create detailed `PayrollLineItem` entries
-8. Include approved overtime, bonuses, loan deductions
-9. Calculate taxes using `TaxBracket`
-10. Generate final payroll reports
-
-**Models Used**: `PayPeriod`, `PayrollRun`, `PayrollRecord`, `PayrollLineItem`, `TaxBracket`
-
----
-
-#### **User Story 11: Finance Manager**
-*"As a finance manager, I want to review and approve payroll before payment so that all calculations are correct."*
-
-**Workflow:**
-1. Review `PayrollRun` calculations
-2. Verify `PayrollRecord` totals
-3. Check `PayrollLineItem` details
-4. Approve payroll run
-5. Change `PayPeriod` status to FINALIZED
-6. Initiate payment processing
-
-**Models Used**: `PayrollRun`, `PayrollRecord`, `PayrollLineItem`, `PayPeriod`
-
----
-
-### 📊 **Reporting & Analytics Phase**
-
-#### **User Story 12: HR Director**
-*"As an HR director, I want comprehensive payroll reports so that I can analyze compensation trends and compliance."*
-
-**Available Reports:**
-- Employee compensation analysis
-- Department-wise payroll costs
-- Overtime and bonus trends
-- Loan and advance tracking
-- Tax liability reports
-- Payment method distribution
-
-**Models Used**: All models for comprehensive reporting
-
----
-
-## 🗄️ Entity Relationship Diagram
+# Payroll Management System
+
+## Overview
+
+This comprehensive Payroll Management System is designed for enterprise-level Human Resource Management (HRM) applications. It provides a complete solution for managing employee compensation, benefits, deductions, and payroll processing across multiple companies and organizational structures.
+
+## Key Features
+
+- 🏢 **Multi-company Support**: Manage payroll for multiple companies and organizational hierarchies
+- 💰 **Flexible Compensation**: Support for various salary structures, allowances, and deductions
+- ⏰ **Overtime Management**: Track and calculate overtime payments with customizable rates
+- 🎁 **Bonus Systems**: Manage performance-based and fixed bonuses
+- 🏦 **Loan Management**: Handle employee loans and salary advances with automated repayment
+- 📊 **Tax Calculations**: Progressive tax brackets and statutory deductions
+- 🔄 **Automated Payroll**: Streamlined payroll processing with approval workflows
+- 💳 **Multiple Payment Methods**: Support for bank transfers, mobile money, and other payment options
+- 📈 **Audit Trail**: Complete CRUD operation logging for compliance and tracking
+
+## System Architecture
+
+### Core Model Categories
+
+#### 1. Configuration Models
+- **PayrollSettings**: Company-specific payroll configurations
+- **PayPeriod**: Defines payroll processing periods
+- **SalaryGrade**: Salary bands for compensation levels
+- **TaxBracket**: Progressive tax calculation structures
+
+#### 2. Compensation Structure Models
+- **AllowanceType**: Defines types of allowances (housing, transport, etc.)
+- **DeductionType**: Defines types of deductions (tax, insurance, etc.)
+- **SalaryStructure**: Template-based salary structures
+- **SalaryStructureAllowance/Deduction**: Links allowances/deductions to structures
+
+#### 3. Employee Assignment Models
+- **EmployeeSalaryStructure**: Assigns salary structures to employees
+- **EmployeeAllowance**: Individual employee allowances
+- **EmployeeDeduction**: Individual employee deductions
+
+#### 4. Variable Compensation Models
+- **OvertimeType/OvertimeRecord**: Overtime work tracking and calculation
+- **BonusType/BonusRecord**: Bonus management and distribution
+- **LoanType/EmployeeLoan/LoanRepayment**: Employee loan management
+- **SalaryAdvance**: Salary advance tracking and recovery
+
+#### 5. Payroll Processing Models
+- **PayrollRun**: Batch payroll processing for pay periods
+- **PayrollRecord**: Individual employee payroll calculations
+- **PayrollLineItem**: Detailed breakdown of payroll components
+- **PaymentMethod**: Employee payment preferences and bank details
+
+## Detailed Model Explanations
+
+### PayrollSettings
+**Purpose**: Stores company-specific payroll configurations and processing rules.
+
+**Key Attributes**:
+- `payroll_frequency`: How often payroll is processed (weekly, monthly, etc.)
+- `currency`: Base currency for payroll calculations
+- `overtime_calculation_enabled`: Whether to calculate overtime automatically
+- `standard_working_hours_per_day`: Default working hours for overtime calculations
+- `overtime_multiplier`: Rate multiplier for overtime pay (e.g., 1.5x)
+
+### PayPeriod
+**Purpose**: Defines specific payroll periods with start/end dates and payment schedules.
+
+**Key Attributes**:
+- `start_date/end_date`: Pay period boundaries
+- `payment_date`: When salaries will be paid
+- `status`: Current processing status (OPEN, PROCESSING, CLOSED, FINALIZED)
+
+### SalaryGrade
+**Purpose**: Creates salary bands/grades for organizing compensation levels across the organization.
+
+**Key Attributes**:
+- `grade_name`: Human-readable grade name
+- `min_salary/max_salary`: Salary range boundaries
+- `grade_code`: Short identifier for the grade
+
+### AllowanceType & DeductionType
+**Purpose**: Define types of additional compensation and deductions that can be applied.
+
+**Calculation Types**:
+- `FIXED`: Fixed amount
+- `PERCENTAGE`: Percentage of base/gross salary
+- `HOURLY`: Hourly rate-based
+- `VARIABLE`: Manually set amounts
+
+### SalaryStructure
+**Purpose**: Template-based approach to defining standard compensation packages.
+
+**Benefits**:
+- Consistency across similar roles
+- Easy bulk updates to compensation
+- Simplified onboarding for new employees
+
+### EmployeeSalaryStructure
+**Purpose**: Links employees to their assigned salary structures with effective dates.
+
+**Key Features**:
+- `effective_from/effective_to`: Date-based salary changes
+- `custom_base_salary`: Override structure's base salary if needed
+- Supports salary history tracking
+
+### OvertimeType & OvertimeRecord
+**Purpose**: Comprehensive overtime management with approval workflows.
+
+**Features**:
+- Multiple overtime types (regular, holiday, emergency)
+- Configurable rate multipliers
+- Approval workflow integration
+- Automatic calculation based on hours and rates
+
+### BonusType & BonusRecord
+**Purpose**: Flexible bonus management system supporting various bonus types.
+
+**Calculation Methods**:
+- Fixed amounts
+- Percentage of salary
+- Performance-based calculations
+- Variable amounts with manual approval
+
+### LoanType, EmployeeLoan & LoanRepayment
+**Purpose**: Complete employee loan management with automated repayment tracking.
+
+**Features**:
+- Multiple loan types with different terms
+- Interest rate calculations
+- Flexible repayment schedules
+- Integration with payroll deductions
+- Automatic balance tracking
+
+### SalaryAdvance
+**Purpose**: Manages salary advances with automated recovery through payroll deductions.
+
+**Key Features**:
+- Configurable recovery installments
+- Automatic balance calculations
+- Integration with payroll processing
+- Approval workflow support
+
+### PayrollRun & PayrollRecord
+**Purpose**: Core payroll processing engine that calculates and records all compensation.
+
+**Processing Flow**:
+1. Create PayrollRun for a specific pay period
+2. Generate PayrollRecord for each employee
+3. Calculate all components (base, allowances, deductions, overtime, bonuses)
+4. Apply loan/advance deductions
+5. Calculate taxes and net pay
+6. Generate detailed line items
+
+### PayrollLineItem
+**Purpose**: Provides detailed breakdown of every component in an employee's payroll.
+
+**Benefits**:
+- Complete transparency in payroll calculations
+- Audit trail for each pay component
+- Easy troubleshooting and verification
+- Compliance reporting support
+
+### PaymentMethod
+**Purpose**: Manages how employees receive their compensation.
+
+**Supported Methods**:
+- Bank transfers (with routing details)
+- Mobile money
+- Digital wallets
+- Cheque payments
+- Cash payments
+
+## User Stories and Access Patterns
+
+### HR Administrator Stories
+
+**Story 1: Setup Company Payroll**
+```
+As an HR Administrator,
+I want to configure payroll settings for my company,
+So that payroll processing follows company policies and local regulations.
+```
+
+**Access Pattern**: 
+- Create/Update PayrollSettings
+- Define PayPeriods for the year
+- Setup SalaryGrades based on company structure
+- Configure AllowanceTypes and DeductionTypes
+
+**Story 2: Create Salary Structures**
+```
+As an HR Administrator,
+I want to create standardized salary structures,
+So that I can easily assign consistent compensation packages to employees.
+```
+
+**Access Pattern**:
+- Create SalaryStructure templates
+- Link appropriate AllowanceTypes and DeductionTypes
+- Define default amounts and percentages
+
+### HR Manager Stories
+
+**Story 3: Assign Employee Compensation**
+```
+As an HR Manager,
+I want to assign salary structures to employees,
+So that their compensation is properly configured.
+```
+
+**Access Pattern**:
+- Create EmployeeSalaryStructure assignments
+- Add custom EmployeeAllowance records if needed
+- Configure individual EmployeeDeduction records
+- Setup PaymentMethod preferences
+
+**Story 4: Process Payroll**
+```
+As an HR Manager,
+I want to process monthly payroll,
+So that all employees are paid accurately and on time.
+```
+
+**Access Pattern**:
+- Create PayrollRun for the pay period
+- System generates PayrollRecord for each employee
+- Review and approve overtime, bonuses, and advances
+- Finalize payroll and generate payment files
+
+### Employee Stories
+
+**Story 5: Request Overtime Approval**
+```
+As an Employee,
+I want to submit overtime hours for approval,
+So that I can be compensated for additional work.
+```
+
+**Access Pattern**:
+- Create OvertimeRecord with pending status
+- Manager reviews and approves/rejects
+- Approved overtime flows into next payroll calculation
+
+**Story 6: Apply for Salary Advance**
+```
+As an Employee,
+I want to request a salary advance,
+So that I can handle financial emergencies.
+```
+
+**Access Pattern**:
+- Create SalaryAdvance request
+- Manager approves/rejects request
+- Approved advances create automatic deduction schedule
+- Recovery happens through subsequent payroll runs
+
+### Payroll Officer Stories
+
+**Story 7: Calculate Tax Deductions**
+```
+As a Payroll Officer,
+I want to calculate tax deductions based on progressive brackets,
+So that employees pay the correct amount of tax.
+```
+
+**Access Pattern**:
+- Configure TaxBracket structures
+- System automatically calculates tax during payroll processing
+- Tax amounts recorded in PayrollLineItem records
+
+**Story 8: Manage Employee Loans**
+```
+As a Payroll Officer,
+I want to track employee loan repayments,
+So that loan balances are accurately maintained.
+```
+
+**Access Pattern**:
+- Setup LoanType configurations
+- Create EmployeeLoan records when approved
+- System generates LoanRepayment records during payroll
+- Automatic integration with PayrollRecord deductions
+
+## Entity Relationship Diagram
 
 ```mermaid
 erDiagram
-    %% Core Company & Employee Models (External)
-    Company {
-        id PK
-        name varchar
-        short_name varchar
-        email varchar
-        status varchar
-        created_at timestamp
-        updated_at timestamp
-    }
-    
-    EmployeeBasicInformation {
-        employee_id PK
-        employee_first_name varchar
-        employee_company_id FK
-        employee_status varchar
-        employee_joining_date date
-        created_at timestamp
-        updated_at timestamp
-    }
+    Company ||--|| PayrollSettings : has
+    Company ||--o{ PayPeriod : contains
+    Company ||--o{ SalaryGrade : defines
+    Company ||--o{ AllowanceType : defines
+    Company ||--o{ DeductionType : defines
+    Company ||--o{ SalaryStructure : contains
+    Company ||--o{ TaxBracket : defines
+    Company ||--o{ OvertimeType : defines
+    Company ||--o{ BonusType : defines
+    Company ||--o{ LoanType : defines
+    Company ||--o{ PayrollRun : processes
 
-    %% Configuration Models
+    SalaryStructure ||--o{ SalaryStructureAllowance : includes
+    SalaryStructure ||--o{ SalaryStructureDeduction : includes
+    SalaryStructure ||--o{ EmployeeSalaryStructure : assigned_to
+    
+    AllowanceType ||--o{ SalaryStructureAllowance : used_in
+    AllowanceType ||--o{ EmployeeAllowance : applied_to
+    
+    DeductionType ||--o{ SalaryStructureDeduction : used_in
+    DeductionType ||--o{ EmployeeDeduction : applied_to
+    
+    EmployeeBasicInformation ||--o{ EmployeeSalaryStructure : receives
+    EmployeeBasicInformation ||--o{ EmployeeAllowance : receives
+    EmployeeBasicInformation ||--o{ EmployeeDeduction : subject_to
+    EmployeeBasicInformation ||--o{ OvertimeRecord : works
+    EmployeeBasicInformation ||--o{ BonusRecord : receives
+    EmployeeBasicInformation ||--o{ EmployeeLoan : takes
+    EmployeeBasicInformation ||--o{ SalaryAdvance : requests
+    EmployeeBasicInformation ||--o{ PayrollRecord : has
+    EmployeeBasicInformation ||--o{ PaymentMethod : uses
+    
+    OvertimeType ||--o{ OvertimeRecord : categorizes
+    BonusType ||--o{ BonusRecord : categorizes
+    LoanType ||--o{ EmployeeLoan : categorizes
+    
+    EmployeeLoan ||--o{ LoanRepayment : generates
+    
+    PayPeriod ||--o{ OvertimeRecord : contains
+    PayPeriod ||--o{ BonusRecord : contains
+    PayPeriod ||--o{ PayrollRun : processes
+    
+    PayrollRun ||--o{ PayrollRecord : generates
+    PayrollRecord ||--o{ PayrollLineItem : breaks_down
+    
     PayrollSettings {
-        id PK
-        company_id FK "OneToOne"
-        payroll_frequency varchar
-        currency varchar
-        pay_period_start_day int
-        overtime_calculation_enabled boolean
-        standard_working_hours_per_day decimal
-        tax_calculation_enabled boolean
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        int company_id FK
+        string payroll_frequency
+        string currency
+        int pay_period_start_day
+        int pay_period_end_day
+        int default_payment_date
+        boolean overtime_calculation_enabled
+        decimal standard_working_hours_per_day
+        decimal overtime_multiplier
+        boolean tax_calculation_enabled
+        boolean auto_calculate_statutory_deductions
+        boolean allow_negative_pay
+        boolean round_to_nearest_cent
+        datetime created_at
+        datetime updated_at
     }
-
+    
     PayPeriod {
-        id PK
-        company_id FK
-        period_name varchar
-        start_date date
-        end_date date
-        payment_date date
-        status varchar
-        payroll_processed_date timestamp
-        payroll_finalized_date timestamp
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        int company_id FK
+        string period_name
+        date start_date
+        date end_date
+        date payment_date
+        string status
+        datetime payroll_processed_date
+        datetime payroll_finalized_date
+        datetime created_at
+        datetime updated_at
     }
-
-    %% Salary Structure Models
+    
     SalaryGrade {
-        id PK
-        company_id FK
-        grade_name varchar
-        grade_code varchar
-        min_salary decimal
-        max_salary decimal
-        is_active boolean
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        int company_id FK
+        string grade_name
+        string grade_code
+        decimal min_salary
+        decimal max_salary
+        text description
+        boolean is_active
+        datetime created_at
+        datetime updated_at
     }
-
+    
     AllowanceType {
-        id PK
-        company_id FK
-        allowance_name varchar
-        allowance_code varchar
-        calculation_type varchar
-        default_amount decimal
-        is_taxable boolean
-        is_mandatory boolean
-        is_active boolean
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        int company_id FK
+        string allowance_name
+        string allowance_code
+        string calculation_type
+        decimal default_amount
+        boolean is_taxable
+        boolean is_mandatory
+        boolean is_active
+        text description
+        datetime created_at
+        datetime updated_at
     }
-
+    
     DeductionType {
-        id PK
-        company_id FK
-        deduction_name varchar
-        deduction_code varchar
-        category varchar
-        calculation_type varchar
-        default_amount decimal
-        max_deduction_amount decimal
-        is_mandatory boolean
-        is_active boolean
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        int company_id FK
+        string deduction_name
+        string deduction_code
+        string category
+        string calculation_type
+        decimal default_amount
+        decimal max_deduction_amount
+        boolean is_mandatory
+        boolean is_active
+        text description
+        datetime created_at
+        datetime updated_at
     }
-
+    
     SalaryStructure {
-        id PK
-        company_id FK
-        salary_grade_id FK
-        structure_name varchar
-        base_salary decimal
-        is_active boolean
-        description text
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        int company_id FK
+        string structure_name
+        int salary_grade_id FK
+        decimal base_salary
+        boolean is_active
+        text description
+        datetime created_at
+        datetime updated_at
     }
-
+    
     SalaryStructureAllowance {
-        id PK
-        salary_structure_id FK
-        allowance_type_id FK
-        amount decimal
-        is_percentage boolean
+        int id PK
+        int salary_structure_id FK
+        int allowance_type_id FK
+        decimal amount
+        boolean is_percentage
     }
-
+    
     SalaryStructureDeduction {
-        id PK
-        salary_structure_id FK
-        deduction_type_id FK
-        amount decimal
-        is_percentage boolean
+        int id PK
+        int salary_structure_id FK
+        int deduction_type_id FK
+        decimal amount
+        boolean is_percentage
     }
-
-    %% Employee Assignment Models
+    
     EmployeeSalaryStructure {
-        id PK
-        employee_id FK
-        salary_structure_id FK
-        effective_from date
-        effective_to date
-        custom_base_salary decimal
-        is_active boolean
-        remarks text
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        string employee_id FK
+        int salary_structure_id FK
+        date effective_from
+        date effective_to
+        decimal custom_base_salary
+        boolean is_active
+        text remarks
+        datetime created_at
+        datetime updated_at
     }
-
+    
     EmployeeAllowance {
-        id PK
-        employee_id FK
-        allowance_type_id FK
-        amount decimal
-        effective_from date
-        effective_to date
-        is_active boolean
-        remarks text
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        string employee_id FK
+        int allowance_type_id FK
+        decimal amount
+        date effective_from
+        date effective_to
+        boolean is_active
+        text remarks
+        datetime created_at
+        datetime updated_at
     }
-
+    
     EmployeeDeduction {
-        id PK
-        employee_id FK
-        deduction_type_id FK
-        amount decimal
-        effective_from date
-        effective_to date
-        is_active boolean
-        remarks text
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        string employee_id FK
+        int deduction_type_id FK
+        decimal amount
+        date effective_from
+        date effective_to
+        boolean is_active
+        text remarks
+        datetime created_at
+        datetime updated_at
     }
-
-    %% Tax Models
+    
     TaxBracket {
-        id PK
-        company_id FK
-        bracket_name varchar
-        min_amount decimal
-        max_amount decimal
-        tax_rate decimal
-        effective_from date
-        effective_to date
-        is_active boolean
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        int company_id FK
+        string bracket_name
+        decimal min_amount
+        decimal max_amount
+        decimal tax_rate
+        date effective_from
+        date effective_to
+        boolean is_active
+        datetime created_at
+        datetime updated_at
     }
-
-    %% Overtime & Bonus Models
+    
     OvertimeType {
-        id PK
-        company_id FK
-        overtime_name varchar
-        overtime_code varchar
-        calculation_type varchar
-        rate_multiplier decimal
-        is_active boolean
-        description text
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        int company_id FK
+        string overtime_name
+        string overtime_code
+        string calculation_type
+        decimal rate_multiplier
+        boolean is_active
+        text description
+        datetime created_at
+        datetime updated_at
     }
-
+    
     OvertimeRecord {
-        id PK
-        employee_id FK
-        overtime_type_id FK
-        pay_period_id FK
-        approved_by_id FK
-        overtime_date date
-        hours_worked decimal
-        hourly_rate decimal
-        total_amount decimal
-        status varchar
-        approved_at timestamp
-        remarks text
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        string employee_id FK
+        int overtime_type_id FK
+        int pay_period_id FK
+        date overtime_date
+        decimal hours_worked
+        decimal hourly_rate
+        decimal total_amount
+        string status
+        string approved_by_id FK
+        datetime approved_at
+        text remarks
+        datetime created_at
+        datetime updated_at
     }
-
+    
     BonusType {
-        id PK
-        company_id FK
-        bonus_name varchar
-        bonus_code varchar
-        calculation_type varchar
-        default_amount decimal
-        is_taxable boolean
-        is_active boolean
-        description text
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        int company_id FK
+        string bonus_name
+        string bonus_code
+        string calculation_type
+        decimal default_amount
+        boolean is_taxable
+        boolean is_active
+        text description
+        datetime created_at
+        datetime updated_at
     }
-
+    
     BonusRecord {
-        id PK
-        employee_id FK
-        bonus_type_id FK
-        pay_period_id FK
-        approved_by_id FK
-        bonus_amount decimal
-        bonus_date date
-        status varchar
-        approved_at timestamp
-        remarks text
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        string employee_id FK
+        int bonus_type_id FK
+        int pay_period_id FK
+        decimal bonus_amount
+        date bonus_date
+        string status
+        string approved_by_id FK
+        datetime approved_at
+        text remarks
+        datetime created_at
+        datetime updated_at
     }
-
-    %% Loan & Advance Models
+    
     LoanType {
-        id PK
-        company_id FK
-        loan_name varchar
-        loan_code varchar
-        max_loan_amount decimal
-        interest_rate decimal
-        max_repayment_period_months int
-        repayment_type varchar
-        is_active boolean
-        description text
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        int company_id FK
+        string loan_name
+        string loan_code
+        decimal max_loan_amount
+        decimal interest_rate
+        int max_repayment_period_months
+        string repayment_type
+        boolean is_active
+        text description
+        datetime created_at
+        datetime updated_at
     }
-
+    
     EmployeeLoan {
-        id PK
-        employee_id FK
-        loan_type_id FK
-        approved_by_id FK
-        loan_amount decimal
-        interest_rate decimal
-        loan_date date
-        repayment_start_date date
-        total_installments int
-        installment_amount decimal
-        total_paid decimal
-        remaining_balance decimal
-        status varchar
-        approved_at timestamp
-        remarks text
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        string employee_id FK
+        int loan_type_id FK
+        decimal loan_amount
+        decimal interest_rate
+        date loan_date
+        date repayment_start_date
+        int total_installments
+        decimal installment_amount
+        decimal total_paid
+        decimal remaining_balance
+        string status
+        string approved_by_id FK
+        datetime approved_at
+        text remarks
+        datetime created_at
+        datetime updated_at
     }
-
+    
     LoanRepayment {
-        id PK
-        loan_id FK
-        pay_period_id FK
-        repayment_date date
-        amount_paid decimal
-        principal_amount decimal
-        interest_amount decimal
-        remarks text
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        int loan_id FK
+        int pay_period_id FK
+        date repayment_date
+        decimal amount_paid
+        decimal principal_amount
+        decimal interest_amount
+        text remarks
+        datetime created_at
+        datetime updated_at
     }
-
+    
     SalaryAdvance {
-        id PK
-        employee_id FK
-        recovery_start_period_id FK
-        approved_by_id FK
-        advance_amount decimal
-        advance_date date
-        recovery_installments int
-        installment_amount decimal
-        total_recovered decimal
-        remaining_balance decimal
-        status varchar
-        approved_at timestamp
-        reason text
-        remarks text
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        string employee_id FK
+        decimal advance_amount
+        date advance_date
+        int recovery_start_period_id FK
+        int recovery_installments
+        decimal installment_amount
+        decimal total_recovered
+        decimal remaining_balance
+        string status
+        string approved_by_id FK
+        datetime approved_at
+        text reason
+        text remarks
+        datetime created_at
+        datetime updated_at
     }
-
-    %% Payroll Processing Models
+    
     PayrollRun {
-        id PK
-        company_id FK
-        pay_period_id FK
-        approved_by_id FK
-        run_name varchar
-        total_employees int
-        total_gross_pay decimal
-        total_deductions decimal
-        total_net_pay decimal
-        status varchar
-        calculation_started_at timestamp
-        calculation_completed_at timestamp
-        approved_at timestamp
-        finalized_at timestamp
-        notes text
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        int company_id FK
+        int pay_period_id FK
+        string run_name
+        int total_employees
+        decimal total_gross_pay
+        decimal total_deductions
+        decimal total_net_pay
+        string status
+        datetime calculation_started_at
+        datetime calculation_completed_at
+        datetime approved_at
+        datetime finalized_at
+        string approved_by_id FK
+        text notes
+        datetime created_at
+        datetime updated_at
     }
-
+    
     PayrollRecord {
-        id PK
-        payroll_run_id FK
-        employee_id FK
-        base_salary decimal
-        total_allowances decimal
-        total_overtime decimal
-        total_bonuses decimal
-        gross_salary decimal
-        total_deductions decimal
-        tax_deductions decimal
-        loan_deductions decimal
-        advance_deductions decimal
-        net_salary decimal
-        total_working_days int
-        days_worked int
-        days_absent int
-        days_on_leave int
-        overtime_hours decimal
-        is_paid boolean
-        payment_date date
-        remarks text
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        int payroll_run_id FK
+        string employee_id FK
+        decimal base_salary
+        decimal total_allowances
+        decimal total_overtime
+        decimal total_bonuses
+        decimal gross_salary
+        decimal total_deductions
+        decimal tax_deductions
+        decimal loan_deductions
+        decimal advance_deductions
+        decimal net_salary
+        int total_working_days
+        int days_worked
+        int days_absent
+        int days_on_leave
+        decimal overtime_hours
+        boolean is_paid
+        date payment_date
+        text remarks
+        datetime created_at
+        datetime updated_at
     }
-
+    
     PayrollLineItem {
-        id PK
-        payroll_record_id FK
-        allowance_type_id FK
-        deduction_type_id FK
-        overtime_record_id FK
-        bonus_record_id FK
-        loan_id FK
-        advance_id FK
-        line_item_type varchar
-        description varchar
-        amount decimal
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        int payroll_record_id FK
+        string line_item_type
+        string description
+        decimal amount
+        int allowance_type_id FK
+        int deduction_type_id FK
+        int overtime_record_id FK
+        int bonus_record_id FK
+        int loan_id FK
+        int advance_id FK
+        datetime created_at
+        datetime updated_at
     }
-
-    %% Payment Models
+    
     PaymentMethod {
-        id PK
-        employee_id FK
-        method_type varchar
-        credentials json
-        is_primary boolean
-        is_active boolean
-        created_at timestamp
-        updated_at timestamp
+        int id PK
+        string employee_id FK
+        string method_type
+        json credentials
+        boolean is_primary
+        boolean is_active
+        datetime created_at
+        datetime updated_at
     }
-
-    %% Relationships
-    Company ||--|| PayrollSettings : "has"
-    Company ||--o{ PayPeriod : "has"
-    Company ||--o{ SalaryGrade : "has"
-    Company ||--o{ AllowanceType : "has"
-    Company ||--o{ DeductionType : "has"
-    Company ||--o{ SalaryStructure : "has"
-    Company ||--o{ TaxBracket : "has"
-    Company ||--o{ OvertimeType : "has"
-    Company ||--o{ BonusType : "has"
-    Company ||--o{ LoanType : "has"
-    Company ||--o{ PayrollRun : "has"
-
-    SalaryGrade ||--o{ SalaryStructure : "categorizes"
-    
-    SalaryStructure ||--o{ SalaryStructureAllowance : "includes"
-    AllowanceType ||--o{ SalaryStructureAllowance : "used_in"
-    
-    SalaryStructure ||--o{ SalaryStructureDeduction : "includes"
-    DeductionType ||--o{ SalaryStructureDeduction : "used_in"
-    
-    EmployeeBasicInformation ||--o{ EmployeeSalaryStructure : "assigned"
-    SalaryStructure ||--o{ EmployeeSalaryStructure : "assigned_to"
-    
-    EmployeeBasicInformation ||--o{ EmployeeAllowance : "receives"
-    AllowanceType ||--o{ EmployeeAllowance : "type_of"
-    
-    EmployeeBasicInformation ||--o{ EmployeeDeduction : "has"
-    DeductionType ||--o{ EmployeeDeduction : "type_of"
-    
-    EmployeeBasicInformation ||--o{ OvertimeRecord : "works"
-    OvertimeType ||--o{ OvertimeRecord : "type_of"
-    PayPeriod ||--o{ OvertimeRecord : "belongs_to"
-    EmployeeBasicInformation ||--o{ OvertimeRecord : "approved_by"
-    
-    EmployeeBasicInformation ||--o{ BonusRecord : "receives"
-    BonusType ||--o{ BonusRecord : "type_of"
-    PayPeriod ||--o{ BonusRecord : "belongs_to"
-    EmployeeBasicInformation ||--o{ BonusRecord : "approved_by"
-    
-    EmployeeBasicInformation ||--o{ EmployeeLoan : "borrows"
-    LoanType ||--o{ EmployeeLoan : "type_of"
-    EmployeeBasicInformation ||--o{ EmployeeLoan : "approved_by"
-    
-    EmployeeLoan ||--o{ LoanRepayment : "repaid_via"
-    PayPeriod ||--o{ LoanRepayment : "period_of"
-    
-    EmployeeBasicInformation ||--o{ SalaryAdvance : "receives"
-    PayPeriod ||--o{ SalaryAdvance : "recovery_period"
-    EmployeeBasicInformation ||--o{ SalaryAdvance : "approved_by"
-    
-    PayPeriod ||--o{ PayrollRun : "processed_in"
-    EmployeeBasicInformation ||--o{ PayrollRun : "approved_by"
-    
-    PayrollRun ||--o{ PayrollRecord : "contains"
-    EmployeeBasicInformation ||--o{ PayrollRecord : "belongs_to"
-    
-    PayrollRecord ||--o{ PayrollLineItem : "detailed_in"
-    AllowanceType ||--o{ PayrollLineItem : "referenced_by"
-    DeductionType ||--o{ PayrollLineItem : "referenced_by"
-    OvertimeRecord ||--o{ PayrollLineItem : "referenced_by"
-    BonusRecord ||--o{ PayrollLineItem : "referenced_by"
-    EmployeeLoan ||--o{ PayrollLineItem : "referenced_by"
-    SalaryAdvance ||--o{ PayrollLineItem : "referenced_by"
-    
-    EmployeeBasicInformation ||--o{ PaymentMethod : "uses"
 ```
 
-## 🔐 API Access Patterns
+## Workflow Diagrams
 
-### **Super Admin** 🔴
-- Full access to all models
-- Can configure company-wide settings
-- Can override any restrictions
+### Payroll Processing Workflow
 
-### **Finance Manager** 🟠  
-- Read/Write: PayrollRun, PayrollRecord, PayrollLineItem
-- Read/Write: TaxBracket, PayPeriod
-- Approve: Loans, Advances, Overtime, Bonuses
-- Read: All employee financial data
+```mermaid
+flowchart TD
+    A[Create Pay Period] --> B[Setup Employee Compensation]
+    B --> C[Record Variable Pay]
+    C --> D[Process Overtime]
+    C --> E[Process Bonuses]
+    C --> F[Process Loan Repayments]
+    C --> G[Process Advance Recovery]
+    D --> H[Create Payroll Run]
+    E --> H
+    F --> H
+    G --> H
+    H --> I[Calculate Gross Pay]
+    I --> J[Calculate Deductions]
+    J --> K[Calculate Net Pay]
+    K --> L[Generate Payroll Records]
+    L --> M[Review & Approve]
+    M --> N[Finalize Payroll]
+    N --> O[Generate Payment Files]
+    O --> P[Process Payments]
+    P --> Q[Update Payment Status]
+```
 
-### **HR Manager** 🟡
-- Read/Write: SalaryStructure, AllowanceType, DeductionType
-- Read/Write: EmployeeSalaryStructure, EmployeeAllowance, EmployeeDeduction
-- Read: PayrollRecord, PayrollLineItem
-- Limited: Cannot approve financial transactions
+### Employee Onboarding Compensation Setup
 
-### **Payroll Officer** 🟢
-- Read/Write: PayrollRun, PayrollRecord, PayrollLineItem  
-- Read: All salary and deduction data
-- Process: Monthly payroll calculations
-- Limited: Cannot approve final payrolls
+```mermaid
+flowchart TD
+    A[New Employee] --> B[Assign Salary Structure]
+    B --> C[Set Effective Date]
+    C --> D[Add Custom Allowances?]
+    D -->|Yes| E[Create Employee Allowances]
+    D -->|No| F[Add Custom Deductions?]
+    E --> F
+    F -->|Yes| G[Create Employee Deductions]
+    F -->|No| H[Setup Payment Method]
+    G --> H
+    H --> I[Employee Ready for Payroll]
+```
 
-### **Department Manager** 🔵
-- Read: Team member salary structures
-- Approve: Team overtime and bonus requests
-- Limited: Cannot access other departments' data
+## Technical Implementation Notes
 
-### **Employee** 🟣
-- Read: Own PayrollRecord, PayrollLineItem
-- Create: OvertimeRecord, loan applications
-- Update: Own PaymentMethod
-- Limited: Cannot access other employees' data
+### Database Considerations
 
----
+1. **Indexing Strategy**:
+   - Index on employee_id for all employee-related tables
+   - Index on company_id for multi-company queries
+   - Index on effective dates for temporal queries
+   - Index on pay_period_id for payroll processing
 
-## 📋 Compliance & Audit
+2. **Data Integrity**:
+   - Foreign key constraints ensure referential integrity
+   - Check constraints on amount fields (positive values)
+   - Unique constraints on company+code combinations
+   - Date validation in model clean() methods
 
-### Audit Trail Requirements
-Every financial transaction must be logged with:
-- User who performed the action
-- Timestamp of the action  
-- Before and after values
-- IP address and user agent
-- Approval chain (who approved what)
+3. **Performance Optimization**:
+   - Use select_related() for foreign key relationships
+   - Use prefetch_related() for reverse foreign keys
+   - Consider database partitioning for large payroll_record tables
+   - Implement caching for frequently accessed configuration data
 
-### Data Retention
-- Maintain 7 years of payroll history
-- Archive old data while keeping accessibility
-- Backup financial data with encryption
-- Implement data purging policies
+### Security Considerations
+
+1. **Sensitive Data Protection**:
+   - Encrypt payment method credentials
+   - Implement field-level permissions for salary data
+   - Audit all access to financial information
+   - Use secure connections for all payroll-related operations
+
+2. **Access Control**:
+   - Role-based permissions for different user types
+   - Department-based data access restrictions
+   - Approval workflows for sensitive operations
+   - Multi-factor authentication for payroll processing
+
+### Integration Points
+
+1. **Attendance System**:
+   - Import working days/hours for payroll calculation
+   - Integrate overtime hours from time tracking
+   - Factor in leave days for salary calculations
+
+2. **HR Management**:
+   - Sync employee basic information
+   - Integrate with performance management for bonuses
+   - Connect with organizational structure for approvals
+
+3. **Accounting System**:
+   - Export payroll journals for accounting
+   - Track tax liabilities and payments
+   - Generate cost center reports
+
+4. **Banking Integration**:
+   - Generate payment files in bank-specific formats
+   - Track payment confirmations
+   - Handle payment failures and retries
+
+## API Design Considerations
+
+### RESTful Endpoints Structure
+
+```
+/api/payroll/
+├── settings/                 # PayrollSettings CRUD
+├── pay-periods/             # PayPeriod management
+├── salary-grades/           # SalaryGrade management
+├── allowance-types/         # AllowanceType configuration
+├── deduction-types/         # DeductionType configuration
+├── salary-structures/       # SalaryStructure templates
+├── employee-assignments/    # EmployeeSalaryStructure
+├── employee-allowances/     # EmployeeAllowance management
+├── employee-deductions/     # EmployeeDeduction management
+├── overtime/               # Overtime management
+├── bonuses/                # Bonus management
+├── loans/                  # Loan management
+├── advances/               # Salary advance management
+├── payroll-runs/           # Payroll processing
+├── payroll-records/        # Individual payroll records
+└── payment-methods/        # Payment method management
+```
+
+### Batch Operations
+
+- Bulk employee assignment to salary structures
+- Batch payroll processing for multiple employees
+- Bulk approval/rejection of overtime/bonuses
+- Mass updates to compensation structures
+
+## Compliance and Reporting
+
+### Audit Requirements
+
+The system maintains complete audit trails through the integrated CRUD logging system, tracking:
+- All salary structure changes
+- Payroll calculations and modifications
+- Approval workflows and decisions
+- Payment processing and confirmations
 
 ### Regulatory Compliance
-- Support for tax reporting requirements
-- Generate compliance reports
-- Maintain statutory deduction records
-- Support for multi-country tax regulations
 
----
+- **Tax Reporting**: Generate tax reports for various jurisdictions
+- **Statutory Deductions**: Handle country-specific statutory requirements
+- **Labor Law Compliance**: Support for minimum wage, overtime regulations
+- **Data Privacy**: GDPR/local privacy law compliance for employee data
+
+### Standard Reports
+
+1. **Payroll Summary Reports**: Company-wide payroll summaries by period
+2. **Employee Pay Statements**: Detailed individual pay breakdowns
+3. **Tax Reports**: Tax liability and payment reports
+4. **Audit Reports**: Complete change history and approval trails
+5. **Cost Analysis**: Department/project-wise payroll costs
+6. **Compliance Reports**: Regulatory compliance verification
+
+## Deployment and Scaling
+
+### Multi-tenancy Support
+
+The system supports multiple companies through:
+- Company-based data segregation
+- Shared configuration templates
+- Centralized user management with company-specific permissions
+- Isolated payroll processing per company
+
+### Scalability Considerations
+
+- **Horizontal Scaling**: Database sharding by company or date ranges
+- **Caching Strategy**: Redis caching for frequently accessed configuration
+- **Background Processing**: Celery tasks for heavy payroll calculations
+- **Database Optimization**: Regular maintenance and optimization procedures
+
+### Backup and Recovery
+
+- **Regular Backups**: Automated daily backups of all payroll data
+- **Point-in-time Recovery**: Ability to restore to specific payroll run states
+- **Data Archival**: Long-term storage of historical payroll records
+- **Disaster Recovery**: Multi-region backup strategies for business continuity
+
+## Getting Started
+
+### Prerequisites
+
+- Python 3.8+
+- Django 4.2+
+- PostgreSQL 12+ (recommended for production)
+- Redis (for caching and background tasks)
+- Celery (for background processing)
+
+### Installation
+
+1. Clone the repository
+2. Install dependencies: `pip install -r requirements.txt`
+3. Run migrations: `python manage.py migrate`
+4. Create initial data: `python manage.py loaddata initial_payroll_data`
+5. Start the development server: `python manage.py runserver`
+
+### Initial Setup
+
+1. Create PayrollSettings for your company
+2. Define SalaryGrades based on your organizational structure
+3. Setup AllowanceTypes and DeductionTypes
+4. Create SalaryStructure templates
+5. Configure TaxBrackets for your jurisdiction
+6. Define PayPeriods for the year
+
+## Contributing
+
+Please follow the established patterns for:
+- Model design with proper relationships
+- Comprehensive validation in clean() methods
+- Integration with the audit logging system
+- Proper error handling and user feedback
+- Complete test coverage for all functionality
+
+## License
+
+This payroll management system is part of the comprehensive HRM solution and follows the same licensing terms as the parent project.
