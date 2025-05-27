@@ -339,8 +339,8 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         'action': 'update_request',
                         'updated_fields': updated_fields,
                         'before': {
-                            'requested_check_in_time': original_data['requested_check_in_time'].isoformat() if original_data['requested_check_in_time'] else None,
-                            'requested_check_out_time': original_data['requested_check_out_time'].isoformat() if original_data['requested_check_out_time'] else None,
+                            'requested_check_in_time': original_data['requested_check_in_time'] if original_data['requested_check_in_time'] else None,
+                            'requested_check_out_time': original_data['requested_check_out_time'] if original_data['requested_check_out_time'] else None,
                             'reason': original_data['reason']
                         },
                         'after': {
