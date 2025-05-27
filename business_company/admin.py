@@ -98,6 +98,6 @@ class HolidayAdmin(admin.ModelAdmin):
 
 @admin.register(EmployeeIDCreationSettings)
 class EmployeeIDCreationSettingsAdmin(admin.ModelAdmin):
-    list_display = ('company__name', 'use_company_prefix','use_location_prefix','use_department_prefix', 'id_length','is_active')
+    list_display = ('company', 'use_company_prefix','use_location_prefix','use_department_prefix', 'id_length','is_active')
     search_fields = ('company__name',)
     list_filter = ('company__name', 'created_at')
