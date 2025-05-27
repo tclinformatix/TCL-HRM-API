@@ -761,7 +761,7 @@ class PasswordResetRequestView(views.APIView):
             if user.employee_profile:
                 contact_info = EmployeeContactInformation.objects.get(employee_id=user.employee_profile)
                 personal_email = contact_info.employee_personal_email
-                work_email = contact_info.employee_office_email
+                work_email = contact_info.employee_office_email if contact_info.employee_office_email else ''
                 
                 to_emails = [personal_email]
                 if work_email:
