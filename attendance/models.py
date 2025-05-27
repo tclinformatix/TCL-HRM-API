@@ -66,11 +66,11 @@ class WorkShift(models.Model):
     start_time=models.TimeField(auto_now=False, auto_now_add=False)
     end_time=models.TimeField(auto_now=False, auto_now_add=False)
     break_duration_minutes=models.IntegerField()
-    flexible_hours=models.BooleanField()
+    flexible_hours=models.BooleanField(default=False)
     grace_period_minutes=models.IntegerField(
         validators=[MinValueValidator(0), MaxValueValidator(120)])
     
-    is_night_shift=models.BooleanField()
+    is_night_shift=models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -114,16 +114,16 @@ class AttendanceRecord(models.Model):
         related_name="attendance_records"
     )
     date=models.DateField(auto_now=False, auto_now_add=False)  
-    check_in_time=models.DateTimeField(auto_now=False, auto_now_add=False)  
-    check_out_time=models.DateTimeField(auto_now=False, auto_now_add=False) 
+    check_in_time=models.DateTimeField(auto_now=False, auto_now_add=False,null=True,blank=True)  
+    check_out_time=models.DateTimeField(auto_now=False, auto_now_add=False,null=True,blank=True) 
     status=models.CharField(max_length=255,choices=ATTENDANCE_STATUS)
     check_in_method=models.CharField(max_length=255,choices=ATTENDANCE_METHOD_CHOICES)
     check_out_method=models.CharField(max_length=255,choices=ATTENDANCE_METHOD_CHOICES)
     check_in_location=models.CharField(max_length=255,blank=False,null=False)
     check_out_location=models.CharField(max_length=255,blank=False,null=False)
-    workhours=models.DecimalField(max_digits=5, decimal_places=2)  
-    overtime_hours=models.DecimalField(max_digits=5, decimal_places=2)  
-    is_regularized=models.BooleanField()
+    workhours=models.DecimalField(max_digits=5, decimal_places=2,null=True,blank=True)  
+    overtime_hours=models.DecimalField(max_digits=5, decimal_places=2,null=True,blank=True)  
+    is_regularized=models.BooleanField(default=False)
     notes=models.TextField(max_length=255,blank=True,null=True)
     created_at=models.DateTimeField(auto_now_add=True)
     updated_at=models.DateTimeField(auto_now=True)
@@ -150,6 +150,7 @@ class AttendanceRegularizationRequest(models.Model):
     date=models.DateField(auto_now=False,auto_now_add=False)
     requested_check_in_time=models.DateTimeField(auto_now=False,auto_now_add=False)
     requested_check_out_time=models.DateTimeField(auto_now=False,auto_now_add=False)
+    status=models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
     reason=models.TextField()
     # reviewed_by (HRMuser (FK))
     reviewed_at=models.DateTimeField(auto_now_add=True)
@@ -173,3 +174,19 @@ class AttendanceRegularizationRequest(models.Model):
     class Meta:
         verbose_name="AttendanceRegularizationRequest"
         verbose_name_plural="AttendanceRegularizationRequests"
+
+class BioTime(models.Model):
+
+    company = models.OneToOneField(Company, on_delete=models.CASCADE, related_name='bio_time')
+    terminals = models.JSONField(default = list,null=True,blank=True)
+    strict_attendance = models.BooleanField(default=False)
+
+    #apis for biotime
+    bio_time_base_url = models.CharField(max_length=1000,null=True,blank=True)
+    bio_time_username = models.CharField(max_length=100,null=True,blank=True)
+    bio_time_password = models.CharField(max_length=100, null=True, blank=True)
+    bio_time_auth_url = models.CharField(max_length=1000,null=True,blank=True)
+    bio_time_transaction_url = models.CharField(max_length=1000,null=True,blank=True)
+
+
+

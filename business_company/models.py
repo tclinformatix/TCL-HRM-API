@@ -370,20 +370,145 @@ class Designation(models.Model):
     def __str__(self):
         return f"{self.title} ({self.company.name})"
     
-class Holiday(models.Model):
-    """
-    This model is for storing holiday models
-    """
-    company=models.ForeignKey(Company,on_delete=models.CASCADE,related_name='holiday')
-    location=models.ForeignKey(CompanyLocation,on_delete=models.CASCADE)
-    name=models.CharField(max_length=255,null=False,blank=False)
-    date=models.DateField()
-    description=models.TextField()
-    is_recurring=models.BooleanField()
-    recurring_year=models.IntegerField()
-    created_at=models.DateTimeField(auto_now_add=True)
-    updated_at=models.DateTimeField(auto_now=True)
 
+class Holiday(models.Model):
+    """This model is for storing company holidays"""
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="holidays")
+    location = models.ForeignKey(CompanyLocation, on_delete=models.CASCADE, null=True, blank=True)
+    name = models.CharField(max_length=255)
+    date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+    description = models.TextField(null=True, blank=True)
+    
+    # Recurring pattern flags
+    is_recurring_weekly = models.BooleanField(default=False)
+    is_recurring_monthly = models.BooleanField(default=False)
+    is_recurring_yearly = models.BooleanField(default=False)
+    
+    # Frequency values
+    recurring_weekly = models.IntegerField(default=0)
+    recurring_monthly = models.IntegerField(default=0)
+    recurring_yearly = models.IntegerField(default=0)
+    
+    # Store non-working days directly
+    non_working_days = models.CharField(
+        max_length=200, 
+        blank=True, 
+        null=True,
+        help_text="Days that are holidays (e.g., 'saturday,sunday')"
+    )
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        
+        # Basic validation
+        if self.end_date and self.date and self.end_date < self.date:
+            raise ValidationError("End date must be after start date")
+            
+        # Ensure only one recurring type is selected
+        recurring_count = sum([
+            1 if self.is_recurring_weekly else 0,
+            1 if self.is_recurring_monthly else 0,
+            1 if self.is_recurring_yearly else 0
+        ])
+        
+        if recurring_count > 1:
+            raise ValidationError("Only one recurring type can be selected")
+            
+        # Set appropriate recurring value based on type
+        if self.is_recurring_weekly:
+            self.recurring_weekly = max(1, self.recurring_weekly)
+            self.recurring_monthly = 0
+            self.recurring_yearly = 0
+        elif self.is_recurring_monthly:
+            if not self.date:
+                raise ValidationError("Date is required for monthly recurring holidays")
+            self.recurring_monthly = max(1, self.recurring_monthly)
+            self.recurring_weekly = 0
+            self.recurring_yearly = 0
+            self.non_working_days = None
+        elif self.is_recurring_yearly:
+            if not self.date:
+                raise ValidationError("Date is required for yearly recurring holidays")
+            self.recurring_yearly = max(1, self.recurring_yearly)
+            self.recurring_weekly = 0
+            self.recurring_monthly = 0
+            self.non_working_days = None
+        else:
+            # Non-recurring holiday
+            if not self.date:
+                raise ValidationError("Date is required for non-recurring holidays")
+            self.recurring_weekly = 0
+            self.recurring_monthly = 0
+            self.recurring_yearly = 0
+            self.non_working_days = None
+    
+    def save(self, *args, **kwargs):
+        self.clean()
+        
+        # Auto-populate non_working_days from AttendanceSettings if it's empty and weekly recurring
+        if self.is_recurring_weekly and not self.non_working_days and self.company_id:
+            try:
+                settings = self.company.attendance_settings
+                all_days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
+                
+                # Convert working_days to a list
+                if isinstance(settings.working_days, list):
+                    working_days = settings.working_days
+                elif isinstance(settings.working_days, str):
+                    working_days = [d.strip() for d in settings.working_days.split(',')]
+                else:
+                    working_days = list(settings.working_days)
+                
+                # Set non-working days as days not in working_days
+                non_working = [day for day in all_days if day not in working_days]
+                self.non_working_days = ','.join(non_working)
+            except:
+                pass
+        
+        super().save(*args, **kwargs)
+    
+    @staticmethod
+    def is_date_off(company, check_date):
+        """Check if a date is a holiday or non-working day"""
+        from django.db.models import Q
+        
+        # Get weekday name (lowercase)
+        day_name = check_date.strftime('%A').lower()
+        
+        # Check explicit holidays
+        is_holiday = Holiday.objects.filter(
+            company=company
+        ).filter(
+            # Single or multi-day holiday matches
+            Q(date=check_date, end_date__isnull=True) | 
+            Q(date__lte=check_date, end_date__gte=check_date) |
+            # Monthly recurring (same day of month)
+            Q(is_recurring_monthly=True, date__day=check_date.day) |
+            # Yearly recurring (same day and month)
+            Q(is_recurring_yearly=True, date__day=check_date.day, date__month=check_date.month)
+        ).exists()
+        
+        if is_holiday:
+            return True
+            
+        # Check weekly recurring holidays
+        weekly_holidays = Holiday.objects.filter(
+            company=company,
+            is_recurring_weekly=True
+        )
+        
+        for holiday in weekly_holidays:
+            if holiday.non_working_days:
+                non_working_days = [d.strip() for d in holiday.non_working_days.split(',')]
+                if day_name in non_working_days:
+                    return True
+        
+        return False
+    
     def __str__(self):
         date_str = self.date.strftime('%d %b %Y')
         recurring_indicator = " (Recurring)" if self.is_recurring else ""

@@ -147,7 +147,7 @@ class SignupView(views.APIView):
             contact_info = EmployeeContactInformation.objects.get(employee_id=user.employee_profile)
             # Get emails to send verification code
             personal_email = contact_info.employee_personal_email
-            work_email = contact_info.employee_office_email
+            work_email = contact_info.employee_office_email if contact_info.employee_office_email else ''
             
             print(f"Verification code for {user.username}: {code}")
             print(f"Would send to: {personal_email} and {work_email}")
@@ -574,7 +574,7 @@ class LoginView(views.APIView):
             contact_info = EmployeeContactInformation.objects.get(employee_id=user.employee_profile)
             # Get emails to send verification code
             personal_email = contact_info.employee_personal_email
-            work_email = contact_info.employee_office_email
+            work_email = contact_info.employee_office_email if contact_info.employee_office_email else ''
             
             print(f"Verification code for {user.username}: {code}")
             print(f"Would send to: {personal_email} and {work_email}")
@@ -761,7 +761,7 @@ class PasswordResetRequestView(views.APIView):
             if user.employee_profile:
                 contact_info = EmployeeContactInformation.objects.get(employee_id=user.employee_profile)
                 personal_email = contact_info.employee_personal_email
-                work_email = contact_info.employee_office_email
+                work_email = contact_info.employee_office_email if contact_info.employee_office_email else ''
                 
                 to_emails = [personal_email]
                 if work_email:
@@ -776,7 +776,7 @@ class PasswordResetRequestView(views.APIView):
                 }
             else:
                 # User without employee profile (e.g. admin)
-                to_emails = [user.email]
+                to_emails = [user.email] if user.email else []
                 context_data = {
                     'reset_code': code,
                     'user_id': user.id,

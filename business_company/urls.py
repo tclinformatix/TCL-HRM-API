@@ -1,6 +1,7 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .views_company import *
+from .holiday_viewsets import HolidayViewset
 
 app_name = 'business_company'
 
@@ -11,6 +12,7 @@ router.register(r'company-location', CompanyLocationViewSet, basename='company-l
 router.register(r'company-department', CompanyDepartmentViewSet, basename='company-department')
 router.register(r'company-designation', DesignationViewSet, basename='company-designation')
 router.register(r'company-employeeID-settings', EmployeeIDSettings, basename='company-employeeid-settings')
+router.register(r'holidays',HolidayViewset,basename='holidays')
 
 urlpatterns = [
     path('', include(router.urls)),
