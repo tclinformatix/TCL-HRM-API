@@ -150,6 +150,7 @@ class AttendanceRegularizationRequest(models.Model):
     date=models.DateField(auto_now=False,auto_now_add=False)
     requested_check_in_time=models.DateTimeField(auto_now=False,auto_now_add=False)
     requested_check_out_time=models.DateTimeField(auto_now=False,auto_now_add=False)
+    status=models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
     reason=models.TextField()
     # reviewed_by (HRMuser (FK))
     reviewed_at=models.DateTimeField(auto_now_add=True)

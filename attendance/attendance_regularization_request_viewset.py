@@ -76,7 +76,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 date_str = request.data.get('date')
                 requested_check_in_str = request.data.get('requested_check_in_time')
                 requested_check_out_str = request.data.get('requested_check_out_time')
-                reason = request.data.get('reason')
+                reason = request.data.get('reason','')
 
                 if not attendance_record_id:
                     return Response(
@@ -185,7 +185,8 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     requested_check_in_time=requested_check_in,
                     requested_check_out_time=requested_check_out,
                     reason=reason,
-                    reviewer_comments=""  # Empty initially
+                    reviewer_comments="",  # Empty initially,
+                    status='pending',
                 )
                 
                 # Log the creation
@@ -200,7 +201,8 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         'date': date_str,
                         'requested_check_in_time': requested_check_in_str,
                         'requested_check_out_time': requested_check_out_str,
-                        'reason': reason
+                        'reason': reason,
+                        'status': 'pending',
                     }
                 )
                 
@@ -245,14 +247,14 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 reviewer_comments = request.data.get('reviewer_comments', '')
                 
                 # Validate action
-                if action_type not in ['approve', 'reject']:
+                if action_type not in ['approved', 'rejected']:
                     return Response(
                         {"detail": "Action must be either 'approve' or 'reject'."},
                         status=status.HTTP_400_BAD_REQUEST
                     )
                 
                 # Check if already reviewed
-                if regularization_request.reviewer_comments:
+                if regularization_request.status == 'approved' or regularization_request.status == 'rejected':
                     return Response(
                         {"detail": "This regularization request has already been reviewed."},
                         status=status.HTTP_400_BAD_REQUEST
@@ -260,7 +262,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 
                 # Store original state for logging
                 original_state = {
-                    'status': 'pending',
+                    'status': regularization_request.status,
                     'reviewer_comments': regularization_request.reviewer_comments or '',
                     'attendance_record_regularized': regularization_request.attendance_record.is_regularized
                 }
@@ -273,6 +275,8 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 # If approved, update the attendance record
                 if action_type == 'approve':
                     attendance_record = regularization_request.attendance_record
+                    regularization_request.status = 'approved'
+                    regularization_request.save()
                     
                     # Store original attendance data for logging
                     original_attendance_data = {
@@ -409,7 +413,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
             # FIXED: Check for both null AND empty string reviewer_comments
             from django.db.models import Q
             queryset = AttendanceRegularizationRequest.objects.filter(
-                Q(reviewer_comments__isnull=True) | Q(reviewer_comments='')
+                Q(status='pending')
             ).select_related('employee', 'attendance_record')
             
             
@@ -513,13 +517,11 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
             
             if status_filter:
                 if status_filter == 'pending':
-                    queryset = queryset.filter(reviewer_comments__isnull=True)
-                elif status_filter in ['approved', 'rejected']:
-                    queryset = queryset.filter(reviewer_comments__isnull=False)
-                    if status_filter == 'approved':
-                        queryset = queryset.filter(attendance_record__is_regularized=True)
-                    elif status_filter == 'rejected':
-                        queryset = queryset.filter(attendance_record__is_regularized=False)
+                    queryset = queryset.filter(status='pending')
+                elif status_filter == 'approved':
+                    queryset = queryset.filter(status='approved')
+                elif status_filter == 'rejected':
+                    queryset = queryset.filter(status='rejected')
                 else:
                     return Response(
                         {"detail": "Invalid status. Use 'pending', 'approved', or 'rejected'."},
