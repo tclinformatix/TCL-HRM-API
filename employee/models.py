@@ -51,11 +51,21 @@ class EmployeeBasicInformation(models.Model):
         verbose_name="Employee Company"
     )
     
-    employee_working_location = models.ForeignKey(
+    employee_appointment_location = models.ForeignKey(
         CompanyLocation,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         null=True,
         blank=True,
+        related_name="employee_appointment_location",
+        verbose_name="Employee Appointment Location"
+    )
+    
+    employee_working_location = models.ForeignKey(
+        CompanyLocation,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="employee_working_location",
         verbose_name="Working Location"
     )
     
@@ -118,7 +128,13 @@ class EmployeeBasicInformation(models.Model):
             self.employee_middle_name,
             self.employee_last_name
         ]
-        return " ".join(part for part in name_parts if part)
+        # Handle None, empty strings, NaN, and convert to string
+        valid_parts = []
+        for part in name_parts:
+            if part is not None and str(part).strip() and str(part).lower() != 'nan':
+                valid_parts.append(str(part).strip())
+        
+        return " ".join(valid_parts)
     
     def employee_formatted_name(self):
         name_parts = [
@@ -333,10 +349,10 @@ class EmployeeBankInformation(models.Model):
     employee_id = models.OneToOneField(EmployeeBasicInformation, on_delete=models.CASCADE)
     bank_name=models.CharField(max_length=100,null=False,blank=False,verbose_name="Bank Name")
     branch_name=models.CharField(max_length=100,null=False,blank=False,verbose_name="Branch Name")
-    bank_address=models.TextField(null=False,blank=False,verbose_name="Bank Address")
+    bank_address=models.TextField(null=True,blank=True,verbose_name="Bank Address")
     
-    account_holder_name=models.CharField(max_length=100,null=False,blank=False,verbose_name="Account Holder Name")
-    account_number=models.CharField(max_length=20,null=False,blank=False,verbose_name="Account Number")
+    account_holder_name=models.CharField(max_length=100,null=True,blank=True,verbose_name="Account Holder Name")
+    account_number=models.CharField(max_length=50,null=False,blank=False,verbose_name="Account Number")
     account_type=models.CharField(max_length=20,choices=ACCOUNT_TYPE,default='Salary',verbose_name="Account Type")
     
     class Meta:

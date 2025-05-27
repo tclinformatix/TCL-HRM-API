@@ -1,0 +1,914 @@
+from django.db import models
+from django.core.validators import MinValueValidator, MaxValueValidator
+from django.core.exceptions import ValidationError
+from django.utils import timezone
+from decimal import Decimal
+from business_company.models import Company, CompanyLocation, CompanyDepartment, Designation
+from employee.models import EmployeeBasicInformation
+import uuid
+
+# Create your models here.
+
+class PayrollSettings(models.Model):
+    """Company-specific payroll settings and configurations"""
+    PAYROLL_FREQUENCY_CHOICES = [
+        ('WEEKLY', 'Weekly'),
+        ('BI_WEEKLY', 'Bi-Weekly'),
+        ('SEMI_MONTHLY', 'Semi-Monthly'),
+        ('MONTHLY', 'Monthly'),
+        ('QUARTERLY', 'Quarterly'),
+        ('ANNUALLY', 'Annually'),
+    ]
+    
+    CURRENCY_CHOICES = [
+        ('USD', 'US Dollar'),
+        ('EUR', 'Euro'),
+        ('GBP', 'British Pound'),
+        ('BDT', 'Bangladeshi Taka'),
+        ('INR', 'Indian Rupee'),
+        ('AED', 'UAE Dirham'),
+        ('SAR', 'Saudi Riyal'),
+        ('CAD', 'Canadian Dollar'),
+        ('AUD', 'Australian Dollar'),
+        ('JPY', 'Japanese Yen'),
+        ('CNY', 'Chinese Yuan'),
+        ('OTHER', 'Other'),
+    ]
+    
+    company = models.OneToOneField(Company, on_delete=models.CASCADE, related_name='payroll_settings')
+    payroll_frequency = models.CharField(max_length=20, choices=PAYROLL_FREQUENCY_CHOICES, default='MONTHLY')
+    currency = models.CharField(max_length=10, choices=CURRENCY_CHOICES, default='USD')
+    
+    # Pay period settings
+    pay_period_start_day = models.IntegerField(default=1, validators=[MinValueValidator(1), MaxValueValidator(31)], 
+                                             help_text="Day of month when pay period starts")
+    pay_period_end_day = models.IntegerField(default=31, validators=[MinValueValidator(1), MaxValueValidator(31)], 
+                                           help_text="Day of month when pay period ends")
+    
+    # Payment settings
+    default_payment_date = models.IntegerField(default=1, validators=[MinValueValidator(1), MaxValueValidator(31)], 
+                                             help_text="Default day of month for salary payment")
+    
+    # Overtime settings
+    overtime_calculation_enabled = models.BooleanField(default=True)
+    standard_working_hours_per_day = models.DecimalField(max_digits=4, decimal_places=2, default=8.00)
+    overtime_multiplier = models.DecimalField(max_digits=4, decimal_places=2, default=1.50, 
+                                            help_text="Overtime rate multiplier (e.g., 1.5 for time and a half)")
+    
+    # Tax settings
+    tax_calculation_enabled = models.BooleanField(default=True)
+    auto_calculate_statutory_deductions = models.BooleanField(default=True)
+    
+    # Other settings
+    allow_negative_pay = models.BooleanField(default=False)
+    round_to_nearest_cent = models.BooleanField(default=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Payroll Settings"
+        verbose_name_plural = "Payroll Settings"
+    
+    def __str__(self):
+        return f"{self.company.name} - Payroll Settings"
+
+class PayPeriod(models.Model):
+    """Defines pay periods for payroll processing"""
+    STATUS_CHOICES = [
+        ('OPEN', 'Open'),
+        ('PROCESSING', 'Processing'),
+        ('CLOSED', 'Closed'),
+        ('FINALIZED', 'Finalized'),
+    ]
+    
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='pay_periods')
+    period_name = models.CharField(max_length=100, help_text="e.g., 'January 2025', 'Week 1 - 2025'")
+    start_date = models.DateField()
+    end_date = models.DateField()
+    payment_date = models.DateField()
+    
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='OPEN')
+    
+    # Payroll processing dates
+    payroll_processed_date = models.DateTimeField(null=True, blank=True)
+    payroll_finalized_date = models.DateTimeField(null=True, blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Pay Period"
+        verbose_name_plural = "Pay Periods"
+        unique_together = ('company', 'period_name')
+        ordering = ['-start_date']
+    
+    def clean(self):
+        if self.end_date < self.start_date:
+            raise ValidationError("End date cannot be before start date.")
+        if self.payment_date < self.end_date:
+            raise ValidationError("Payment date should be after or on the end date.")
+    
+    def __str__(self):
+        return f"{self.company.name} - {self.period_name}"
+
+class SalaryGrade(models.Model):
+    """Salary grades/bands for organizing compensation levels"""
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='salary_grades')
+    grade_name = models.CharField(max_length=50, help_text="e.g., 'Grade A', 'Band 1', 'Senior Level'")
+    grade_code = models.CharField(max_length=20, help_text="Short code for the grade")
+    
+    min_salary = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    max_salary = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    
+    description = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Salary Grade"
+        verbose_name_plural = "Salary Grades"
+        unique_together = ('company', 'grade_code')
+        ordering = ['min_salary']
+    
+    def clean(self):
+        if self.max_salary < self.min_salary:
+            raise ValidationError("Maximum salary cannot be less than minimum salary.")
+    
+    def __str__(self):
+        return f"{self.company.name} - {self.grade_name}"
+
+class AllowanceType(models.Model):
+    """Types of allowances that can be given to employees"""
+    CALCULATION_TYPE_CHOICES = [
+        ('FIXED', 'Fixed Amount'),
+        ('PERCENTAGE', 'Percentage of Base Salary'),
+        ('HOURLY', 'Hourly Rate'),
+        ('VARIABLE', 'Variable Amount'),
+    ]
+    
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='allowance_types')
+    allowance_name = models.CharField(max_length=100, help_text="e.g., 'Housing Allowance', 'Transport Allowance'")
+    allowance_code = models.CharField(max_length=20, help_text="Short code for the allowance")
+    
+    calculation_type = models.CharField(max_length=20, choices=CALCULATION_TYPE_CHOICES, default='FIXED')
+    default_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
+    
+    is_taxable = models.BooleanField(default=True, help_text="Whether this allowance is subject to tax")
+    is_mandatory = models.BooleanField(default=False, help_text="Whether this allowance is mandatory for all employees")
+    is_active = models.BooleanField(default=True)
+    
+    description = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Allowance Type"
+        verbose_name_plural = "Allowance Types"
+        unique_together = ('company', 'allowance_code')
+        ordering = ['allowance_name']
+    
+    def __str__(self):
+        return f"{self.company.name} - {self.allowance_name}"
+
+class DeductionType(models.Model):
+    """Types of deductions that can be applied to employees"""
+    CALCULATION_TYPE_CHOICES = [
+        ('FIXED', 'Fixed Amount'),
+        ('PERCENTAGE', 'Percentage of Gross Salary'),
+        ('PROGRESSIVE', 'Progressive/Tax Bracket'),
+        ('VARIABLE', 'Variable Amount'),
+    ]
+    
+    DEDUCTION_CATEGORY_CHOICES = [
+        ('TAX', 'Tax'),
+        ('STATUTORY', 'Statutory Deduction'),
+        ('INSURANCE', 'Insurance'),
+        ('LOAN', 'Loan Repayment'),
+        ('ADVANCE', 'Salary Advance'),
+        ('VOLUNTARY', 'Voluntary Deduction'),
+        ('OTHER', 'Other'),
+    ]
+    
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='deduction_types')
+    deduction_name = models.CharField(max_length=100, help_text="e.g., 'Income Tax', 'Provident Fund'")
+    deduction_code = models.CharField(max_length=20, help_text="Short code for the deduction")
+    
+    category = models.CharField(max_length=20, choices=DEDUCTION_CATEGORY_CHOICES, default='OTHER')
+    calculation_type = models.CharField(max_length=20, choices=CALCULATION_TYPE_CHOICES, default='FIXED')
+    
+    default_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
+    max_deduction_amount = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True, 
+                                             help_text="Maximum amount that can be deducted")
+    
+    is_mandatory = models.BooleanField(default=False, help_text="Whether this deduction is mandatory for all employees")
+    is_active = models.BooleanField(default=True)
+    
+    description = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Deduction Type"
+        verbose_name_plural = "Deduction Types"
+        unique_together = ('company', 'deduction_code')
+        ordering = ['deduction_name']
+    
+    def __str__(self):
+        return f"{self.company.name} - {self.deduction_name}"
+
+class SalaryStructure(models.Model):
+    """Template for salary structures that can be assigned to employees"""
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='salary_structures')
+    structure_name = models.CharField(max_length=100, help_text="e.g., 'Standard Structure', 'Executive Structure'")
+    
+    salary_grade = models.ForeignKey(SalaryGrade, on_delete=models.SET_NULL, null=True, blank=True)
+    base_salary = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    
+    # Default allowances for this structure
+    allowances = models.ManyToManyField(AllowanceType, through='SalaryStructureAllowance', blank=True)
+    
+    # Default deductions for this structure
+    deductions = models.ManyToManyField(DeductionType, through='SalaryStructureDeduction', blank=True)
+    
+    is_active = models.BooleanField(default=True)
+    description = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Salary Structure"
+        verbose_name_plural = "Salary Structures"
+        ordering = ['structure_name']
+    
+    def __str__(self):
+        return f"{self.company.name} - {self.structure_name}"
+
+class SalaryStructureAllowance(models.Model):
+    """Allowances included in a salary structure"""
+    salary_structure = models.ForeignKey(SalaryStructure, on_delete=models.CASCADE)
+    allowance_type = models.ForeignKey(AllowanceType, on_delete=models.CASCADE)
+    
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
+    is_percentage = models.BooleanField(default=False, help_text="Whether amount is a percentage of base salary")
+    
+    class Meta:
+        verbose_name = "Salary Structure Allowance"
+        verbose_name_plural = "Salary Structure Allowances"
+        unique_together = ('salary_structure', 'allowance_type')
+    
+    def __str__(self):
+        return f"{self.salary_structure.structure_name} - {self.allowance_type.allowance_name}"
+
+
+class SalaryStructureDeduction(models.Model):
+    """Deductions included in a salary structure"""
+    salary_structure = models.ForeignKey(SalaryStructure, on_delete=models.CASCADE)
+    deduction_type = models.ForeignKey(DeductionType, on_delete=models.CASCADE)
+    
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
+    is_percentage = models.BooleanField(default=False, help_text="Whether amount is a percentage of gross salary")
+    
+    class Meta:
+        verbose_name = "Salary Structure Deduction"
+        verbose_name_plural = "Salary Structure Deductions"
+        unique_together = ('salary_structure', 'deduction_type')
+    
+    def __str__(self):
+        return f"{self.salary_structure.structure_name} - {self.deduction_type.deduction_name}"
+
+class EmployeeSalaryStructure(models.Model):
+    """Assigns salary structure to an employee with effective dates"""
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='salary_assignments')
+    salary_structure = models.ForeignKey(SalaryStructure, on_delete=models.CASCADE)
+    
+    effective_from = models.DateField()
+    effective_to = models.DateField(null=True, blank=True, help_text="Leave blank if currently active")
+    
+    # Override base salary if needed
+    custom_base_salary = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True, 
+                                           validators=[MinValueValidator(0)])
+    
+    is_active = models.BooleanField(default=True)
+    remarks = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Employee Salary Structure"
+        verbose_name_plural = "Employee Salary Structures"
+        ordering = ['-effective_from']
+    
+    def clean(self):
+        if self.effective_to and self.effective_to < self.effective_from:
+            raise ValidationError("Effective to date cannot be before effective from date.")
+    
+    @property
+    def actual_base_salary(self):
+        """Returns the actual base salary (custom or from structure)"""
+        return self.custom_base_salary or self.salary_structure.base_salary
+    
+    def __str__(self):
+        return f"{self.employee.employee_id} - {self.salary_structure.structure_name}"
+
+class EmployeeAllowance(models.Model):
+    """Individual allowances assigned to employees"""
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='allowances')
+    allowance_type = models.ForeignKey(AllowanceType, on_delete=models.CASCADE)
+    
+    amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    
+    effective_from = models.DateField()
+    effective_to = models.DateField(null=True, blank=True)
+    
+    is_active = models.BooleanField(default=True)
+    remarks = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Employee Allowance"
+        verbose_name_plural = "Employee Allowances"
+        ordering = ['-effective_from']
+    
+    def clean(self):
+        if self.effective_to and self.effective_to < self.effective_from:
+            raise ValidationError("Effective to date cannot be before effective from date.")
+    
+    def __str__(self):
+        return f"{self.employee.employee_id} - {self.allowance_type.allowance_name}"
+
+class EmployeeDeduction(models.Model):
+    """Individual deductions assigned to employees"""
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='deductions')
+    deduction_type = models.ForeignKey(DeductionType, on_delete=models.CASCADE)
+    
+    amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    
+    effective_from = models.DateField()
+    effective_to = models.DateField(null=True, blank=True)
+    
+    is_active = models.BooleanField(default=True)
+    remarks = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Employee Deduction"
+        verbose_name_plural = "Employee Deductions"
+        ordering = ['-effective_from']
+    
+    def clean(self):
+        if self.effective_to and self.effective_to < self.effective_from:
+            raise ValidationError("Effective to date cannot be before effective from date.")
+    
+    def __str__(self):
+        return f"{self.employee.employee_id} - {self.deduction_type.deduction_name}"
+
+class TaxBracket(models.Model):
+    """Tax brackets for progressive tax calculation"""
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='tax_brackets')
+    bracket_name = models.CharField(max_length=100, help_text="e.g., 'Standard Tax Bracket 2025'")
+    
+    min_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    max_amount = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True, 
+                                   help_text="Leave blank for highest bracket")
+    
+    tax_rate = models.DecimalField(max_digits=5, decimal_places=2, validators=[MinValueValidator(0), MaxValueValidator(100)], 
+                                 help_text="Tax rate as percentage")
+    
+    effective_from = models.DateField()
+    effective_to = models.DateField(null=True, blank=True)
+    
+    is_active = models.BooleanField(default=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Tax Bracket"
+        verbose_name_plural = "Tax Brackets"
+        ordering = ['min_amount']
+    
+    def clean(self):
+        if self.max_amount and self.max_amount < self.min_amount:
+            raise ValidationError("Maximum amount cannot be less than minimum amount.")
+        if self.effective_to and self.effective_to < self.effective_from:
+            raise ValidationError("Effective to date cannot be before effective from date.")
+    
+    def __str__(self):
+        return f"{self.company.name} - {self.bracket_name}"
+
+class OvertimeType(models.Model):
+    """Types of overtime work"""
+    CALCULATION_TYPE_CHOICES = [
+        ('HOURLY', 'Hourly Rate'),
+        ('DAILY', 'Daily Rate'),
+        ('MULTIPLIER', 'Salary Multiplier'),
+    ]
+    
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='overtime_types')
+    overtime_name = models.CharField(max_length=100, help_text="e.g., 'Regular Overtime', 'Holiday Overtime'")
+    overtime_code = models.CharField(max_length=20)
+    
+    calculation_type = models.CharField(max_length=20, choices=CALCULATION_TYPE_CHOICES, default='HOURLY')
+    rate_multiplier = models.DecimalField(max_digits=4, decimal_places=2, default=1.50, 
+                                        help_text="Multiplier for overtime rate")
+    
+    is_active = models.BooleanField(default=True)
+    description = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Overtime Type"
+        verbose_name_plural = "Overtime Types"
+        unique_together = ('company', 'overtime_code')
+        ordering = ['overtime_name']
+    
+    def __str__(self):
+        return f"{self.company.name} - {self.overtime_name}"
+
+class OvertimeRecord(models.Model):
+    """Records of overtime work by employees"""
+    STATUS_CHOICES = [
+        ('PENDING', 'Pending Approval'),
+        ('APPROVED', 'Approved'),
+        ('REJECTED', 'Rejected'),
+        ('PAID', 'Paid'),
+    ]
+    
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='overtime_records')
+    overtime_type = models.ForeignKey(OvertimeType, on_delete=models.CASCADE)
+    pay_period = models.ForeignKey(PayPeriod, on_delete=models.CASCADE)
+    
+    overtime_date = models.DateField()
+    hours_worked = models.DecimalField(max_digits=6, decimal_places=2, validators=[MinValueValidator(0)])
+    
+    hourly_rate = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(0)])
+    total_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
+    
+    approved_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, 
+                                   related_name='approved_overtimes')
+    approved_at = models.DateTimeField(null=True, blank=True)
+    
+    remarks = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Overtime Record"
+        verbose_name_plural = "Overtime Records"
+        ordering = ['-overtime_date']
+    
+    def save(self, *args, **kwargs):
+        # Calculate total amount
+        self.total_amount = self.hours_worked * self.hourly_rate * self.overtime_type.rate_multiplier
+        super().save(*args, **kwargs)
+    
+    def __str__(self):
+        return f"{self.employee.employee_id} - {self.overtime_type.overtime_name} - {self.overtime_date}"
+
+class BonusType(models.Model):
+    """Types of bonuses that can be given"""
+    CALCULATION_TYPE_CHOICES = [
+        ('FIXED', 'Fixed Amount'),
+        ('PERCENTAGE', 'Percentage of Salary'),
+        ('PERFORMANCE', 'Performance Based'),
+        ('VARIABLE', 'Variable Amount'),
+    ]
+    
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='bonus_types')
+    bonus_name = models.CharField(max_length=100, help_text="e.g., 'Annual Bonus', 'Performance Bonus'")
+    bonus_code = models.CharField(max_length=20)
+    
+    calculation_type = models.CharField(max_length=20, choices=CALCULATION_TYPE_CHOICES, default='FIXED')
+    default_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
+    
+    is_taxable = models.BooleanField(default=True)
+    is_active = models.BooleanField(default=True)
+    
+    description = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Bonus Type"
+        verbose_name_plural = "Bonus Types"
+        unique_together = ('company', 'bonus_code')
+        ordering = ['bonus_name']
+    
+    def __str__(self):
+        return f"{self.company.name} - {self.bonus_name}"
+
+class BonusRecord(models.Model):
+    """Records of bonuses given to employees"""
+    STATUS_CHOICES = [
+        ('PENDING', 'Pending Approval'),
+        ('APPROVED', 'Approved'),
+        ('REJECTED', 'Rejected'),
+        ('PAID', 'Paid'),
+    ]
+    
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='bonus_records')
+    bonus_type = models.ForeignKey(BonusType, on_delete=models.CASCADE)
+    pay_period = models.ForeignKey(PayPeriod, on_delete=models.SET_NULL, null=True, blank=True)
+    
+    bonus_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    bonus_date = models.DateField()
+    
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
+    
+    approved_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, 
+                                   related_name='approved_bonuses')
+    approved_at = models.DateTimeField(null=True, blank=True)
+    
+    remarks = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Bonus Record"
+        verbose_name_plural = "Bonus Records"
+        ordering = ['-bonus_date']
+    
+    def __str__(self):
+        return f"{self.employee.employee_id} - {self.bonus_type.bonus_name} - {self.bonus_amount}"
+
+
+class LoanType(models.Model):
+    """Types of loans that can be given to employees"""
+    REPAYMENT_TYPE_CHOICES = [
+        ('MONTHLY', 'Monthly Installments'),
+        ('QUARTERLY', 'Quarterly Installments'),
+        ('LUMP_SUM', 'Lump Sum'),
+        ('DEDUCTION', 'Salary Deduction'),
+    ]
+    
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='loan_types')
+    loan_name = models.CharField(max_length=100, help_text="e.g., 'Personal Loan', 'Emergency Loan'")
+    loan_code = models.CharField(max_length=20)
+    
+    max_loan_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    interest_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0, validators=[MinValueValidator(0)], 
+                                      help_text="Annual interest rate as percentage")
+    
+    max_repayment_period_months = models.IntegerField(default=12, validators=[MinValueValidator(1)])
+    repayment_type = models.CharField(max_length=20, choices=REPAYMENT_TYPE_CHOICES, default='MONTHLY')
+    
+    is_active = models.BooleanField(default=True)
+    description = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Loan Type"
+        verbose_name_plural = "Loan Types"
+        unique_together = ('company', 'loan_code')
+        ordering = ['loan_name']
+    
+    def __str__(self):
+        return f"{self.company.name} - {self.loan_name}"
+
+class EmployeeLoan(models.Model):
+    """Loans given to employees"""
+    STATUS_CHOICES = [
+        ('PENDING', 'Pending Approval'),
+        ('APPROVED', 'Approved'),
+        ('ACTIVE', 'Active'),
+        ('COMPLETED', 'Completed'),
+        ('REJECTED', 'Rejected'),
+        ('CANCELLED', 'Cancelled'),
+    ]
+    
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='loans')
+    loan_type = models.ForeignKey(LoanType, on_delete=models.CASCADE)
+    
+    loan_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    interest_rate = models.DecimalField(max_digits=5, decimal_places=2, validators=[MinValueValidator(0)])
+    
+    loan_date = models.DateField()
+    repayment_start_date = models.DateField()
+    
+    total_installments = models.IntegerField(validators=[MinValueValidator(1)])
+    installment_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    
+    total_paid = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
+    remaining_balance = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
+    
+    approved_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, 
+                                   related_name='approved_loans')
+    approved_at = models.DateTimeField(null=True, blank=True)
+    
+    remarks = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Employee Loan"
+        verbose_name_plural = "Employee Loans"
+        ordering = ['-loan_date']
+    
+    def save(self, *args, **kwargs):
+        # Calculate remaining balance
+        self.remaining_balance = self.loan_amount - self.total_paid
+        super().save(*args, **kwargs)
+    
+    def __str__(self):
+        return f"{self.employee.employee_id} - {self.loan_type.loan_name} - {self.loan_amount}"
+
+class LoanRepayment(models.Model):
+    """Loan repayment records"""
+    loan = models.ForeignKey(EmployeeLoan, on_delete=models.CASCADE, related_name='repayments')
+    pay_period = models.ForeignKey(PayPeriod, on_delete=models.SET_NULL, null=True, blank=True)
+    
+    repayment_date = models.DateField()
+    amount_paid = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    
+    principal_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    interest_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
+    
+    remarks = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Loan Repayment"
+        verbose_name_plural = "Loan Repayments"
+        ordering = ['-repayment_date']
+    
+    def __str__(self):
+        return f"{self.loan.employee.employee_id} - {self.repayment_date} - {self.amount_paid}"
+
+class SalaryAdvance(models.Model):
+    """Salary advances given to employees"""
+    STATUS_CHOICES = [
+        ('PENDING', 'Pending Approval'),
+        ('APPROVED', 'Approved'),
+        ('PAID', 'Paid'),
+        ('RECOVERED', 'Recovered'),
+        ('REJECTED', 'Rejected'),
+        ('CANCELLED', 'Cancelled'),
+    ]
+    
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='salary_advances')
+    advance_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    
+    advance_date = models.DateField()
+    recovery_start_period = models.ForeignKey(PayPeriod, on_delete=models.CASCADE, 
+                                            help_text="Pay period from which recovery will start")
+    
+    recovery_installments = models.IntegerField(default=1, validators=[MinValueValidator(1)], 
+                                              help_text="Number of installments for recovery")
+    installment_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    
+    total_recovered = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
+    remaining_balance = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
+    
+    approved_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, 
+                                   related_name='approved_advances')
+    approved_at = models.DateTimeField(null=True, blank=True)
+    
+    reason = models.TextField(blank=True)
+    remarks = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Salary Advance"
+        verbose_name_plural = "Salary Advances"
+        ordering = ['-advance_date']
+    
+    def save(self, *args, **kwargs):
+        # Calculate installment amount and remaining balance
+        self.installment_amount = self.advance_amount / self.recovery_installments
+        self.remaining_balance = self.advance_amount - self.total_recovered
+        super().save(*args, **kwargs)
+    
+    def __str__(self):
+        return f"{self.employee.employee_id} - Advance - {self.advance_amount}"
+
+class PayrollRun(models.Model):
+    """Payroll processing run for a specific pay period"""
+    STATUS_CHOICES = [
+        ('DRAFT', 'Draft'),
+        ('PROCESSING', 'Processing'),
+        ('CALCULATED', 'Calculated'),
+        ('APPROVED', 'Approved'),
+        ('FINALIZED', 'Finalized'),
+        ('PAID', 'Paid'),
+        ('CANCELLED', 'Cancelled'),
+    ]
+    
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='payroll_runs')
+    pay_period = models.ForeignKey(PayPeriod, on_delete=models.CASCADE)
+    
+    run_name = models.CharField(max_length=100, help_text="e.g., 'Regular Payroll - Jan 2025'")
+    
+    total_employees = models.IntegerField(default=0)
+    total_gross_pay = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    total_deductions = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    total_net_pay = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='DRAFT')
+    
+    # Processing timestamps
+    calculation_started_at = models.DateTimeField(null=True, blank=True)
+    calculation_completed_at = models.DateTimeField(null=True, blank=True)
+    approved_at = models.DateTimeField(null=True, blank=True)
+    finalized_at = models.DateTimeField(null=True, blank=True)
+    
+    # Approver information
+    approved_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, 
+                                   related_name='approved_payroll_runs')
+    
+    notes = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Payroll Run"
+        verbose_name_plural = "Payroll Runs"
+        unique_together = ('company', 'pay_period')
+        ordering = ['-created_at']
+    
+    def __str__(self):
+        return f"{self.company.name} - {self.run_name}"
+
+class PayrollRecord(models.Model):
+    """Individual employee payroll record for a pay period"""
+    payroll_run = models.ForeignKey(PayrollRun, on_delete=models.CASCADE, related_name='payroll_records')
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='payroll_records')
+    
+    # Salary components
+    base_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    total_allowances = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    total_overtime = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    total_bonuses = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    
+    gross_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    
+    # Deductions
+    total_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    tax_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    loan_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    advance_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    
+    net_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    
+    # Working days information
+    total_working_days = models.IntegerField(default=0)
+    days_worked = models.IntegerField(default=0)
+    days_absent = models.IntegerField(default=0)
+    days_on_leave = models.IntegerField(default=0)
+    
+    # Overtime information
+    overtime_hours = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+    
+    # Status and notes
+    is_paid = models.BooleanField(default=False)
+    payment_date = models.DateField(null=True, blank=True)
+    
+    remarks = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Payroll Record"
+        verbose_name_plural = "Payroll Records"
+        unique_together = ('payroll_run', 'employee')
+        ordering = ['employee']
+    
+    def save(self, *args, **kwargs):
+        # Calculate gross and net salary
+        self.gross_salary = self.base_salary + self.total_allowances + self.total_overtime + self.total_bonuses
+        self.net_salary = self.gross_salary - self.total_deductions
+        super().save(*args, **kwargs)
+    
+    def __str__(self):
+        return f"{self.employee.employee_id} - {self.payroll_run.run_name}"
+
+class PayrollLineItem(models.Model):
+    """Detailed line items for payroll records"""
+    LINE_ITEM_TYPE_CHOICES = [
+        ('ALLOWANCE', 'Allowance'),
+        ('DEDUCTION', 'Deduction'),
+        ('OVERTIME', 'Overtime'),
+        ('BONUS', 'Bonus'),
+        ('LOAN', 'Loan Repayment'),
+        ('ADVANCE', 'Advance Recovery'),
+        ('TAX', 'Tax'),
+        ('OTHER', 'Other'),
+    ]
+    
+    payroll_record = models.ForeignKey(PayrollRecord, on_delete=models.CASCADE, related_name='line_items')
+    
+    line_item_type = models.CharField(max_length=20, choices=LINE_ITEM_TYPE_CHOICES)
+    description = models.CharField(max_length=255)
+    
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    
+    # References to related objects
+    allowance_type = models.ForeignKey(AllowanceType, on_delete=models.SET_NULL, null=True, blank=True)
+    deduction_type = models.ForeignKey(DeductionType, on_delete=models.SET_NULL, null=True, blank=True)
+    overtime_record = models.ForeignKey(OvertimeRecord, on_delete=models.SET_NULL, null=True, blank=True)
+    bonus_record = models.ForeignKey(BonusRecord, on_delete=models.SET_NULL, null=True, blank=True)
+    loan = models.ForeignKey(EmployeeLoan, on_delete=models.SET_NULL, null=True, blank=True)
+    advance = models.ForeignKey(SalaryAdvance, on_delete=models.SET_NULL, null=True, blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Payroll Line Item"
+        verbose_name_plural = "Payroll Line Items"
+        ordering = ['line_item_type', 'description']
+    
+    def __str__(self):
+        return f"{self.payroll_record.employee.employee_id} - {self.description} - {self.amount}"
+
+class PaymentMethod(models.Model):
+    """Payment methods for employee salaries"""
+    class MethodType(models.TextChoices):
+        BANK        = "BANK",  "Bank Transfer"
+        CASH        = "CASH",  "Cash"
+        CHEQUE      = "CHEQUE","Cheque"
+        MOBILE      = "MOBILE","Mobile Money"
+        E_WALLET    = "EWALLET","Digital Wallet"
+        OTHER       = "OTHER", "Other"
+    
+    employee       = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE,related_name="payment_methods")
+    
+    method_type=models.CharField(
+        max_length=20,
+        choices=MethodType.choices,
+        default=MethodType.BANK,
+        help_text="Method of payment for salary"
+    )
+    credentials = models.JSONField(default=dict, blank=True,help_text="Store method-specific fields as JSON")
+    
+    is_primary     = models.BooleanField(default=True if MethodType.BANK else False, help_text="Whether this is the primary payment method for the employee")
+    is_active      = models.BooleanField(default=True)
+    created_at     = models.DateTimeField(auto_now_add=True)
+    updated_at     = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        unique_together = [("employee", "is_primary")]
+        ordering        = ["-is_primary", "method_type"]
+    
+    def clean(self):
+        super().clean()
+
+        # define required keys per type
+        mapping = {
+          self.MethodType.BANK:     {"bank_name","branch_name","account_number","routing_number","swift_code"},
+          self.MethodType.MOBILE:   {"mobile_number","mobile_money_provider"},
+          self.MethodType.CHEQUE:   {"cheque_number","bank_name"},
+          self.MethodType.E_WALLET: {"wallet_id","provider_name"},
+          # CASH and OTHER: no required keys
+        }
+        required = mapping.get(self.method_type, set())
+        provided = set(self.credentials.keys())
+
+        missing = required - provided
+        if missing:
+            raise ValidationError({
+              "credentials":
+                f"For {self.get_method_type_display()}, you must provide: {', '.join(sorted(missing))}"
+            })
+
+    def save(self, *args, **kwargs):
+        # auto-demote any existing primary for this employee
+        if self.is_primary:
+            (PaymentMethod.objects
+             .filter(employee=self.employee, is_primary=True)
+             .exclude(pk=self.pk)
+             .update(is_primary=False))
+        return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.employee.employee_id} → {self.get_method_type_display()}"

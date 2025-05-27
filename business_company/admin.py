@@ -17,7 +17,7 @@ class CompanyGroupAdmin(admin.ModelAdmin):
 
 @admin.register(Company)
 class CompanyAdmin(admin.ModelAdmin):
-    list_display = ('name', 'company_type', 'company_group', 'city','status', 'created_at')
+    list_display = ('pk','name', 'company_type', 'company_group', 'city','status', 'created_at')
     search_fields = ('name', 'industries__name', 'company_group__name', 'city')
     list_filter = ('industries', 'company_group', 'city', 'created_at')
 
@@ -41,7 +41,7 @@ class ExternalContactAdmin(admin.ModelAdmin):
 
 @admin.register(CompanyLocation)
 class CompanyLocationAdmin(admin.ModelAdmin):
-    list_display = ('company','name', 'location_type', 'city', 'state_province', 'country', 'postal_code', 'created_at')
+    list_display = ('pk','company','name', 'location_type', 'city', 'state_province', 'country', 'postal_code', 'created_at')
     search_fields = ('company__name', 'location_type', 'city', 'state_province', 'country')
     list_filter = ('location_type', 'city', 'state_province', 'country', 'created_at')
 
@@ -95,3 +95,9 @@ class HolidayAdmin(admin.ModelAdmin):
             return ", ".join(days_list)
         return "-"
     non_working_days_display.short_description = "Non-Working Days"
+
+@admin.register(EmployeeIDCreationSettings)
+class EmployeeIDCreationSettingsAdmin(admin.ModelAdmin):
+    list_display = ('company__name', 'use_company_prefix','use_location_prefix','use_department_prefix', 'id_length','is_active')
+    search_fields = ('company__name',)
+    list_filter = ('company__name', 'created_at')
