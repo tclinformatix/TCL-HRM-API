@@ -70,7 +70,6 @@ class AttendanceSettingsViewSetTests(TestCase):
             tracking_methods=['biometric', 'mobile'],
             working_days=['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
             standard_work_hours=Decimal('8.00'),
-            grace_period_minutes=15,
             overtime_enabled=True,
             geolocation_required=False
         )
@@ -164,7 +163,6 @@ class AttendanceSettingsViewSetTests(TestCase):
         # Verify settings were updated
         updated_settings = AttendanceSettings.objects.get(id=self.attendance_settings.id)
         self.assertEqual(updated_settings.standard_work_hours, Decimal('9.00'))
-        self.assertEqual(updated_settings.grace_period_minutes, 20)
         
         # Check working days without considering order
         self.assertCountEqual(updated_settings.working_days, 

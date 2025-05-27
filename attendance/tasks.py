@@ -228,25 +228,48 @@ def process_all_companies_attendance():
 
 
 @shared_task
-def check_late_arrivals(company_id: str, date: str = None):
+def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = None):
     """
     Check for late arrivals and update attendance status after grace period.
+    Now supports checking for specific workshift.
     """
     try:
-        logger.info(f"Checking late arrivals for company {company_id}")
+        logger.info(f"Checking late arrivals for company {company_id}, workshift {workshift_id}")
         
         if not date:
             date = timezone.now().date()
         else:
             date = datetime.strptime(date, '%Y-%m-%d').date()
         
-        # Get attendance records for the day
-        attendance_records = AttendanceRecord.objects.filter(
+        # Base query for attendance records
+        attendance_query = AttendanceRecord.objects.filter(
             employee__employee_company_id=company_id,
             date=date,
             status='present'  # Only check present employees
         ).select_related('employee')
         
+        # If specific workshift is provided, filter by employees with that workshift
+        if workshift_id:
+            try:
+                workshift = WorkShift.objects.get(id=workshift_id)
+                # Get employees with this specific workshift
+                from employee.models import EmployeeWorkSchedule
+                employees_with_shift = EmployeeWorkSchedule.objects.filter(
+                    workshift=workshift,
+                    effective_from__lte=date,
+                    effective_to__gte=date,
+                    is_current=True
+                ).values_list('employee_id', flat=True)
+                
+                attendance_query = attendance_query.filter(
+                    employee_id__in=employees_with_shift
+                )
+                logger.info(f"Filtering for workshift: {workshift.name}")
+                
+            except WorkShift.DoesNotExist:
+                logger.warning(f"Workshift {workshift_id} not found, checking all employees")
+        
+        attendance_records = attendance_query
         late_count = 0
         
         with transaction.atomic():
@@ -264,6 +287,10 @@ def check_late_arrivals(company_id: str, date: str = None):
                 
                 workshift = work_schedule.workshift
                 
+                # If checking for specific workshift, ensure it matches
+                if workshift_id and str(workshift.id) != workshift_id:
+                    continue
+                
                 # Calculate expected check-in time with grace period
                 expected_time = datetime.combine(date, workshift.start_time)
                 grace_time = expected_time + timedelta(minutes=workshift.grace_period_minutes)
@@ -271,17 +298,18 @@ def check_late_arrivals(company_id: str, date: str = None):
                 # Update status if late
                 if record.check_in_time and record.check_in_time > grace_time:
                     record.status = 'late'
-                    record.notes = f"{record.notes or ''}\nMarked late - arrived after grace period".strip()
+                    record.notes = f"{record.notes or ''}\nMarked late - arrived after grace period ({workshift.name})".strip()
                     record.save()
                     late_count += 1
-                    logger.info(f"Marked {record.employee.employee_id} as late")
+                    logger.info(f"Marked {record.employee.employee_id} as late for {workshift.name}")
         
         logger.info(f"Found {late_count} late arrivals for {date}")
         return {
             'success': True,
             'late_count': late_count,
             'date': str(date),
-            'company_id': company_id
+            'company_id': company_id,
+            'workshift_id': workshift_id
         }
         
     except Exception as e:
@@ -441,7 +469,7 @@ def get_next_attendance_run_time(company_id: str):
                         run_time = datetime.combine(
                             check_date,
                             earliest_shift.start_time
-                        ) + timedelta(minutes=attendance_settings.grace_period_minutes)
+                        ) + timedelta(minutes=earliest_shift.grace_period_minutes)
                         
                         # If the calculated time is in the past, move to next working day
                         if run_time <= now:

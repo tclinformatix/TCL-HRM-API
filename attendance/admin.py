@@ -37,7 +37,6 @@ class AttendanceRecordAdmin(admin.ModelAdmin):
 @admin.register(AttendanceRegularizationRequest)
 class AttendanceRegularizationRequestAdmin(admin.ModelAdmin):
    list_display = [
-        'id',
         'employee',
         'date',
         'requested_check_in_time',
