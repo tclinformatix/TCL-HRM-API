@@ -60,7 +60,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
         Create a new attendance regularization request.
         Expected payload:
         {
-            "attendance_record_id": "uuid",
+            "attendance_record_id": "pk",
             "employee_id": "string",
             "date": "YYYY-MM-DD",
             "requested_check_in_time": "YYYY-MM-DD HH:MM:SS",
@@ -219,6 +219,153 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
+    @action(detail=True, methods=['PUT'], url_path='update-request', url_name='update-request')
+    def update_regularization_request(self, request, pk=None):
+        """
+        Update an attendance regularization request (only if status is 'pending').
+        Expected payload:
+        {
+            "requested_check_in_time": "YYYY-MM-DD HH:MM:SS",
+            "requested_check_out_time": "YYYY-MM-DD HH:MM:SS", 
+            "reason": "string"
+        }
+        """
+        try:
+            with transaction.atomic():
+                # Get the regularization request
+                try:
+                    regularization_request = AttendanceRegularizationRequest.objects.select_related(
+                        'attendance_record', 'employee'
+                    ).get(id=pk)
+                except AttendanceRegularizationRequest.DoesNotExist:
+                    return Response(
+                        {"detail": "Regularization request not found."},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+                
+                # Check if request is still pending
+                if regularization_request.status != 'pending':
+                    return Response(
+                        {"detail": f"Cannot update regularization request. Current status is '{regularization_request.status}'. Only 'pending' requests can be updated."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                
+                # Extract and validate request data
+                requested_check_in_str = request.data.get('requested_check_in_time')
+                requested_check_out_str = request.data.get('requested_check_out_time')
+                reason = request.data.get('reason','')
+                
+                # Store original data for logging
+                original_data = {
+                    'requested_check_in_time': regularization_request.requested_check_in_time,
+                    'requested_check_out_time': regularization_request.requested_check_out_time,
+                    'reason': regularization_request.reason
+                }
+                
+                # Track what fields are being updated
+                updated_fields = {}
+                
+                # Update requested_check_in_time if provided
+                if requested_check_in_str is not None:
+                    try:
+                        requested_check_in = datetime.strptime(requested_check_in_str, '%Y-%m-%d %H:%M:%S')
+                        
+                        # Validate date matches the original request date
+                        if requested_check_in.date() != regularization_request.date:
+                            return Response(
+                                {"detail": "Requested check-in time must be on the same date as the original request."},
+                                status=status.HTTP_400_BAD_REQUEST
+                            )
+                        
+                        regularization_request.requested_check_in_time = requested_check_in
+                        updated_fields['requested_check_in_time'] = requested_check_in_str
+                        
+                    except ValueError:
+                        return Response(
+                            {"detail": "Invalid requested_check_in_time format. Use YYYY-MM-DD HH:MM:SS."},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+                
+                # Update requested_check_out_time if provided
+                if requested_check_out_str is not None:
+                    try:
+                        requested_check_out = datetime.strptime(requested_check_out_str, '%Y-%m-%d %H:%M:%S')
+                        
+                        # Validate date matches the original request date
+                        if requested_check_out.date() != regularization_request.date:
+                            return Response(
+                                {"detail": "Requested check-out time must be on the same date as the original request."},
+                                status=status.HTTP_400_BAD_REQUEST
+                            )
+                        
+                        regularization_request.requested_check_out_time = requested_check_out
+                        updated_fields['requested_check_out_time'] = requested_check_out_str
+                        
+                    except ValueError:
+                        return Response(
+                            {"detail": "Invalid requested_check_out_time format. Use YYYY-MM-DD HH:MM:SS."},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+                
+                # Update reason if provided
+                if reason is not None:
+                    regularization_request.reason = reason
+                    updated_fields['reason'] = reason
+                
+                # Validate that check-in is before check-out (if both are being updated or already exist)
+                if regularization_request.requested_check_in_time >= regularization_request.requested_check_out_time:
+                    return Response(
+                        {"detail": "Requested check-out time must be after check-in time."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                
+                # Check if any fields were actually updated
+                if not updated_fields:
+                    return Response(
+                        {"detail": "No valid fields provided for update. Provide at least one of: requested_check_in_time, requested_check_out_time, reason."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                
+                # Save the updated request
+                regularization_request.save()
+                
+                # Log the update
+                self.create_log(
+                    request=request,
+                    action='UPDATE',
+                    model_name='AttendanceRegularizationRequest',
+                    record_id=regularization_request.id,
+                    changes={
+                        'action': 'update_request',
+                        'updated_fields': updated_fields,
+                        'before': {
+                            'requested_check_in_time': original_data['requested_check_in_time'].isoformat() if original_data['requested_check_in_time'] else None,
+                            'requested_check_out_time': original_data['requested_check_out_time'].isoformat() if original_data['requested_check_out_time'] else None,
+                            'reason': original_data['reason']
+                        },
+                        'after': {
+                            'requested_check_in_time': regularization_request.requested_check_in_time.isoformat() if regularization_request.requested_check_in_time else None,
+                            'requested_check_out_time': regularization_request.requested_check_out_time.isoformat() if regularization_request.requested_check_out_time else None,
+                            'reason': regularization_request.reason
+                        }
+                    }
+                )
+                
+                # Serialize and return response
+                serializer = AttendanceRegularizationRequestSerializer(regularization_request)
+                
+                return Response({
+                    "message": "Regularization request updated successfully.",
+                    "updated_fields": list(updated_fields.keys()),
+                    "regularization_request": serializer.data
+                }, status=status.HTTP_200_OK)
+                
+        except Exception as e:
+            return Response(
+                {"detail": f"An error occurred: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
     @action(detail=True, methods=['PUT'], url_path='approve-regularization',url_name='approve-regularization')
     def approve_regularization(self, request, pk=None):
         """
@@ -249,7 +396,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 # Validate action
                 if action_type not in ['approved', 'rejected']:
                     return Response(
-                        {"detail": "Action must be either 'approve' or 'reject'."},
+                        {"detail": "Action must be either 'approved' or 'rejected'."},
                         status=status.HTTP_400_BAD_REQUEST
                     )
                 
@@ -354,6 +501,9 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                             }
                         }
                     )
+                elif action_type == 'reject':
+                    regularization_request.status = 'rejected'
+                    regularization_request.save()
                 
                 # Log the approval/rejection
                 self.create_log(
@@ -378,6 +528,8 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 response_message = f"Regularization request {action_type}d successfully."
                 if action_type == 'approve':
                     response_message += " Attendance record has been updated and marked as regularized."
+                elif action_type == 'reject':
+                    response_message += " The request has been rejected."
                 
                 return Response({
                     "message": response_message,
