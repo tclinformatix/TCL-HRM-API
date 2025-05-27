@@ -23,6 +23,7 @@ class WorkShiftAdmin(admin.ModelAdmin):
 @admin.register(AttendanceRecord)
 class AttendanceRecordAdmin(admin.ModelAdmin):
    list_display = [
+        'id',    
         'employee',
         'date', 
         'status',

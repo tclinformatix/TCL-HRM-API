@@ -391,12 +391,6 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
     def get_pending_requests(self, request):
         """
         Get all pending regularization requests with optional filters.
-        Query parameters:
-        - employee_id: Filter by employee ID
-        - department_id: Filter by department
-        - company_id: Filter by company
-        - date_from: Filter from date (YYYY-MM-DD)
-        - date_to: Filter to date (YYYY-MM-DD)
         """
         try:
             # Get query parameters
@@ -412,10 +406,12 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            # Start with pending requests (those without reviewer_comments)
+            # FIXED: Check for both null AND empty string reviewer_comments
+            from django.db.models import Q
             queryset = AttendanceRegularizationRequest.objects.filter(
-                reviewer_comments__isnull=True
+                Q(reviewer_comments__isnull=True) | Q(reviewer_comments='')
             ).select_related('employee', 'attendance_record')
+            
             
             # Apply filters
             if employee_id:
@@ -464,7 +460,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         'date_from': date_from,
                         'date_to': date_to
                     },
-                    'total_pending': queryset.count()
+                    'total_pending': queryset.count(),
                 }
             )
             
