@@ -764,7 +764,7 @@ class PasswordResetRequestView(views.APIView):
                 work_email = contact_info.employee_office_email
                 
                 to_emails = [personal_email]
-                if work_email!='' or work_email is not None:
+                if work_email:
                     to_emails.append(work_email)
                 
                 context_data = {
