@@ -257,8 +257,8 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 
                 # Store original data for logging
                 original_data = {
-                    'requested_check_in_time': regularization_request.requested_check_in_time,
-                    'requested_check_out_time': regularization_request.requested_check_out_time,
+                    'requested_check_in_time': regularization_request.requested_check_in_time.isoformat() if regularization_request.requested_check_in_time else None,
+                    'requested_check_out_time': regularization_request.requested_check_out_time.isoformat() if regularization_request.requested_check_out_time else None,
                     'reason': regularization_request.reason
                 }
                 
@@ -372,7 +372,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
         Approve or reject an attendance regularization request.
         Expected payload:
         {
-            "action": "approve" or "reject",
+            "action": "approved" or "rejected",
             "reviewer_comments": "string"
         }
         """
@@ -427,8 +427,8 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     
                     # Store original attendance data for logging
                     original_attendance_data = {
-                        'check_in_time': attendance_record.check_in_time,
-                        'check_out_time': attendance_record.check_out_time,
+                        'check_in_time': attendance_record.check_in_time.isoformat() if attendance_record.check_in_time else None,
+                        'check_out_time': attendance_record.check_out_time.isoformat() if attendance_record.check_out_time else None,
                         'is_regularized': attendance_record.is_regularized
                     }
                     
@@ -493,8 +493,8 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                             'regularization_approved': True,
                             'before': original_attendance_data,
                             'after': {
-                                'check_in_time': attendance_record.check_in_time,
-                                'check_out_time': attendance_record.check_out_time,
+                                'check_in_time': attendance_record.check_in_time.isoformat() if attendance_record.check_in_time else None,
+                                'check_out_time': attendance_record.check_out_time.isoformat() if attendance_record.check_out_time else None,
                                 'is_regularized': attendance_record.is_regularized,
                                 'workhours': float(attendance_record.workhours) if attendance_record.workhours else 0,
                                 'overtime_hours': float(attendance_record.overtime_hours) if attendance_record.overtime_hours else 0
