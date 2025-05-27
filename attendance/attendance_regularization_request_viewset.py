@@ -420,7 +420,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 regularization_request.save()
                 
                 # If approved, update the attendance record
-                if action_type == 'approve':
+                if action_type == 'approved':
                     attendance_record = regularization_request.attendance_record
                     regularization_request.status = 'approved'
                     regularization_request.save()
@@ -501,7 +501,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                             }
                         }
                     )
-                elif action_type == 'reject':
+                elif action_type == 'rejected':
                     regularization_request.status = 'rejected'
                     regularization_request.save()
                 
