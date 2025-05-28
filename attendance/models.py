@@ -37,9 +37,9 @@ class AttendanceSettings(models.Model):
         decimal_places=2,
         validators=[MinValueValidator(1), MaxValueValidator(24)]
     )
-    grace_period_minutes = models.IntegerField(
-        validators=[MinValueValidator(0), MaxValueValidator(120)]
-    )
+    # grace_period_minutes = models.IntegerField(
+    #     validators=[MinValueValidator(0), MaxValueValidator(120)]
+    # )
     overtime_enabled = models.BooleanField(default=False)
     geolocation_required = models.BooleanField(default=False)
     
