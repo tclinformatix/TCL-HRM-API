@@ -5,7 +5,7 @@ from rest_framework.test import APIClient
 from datetime import date, timedelta, time
 import django.utils.timezone
 
-from .models import EmployeeWorkSchedule, EmployeeBasicInformation
+from employee.models import EmployeeWorkSchedule, EmployeeBasicInformation
 from attendance.models import WorkShift
 
 
