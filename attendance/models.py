@@ -245,7 +245,7 @@ class ApprovalRequest(models.Model):
     escalation_due = models.DateTimeField(null=True, blank=True)
     
     def __str__(self):
-        return f"Approval for {self.regularization_request} - {self.current_status}"
+        return f"Approval for {self.requester} - {self.current_status}"
     
     def get_next_approvers(self):
         """Get list of next approvers"""
