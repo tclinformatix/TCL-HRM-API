@@ -48,3 +48,15 @@ class AttendanceRegularizationRequestAdmin(admin.ModelAdmin):
 @admin.register(BioTime)
 class BioTimeAdmin(admin.ModelAdmin):
    pass
+
+@admin.register(AttendanceRegularizationApprovalWorkflow)
+class AttendanceRegularizationApprovalWorkflowAdmin(admin.ModelAdmin):
+   pass
+
+@admin.register(ApprovalRequest)
+class ApprovalRequestAdmin(admin.ModelAdmin):
+   pass
+
+@admin.register(ApprovalAction)
+class ApprovalActionAdmin(admin.ModelAdmin):
+   pass
