@@ -181,138 +181,45 @@ class AttendanceRegularizationRequest(models.Model):
 
 class AttendanceRegularizationApprovalWorkflow(models.Model):
     """
-    Simple workflow configuration for attendance regularization
+    Workflow configuration for attendance regularization approval
     """
-    WORKFLOW_TYPES = [
-        ('attendance_regularization', 'Attendance Regularization'),
-    ]
-    
     company = models.ForeignKey('business_company.Company', on_delete=models.CASCADE)
-    workflow_type = models.CharField(max_length=50, choices=WORKFLOW_TYPES)
     name = models.CharField(max_length=255)
-    
-    # Simple approval chain
-    requires_dept_head_approval = models.BooleanField(default=False)
+    requires_manager_approval = models.BooleanField(default=True)
     requires_hr_approval = models.BooleanField(default=False)
-    
-    # Escalation
-    escalation_hours = models.IntegerField(default=24, help_text="Hours before escalation")
-    
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     
-    class Meta:
-        unique_together = ['company', 'workflow_type']
-    
     def __str__(self):
         return f"{self.name} - {self.company.name}"
+    
+    class Meta:
+        unique_together = ['company']
 
 
 class ApprovalRequest(models.Model):
     """
-    Tracks approval process for any request
+    Tracks approval process for regularization requests
     """
     STATUS_CHOICES = [
         ('pending', 'Pending'),
-        ('dept_head_approved', 'Dept Head Approved'),
+        ('manager_approved', 'Manager Approved'),
         ('approved', 'Approved'),
         ('rejected', 'Rejected'),
     ]
     
+    regularization_request = models.OneToOneField(
+        AttendanceRegularizationRequest, 
+        on_delete=models.CASCADE,
+        related_name='approval_request'
+    )
     workflow = models.ForeignKey(AttendanceRegularizationApprovalWorkflow, on_delete=models.CASCADE)
-    
-    requester = models.ForeignKey('employee.EmployeeBasicInformation', on_delete=models.CASCADE)
     current_status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
-    
-    # Approval tracking - Fixed to point to ApprovalAction
-    dept_head_approval = models.ForeignKey(
-        'ApprovalAction', 
-        on_delete=models.SET_NULL, 
-        null=True, 
-        blank=True, 
-        related_name='dept_head_approvals'
-    )
-    hr_approval = models.ForeignKey(
-        'ApprovalAction', 
-        on_delete=models.SET_NULL, 
-        null=True, 
-        blank=True, 
-        related_name='hr_approvals'
-    )
-    
     submitted_at = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(null=True, blank=True)
-    escalation_due = models.DateTimeField(null=True, blank=True)
     
     def __str__(self):
-        return f"Approval for {self.requester} - {self.current_status}"
-    
-    def get_next_approvers(self):
-        """Get list of next approvers"""
-        approvers = []
-        
-        if self.workflow.requires_dept_head_approval and not self.dept_head_approval:
-            # Get employee's dept head
-            dept_head = self._get_employee_dept_head(self.requester)
-            if dept_head:
-                approvers.append(('dept_head', dept_head))
-        
-        elif self.workflow.requires_hr_approval and not self.hr_approval:
-            # Get HR managers
-            hr_managers = self._get_hr_managers()
-            for hr_manager in hr_managers:
-                approvers.append(('hr', hr_manager))
-        
-        return approvers
-    
-    def _get_employee_dept_head(self, employee):
-        """Get employee's department head"""
-        try:
-            from employee.models import EmployeeBasicInformation
-            dept_head = EmployeeBasicInformation.objects.filter(
-                employee_company=employee.employee_company,
-                employee_department=employee.employee_department,
-                employee_designation__is_management=True
-            ).first()
-            return dept_head.user if dept_head and hasattr(dept_head, 'user') else None
-        except:
-            return None
-    
-    def _get_hr_managers(self):
-        """Get HR managers for the company"""
-        try:
-            from employee.models import EmployeeBasicInformation
-            hr_managers = EmployeeBasicInformation.objects.filter(
-                employee_company=self.requester.employee_company,
-                employee_department__name__icontains='HR',
-                employee_designation__is_management=True
-            )
-            return [emp.user for emp in hr_managers if hasattr(emp, 'user')]
-        except:
-            return []
-    
-    def advance_workflow(self):
-        """Move to next stage or complete workflow"""
-        if self.workflow.requires_dept_head_approval and not self.dept_head_approval:
-            # Still waiting for dept head approval
-            return False
-        
-        if self.workflow.requires_hr_approval and not self.hr_approval:
-            # Dept head approved, now needs HR
-            self.current_status = 'dept_head_approved'
-            self.save()
-            return True
-        
-        # All approvals complete
-        self.current_status = 'approved'
-        self.completed_at = timezone.now()
-        
-        # Update the original regularization request
-        self.regularization_request.status = 'approved'
-        self.regularization_request.save()
-        
-        self.save()
-        return True
+        return f"Approval for {self.regularization_request.employee} - {self.current_status}"
 
 
 class ApprovalAction(models.Model):
@@ -325,21 +232,23 @@ class ApprovalAction(models.Model):
     ]
     
     APPROVER_TYPES = [
-        ('dept_head', 'Department Head'),
+        ('manager', 'Manager'),
         ('hr', 'HR'),
     ]
     
-    approval_request = models.ForeignKey(ApprovalRequest, on_delete=models.CASCADE, related_name='actions')
-    
+    approval_request = models.ForeignKey(
+        ApprovalRequest, 
+        on_delete=models.CASCADE, 
+        related_name='actions'
+    )
     approver = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     approver_type = models.CharField(max_length=20, choices=APPROVER_TYPES)
     action = models.CharField(max_length=20, choices=ACTION_CHOICES)
-    
     comments = models.TextField(blank=True)
     action_date = models.DateTimeField(auto_now_add=True)
     
     def __str__(self):
-        return f"{self.approver.username} - {self.action} - {self.approval_request}"
+        return f"{self.approver.username} - {self.action}"
 
 class BioTime(models.Model):
 
