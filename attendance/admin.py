@@ -45,9 +45,9 @@ class AttendanceRegularizationRequestAdmin(admin.ModelAdmin):
         'reviewed_at',
         'created_at'
     ]
-@admin.register(AttendanceLockPeriod)
-class AttendanceLockPeriodAdmin(admin.ModelAdmin):
-   pass
+# @admin.register(AttendanceLockPeriod)
+# class AttendanceLockPeriodAdmin(admin.ModelAdmin):
+#    pass
 
 
 
