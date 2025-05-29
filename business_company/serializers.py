@@ -13,11 +13,18 @@ class IndustrySerializer(serializers.ModelSerializer):
 
 class CompanyGroupSerializer(serializers.ModelSerializer):
     company_count = serializers.ReadOnlyField()
-    
+    logo = serializers.SerializerMethodField()
     class Meta:
         model = CompanyGroup
         fields = '__all__'
-        read_only_fields = ['id', 'created_at', 'updated_at', 'company_count']
+        read_only_fields = ['id', 'created_at', 'updated_at', 'company_count','logo']
+
+    def get_logo(self,obj):
+        request = self.context.get('request')
+        if obj.logo and request:
+            return request.build_absolute_uri(obj.logo.url)
+        else:
+            return None
 
 class CompanySerializer(serializers.ModelSerializer):
     is_sister_concern = serializers.ReadOnlyField()
