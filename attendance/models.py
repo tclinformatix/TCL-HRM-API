@@ -98,20 +98,19 @@ class WorkShift(models.Model):
         verbose_name="WorkShift"
         verbose_name_plural="WorkShifts"
 
-class AttendanceLockPeriod(models.Model):
+# class AttendanceLockPeriod(models.Model):
 
-    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='attendance_lock_periods')
-    year = models.IntegerField()
-    month = models.IntegerField(validators=[MinValueValidator(1), MaxValueValidator(12)])
-    locked_at = models.DateTimeField(auto_now_add=True)
+#     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='attendance_lock_periods')
+#     year = models.IntegerField()
+#     month = models.IntegerField(validators=[MinValueValidator(1), MaxValueValidator(12)])
     
-    def __str__(self):
-        month_names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-        return f"{self.company.name} - {month_names[self.month-1]} {self.year} (Locked)"
+#     def __str__(self):
+#         month_names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+#         return f"{self.company.name} - {month_names[self.month-1]} {self.year} (Locked)"
     
-    class Meta:
-        unique_together = ['company', 'year', 'month']
-        ordering = ['-year', '-month']
+#     class Meta:
+#         unique_together = ['company', 'year', 'month']
+#         ordering = ['-year', '-month']
 
 
 class AttendanceRecord(models.Model):
@@ -151,7 +150,17 @@ class AttendanceRecord(models.Model):
     overtime_hours=models.DecimalField(max_digits=5, decimal_places=2,null=True,blank=True)  
     is_regularized=models.BooleanField(default=False)
     notes=models.TextField(max_length=255,blank=True,null=True)
+    
     is_locked = models.BooleanField(default=False, help_text="Is this record in a locked period?")
+    locked_at = models.DateTimeField(auto_now_add=True)
+    locked_by = models.ForeignKey(
+        User, 
+        on_delete=models.DO_NOTHING, 
+        related_name='attendance_locked_records', 
+        null=True, 
+        blank=True
+    )
+    
     created_at=models.DateTimeField(auto_now_add=True)
     updated_at=models.DateTimeField(auto_now=True)
 
