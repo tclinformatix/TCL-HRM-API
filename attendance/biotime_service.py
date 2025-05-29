@@ -525,7 +525,7 @@ class BiotimeService:
                             'check_in_method': 'biometric',
                             'check_out_method': 'biometric' if check_out_time else None,
                             'check_in_location': sorted_punches[0].get('area_alias', 'Unknown') if sorted_punches else 'Unknown',
-                            'check_out_location': sorted_punches[-1].get('area_alias', 'Unknown') if len(sorted_punches) > 1 else None,
+                            'check_out_location': sorted_punches[-1].get('area_alias', 'Unknown') if len(sorted_punches) > 1 else 'Unknown',
                             'is_regularized': False,
                             'workhours': working_hours,
                             'overtime_hours': overtime_hours,
