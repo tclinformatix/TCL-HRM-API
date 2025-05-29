@@ -417,6 +417,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 # Update regularization request
                 regularization_request.reviewer_comments = reviewer_comments
                 regularization_request.reviewed_at = timezone.now()
+                regularization_request.reviewed_by = request.user
                 regularization_request.save()
                 
                 # If approved, update the attendance record

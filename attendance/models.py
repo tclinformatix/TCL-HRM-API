@@ -7,7 +7,10 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 from datetime import timedelta
 import uuid
-from django.conf import settings  
+from django.conf import settings 
+from django.contrib.auth import get_user_model 
+
+User = get_user_model()
 
 class AttendanceSettings(models.Model):
 
@@ -156,7 +159,7 @@ class AttendanceRegularizationRequest(models.Model):
     requested_check_out_time=models.DateTimeField(auto_now=False,auto_now_add=False)
     status=models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
     reason=models.TextField()
-    # reviewed_by (HRMuser (FK))
+    reviewed_by = models.ForeignKey(User,on_delete=models.DO_NOTHING,related_name='attendance_regularization_request',null=True,blank=True)
     reviewed_at=models.DateTimeField(auto_now_add=True)
     reviewer_comments=models.TextField()
     created_at=models.DateTimeField(auto_now_add=True)
@@ -178,77 +181,6 @@ class AttendanceRegularizationRequest(models.Model):
     class Meta:
         verbose_name="AttendanceRegularizationRequest"
         verbose_name_plural="AttendanceRegularizationRequests"
-
-class AttendanceRegularizationApprovalWorkflow(models.Model):
-    """
-    Workflow configuration for attendance regularization approval
-    """
-    company = models.ForeignKey('business_company.Company', on_delete=models.CASCADE)
-    name = models.CharField(max_length=255)
-    requires_manager_approval = models.BooleanField(default=True)
-    requires_hr_approval = models.BooleanField(default=False)
-    is_active = models.BooleanField(default=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    
-    def __str__(self):
-        return f"{self.name} - {self.company.name}"
-    
-    class Meta:
-        unique_together = ['company']
-
-
-class ApprovalRequest(models.Model):
-    """
-    Tracks approval process for regularization requests
-    """
-    STATUS_CHOICES = [
-        ('pending', 'Pending'),
-        ('manager_approved', 'Manager Approved'),
-        ('approved', 'Approved'),
-        ('rejected', 'Rejected'),
-    ]
-    
-    regularization_request = models.OneToOneField(
-        AttendanceRegularizationRequest, 
-        on_delete=models.CASCADE,
-        related_name='approval_request'
-    )
-    workflow = models.ForeignKey(AttendanceRegularizationApprovalWorkflow, on_delete=models.CASCADE)
-    current_status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
-    submitted_at = models.DateTimeField(auto_now_add=True)
-    completed_at = models.DateTimeField(null=True, blank=True)
-    
-    def __str__(self):
-        return f"Approval for {self.regularization_request.employee} - {self.current_status}"
-
-
-class ApprovalAction(models.Model):
-    """
-    Individual approval actions
-    """
-    ACTION_CHOICES = [
-        ('approved', 'Approved'),
-        ('rejected', 'Rejected'),
-    ]
-    
-    APPROVER_TYPES = [
-        ('manager', 'Manager'),
-        ('hr', 'HR'),
-    ]
-    
-    approval_request = models.ForeignKey(
-        ApprovalRequest, 
-        on_delete=models.CASCADE, 
-        related_name='actions'
-    )
-    approver = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    approver_type = models.CharField(max_length=20, choices=APPROVER_TYPES)
-    action = models.CharField(max_length=20, choices=ACTION_CHOICES)
-    comments = models.TextField(blank=True)
-    action_date = models.DateTimeField(auto_now_add=True)
-    
-    def __str__(self):
-        return f"{self.approver.username} - {self.action}"
 
 class BioTime(models.Model):
 
