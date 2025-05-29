@@ -285,6 +285,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
+            if attendance_record.is_locked:
+                return Response(
+                    {"detail": f"Cannot Update Attendance Now. Attendance is locked."},
+                    status=status.HTTP_423_LOCKED
+                )
+            
             # Validate status
             valid_statuses = [choice[0] for choice in AttendanceRecord.ATTENDANCE_STATUS]
             if new_status not in valid_statuses:
