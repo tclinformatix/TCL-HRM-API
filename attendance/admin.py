@@ -27,6 +27,7 @@ class AttendanceRecordAdmin(admin.ModelAdmin):
         'employee',
         'date', 
         'status',
+        'is_locked',
         'check_in_time',
         'check_out_time', 
         'workhours',
@@ -37,7 +38,6 @@ class AttendanceRecordAdmin(admin.ModelAdmin):
 @admin.register(AttendanceRegularizationRequest)
 class AttendanceRegularizationRequestAdmin(admin.ModelAdmin):
    list_display = [
-        'id',
         'employee',
         'date',
         'requested_check_in_time',
@@ -45,6 +45,11 @@ class AttendanceRegularizationRequestAdmin(admin.ModelAdmin):
         'reviewed_at',
         'created_at'
     ]
+@admin.register(AttendanceLockPeriod)
+class AttendanceLockPeriodAdmin(admin.ModelAdmin):
+   pass
+
+
 
 @admin.register(BioTime)
 class BioTimeAdmin(admin.ModelAdmin):

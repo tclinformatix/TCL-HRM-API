@@ -339,8 +339,8 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         'action': 'update_request',
                         'updated_fields': updated_fields,
                         'before': {
-                            'requested_check_in_time': original_data['requested_check_in_time'].isoformat() if original_data['requested_check_in_time'] else None,
-                            'requested_check_out_time': original_data['requested_check_out_time'].isoformat() if original_data['requested_check_out_time'] else None,
+                            'requested_check_in_time': original_data['requested_check_in_time'] if original_data['requested_check_in_time'] else None,
+                            'requested_check_out_time': original_data['requested_check_out_time'] if original_data['requested_check_out_time'] else None,
                             'reason': original_data['reason']
                         },
                         'after': {
@@ -417,6 +417,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 # Update regularization request
                 regularization_request.reviewer_comments = reviewer_comments
                 regularization_request.reviewed_at = timezone.now()
+                regularization_request.reviewed_by = request.user
                 regularization_request.save()
                 
                 # If approved, update the attendance record
@@ -740,4 +741,3 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-    

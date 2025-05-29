@@ -1,8 +1,9 @@
-from django.db.models.signals import post_save, post_delete
+# signals.py
+from django.db.models.signals import post_save, post_delete, m2m_changed
 from django.dispatch import receiver
-from .models import AttendanceSettings
+from .models import AttendanceSettings, WorkShift
 from celery.utils.log import get_task_logger
-from .celery_beat import update_company_attendance_schedule,disable_company_attendance_schedule
+from .celery_beat import update_company_attendance_schedule, disable_company_attendance_schedule
 
 logger = get_task_logger(__name__)
 
@@ -11,7 +12,8 @@ def attendance_settings_saved(sender, instance, created, **kwargs):
     """
     Update Celery Beat schedule when attendance settings are saved.
     """
-    logger.info(f"Attendance settings 'created' for {instance.company.name}")
+    action = 'created' if created else 'updated'
+    logger.info(f"Attendance settings {action} for {instance.company.name}")
     update_company_attendance_schedule(instance.company.id)
 
 
@@ -22,3 +24,59 @@ def attendance_settings_deleted(sender, instance, **kwargs):
     """
     logger.info(f"Attendance settings deleted for {instance.company.name}")
     disable_company_attendance_schedule(instance.company.id)
+
+
+@receiver(post_save, sender=WorkShift)
+def workshift_saved(sender, instance, created, **kwargs):
+    """
+    Update Celery Beat schedules for all companies when a workshift is saved.
+    """
+    action = 'created' if created else 'updated'
+    logger.info(f"WorkShift '{instance.name}' {action}")
+    
+    # Update schedules for all companies associated with this workshift
+    for company in instance.company.all():
+        logger.info(f"Updating attendance schedule for {company.name} due to workshift change")
+        update_company_attendance_schedule(company.id)
+
+
+@receiver(post_delete, sender=WorkShift)
+def workshift_deleted(sender, instance, **kwargs):
+    """
+    Update Celery Beat schedules for all companies when a workshift is deleted.
+    """
+    logger.info(f"WorkShift '{instance.name}' deleted")
+    
+    # Update schedules for all companies that were associated with this workshift
+    for company in instance.company.all():
+        logger.info(f"Updating attendance schedule for {company.name} due to workshift deletion")
+        update_company_attendance_schedule(company.id)
+
+
+@receiver(m2m_changed, sender=WorkShift.company.through)
+def workshift_company_changed(sender, instance, action, pk_set, **kwargs):
+    """
+    Update Celery Beat schedules when companies are added/removed from a workshift.
+    """
+    if action in ['post_add', 'post_remove', 'post_clear']:
+        logger.info(f"WorkShift-Company relationship changed for '{instance.name}' - action: {action}")
+        
+        # Update schedules for affected companies
+        if action == 'post_add' and pk_set:
+            from business_company.models import Company
+            companies = Company.objects.filter(id__in=pk_set)
+            for company in companies:
+                logger.info(f"Updating schedule for {company.name} - workshift added")
+                update_company_attendance_schedule(company.id)
+        
+        elif action == 'post_remove' and pk_set:
+            from business_company.models import Company
+            companies = Company.objects.filter(id__in=pk_set)
+            for company in companies:
+                logger.info(f"Updating schedule for {company.name} - workshift removed")
+                update_company_attendance_schedule(company.id)
+        
+        elif action == 'post_clear':
+            # When all companies are removed from workshift
+            # We need to handle this case if companies were cleared
+            logger.info(f"All companies cleared from workshift '{instance.name}'")
