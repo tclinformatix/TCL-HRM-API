@@ -20,6 +20,7 @@ class BiotimeService:
         # Get configuration from Django settings
         self.company = Company.objects.get(id=company_id)
         self.bio_time = BioTime.objects.get(company=self.company)
+        self.attendance_settings = AttendanceSettings.objects.filter(company=self.company).first()
         self.base_url = self.bio_time.bio_time_base_url
         self.username = self.bio_time.bio_time_username
         self.password = self.bio_time.bio_time_password
@@ -606,7 +607,7 @@ class BiotimeService:
                 }
             
             # Process the records
-            result = self.process_employee_attendance(biotime_records, date, company_id,self.bio_time.strict_attendance)
+            result = self.process_employee_attendance(biotime_records, date, company_id,self.attendance_settings.strict_attendance)
             
             return {
                 'success': True,

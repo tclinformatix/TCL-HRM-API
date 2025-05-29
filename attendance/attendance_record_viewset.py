@@ -8,7 +8,7 @@ from django.utils import timezone
 from django.db.models import Q
 from datetime import datetime, date, timedelta
 import uuid
-from .models import AttendanceRecord
+from .models import AttendanceRecord,AttendanceSettings
 from .serializers import AttendanceRecordSerializer
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
@@ -329,7 +329,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         try:
             employee_id = request.query_params.get('employee_id')
             month = request.query_params.get('month')  # Format: YYYY-MM
-            strict_attendance = request.query_params.get('strict_attendance', 'false').lower() == 'true'
             
             if not all([employee_id, month]):
                 return Response(
@@ -362,6 +361,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Get company for holiday checking
             company = employee.employee_company
+            attendace_settings = AttendanceSettings.objects.filter(company=company).first()
+            strict_attendance = attendace_settings.strict_attendance
             if not company:
                 return Response(
                     {"detail": "Employee has no associated company."},
@@ -752,7 +753,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         try:
             employee_id = request.query_params.get('employee_id')
             week_start = request.query_params.get('date')  # Format: YYYY-MM-DD
-            strict_attendance = request.query_params.get('strict_attendance', 'true').lower() == 'true'
             
             if not all([employee_id, week_start]):
                 return Response(
@@ -784,6 +784,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Get company for biotime service and holiday checking
             company = employee.employee_company
+            attendace_settings = AttendanceSettings.objects.filter(company=company).first()
+            strict_attendance = attendace_settings.strict_attendance
             if not company:
                 return Response(
                     {"detail": "Employee has no associated company."},
@@ -1128,7 +1130,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         try:
             employee_id = request.query_params.get('employee_id')
             report_date = request.query_params.get('date')  # Format: YYYY-MM-DD
-            strict_attendance = request.query_params.get('strict_attendance', 'false').lower() == 'true'
             
             if not all([employee_id, report_date]):
                 return Response(
@@ -1159,6 +1160,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Get company for biotime service
             company = employee.employee_company
+            attendance_settings = AttendanceSettings.objects.filter(company=company).first()
+            strict_attendance = attendance_settings.strict_attendance
             if not company:
                 return Response(
                     {"detail": "Employee has no associated company."},

@@ -118,6 +118,9 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'overtime_hours',
             'is_regularized',
             'notes',
+            'is_locked',
+            'locked_at',
+            'locked_by',
             'created_at',
             'updated_at'
         ]
