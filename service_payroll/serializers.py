@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import PayrollSettings
+from .models import *
 from business_company.models import Company
 
 class PayrollSettingsSerializer(serializers.ModelSerializer):
@@ -101,3 +101,188 @@ class PayrollSettingsListSerializer(serializers.ModelSerializer):
             'updated_at'
         ]
         read_only_fields = ['id', 'company_name', 'company_short_name', 'created_at', 'updated_at']
+
+class PayPeriodSerializer(serializers.ModelSerializer):
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    company_short_name = serializers.CharField(source='company.short_name', read_only=True)
+    
+    class Meta:
+        model = PayPeriod
+        fields = [
+            'id',
+            'company',
+            'company_name',
+            'company_short_name',
+            'period_name',
+            'start_date',
+            'end_date',
+            'payment_date',
+            'status',
+            'payroll_processed_date',
+            'payroll_finalized_date',
+            'created_at',
+            'updated_at'
+        ]
+        read_only_fields = ['id', 'company_name', 'company_short_name', 'created_at', 'updated_at']
+    
+    def validate_period_name(self, value):
+        """Validate period name uniqueness within company"""
+        company = self.initial_data.get('company') or (self.instance.company.id if self.instance else None)
+        
+        if company:
+            # Check for existing period with same name in same company
+            existing_query = PayPeriod.objects.filter(company_id=company, period_name=value)
+            
+            # Exclude current instance when updating
+            if self.instance:
+                existing_query = existing_query.exclude(id=self.instance.id)
+            
+            if existing_query.exists():
+                raise serializers.ValidationError(
+                    f"A pay period with name '{value}' already exists for this company."
+                )
+        
+        return value
+    
+    def validate_start_date(self, value):
+        """Validate start date"""
+        if not value:
+            raise serializers.ValidationError("Start date is required.")
+        return value
+    
+    def validate_end_date(self, value):
+        """Validate end date"""
+        if not value:
+            raise serializers.ValidationError("End date is required.")
+        return value
+    
+    def validate_payment_date(self, value):
+        """Validate payment date"""
+        if not value:
+            raise serializers.ValidationError("Payment date is required.")
+        return value
+    
+    def validate_status(self, value):
+        """Validate status transitions"""
+        if self.instance and self.instance.status == 'FINALIZED':
+            # Once finalized, cannot change status
+            if value != 'FINALIZED':
+                raise serializers.ValidationError(
+                    "Cannot change status of a finalized pay period."
+                )
+        
+        return value
+    
+    def validate(self, data):
+        """Cross-field validation"""
+        # Get field values (from data or existing instance)
+        start_date = data.get('start_date', getattr(self.instance, 'start_date', None))
+        end_date = data.get('end_date', getattr(self.instance, 'end_date', None))
+        payment_date = data.get('payment_date', getattr(self.instance, 'payment_date', None))
+        status = data.get('status', getattr(self.instance, 'status', None))
+        
+        # Validate date relationships
+        if start_date and end_date:
+            if end_date < start_date:
+                raise serializers.ValidationError({
+                    'end_date': 'End date cannot be before start date.'
+                })
+        
+        if end_date and payment_date:
+            if payment_date < end_date:
+                raise serializers.ValidationError({
+                    'payment_date': 'Payment date should be after or on the end date.'
+                })
+        
+        # Validate status-related constraints
+        if status in ['PROCESSING', 'CLOSED', 'FINALIZED']:
+            payroll_processed_date = data.get('payroll_processed_date', 
+                                            getattr(self.instance, 'payroll_processed_date', None))
+            if not payroll_processed_date and status != 'PROCESSING':
+                raise serializers.ValidationError({
+                    'payroll_processed_date': f'Payroll processed date is required for status "{status}".'
+                })
+        
+        if status == 'FINALIZED':
+            payroll_finalized_date = data.get('payroll_finalized_date', 
+                                            getattr(self.instance, 'payroll_finalized_date', None))
+            if not payroll_finalized_date:
+                raise serializers.ValidationError({
+                    'payroll_finalized_date': 'Payroll finalized date is required for finalized status.'
+                })
+        
+        return data
+    
+    def create(self, validated_data):
+        """Create pay period with validation"""
+        try:
+            return super().create(validated_data)
+        except ValidationError as e:
+            raise serializers.ValidationError(str(e))
+    
+    def update(self, instance, validated_data):
+        """Update pay period with validation"""
+        try:
+            return super().update(instance, validated_data)
+        except ValidationError as e:
+            raise serializers.ValidationError(str(e))
+
+class PayPeriodListSerializer(serializers.ModelSerializer):
+    """Simplified serializer for listing pay periods"""
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    company_short_name = serializers.CharField(source='company.short_name', read_only=True)
+    days_count = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = PayPeriod
+        fields = [
+            'id',
+            'company',
+            'company_name',
+            'company_short_name',
+            'period_name',
+            'start_date',
+            'end_date',
+            'payment_date',
+            'status',
+            'days_count',
+            'created_at',
+            'updated_at'
+        ]
+        read_only_fields = ['id', 'company_name', 'company_short_name', 'days_count', 'created_at', 'updated_at']
+    
+    def get_days_count(self, obj):
+        """Calculate number of days in the pay period"""
+        if obj.start_date and obj.end_date:
+            return (obj.end_date - obj.start_date).days + 1
+        return 0
+
+class PayPeriodStatusUpdateSerializer(serializers.ModelSerializer):
+    """Specialized serializer for status updates"""
+    
+    class Meta:
+        model = PayPeriod
+        fields = ['status', 'payroll_processed_date', 'payroll_finalized_date']
+    
+    def validate(self, data):
+        """Validate status update requirements"""
+        status = data.get('status')
+        
+        if status == 'PROCESSING':
+            # When moving to processing, set processed date if not provided
+            if not data.get('payroll_processed_date'):
+                from django.utils import timezone
+                data['payroll_processed_date'] = timezone.now()
+        
+        elif status == 'FINALIZED':
+            # When finalizing, ensure both dates are set
+            if not data.get('payroll_processed_date'):
+                if not self.instance.payroll_processed_date:
+                    from django.utils import timezone
+                    data['payroll_processed_date'] = timezone.now()
+            
+            if not data.get('payroll_finalized_date'):
+                from django.utils import timezone
+                data['payroll_finalized_date'] = timezone.now()
+        
+        return data
