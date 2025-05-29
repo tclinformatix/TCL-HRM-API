@@ -138,7 +138,7 @@ class AttendanceRecord(models.Model):
     notes=models.TextField(max_length=255,blank=True,null=True)
     
     is_locked = models.BooleanField(default=False, help_text="Is this record in a locked period?")
-    locked_at = models.DateTimeField(auto_now_add=True)
+    locked_at = models.DateTimeField(null=True,blank=True)
     locked_by = models.ForeignKey(
         User, 
         on_delete=models.DO_NOTHING, 
