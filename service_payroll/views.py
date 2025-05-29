@@ -1,5 +1,4 @@
-import datetime
-from datetime import timedelta
+from django.db.models import Q,Max,Min
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -885,20 +884,6 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": str(e)}, 
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-
-from rest_framework import viewsets, status
-from rest_framework.decorators import action
-from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
-from django.shortcuts import get_object_or_404
-from django.db import transaction
-from django.core.exceptions import ValidationError
-from django.db.models import Q, Min, Max
-from audit.mixins import AuditLogMixin
-from .models import SalaryGrade
-from .serializers import SalaryGradeSerializer, SalaryGradeListSerializer, SalaryGradeStatusUpdateSerializer
-from business_company.models import Company
-
 class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing salary grades.
