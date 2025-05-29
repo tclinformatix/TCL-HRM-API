@@ -165,7 +165,10 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
                         'standard_work_hours': float(attendance_settings.standard_work_hours),
                         'grace_period_minutes': attendance_settings.grace_period_minutes,
                         'overtime_enabled': attendance_settings.overtime_enabled,
-                        'geolocation_required': attendance_settings.geolocation_required
+                        'geolocation_required': attendance_settings.geolocation_required,
+                        'strict_attendance': attendance_settings.strict_attendance,
+                        'auto_lock_enabled':attendance_settings.auto_lock_enabled,
+                        'lock_day_of_month':attendance_settings.lock_day_of_month
                     }
                 )
             
@@ -218,7 +221,10 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
                             'standard_work_hours': float(original_data['standard_work_hours']),
                             'grace_period_minutes': original_data['grace_period_minutes'],
                             'overtime_enabled': original_data['overtime_enabled'],
-                            'geolocation_required': original_data['geolocation_required']
+                            'geolocation_required': original_data['geolocation_required'],
+                            'strict_attendance': original_data['strict_attendance'],
+                            'auto_lock_enabled':original_data['auto_lock_enabled'],
+                            'lock_day_of_month':original_data['lock_day_of_month']
                         },
                         'after': {
                             'company_id': updated_settings.company.id,
@@ -227,7 +233,10 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
                             'standard_work_hours': float(updated_settings.standard_work_hours),
                             'grace_period_minutes': updated_settings.grace_period_minutes,
                             'overtime_enabled': updated_settings.overtime_enabled,
-                            'geolocation_required': updated_settings.geolocation_required
+                            'geolocation_required': updated_settings.geolocation_required,
+                            'strict_attendance': updated_settings.strict_attendance,
+                            'auto_lock_enabled':updated_settings.auto_lock_enabled,
+                            'lock_day_of_month':updated_settings.lock_day_of_month,
                         },
                         'changed_fields': list(request.data.keys())
                     }

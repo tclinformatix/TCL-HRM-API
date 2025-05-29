@@ -3,7 +3,6 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
-from django.db import transaction
 from django.utils import timezone
 from django.db.models import Q
 from datetime import datetime, date, timedelta
@@ -14,7 +13,7 @@ from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
 from .biotime_service import BiotimeService
 from business_company.models import Company, Holiday
-from django.db.models import Sum, Avg, Count
+
 
 class AttendanceRecordViewSet(viewsets.ModelViewSet):
     """

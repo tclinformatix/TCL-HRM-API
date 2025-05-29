@@ -144,7 +144,7 @@ class AttendanceRecord(models.Model):
         on_delete=models.DO_NOTHING, 
         related_name='attendance_locked_records', 
         null=True, 
-        blank=True
+        blank=True,
     )
     
     created_at=models.DateTimeField(auto_now_add=True)
