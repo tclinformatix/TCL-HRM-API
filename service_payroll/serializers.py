@@ -286,3 +286,152 @@ class PayPeriodStatusUpdateSerializer(serializers.ModelSerializer):
                 data['payroll_finalized_date'] = timezone.now()
         
         return data
+
+from rest_framework import serializers
+from django.core.exceptions import ValidationError
+from .models import SalaryGrade
+from business_company.models import Company
+
+class SalaryGradeSerializer(serializers.ModelSerializer):
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    company_short_name = serializers.CharField(source='company.short_name', read_only=True)
+    salary_range = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = SalaryGrade
+        fields = [
+            'id',
+            'company',
+            'company_name',
+            'company_short_name',
+            'grade_name',
+            'grade_code',
+            'min_salary',
+            'max_salary',
+            'salary_range',
+            'description',
+            'is_active',
+            'created_at',
+            'updated_at'
+        ]
+        read_only_fields = ['id', 'company_name', 'company_short_name', 'salary_range', 'created_at', 'updated_at']
+    
+    def get_salary_range(self, obj):
+        """Calculate salary range as a formatted string"""
+        if obj.min_salary and obj.max_salary:
+            return f"{obj.min_salary:,.2f} - {obj.max_salary:,.2f}"
+        return "N/A"
+    
+    def validate_grade_code(self, value):
+        """Validate grade code uniqueness within company"""
+        company = self.initial_data.get('company') or (self.instance.company.id if self.instance else None)
+        
+        if company:
+            # Check for existing grade with same code in same company
+            existing_query = SalaryGrade.objects.filter(company_id=company, grade_code=value)
+            
+            # Exclude current instance when updating
+            if self.instance:
+                existing_query = existing_query.exclude(id=self.instance.id)
+            
+            if existing_query.exists():
+                raise serializers.ValidationError(
+                    f"A salary grade with code '{value}' already exists for this company."
+                )
+        
+        return value
+    
+    def validate_grade_name(self, value):
+        """Validate grade name"""
+        if not value or not value.strip():
+            raise serializers.ValidationError("Grade name cannot be empty.")
+        return value.strip()
+    
+    def validate_min_salary(self, value):
+        """Validate minimum salary"""
+        if value < 0:
+            raise serializers.ValidationError("Minimum salary cannot be negative.")
+        return value
+    
+    def validate_max_salary(self, value):
+        """Validate maximum salary"""
+        if value < 0:
+            raise serializers.ValidationError("Maximum salary cannot be negative.")
+        return value
+    
+    def validate(self, data):
+        """Cross-field validation"""
+        # Get field values (from data or existing instance)
+        min_salary = data.get('min_salary', getattr(self.instance, 'min_salary', None))
+        max_salary = data.get('max_salary', getattr(self.instance, 'max_salary', None))
+        
+        # Validate salary range
+        if min_salary is not None and max_salary is not None:
+            if max_salary < min_salary:
+                raise serializers.ValidationError({
+                    'max_salary': 'Maximum salary cannot be less than minimum salary.'
+                })
+        
+        return data
+    
+    def create(self, validated_data):
+        """Create salary grade with validation"""
+        try:
+            return super().create(validated_data)
+        except ValidationError as e:
+            raise serializers.ValidationError(str(e))
+    
+    def update(self, instance, validated_data):
+        """Update salary grade with validation"""
+        try:
+            return super().update(instance, validated_data)
+        except ValidationError as e:
+            raise serializers.ValidationError(str(e))
+
+class SalaryGradeListSerializer(serializers.ModelSerializer):
+    """Simplified serializer for listing salary grades"""
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    company_short_name = serializers.CharField(source='company.short_name', read_only=True)
+    salary_range = serializers.SerializerMethodField()
+    status_display = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = SalaryGrade
+        fields = [
+            'id',
+            'company',
+            'company_name',
+            'company_short_name',
+            'grade_name',
+            'grade_code',
+            'min_salary',
+            'max_salary',
+            'salary_range',
+            'is_active',
+            'status_display',
+            'created_at',
+            'updated_at'
+        ]
+        read_only_fields = ['id', 'company_name', 'company_short_name', 'salary_range', 'status_display', 'created_at', 'updated_at']
+    
+    def get_salary_range(self, obj):
+        """Calculate salary range as a formatted string"""
+        if obj.min_salary and obj.max_salary:
+            return f"{obj.min_salary:,.2f} - {obj.max_salary:,.2f}"
+        return "N/A"
+    
+    def get_status_display(self, obj):
+        """Get status display text"""
+        return "Active" if obj.is_active else "Inactive"
+
+class SalaryGradeStatusUpdateSerializer(serializers.ModelSerializer):
+    """Specialized serializer for status updates"""
+    
+    class Meta:
+        model = SalaryGrade
+        fields = ['is_active']
+    
+    def validate_is_active(self, value):
+        """Validate status change"""
+        # Add any specific validation rules for status changes
+        return value

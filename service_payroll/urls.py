@@ -33,8 +33,28 @@ pay_period_routes = [
     path('bulk-status-update/', PayPeriodViewSet.as_view({'post': 'bulk_status_update'}), name='pay-period-bulk-status-update'),
 ]
 
+# SalaryGrade routes
+salary_grade_routes = [
+    path('fetch-all/', SalaryGradeViewSet.as_view({'get': 'fetch_all'}), name='salary-grade-fetch-all'),
+    path('<int:pk>/fetch-salary-grade/', SalaryGradeViewSet.as_view({'get': 'fetch_salary_grade'}), name='salary-grade-fetch'),
+    path('fetch-by-company/', SalaryGradeViewSet.as_view({'get': 'fetch_by_company'}), name='salary-grade-fetch-by-company'),
+    path('fetch-active-grades/', SalaryGradeViewSet.as_view({'get': 'fetch_active_grades'}), name='salary-grade-fetch-active'),
+    path('fetch-by-salary-range/', SalaryGradeViewSet.as_view({'get': 'fetch_by_salary_range'}), name='salary-grade-fetch-by-range'),
+    path('create/', SalaryGradeViewSet.as_view({'post': 'create_salary_grade'}), name='salary-grade-create'),
+    path('<int:pk>/update/', SalaryGradeViewSet.as_view({'put': 'update_salary_grade'}), name='salary-grade-update'),
+    path('<int:pk>/partial-update/', SalaryGradeViewSet.as_view({'patch': 'partial_update_salary_grade'}), name='salary-grade-partial-update'),
+    path('<int:pk>/delete/', SalaryGradeViewSet.as_view({'delete': 'delete_salary_grade'}), name='salary-grade-delete'),
+    path('<int:pk>/toggle-status/', SalaryGradeViewSet.as_view({'post': 'toggle_status'}), name='salary-grade-toggle-status'),
+    path('bulk-status-update/', SalaryGradeViewSet.as_view({'post': 'bulk_status_update'}), name='salary-grade-bulk-status-update'),
+    path('grade-statistics/', SalaryGradeViewSet.as_view({'get': 'get_grade_statistics'}), name='salary-grade-statistics'),
+    path('clone-grade/', SalaryGradeViewSet.as_view({'post': 'clone_grade'}), name='salary-grade-clone'),
+    path('search-grades/', SalaryGradeViewSet.as_view({'get': 'search_grades'}), name='salary-grade-search'),
+]
+
 # Main URL patterns
 urlpatterns = [
     path('payroll-settings/', include(payroll_settings_routes)),
     path('pay-periods/', include(pay_period_routes)),
+    path('salary-grades/', include(salary_grade_routes)),
+
 ]
