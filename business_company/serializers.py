@@ -96,7 +96,7 @@ class CompanyLocationSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'created_at', 'updated_at']
     
     def validate_location_id_prefix(self, value):
-        if value < 0:
+        if int(value) < 0:
             raise serializers.ValidationError("Location ID prefix must be a positive integer.")
         return value
 
