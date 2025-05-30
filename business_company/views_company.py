@@ -553,13 +553,13 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
     
     def get_queryset(self):
         queryset = super().get_queryset()
-        if self.request.user.is_superuser:
-            return queryset
-        if (hasattr(self.request.user, 'employee_profile') and 
-            self.request.user.employee_profile and 
-            self.request.user.employee_profile.employee_company):
-            return queryset.filter(company=self.request.user.employee_profile.employee_company)
-        return queryset.none()
+        # if self.request.user.is_superuser:
+        #     return queryset
+        # if (hasattr(self.request.user, 'employee_profile') and 
+        #     self.request.user.employee_profile and 
+        #     self.request.user.employee_profile.employee_company):
+        #     return queryset.filter(company=self.request.user.employee_profile.employee_company)
+        return queryset
     
     # CRUD Operations with Audit Logging
     
