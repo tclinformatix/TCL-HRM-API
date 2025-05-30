@@ -45,7 +45,7 @@ class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
         """
         Creates a new company group.
         """
-        serializer = CompanyGroup(data=request.data)
+        serializer = CompanyGroupSerializer(data=request.data)
         if serializer.is_valid():
             try:
                 with transaction.atomic():
