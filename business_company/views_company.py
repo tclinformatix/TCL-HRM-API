@@ -169,7 +169,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         from .serializers import CompanySerializer
         
         companies = Company.objects.all().order_by('-pk')
-        serializer = CompanySerializer(companies, many=True)
+        serializer = CompanySerializer(companies, many=True,context={'request': request})
         self.log_action('READ', changes={'count': companies.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
     
@@ -182,7 +182,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         
         try:
             company = Company.objects.get(pk=pk)
-            serializer = CompanySerializer(company)
+            serializer = CompanySerializer(company,context={'request': request})
             self.log_action('READ', company)
             return Response(serializer.data, status=status.HTTP_200_OK)
         except Company.DoesNotExist:
@@ -196,7 +196,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         from .serializers import CompanySerializer
         
         print(f"Received data: {request.data}")
-        serializer = CompanySerializer(data=request.data)
+        serializer = CompanySerializer(data=request.data,context={'request': request})
         
         if not serializer.is_valid():
             print(f"Validation errors: {serializer.errors}")
@@ -244,7 +244,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         
         try:
             company = Company.objects.get(pk=pk)
-            serializer = CompanySerializer(company, data=request.data)
+            serializer = CompanySerializer(company, data=request.data,context={'request': request})
             if serializer.is_valid():
                 with transaction.atomic():
                     changes = self.get_changes_dict(company, serializer.validated_data)
