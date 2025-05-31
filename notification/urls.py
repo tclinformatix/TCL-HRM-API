@@ -6,5 +6,5 @@ notification_routes = [
 
 # Main URL patterns
 urlpatterns = [
-    path('notification-settings/', include(notification_routes)),
+    path('notification/', include(notification_routes)),
 ]
