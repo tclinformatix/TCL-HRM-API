@@ -1,4 +1,4 @@
-
+from django.db.models import Q,Max,Min
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -10,7 +10,6 @@ from .audit_utils import AuditLogMixin
 from .models import *
 from .serializers import *
 from business_company.models import Company
-
 
 class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -305,3 +304,1118 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": str(e)}, 
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+
+class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing pay periods.
+    Handles payroll period management and processing.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return PayPeriod.objects.select_related('company').all()
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all pay periods"""
+        queryset = self.get_queryset()
+        serializer = PayPeriodListSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='PayPeriod',
+            record_id='all'
+        )
+        
+        return Response(serializer.data, status=status.HTTP_200_OK)
+    
+    @action(detail=False, methods=['get'])
+    def fetch_pay_period(self, request, pk=None):
+        """Fetch pay period by ID"""
+        try:
+            pay_period = get_object_or_404(PayPeriod, id=pk)
+            serializer = PayPeriodSerializer(pay_period)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayPeriod',
+                record_id=str(pk)
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": "Pay period not found"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=False, methods=['get'])
+    def fetch_by_company(self, request):
+        """Fetch pay periods by company ID"""
+        company_id = request.query_params.get('company_id')
+        
+        if not company_id:
+            return Response(
+                {"error": "company_id parameter is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            queryset = PayPeriod.objects.filter(company_id=company_id).select_related('company')
+            serializer = PayPeriodListSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayPeriod',
+                record_id=f"company_{company_id}"
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": "Failed to fetch pay periods for company"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['get'])
+    def fetch_by_status(self, request):
+        """Fetch pay periods by status"""
+        status_filter = request.query_params.get('status')
+        company_id = request.query_params.get('company_id')
+        
+        if not status_filter:
+            return Response(
+                {"error": "status parameter is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            queryset = PayPeriod.objects.filter(status=status_filter).select_related('company')
+            
+            if company_id:
+                queryset = queryset.filter(company_id=company_id)
+            
+            serializer = PayPeriodListSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayPeriod',
+                record_id=f"status_{status_filter}" + (f"_company_{company_id}" if company_id else "")
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": "Failed to fetch pay periods by status"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['post'])
+    def create_pay_period(self, request):
+        """Create new pay period"""
+        serializer = PayPeriodSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            try:
+                with transaction.atomic():
+                    pay_period = serializer.save()
+                    
+                    # Log the create action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='PayPeriod',
+                        record_id=str(pay_period.id),
+                        changes=serializer.data
+                    )
+                    
+                    return Response(serializer.data, status=status.HTTP_201_CREATED)
+            except ValidationError as e:
+                return Response(
+                    {"error": str(e)}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            except Exception as e:
+                return Response(
+                    {"error": "Failed to create pay period"}, 
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
+        
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_pay_period(self, request, pk=None):
+        """Update pay period"""
+        try:
+            pay_period = get_object_or_404(PayPeriod, id=pk)
+            
+            # Get old data for change tracking
+            old_data = PayPeriodSerializer(pay_period).data
+            
+            serializer = PayPeriodSerializer(pay_period, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='PayPeriod',
+                        record_id=str(pk),
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data, status=status.HTTP_200_OK)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response(
+                {"error": "Pay period not found"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=True, methods=['patch'])
+    def partial_update_pay_period(self, request, pk=None):
+        """Partially update pay period"""
+        try:
+            pay_period = get_object_or_404(PayPeriod, id=pk)
+            
+            # Get old data for change tracking
+            old_data = PayPeriodSerializer(pay_period).data
+            
+            serializer = PayPeriodSerializer(pay_period, data=request.data, partial=True)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = PayPeriodSerializer(pay_period).data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='PayPeriod',
+                        record_id=str(pk),
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data, status=status.HTTP_200_OK)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response(
+                {"error": "Pay period not found"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=True, methods=['delete'])
+    def delete_pay_period(self, request, pk=None):
+        """Delete pay period"""
+        try:
+            pay_period = get_object_or_404(PayPeriod, id=pk)
+            
+            # Check if pay period can be deleted
+            if pay_period.status in ['PROCESSING', 'CLOSED', 'FINALIZED']:
+                return Response(
+                    {"error": f"Cannot delete pay period with status '{pay_period.status}'"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get data for logging before deleting
+            pay_period_data = PayPeriodSerializer(pay_period).data
+            
+            with transaction.atomic():
+                pay_period.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='PayPeriod',
+                    record_id=str(pk),
+                    changes=pay_period_data
+                )
+                
+                return Response(
+                    {"message": "Pay period deleted successfully"}, 
+                    status=status.HTTP_204_NO_CONTENT
+                )
+        except Exception as e:
+            return Response(
+                {"error": "Pay period not found"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=True, methods=['post'])
+    def update_status(self, request, pk=None):
+        """Update pay period status with validation"""
+        try:
+            pay_period = get_object_or_404(PayPeriod, id=pk)
+            
+            # Get old data for change tracking
+            old_data = PayPeriodSerializer(pay_period).data
+            
+            serializer = PayPeriodStatusUpdateSerializer(pay_period, data=request.data, partial=True)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = PayPeriodSerializer(pay_period).data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='PayPeriod',
+                        record_id=str(pk),
+                        changes={
+                            'action': 'STATUS_UPDATE',
+                            **changes
+                        }
+                    )
+                    
+                    return Response(PayPeriodSerializer(pay_period).data, status=status.HTTP_200_OK)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response(
+                {"error": "Pay period not found"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=False, methods=['get'])
+    def get_status_choices(self, request):
+        """Get available status choices"""
+        choices = PayPeriod.STATUS_CHOICES
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='PayPeriod',
+            record_id='status_choices'
+        )
+        
+        return Response({
+            "choices": [{"value": choice[0], "label": choice[1]} for choice in choices]
+        }, status=status.HTTP_200_OK)
+    
+    @action(detail=False, methods=['get'])
+    def get_active_periods(self, request):
+        """Get active (OPEN) pay periods"""
+        company_id = request.query_params.get('company_id')
+        
+        queryset = PayPeriod.objects.filter(status='OPEN').select_related('company')
+        
+        if company_id:
+            queryset = queryset.filter(company_id=company_id)
+        
+        serializer = PayPeriodListSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='PayPeriod',
+            record_id='active_periods' + (f"_company_{company_id}" if company_id else "")
+        )
+        
+        return Response(serializer.data, status=status.HTTP_200_OK)
+    
+    @action(detail=False, methods=['get'])
+    def get_current_period(self, request):
+        """Get current pay period for a company"""
+        company_id = request.query_params.get('company_id')
+        
+        if not company_id:
+            return Response(
+                {"error": "company_id parameter is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            current_date = timezone.now().date()
+            
+            # Find pay period that contains current date
+            pay_period = PayPeriod.objects.filter(
+                company_id=company_id,
+                start_date__lte=current_date,
+                end_date__gte=current_date
+            ).select_related('company').first()
+            
+            if pay_period:
+                serializer = PayPeriodSerializer(pay_period)
+                
+                # Log the read action
+                self.log_action(
+                    request=request,
+                    action='READ',
+                    model_name='PayPeriod',
+                    record_id=f"current_period_company_{company_id}"
+                )
+                
+                return Response(serializer.data, status=status.HTTP_200_OK)
+            else:
+                return Response(
+                    {"error": "No current pay period found for this company"}, 
+                    status=status.HTTP_404_NOT_FOUND
+                )
+        except Exception as e:
+            return Response(
+                {"error": "Failed to fetch current pay period"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['post'])
+    def generate_periods(self, request):
+        """Generate pay periods for a company based on payroll settings"""
+        import datetime  # Local import to avoid conflicts
+        
+        company_id = request.data.get('company_id')
+        start_date = request.data.get('start_date')
+        periods_count = request.data.get('periods_count', 12)
+        
+        if not company_id:
+            return Response(
+                {"error": "company_id is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        if not start_date:
+            return Response(
+                {"error": "start_date is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            company = get_object_or_404(Company, id=company_id)
+            
+            # Get company's payroll settings
+            try:
+                payroll_settings = PayrollSettings.objects.get(company=company)
+            except PayrollSettings.DoesNotExist:
+                return Response(
+                    {"error": "Company does not have payroll settings configured"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            created_periods = []
+            
+            try:
+                current_start = datetime.datetime.strptime(start_date, '%Y-%m-%d').date()
+            except ValueError:
+                return Response(
+                    {"error": "Invalid start_date format. Use YYYY-MM-DD"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            with transaction.atomic():
+                for i in range(periods_count):
+                    try:
+                        # Calculate period dates based on frequency
+                        if payroll_settings.payroll_frequency == 'WEEKLY':
+                            period_end = current_start + datetime.timedelta(days=6)  # 7 days total
+                            period_name = f"Week {i+1} - {current_start.year}"
+                            payment_date = period_end + datetime.timedelta(days=3)
+                            
+                        elif payroll_settings.payroll_frequency == 'BI_WEEKLY':
+                            period_end = current_start + datetime.timedelta(days=13)  # 14 days total
+                            period_name = f"Bi-Week {i+1} - {current_start.year}"
+                            payment_date = period_end + datetime.timedelta(days=3)
+                            
+                        elif payroll_settings.payroll_frequency in ['MONTHLY', 'SEMI_MONTHLY']:
+                            # Monthly period - go to end of current month
+                            if current_start.month == 12:
+                                next_month_start = current_start.replace(year=current_start.year + 1, month=1, day=1)
+                            else:
+                                next_month_start = current_start.replace(month=current_start.month + 1, day=1)
+                            
+                            period_end = next_month_start - datetime.timedelta(days=1)
+                            period_name = current_start.strftime('%B %Y')
+                            payment_date = period_end + datetime.timedelta(days=payroll_settings.default_payment_date)
+                            
+                        else:
+                            # Default to monthly for other frequencies
+                            if current_start.month == 12:
+                                next_month_start = current_start.replace(year=current_start.year + 1, month=1, day=1)
+                            else:
+                                next_month_start = current_start.replace(month=current_start.month + 1, day=1)
+                            
+                            period_end = next_month_start - datetime.timedelta(days=1)
+                            period_name = current_start.strftime('%B %Y')
+                            payment_date = period_end + datetime.timedelta(days=5)
+                        
+                        # Check if period already exists
+                        if not PayPeriod.objects.filter(company=company, period_name=period_name).exists():
+                            pay_period = PayPeriod.objects.create(
+                                company=company,
+                                period_name=period_name,
+                                start_date=current_start,
+                                end_date=period_end,
+                                payment_date=payment_date,
+                                status='OPEN'
+                            )
+                            created_periods.append(PayPeriodSerializer(pay_period).data)
+                        
+                        # Move to next period
+                        if payroll_settings.payroll_frequency in ['MONTHLY', 'SEMI_MONTHLY']:
+                            current_start = next_month_start
+                        else:
+                            current_start = period_end + datetime.timedelta(days=1)
+                            
+                    except Exception as e:
+                        # Log individual period creation errors but continue
+                        continue
+            
+            # Log the create action
+            self.log_action(
+                request=request,
+                action='CREATE',
+                model_name='PayPeriod',
+                record_id=f"bulk_generate_company_{company_id}",
+                changes={
+                    'action': 'GENERATE_PERIODS',
+                    'company_id': company_id,
+                    'periods_created': len(created_periods),
+                    'start_date': start_date,
+                    'periods_count': periods_count
+                }
+            )
+            
+            return Response({
+                "message": f"Generated {len(created_periods)} pay periods",
+                "periods": created_periods
+            }, status=status.HTTP_201_CREATED)
+            
+        except Exception as e:
+            return Response(
+                {"error": str(e)}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['post'])
+    def bulk_status_update(self, request):
+        """Bulk update status of multiple pay periods"""
+        period_ids = request.data.get('period_ids', [])
+        new_status = request.data.get('status')
+        
+        if not period_ids:
+            return Response(
+                {"error": "period_ids list is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        if not new_status:
+            return Response(
+                {"error": "status is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            updated_periods = []
+            
+            with transaction.atomic():
+                for period_id in period_ids:
+                    try:
+                        pay_period = PayPeriod.objects.get(id=period_id)
+                        
+                        # Get old data for change tracking
+                        old_data = PayPeriodSerializer(pay_period).data
+                        
+                        # Update status with validation
+                        serializer = PayPeriodStatusUpdateSerializer(
+                            pay_period, 
+                            data={'status': new_status}, 
+                            partial=True
+                        )
+                        
+                        if serializer.is_valid():
+                            serializer.save()
+                            
+                            # Get new data and compare for changes
+                            new_data = PayPeriodSerializer(pay_period).data
+                            changes = self._get_changes(old_data, new_data)
+                            
+                            # Log individual updates
+                            self.log_action(
+                                request=request,
+                                action='UPDATE',
+                                model_name='PayPeriod',
+                                record_id=str(period_id),
+                                changes={
+                                    'action': 'BULK_STATUS_UPDATE',
+                                    **changes
+                                }
+                            )
+                            
+                            updated_periods.append(new_data)
+                        else:
+                            return Response(
+                                {"error": f"Validation failed for period {period_id}: {serializer.errors}"}, 
+                                status=status.HTTP_400_BAD_REQUEST
+                            )
+                    except PayPeriod.DoesNotExist:
+                        return Response(
+                            {"error": f"Pay period {period_id} not found"}, 
+                            status=status.HTTP_404_NOT_FOUND
+                        )
+            
+            return Response({
+                "message": f"Updated {len(updated_periods)} pay periods",
+                "updated_periods": updated_periods
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": str(e)}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing salary grades.
+    Handles company-specific compensation level management.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return SalaryGrade.objects.select_related('company').all()
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all salary grades"""
+        queryset = self.get_queryset()
+        serializer = SalaryGradeListSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='SalaryGrade',
+            record_id='all'
+        )
+        
+        return Response(serializer.data, status=status.HTTP_200_OK)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_salary_grade(self, request, pk=None):
+        """Fetch salary grade by ID"""
+        try:
+            salary_grade = get_object_or_404(SalaryGrade, id=pk)
+            serializer = SalaryGradeSerializer(salary_grade)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryGrade',
+                record_id=str(pk)
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": "Salary grade not found"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=False, methods=['get'])
+    def fetch_by_company(self, request):
+        """Fetch salary grades by company ID"""
+        company_id = request.query_params.get('company_id')
+        
+        if not company_id:
+            return Response(
+                {"error": "company_id parameter is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            queryset = SalaryGrade.objects.filter(company_id=company_id).select_related('company')
+            serializer = SalaryGradeListSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryGrade',
+                record_id=f"company_{company_id}"
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": "Failed to fetch salary grades for company"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['get'])
+    def fetch_active_grades(self, request):
+        """Fetch active salary grades"""
+        company_id = request.query_params.get('company_id')
+        
+        queryset = SalaryGrade.objects.filter(is_active=True).select_related('company')
+        
+        if company_id:
+            queryset = queryset.filter(company_id=company_id)
+        
+        serializer = SalaryGradeListSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='SalaryGrade',
+            record_id='active_grades' + (f"_company_{company_id}" if company_id else "")
+        )
+        
+        return Response(serializer.data, status=status.HTTP_200_OK)
+    
+    @action(detail=False, methods=['get'])
+    def fetch_by_salary_range(self, request):
+        """Fetch salary grades by salary range"""
+        company_id = request.query_params.get('company_id')
+        min_salary = request.query_params.get('min_salary')
+        max_salary = request.query_params.get('max_salary')
+        
+        queryset = SalaryGrade.objects.select_related('company')
+        
+        if company_id:
+            queryset = queryset.filter(company_id=company_id)
+        
+        if min_salary:
+            try:
+                min_sal = float(min_salary)
+                queryset = queryset.filter(min_salary__gte=min_sal)
+            except ValueError:
+                return Response(
+                    {"error": "Invalid min_salary value"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+        
+        if max_salary:
+            try:
+                max_sal = float(max_salary)
+                queryset = queryset.filter(max_salary__lte=max_sal)
+            except ValueError:
+                return Response(
+                    {"error": "Invalid max_salary value"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+        
+        serializer = SalaryGradeListSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='SalaryGrade',
+            record_id=f"salary_range_{min_salary}_{max_salary}" + (f"_company_{company_id}" if company_id else "")
+        )
+        
+        return Response(serializer.data, status=status.HTTP_200_OK)
+    
+    @action(detail=False, methods=['post'])
+    def create_salary_grade(self, request):
+        """Create new salary grade"""
+        serializer = SalaryGradeSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            try:
+                with transaction.atomic():
+                    salary_grade = serializer.save()
+                    
+                    # Log the create action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='SalaryGrade',
+                        record_id=str(salary_grade.id),
+                        changes=serializer.data
+                    )
+                    
+                    return Response(serializer.data, status=status.HTTP_201_CREATED)
+            except ValidationError as e:
+                return Response(
+                    {"error": str(e)}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            except Exception as e:
+                return Response(
+                    {"error": "Failed to create salary grade"}, 
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
+        
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_salary_grade(self, request, pk=None):
+        """Update salary grade"""
+        try:
+            salary_grade = get_object_or_404(SalaryGrade, id=pk)
+            
+            # Get old data for change tracking
+            old_data = SalaryGradeSerializer(salary_grade).data
+            
+            serializer = SalaryGradeSerializer(salary_grade, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='SalaryGrade',
+                        record_id=str(pk),
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data, status=status.HTTP_200_OK)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response(
+                {"error": "Salary grade not found"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=True, methods=['patch'])
+    def partial_update_salary_grade(self, request, pk=None):
+        """Partially update salary grade"""
+        try:
+            salary_grade = get_object_or_404(SalaryGrade, id=pk)
+            
+            # Get old data for change tracking
+            old_data = SalaryGradeSerializer(salary_grade).data
+            
+            serializer = SalaryGradeSerializer(salary_grade, data=request.data, partial=True)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = SalaryGradeSerializer(salary_grade).data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='SalaryGrade',
+                        record_id=str(pk),
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data, status=status.HTTP_200_OK)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response(
+                {"error": "Salary grade not found"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=True, methods=['delete'])
+    def delete_salary_grade(self, request, pk=None):
+        """Delete salary grade"""
+        try:
+            salary_grade = get_object_or_404(SalaryGrade, id=pk)
+            
+            # Get data for logging before deleting
+            salary_grade_data = SalaryGradeSerializer(salary_grade).data
+            
+            with transaction.atomic():
+                salary_grade.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='SalaryGrade',
+                    record_id=str(pk),
+                    changes=salary_grade_data
+                )
+                
+                return Response(
+                    {"message": "Salary grade deleted successfully"}, 
+                    status=status.HTTP_204_NO_CONTENT
+                )
+        except Exception as e:
+            return Response(
+                {"error": "Salary grade not found"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=True, methods=['post'])
+    def toggle_status(self, request, pk=None):
+        """Toggle active/inactive status of salary grade"""
+        try:
+            salary_grade = get_object_or_404(SalaryGrade, id=pk)
+            
+            # Get old data for change tracking
+            old_data = SalaryGradeSerializer(salary_grade).data
+            
+            # Toggle status
+            salary_grade.is_active = not salary_grade.is_active
+            salary_grade.save()
+            
+            # Get new data and compare for changes
+            new_data = SalaryGradeSerializer(salary_grade).data
+            changes = self._get_changes(old_data, new_data)
+            
+            # Log the update action
+            self.log_action(
+                request=request,
+                action='UPDATE',
+                model_name='SalaryGrade',
+                record_id=str(pk),
+                changes={
+                    'action': 'TOGGLE_STATUS',
+                    **changes
+                }
+            )
+            
+            return Response(new_data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": "Salary grade not found"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=False, methods=['post'])
+    def bulk_status_update(self, request):
+        """Bulk update status of multiple salary grades"""
+        grade_ids = request.data.get('grade_ids', [])
+        is_active = request.data.get('is_active')
+        
+        if not grade_ids:
+            return Response(
+                {"error": "grade_ids list is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        if is_active is None:
+            return Response(
+                {"error": "is_active status is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            updated_grades = []
+            
+            with transaction.atomic():
+                for grade_id in grade_ids:
+                    try:
+                        salary_grade = SalaryGrade.objects.get(id=grade_id)
+                        
+                        # Get old data for change tracking
+                        old_data = SalaryGradeSerializer(salary_grade).data
+                        
+                        # Update status
+                        salary_grade.is_active = is_active
+                        salary_grade.save()
+                        
+                        # Get new data and compare for changes
+                        new_data = SalaryGradeSerializer(salary_grade).data
+                        changes = self._get_changes(old_data, new_data)
+                        
+                        # Log individual updates
+                        self.log_action(
+                            request=request,
+                            action='UPDATE',
+                            model_name='SalaryGrade',
+                            record_id=str(grade_id),
+                            changes={
+                                'action': 'BULK_STATUS_UPDATE',
+                                **changes
+                            }
+                        )
+                        
+                        updated_grades.append(new_data)
+                    except SalaryGrade.DoesNotExist:
+                        return Response(
+                            {"error": f"Salary grade {grade_id} not found"}, 
+                            status=status.HTTP_404_NOT_FOUND
+                        )
+            
+            return Response({
+                "message": f"Updated {len(updated_grades)} salary grades",
+                "updated_grades": updated_grades
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": str(e)}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['get'])
+    def get_grade_statistics(self, request):
+        """Get salary grade statistics for a company"""
+        company_id = request.query_params.get('company_id')
+        
+        if not company_id:
+            return Response(
+                {"error": "company_id parameter is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            grades = SalaryGrade.objects.filter(company_id=company_id)
+            
+            stats = {
+                'total_grades': grades.count(),
+                'active_grades': grades.filter(is_active=True).count(),
+                'inactive_grades': grades.filter(is_active=False).count(),
+                'min_salary_range': grades.aggregate(
+                    min_salary=Min('min_salary'),
+                    max_salary=Max('max_salary')
+                )
+            }
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryGrade',
+                record_id=f"statistics_company_{company_id}"
+            )
+            
+            return Response(stats, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": "Failed to fetch statistics"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['post'])
+    def clone_grade(self, request):
+        """Clone salary grade to another company or within same company"""
+        source_grade_id = request.data.get('source_grade_id')
+        target_company_id = request.data.get('target_company_id')
+        new_grade_code = request.data.get('new_grade_code')
+        new_grade_name = request.data.get('new_grade_name')
+        
+        if not source_grade_id:
+            return Response(
+                {"error": "source_grade_id is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        if not target_company_id:
+            return Response(
+                {"error": "target_company_id is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        if not new_grade_code:
+            return Response(
+                {"error": "new_grade_code is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            source_grade = get_object_or_404(SalaryGrade, id=source_grade_id)
+            target_company = get_object_or_404(Company, id=target_company_id)
+            
+            # Check if grade code already exists in target company
+            if SalaryGrade.objects.filter(company=target_company, grade_code=new_grade_code).exists():
+                return Response(
+                    {"error": f"Grade code '{new_grade_code}' already exists in target company"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            with transaction.atomic():
+                # Clone the grade
+                new_grade = SalaryGrade.objects.create(
+                    company=target_company,
+                    grade_name=new_grade_name or source_grade.grade_name,
+                    grade_code=new_grade_code,
+                    min_salary=source_grade.min_salary,
+                    max_salary=source_grade.max_salary,
+                    description=source_grade.description,
+                    is_active=source_grade.is_active
+                )
+                
+                serializer = SalaryGradeSerializer(new_grade)
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='SalaryGrade',
+                    record_id=str(new_grade.id),
+                    changes={
+                        'action': 'CLONE',
+                        'source_id': str(source_grade_id),
+                        'source_company': source_grade.company.name,
+                        'target_company': target_company.name,
+                        **serializer.data
+                    }
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+                
+        except Exception as e:
+            return Response(
+                {"error": str(e)}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['get'])
+    def search_grades(self, request):
+        """Search salary grades by name or code"""
+        search_term = request.query_params.get('search')
+        company_id = request.query_params.get('company_id')
+        
+        if not search_term:
+            return Response(
+                {"error": "search parameter is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            queryset = SalaryGrade.objects.select_related('company')
+            
+            if company_id:
+                queryset = queryset.filter(company_id=company_id)
+            
+            # Search in grade_name and grade_code
+            queryset = queryset.filter(
+                Q(grade_name__icontains=search_term) | 
+                Q(grade_code__icontains=search_term)
+            )
+            
+            serializer = SalaryGradeListSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryGrade',
+                record_id=f"search_{search_term}" + (f"_company_{company_id}" if company_id else "")
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": "Search failed"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
