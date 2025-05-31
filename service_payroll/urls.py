@@ -51,10 +51,32 @@ salary_grade_routes = [
     path('search-grades/', SalaryGradeViewSet.as_view({'get': 'search_grades'}), name='salary-grade-search'),
 ]
 
+# AllowanceType routes
+allowance_type_routes = [
+    # Fetch operations
+    path('fetch-all/', AllowanceTypeViewSet.as_view({'get': 'fetch_all'}), name='allowance-type-fetch-all'),
+    path('<int:pk>/fetch-allowance-type/', AllowanceTypeViewSet.as_view({'get': 'fetch_allowance_type'}), name='allowance-type-fetch'),
+    path('fetch-by-company/', AllowanceTypeViewSet.as_view({'get': 'fetch_by_company'}), name='allowance-type-fetch-by-company'),
+    path('fetch-active/', AllowanceTypeViewSet.as_view({'get': 'fetch_active'}), name='allowance-type-fetch-active'),
+    
+    # Create operations
+    path('create/', AllowanceTypeViewSet.as_view({'post': 'create_allowance_type'}), name='allowance-type-create'),
+    path('bulk-create/', AllowanceTypeViewSet.as_view({'post': 'bulk_create'}), name='allowance-type-bulk-create'),
+    
+    # Update operations
+    path('<int:pk>/update/', AllowanceTypeViewSet.as_view({'put': 'update_allowance_type'}), name='allowance-type-update'),
+    path('<int:pk>/partial-update/', AllowanceTypeViewSet.as_view({'patch': 'partial_update_allowance_type'}), name='allowance-type-partial-update'),
+    path('<int:pk>/toggle-status/', AllowanceTypeViewSet.as_view({'patch': 'toggle_active_status'}), name='allowance-type-toggle-status'),
+    path('bulk-update-status/', AllowanceTypeViewSet.as_view({'patch': 'bulk_update_status'}), name='allowance-type-bulk-update-status'),
+    
+    # Delete operations
+    path('<int:pk>/delete/', AllowanceTypeViewSet.as_view({'delete': 'delete_allowance_type'}), name='allowance-type-delete'),
+]
+
 # Main URL patterns
 urlpatterns = [
     path('payroll-settings/', include(payroll_settings_routes)),
     path('pay-periods/', include(pay_period_routes)),
     path('salary-grades/', include(salary_grade_routes)),
-
+    path('allowance-types/', include(allowance_type_routes)),
 ]

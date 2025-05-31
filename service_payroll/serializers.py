@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from business_company.serializers import CompanySerializer
 from .models import *
 from business_company.models import Company
 
@@ -435,3 +436,61 @@ class SalaryGradeStatusUpdateSerializer(serializers.ModelSerializer):
         """Validate status change"""
         # Add any specific validation rules for status changes
         return value
+
+class AllowanceTypeSerializer(serializers.ModelSerializer):
+    """Serializer for AllowanceType model"""
+    
+    company_details = CompanySerializer(source='company', read_only=True)
+    calculation_type_display = serializers.CharField(source='get_calculation_type_display', read_only=True)
+    
+    class Meta:
+        model = AllowanceType
+        fields = [
+            'id',
+            'company',
+            'company_details',
+            'allowance_name',
+            'allowance_code',
+            'calculation_type',
+            'calculation_type_display',
+            'default_amount',
+            'is_taxable',
+            'is_mandatory',
+            'is_active',
+            'description',
+            'created_at',
+            'updated_at'
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at', 'company_details', 'calculation_type_display']
+    
+    def validate_allowance_code(self, value):
+        """Validate that allowance_code is unique within the company"""
+        company = self.initial_data.get('company')
+        if company:
+            # Check for existing allowance_code in the same company
+            existing = AllowanceType.objects.filter(
+                company=company, 
+                allowance_code=value
+            ).exclude(id=getattr(self.instance, 'id', None))
+            
+            if existing.exists():
+                raise serializers.ValidationError(
+                    f"An allowance type with code '{value}' already exists for this company."
+                )
+        return value
+    
+    def validate_default_amount(self, value):
+        """Validate that default_amount is not negative"""
+        if value < 0:
+            raise serializers.ValidationError("Default amount cannot be negative.")
+        return value
+    
+    def validate(self, data):
+        """Cross-field validation"""
+        # Ensure percentage calculation type has reasonable default amount
+        if data.get('calculation_type') == 'PERCENTAGE' and data.get('default_amount', 0) > 100:
+            raise serializers.ValidationError({
+                'default_amount': 'For percentage calculation type, default amount should not exceed 100%.'
+            })
+        
+        return data
