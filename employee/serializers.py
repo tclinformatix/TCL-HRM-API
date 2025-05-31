@@ -20,6 +20,7 @@ class EmployeeBasicInformationSerializer(serializers.ModelSerializer):
     employee_company_name = serializers.SerializerMethodField()
     employee_department_name = serializers.SerializerMethodField()
     employee_designation_name = serializers.SerializerMethodField()
+    employee_photo = serializers.SerializerMethodField()
     
     class Meta:
         model = EmployeeBasicInformation
@@ -39,6 +40,13 @@ class EmployeeBasicInformationSerializer(serializers.ModelSerializer):
     
     def get_employee_designation_name(self, obj):
         return obj.employee_designation.title if obj.employee_designation else None
+    
+    def get_employee_photo(self,obj):
+        request = self.context.get('request')
+        if obj.employee_photo and request:
+            return request.build_absolute_uri(obj.employee_photo.url)
+        else:
+            return None
 
 
 class EmployeePersonalInformationSerializer(serializers.ModelSerializer):

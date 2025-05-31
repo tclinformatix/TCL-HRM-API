@@ -23,7 +23,7 @@ class AttendanceLock:
                 if attendance_settings.lock_day_of_month == today.day:
                     auto_lock_enabled_companies.append(i)
 
-        for company in companies:
+        for company in auto_lock_enabled_companies:
             # Calculate previous month to lock
             if today.month == 1:
                 lock_year = today.year - 1

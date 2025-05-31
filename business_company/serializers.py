@@ -13,18 +13,26 @@ class IndustrySerializer(serializers.ModelSerializer):
 
 class CompanyGroupSerializer(serializers.ModelSerializer):
     company_count = serializers.ReadOnlyField()
-    
+    logo = serializers.SerializerMethodField()
     class Meta:
         model = CompanyGroup
         fields = '__all__'
-        read_only_fields = ['id', 'created_at', 'updated_at', 'company_count']
+        read_only_fields = ['id', 'created_at', 'updated_at', 'company_count','logo']
+
+    def get_logo(self,obj):
+        request = self.context.get('request')
+        if obj.logo and request:
+            return request.build_absolute_uri(obj.logo.url)
+        else:
+            return None
 
 class CompanySerializer(serializers.ModelSerializer):
     is_sister_concern = serializers.ReadOnlyField()
     sister_companies = serializers.SerializerMethodField()
     company_group_name = serializers.StringRelatedField(source='company_group', read_only=True)
     industries_names = serializers.StringRelatedField(source='industries', many=True, read_only=True)
-    
+    logo = serializers.SerializerMethodField()
+
     class Meta:
         model = Company
         fields = '__all__'
@@ -41,6 +49,13 @@ class CompanySerializer(serializers.ModelSerializer):
             representation['country'] = str(representation['country'])
             
         return representation
+    
+    def get_logo(self,obj):
+        request = self.context.get('request')
+        if obj.logo and request:
+            return request.build_absolute_uri(obj.logo.url)
+        else:
+            return None
 
 class CompanyRelationshipSerializer(serializers.ModelSerializer):
     from_company_name = serializers.StringRelatedField(source='from_company', read_only=True)
@@ -81,7 +96,7 @@ class CompanyLocationSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'created_at', 'updated_at']
     
     def validate_location_id_prefix(self, value):
-        if value < 0:
+        if int(value) < 0:
             raise serializers.ValidationError("Location ID prefix must be a positive integer.")
         return value
 
