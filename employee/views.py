@@ -80,7 +80,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch detailed information for a single employee"""
         try:
             employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
-            serializer = EmployeeDetailSerializer(employee)
+            serializer = EmployeeDetailSerializer(employee,context={'request': request})
             
             # Log the read action
             self.log_action(
