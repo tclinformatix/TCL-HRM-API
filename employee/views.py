@@ -44,7 +44,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_all(self, request):
         """Fetch all employees"""
         queryset = self.get_queryset()
-        serializer = EmployeeBasicInformationSerializer(queryset, many=True)
+        serializer = EmployeeBasicInformationSerializer(queryset, many=True,context={'request': request})
         
         # Log the read action
         self.log_action(
@@ -61,7 +61,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch a single employee by ID"""
         try:
             employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
-            serializer = EmployeeBasicInformationSerializer(employee)
+            serializer = EmployeeBasicInformationSerializer(employee,context={'request': request})
             
             # Log the read action
             self.log_action(
@@ -97,7 +97,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['post'])
     def create_employee(self, request):
         """Create a new employee"""
-        serializer = EmployeeBasicInformationSerializer(data=request.data)
+        serializer = EmployeeBasicInformationSerializer(data=request.data,context={'request': request})
         
         if serializer.is_valid():
             with transaction.atomic():
@@ -122,7 +122,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
             
             # Get old data for change tracking
-            old_data = EmployeeBasicInformationSerializer(employee).data
+            old_data = EmployeeBasicInformationSerializer(employee,context={'request': request}).data
             
             serializer = EmployeeBasicInformationSerializer(employee, data=request.data)
             if serializer.is_valid():
@@ -154,7 +154,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
             
             # Get data for logging before deleting
-            employee_data = EmployeeBasicInformationSerializer(employee).data
+            employee_data = EmployeeBasicInformationSerializer(employee,context={'request': request}).data
             
             with transaction.atomic():
                 employee.delete()

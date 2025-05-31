@@ -9,6 +9,7 @@ from .models import AttendanceSettings, AttendanceRecord, WorkShift
 from .biotime_service import BiotimeService
 from business_company.models import Company
 from employee.models import EmployeeBasicInformation, EmployeeWorkSchedule
+from .attendance_lock import AttendanceLock
 
 logger = get_task_logger(__name__)
 
@@ -494,3 +495,24 @@ def get_next_attendance_run_time(company_id: str):
     except Exception as e:
         logger.error(f"Error calculating next run time: {str(e)}")
         return None
+    
+@shared_task
+def auto_lock_attendance():
+    try:
+        
+        locked_count = AttendanceLock.check_and_lock_attendance()
+        
+        logger.info(f"Auto-lock completed. Locked attendance for {locked_count} companies.")
+        
+        return {
+            'success': True,
+            'locked_companies': locked_count,
+            'date': timezone.now().date().isoformat()
+        }
+        
+    except Exception as e:
+        logger.error(f"Error in auto-lock task: {str(e)}")
+        return {
+            'success': False,
+            'error': str(e)
+        }

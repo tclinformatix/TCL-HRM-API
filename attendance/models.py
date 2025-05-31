@@ -46,6 +46,7 @@ class AttendanceSettings(models.Model):
     )
     overtime_enabled = models.BooleanField(default=False)
     geolocation_required = models.BooleanField(default=False)
+    strict_attendance = models.BooleanField(default=False)
 
     auto_lock_enabled = models.BooleanField(default=True, help_text="Enable automatic monthly attendance locking")
     lock_day_of_month = models.IntegerField(
@@ -98,21 +99,6 @@ class WorkShift(models.Model):
         verbose_name="WorkShift"
         verbose_name_plural="WorkShifts"
 
-# class AttendanceLockPeriod(models.Model):
-
-#     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='attendance_lock_periods')
-#     year = models.IntegerField()
-#     month = models.IntegerField(validators=[MinValueValidator(1), MaxValueValidator(12)])
-    
-#     def __str__(self):
-#         month_names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-#         return f"{self.company.name} - {month_names[self.month-1]} {self.year} (Locked)"
-    
-#     class Meta:
-#         unique_together = ['company', 'year', 'month']
-#         ordering = ['-year', '-month']
-
-
 class AttendanceRecord(models.Model):
     """
     This model is for storing an employees attendance record
@@ -152,13 +138,13 @@ class AttendanceRecord(models.Model):
     notes=models.TextField(max_length=255,blank=True,null=True)
     
     is_locked = models.BooleanField(default=False, help_text="Is this record in a locked period?")
-    locked_at = models.DateTimeField(auto_now_add=True)
+    locked_at = models.DateTimeField(null=True,blank=True)
     locked_by = models.ForeignKey(
         User, 
         on_delete=models.DO_NOTHING, 
         related_name='attendance_locked_records', 
         null=True, 
-        blank=True
+        blank=True,
     )
     
     created_at=models.DateTimeField(auto_now_add=True)
@@ -215,7 +201,6 @@ class BioTime(models.Model):
 
     company = models.OneToOneField(Company, on_delete=models.CASCADE, related_name='bio_time')
     terminals = models.JSONField(default = list,null=True,blank=True)
-    strict_attendance = models.BooleanField(default=False)
 
     #apis for biotime
     bio_time_base_url = models.CharField(max_length=1000,null=True,blank=True)

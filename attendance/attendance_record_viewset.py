@@ -3,18 +3,17 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
-from django.db import transaction
 from django.utils import timezone
 from django.db.models import Q
 from datetime import datetime, date, timedelta
 import uuid
-from .models import AttendanceRecord
+from .models import AttendanceRecord,AttendanceSettings
 from .serializers import AttendanceRecordSerializer
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
 from .biotime_service import BiotimeService
 from business_company.models import Company, Holiday
-from django.db.models import Sum, Avg, Count
+
 
 class AttendanceRecordViewSet(viewsets.ModelViewSet):
     """
@@ -285,6 +284,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
+            if attendance_record.is_locked:
+                return Response(
+                    {"detail": f"Cannot Update Attendance Now. Attendance is locked."},
+                    status=status.HTTP_423_LOCKED
+                )
+            
             # Validate status
             valid_statuses = [choice[0] for choice in AttendanceRecord.ATTENDANCE_STATUS]
             if new_status not in valid_statuses:
@@ -329,7 +334,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         try:
             employee_id = request.query_params.get('employee_id')
             month = request.query_params.get('month')  # Format: YYYY-MM
-            strict_attendance = request.query_params.get('strict_attendance', 'false').lower() == 'true'
             
             if not all([employee_id, month]):
                 return Response(
@@ -362,6 +366,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Get company for holiday checking
             company = employee.employee_company
+            attendace_settings = AttendanceSettings.objects.filter(company=company).first()
+            strict_attendance = attendace_settings.strict_attendance
             if not company:
                 return Response(
                     {"detail": "Employee has no associated company."},
@@ -752,7 +758,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         try:
             employee_id = request.query_params.get('employee_id')
             week_start = request.query_params.get('date')  # Format: YYYY-MM-DD
-            strict_attendance = request.query_params.get('strict_attendance', 'true').lower() == 'true'
             
             if not all([employee_id, week_start]):
                 return Response(
@@ -784,6 +789,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Get company for biotime service and holiday checking
             company = employee.employee_company
+            attendace_settings = AttendanceSettings.objects.filter(company=company).first()
+            strict_attendance = attendace_settings.strict_attendance
             if not company:
                 return Response(
                     {"detail": "Employee has no associated company."},
@@ -1128,7 +1135,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         try:
             employee_id = request.query_params.get('employee_id')
             report_date = request.query_params.get('date')  # Format: YYYY-MM-DD
-            strict_attendance = request.query_params.get('strict_attendance', 'false').lower() == 'true'
             
             if not all([employee_id, report_date]):
                 return Response(
@@ -1159,6 +1165,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Get company for biotime service
             company = employee.employee_company
+            attendance_settings = AttendanceSettings.objects.filter(company=company).first()
+            strict_attendance = attendance_settings.strict_attendance
             if not company:
                 return Response(
                     {"detail": "Employee has no associated company."},

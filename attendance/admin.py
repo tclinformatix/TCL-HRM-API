@@ -45,6 +45,7 @@ class AttendanceRegularizationRequestAdmin(admin.ModelAdmin):
         'reviewed_at',
         'created_at'
     ]
+
 @admin.register(BioTime)
 class BioTimeAdmin(admin.ModelAdmin):
    pass

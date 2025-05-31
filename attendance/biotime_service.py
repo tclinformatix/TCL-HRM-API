@@ -20,6 +20,7 @@ class BiotimeService:
         # Get configuration from Django settings
         self.company = Company.objects.get(id=company_id)
         self.bio_time = BioTime.objects.get(company=self.company)
+        self.attendance_settings = AttendanceSettings.objects.filter(company=self.company).first()
         self.base_url = self.bio_time.bio_time_base_url
         self.username = self.bio_time.bio_time_username
         self.password = self.bio_time.bio_time_password
@@ -216,11 +217,10 @@ class BiotimeService:
         with transaction.atomic():
             for emp_code, punches in employee_punches.items():
                 try:
-                    # Get employee
-                    if self.company.employee_id_prefix:
-                        emp_code = f"{self.company.employee_id_prefix}{emp_code}"
                     try:
-                        employee = EmployeeBasicInformation.objects.get(employee_id=emp_code)
+                        employee = self._find_employee_by_numeric_id(emp_code)
+                        if not employee:
+                            raise EmployeeBasicInformation.DoesNotExist()
                     except EmployeeBasicInformation.DoesNotExist:
                         self.logger.warning(f"Employee {emp_code} not found in database")
                         errors.append({
@@ -524,7 +524,7 @@ class BiotimeService:
                             'check_in_method': 'biometric',
                             'check_out_method': 'biometric' if check_out_time else None,
                             'check_in_location': sorted_punches[0].get('area_alias', 'Unknown') if sorted_punches else 'Unknown',
-                            'check_out_location': sorted_punches[-1].get('area_alias', 'Unknown') if len(sorted_punches) > 1 else None,
+                            'check_out_location': sorted_punches[-1].get('area_alias', 'Unknown') if len(sorted_punches) > 1 else 'Unknown',
                             'is_regularized': False,
                             'workhours': working_hours,
                             'overtime_hours': overtime_hours,
@@ -606,7 +606,7 @@ class BiotimeService:
                 }
             
             # Process the records
-            result = self.process_employee_attendance(biotime_records, date, company_id,self.bio_time.strict_attendance)
+            result = self.process_employee_attendance(biotime_records, date, company_id,self.attendance_settings.strict_attendance)
             
             return {
                 'success': True,
@@ -658,3 +658,139 @@ class BiotimeService:
         except Exception as e:
             self.logger.error(f"Error getting first HO punches: {str(e)}")
             return []
+        
+    def _find_employee_by_numeric_id(self, emp_code: str):
+        """
+        Find employee by employee code - handles both numeric IDs and full formatted IDs.
+        
+        Args:
+            emp_code: Can be either:
+                    - Just numeric: "123", "001"
+                    - Full format: "ABC-NYC-001", "ABCNYC123", etc.
+        
+        Returns:
+            EmployeeBasicInformation instance or None
+        """
+        from employee.models import EmployeeBasicInformation
+        import re
+        
+        # STEP 1: Try direct lookup first (in case it's already a full employee ID)
+        try:
+            employee = EmployeeBasicInformation.objects.get(
+                employee_id=emp_code,
+                employee_company=self.company
+            )
+            return employee
+        except EmployeeBasicInformation.DoesNotExist:
+            pass
+        
+        # STEP 2: Check if it's just a number (no letters/prefixes)
+        if re.match(r'^\d+$', emp_code):
+            # It's just a number - try to build full ID using settings
+            try:
+                id_settings = self.company.employee_id_settings
+                if id_settings and id_settings.is_active:
+                    return self._find_with_id_settings(emp_code, id_settings)
+            except:
+                pass
+            
+            # Fallback to old method for numeric IDs
+            return self._find_employee_fallback(emp_code)
+        
+        # STEP 3: It contains letters/prefixes but wasn't found directly
+        # Try to extract the numeric part and rebuild using settings
+        numbers = re.findall(r'\d+', emp_code)
+        if numbers:
+            # Try with the extracted number
+            extracted_number = numbers[-1]  # Usually the last/longest number
+            try:
+                id_settings = self.company.employee_id_settings
+                if id_settings and id_settings.is_active:
+                    found_employee = self._find_with_id_settings(extracted_number, id_settings)
+                    if found_employee:
+                        return found_employee
+            except:
+                pass
+        
+        # STEP 4: Final fallback - try old prefix method with original emp_code
+        return self._find_employee_fallback(emp_code)
+
+    def _find_with_id_settings(self, numeric_id: str, id_settings):
+        """Find employee using EmployeeIDCreationSettings"""
+        from employee.models import EmployeeBasicInformation
+        from business_company.models import CompanyLocation, CompanyDepartment
+        
+        # Get possible locations and departments
+        locations = list(CompanyLocation.objects.filter(company=self.company))
+        departments = list(CompanyDepartment.objects.filter(company=self.company))
+        
+        # Add None for cases where prefixes aren't used
+        if not id_settings.use_location_prefix:
+            locations = [None]
+        if not id_settings.use_department_prefix:
+            departments = [None]
+        
+        # Try all combinations
+        for location in locations:
+            for department in departments:
+                full_id = self._build_full_employee_id(id_settings, numeric_id, location, department)
+                try:
+                    return EmployeeBasicInformation.objects.get(
+                        employee_id=full_id,
+                        employee_company=self.company
+                    )
+                except EmployeeBasicInformation.DoesNotExist:
+                    continue
+        
+        return None
+
+    def _build_full_employee_id(self, id_settings, numeric_id: str, location=None, department=None):
+        """Build full employee ID using settings"""
+        company_prefix = id_settings.get_company_prefix()
+        location_prefix = id_settings.get_location_prefix(location)
+        department_prefix = id_settings.get_department_prefix(department)
+        
+        # Format numeric part according to settings
+        formatted_number = id_settings.format_number(int(numeric_id))
+        
+        # Apply format template
+        try:
+            return id_settings.id_format.format(
+                company_prefix=company_prefix,
+                location_prefix=location_prefix,
+                department_prefix=department_prefix,
+                id_number=formatted_number
+            )
+        except (KeyError, ValueError):
+            # Fallback: simple concatenation
+            parts = [p for p in [company_prefix, location_prefix, department_prefix, formatted_number] if p]
+            separator = id_settings.separator or ''
+            return separator.join(parts)
+
+    def _find_employee_fallback(self, emp_code: str):
+        """Fallback to old prefix method - handles both numeric and full IDs"""
+        from employee.models import EmployeeBasicInformation
+        import re
+        
+        # If it's just numbers, try with old company prefix
+        if re.match(r'^\d+$', emp_code):
+            if hasattr(self.company, 'employee_id_prefix') and self.company.employee_id_prefix:
+                full_id = f"{self.company.employee_id_prefix}{emp_code}"
+                try:
+                    return EmployeeBasicInformation.objects.get(
+                        employee_id=full_id,
+                        employee_company=self.company
+                    )
+                except EmployeeBasicInformation.DoesNotExist:
+                    pass
+        
+        # Try the emp_code as-is (works for both numeric and full IDs)
+        try:
+            return EmployeeBasicInformation.objects.get(
+                employee_id=emp_code,
+                employee_company=self.company
+            )
+        except EmployeeBasicInformation.DoesNotExist:
+            pass
+        
+        return None

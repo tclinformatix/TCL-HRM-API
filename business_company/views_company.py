@@ -9,12 +9,14 @@ from employee.models import EmployeeBasicInformation
 from django_countries.fields import Country
 from .models import (
     Industry, Company, CompanyLocation,
-    CompanyDepartment, Designation,EmployeeIDCreationSettings
+    CompanyDepartment, Designation,EmployeeIDCreationSettings,
+    DepartmentType
 )
 from .serializers import (
     EmployeeIDCreationSettingsSerializer, IndustrySerializer, CompanyLocationSerializer,
     CompanyDepartmentSerializer,
-    DesignationSerializer
+    DesignationSerializer,
+    DepartmentTypeSerializer
 )
 
 class AuditLogMixin:
@@ -169,7 +171,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         from .serializers import CompanySerializer
         
         companies = Company.objects.all().order_by('-pk')
-        serializer = CompanySerializer(companies, many=True)
+        serializer = CompanySerializer(companies, many=True,context={'request': request})
         self.log_action('READ', changes={'count': companies.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
     
@@ -182,7 +184,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         
         try:
             company = Company.objects.get(pk=pk)
-            serializer = CompanySerializer(company)
+            serializer = CompanySerializer(company,context={'request': request})
             self.log_action('READ', company)
             return Response(serializer.data, status=status.HTTP_200_OK)
         except Company.DoesNotExist:
@@ -196,7 +198,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         from .serializers import CompanySerializer
         
         print(f"Received data: {request.data}")
-        serializer = CompanySerializer(data=request.data)
+        serializer = CompanySerializer(data=request.data,context={'request': request})
         
         if not serializer.is_valid():
             print(f"Validation errors: {serializer.errors}")
@@ -244,7 +246,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         
         try:
             company = Company.objects.get(pk=pk)
-            serializer = CompanySerializer(company, data=request.data)
+            serializer = CompanySerializer(company, data=request.data,context={'request': request})
             if serializer.is_valid():
                 with transaction.atomic():
                     changes = self.get_changes_dict(company, serializer.validated_data)
@@ -380,6 +382,88 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({'message': 'Location deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
         except CompanyLocation.DoesNotExist:
             return Response({'error': 'Location not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+
+class CompanyDepartmentTypeViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for CompanyDepartmentType model providing CRUD operations.
+    """
+    
+    queryset = DepartmentType.objects.all()
+    permission_classes = [IsAuthenticated]
+    
+    @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
+    def fetch_all_department_types(self, request):
+        """
+        Retrieves all departments types.
+        """
+        department_types = DepartmentType.objects.all().order_by('-pk')
+        serializer = DepartmentTypeSerializer(department_types, many=True)
+        self.log_action('READ')
+        return Response(serializer.data, status=status.HTTP_200_OK)
+    
+    @action(detail=True, methods=['GET'], url_path='fetch-department-type', url_name='fetch-department-type')
+    def fetch_department(self, request, pk=None):
+        """
+        Retrieves a single department type by ID.
+        """
+        try:
+            department_type = DepartmentType.objects.get(pk=pk)
+            serializer = DepartmentTypeSerializer(department_type)
+            self.log_action('READ', department_type)
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except CompanyDepartment.DoesNotExist:
+            return Response({'error': 'Department Type not found'}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['POST'], url_path='create', url_name='create')
+    def create_department(self, request):
+        """
+        Creates a new department type.
+        """
+        serializer = DepartmentTypeSerializer(data=request.data)
+        if serializer.is_valid():
+            try:
+                with transaction.atomic():
+                    instance = serializer.save()
+                    self.log_action('CREATE', instance, serializer.data)
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+            except IntegrityError as e:
+                return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
+    def update_department(self, request, pk=None):
+        """
+        Updates an existing department type.
+        """
+        try:
+            department_type = DepartmentType.objects.get(pk=pk)
+            serializer = DepartmentTypeSerializer(department_type, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    changes = self.get_changes_dict(department_type, serializer.validated_data)
+                    instance = serializer.save()
+                    self.log_action('UPDATE', instance, changes)
+                return Response(serializer.data, status=status.HTTP_200_OK)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except CompanyDepartment.DoesNotExist:
+            return Response({'error': 'Department Type not found'}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
+    def delete_department(self, request, pk=None):
+        """
+        Deletes a department type.
+        """
+        try:
+            department_type = DepartmentType.objects.get(pk=pk)
+            department_type_data = DepartmentTypeSerializer(department_type).data
+            with transaction.atomic():
+                self.log_action('DELETE', department_type, department_type_data)
+                department_type.delete()
+            return Response({'message': 'Department Type deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
+        except CompanyDepartment.DoesNotExist:
+            return Response({'error': 'Department Type not found'}, status=status.HTTP_404_NOT_FOUND)
+        
 
 class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -589,7 +673,7 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
                 settings = serializer.save()
                 
                 # Get changes
-                changes = self._get_changes(old_data, serializer.data)
+                changes = self.get_changes_dict(old_data, serializer.validated_data)
                 
                 self.log_action(
                     request=request,

@@ -30,6 +30,9 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
             'grace_period_minutes', 
             'overtime_enabled', 
             'geolocation_required',
+            'strict_attendance',
+            'auto_lock_enabled',
+            'lock_day_of_month',
             'created_at', 
             'updated_at'
         ]
@@ -118,6 +121,9 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'overtime_hours',
             'is_regularized',
             'notes',
+            'is_locked',
+            'locked_at',
+            'locked_by',
             'created_at',
             'updated_at'
         ]
