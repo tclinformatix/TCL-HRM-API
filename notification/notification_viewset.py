@@ -31,7 +31,7 @@ class NotificationViewSet(viewsets.ViewSet):
         return Response(serailizer.data,status=status.HTTP_200_OK)
     
     @action(detail=True,methods=['GET'],url_name='fetch-fcm-detail',url_path='fetch-fcm-detail')
-    def fetch_fcm(self,request,pk=None):
+    def fetch_fcm_detail(self,request,pk=None):
         if not request.user.is_staff:
             return Response({'error':'You are not allowed to do this action'},status=status.HTTP_403_FORBIDDEN)
         
