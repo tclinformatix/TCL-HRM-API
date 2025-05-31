@@ -124,7 +124,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             # Get old data for change tracking
             old_data = EmployeeBasicInformationSerializer(employee,context={'request': request}).data
             
-            serializer = EmployeeBasicInformationSerializer(employee, data=request.data)
+            serializer = EmployeeBasicInformationSerializer(employee, data=request.data,context={'request': request})
             if serializer.is_valid():
                 with transaction.atomic():
                     serializer.save()
