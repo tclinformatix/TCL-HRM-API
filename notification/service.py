@@ -419,7 +419,7 @@ class NotificationService:
             logger.error(f"Failed to send push notification: {e}")
 
 
-# notification_service = NotificationService()
+notification_service = NotificationService()
 
 # def create_and_send_notification(title: str, 
 #                                 description: str,

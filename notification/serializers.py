@@ -45,6 +45,7 @@ class UserNotificationSerializer(serializers.ModelSerializer):
         return timesince(obj.created_at)
 
 class CreateNotificationSerializer(serializers.Serializer):
+
     notification_type = serializers.ChoiceField(
         choices=Notification.NOTIFICATION_TYPES,
         default='info'
@@ -59,11 +60,7 @@ class CreateNotificationSerializer(serializers.Serializer):
         required=False,
         allow_empty=False
     )
-    user_ids = serializers.ListField(
-        child=serializers.IntegerField(),
-        required=False,
-        allow_empty=False
-    )
+
     company_id = serializers.IntegerField(required=False)
     department_id = serializers.IntegerField(required=False)
     location_id = serializers.IntegerField(required=False)
@@ -72,7 +69,6 @@ class CreateNotificationSerializer(serializers.Serializer):
     def validate(self, data):
         targeting_options = [
             data.get('employee_ids'),
-            data.get('user_ids'),
             data.get('company_id'),
             data.get('department_id'),
             data.get('location_id'),
@@ -105,11 +101,3 @@ class MarkAsReadSerializer(serializers.Serializer):
                 "Either mark_all=True or provide notification_ids"
             )
         return data
-
-class NotificationStatsSerializer(serializers.Serializer):
-    total_notifications = serializers.IntegerField()
-    unread_count = serializers.IntegerField()
-    read_count = serializers.IntegerField()
-    today_count = serializers.IntegerField()
-    this_week_count = serializers.IntegerField()
-    by_type = serializers.DictField()
