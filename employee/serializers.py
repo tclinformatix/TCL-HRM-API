@@ -171,7 +171,8 @@ class EmployeeDetailSerializer(serializers.ModelSerializer):
     medical_history = serializers.SerializerMethodField()
     police_case_information = serializers.SerializerMethodField()
     bank_information = serializers.SerializerMethodField()
-    
+    employee_photo = serializers.SerializerMethodField()
+
     class Meta:
         model = EmployeeBasicInformation
         fields = '__all__'
@@ -230,6 +231,13 @@ class EmployeeDetailSerializer(serializers.ModelSerializer):
             bank_info = EmployeeBankInformation.objects.get(employee_id=obj)
             return EmployeeBankInformationSerializer(bank_info).data
         except EmployeeBankInformation.DoesNotExist:
+            return None
+        
+    def get_employee_photo(self,obj):
+        request = self.context.get('request')
+        if obj.employee_photo and request:
+            return request.build_absolute_uri(obj.employee_photo.url)
+        else:
             return None
 
 

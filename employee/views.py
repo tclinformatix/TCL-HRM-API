@@ -80,7 +80,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch detailed information for a single employee"""
         try:
             employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
-            serializer = EmployeeDetailSerializer(employee)
+            serializer = EmployeeDetailSerializer(employee,context={'request': request})
             
             # Log the read action
             self.log_action(
@@ -124,7 +124,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             # Get old data for change tracking
             old_data = EmployeeBasicInformationSerializer(employee,context={'request': request}).data
             
-            serializer = EmployeeBasicInformationSerializer(employee, data=request.data)
+            serializer = EmployeeBasicInformationSerializer(employee, data=request.data,context={'request': request})
             if serializer.is_valid():
                 with transaction.atomic():
                     serializer.save()
