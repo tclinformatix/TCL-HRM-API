@@ -27,7 +27,6 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
             'tracking_methods', 
             'working_days', 
             'standard_work_hours',
-            'grace_period_minutes', 
             'overtime_enabled', 
             'geolocation_required',
             'strict_attendance',
@@ -42,12 +41,6 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
         """Validate that standard work hours are within a reasonable range."""
         if value < 1 or value > 24:
             raise serializers.ValidationError("Standard work hours must be between 1 and 24.")
-        return value
-    
-    def validate_grace_period_minutes(self, value):
-        """Validate that grace period is within allowed range."""
-        if value < 0 or value > 120:
-            raise serializers.ValidationError("Grace period must be between 0 and 120 minutes.")
         return value
     
     def validate(self, data):
