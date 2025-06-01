@@ -18,6 +18,7 @@ from .serializers import (
     DesignationSerializer,
     DepartmentTypeSerializer
 )
+import os
 
 class AuditLogMixin:
     """Mixin to add audit logging functionality to viewsets"""
@@ -288,6 +289,10 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
             with transaction.atomic():
                 # Log action with simplified data
                 self.log_action('DELETE', company, company_data)
+                if company.logo:
+                    path = company.logo.path
+                    if os.path.isfile(path):
+                        os.remove(path)
                 company.delete()
                 
             return Response(status=status.HTTP_204_NO_CONTENT)

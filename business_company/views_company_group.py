@@ -12,6 +12,7 @@ from .serializers import (
     CompanyGroupSerializer, CompanyRelationshipSerializer
 )
 from .views_company import AuditLogMixin
+import os
 
 class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
     queryset = CompanyGroup.objects.all()
@@ -85,6 +86,10 @@ class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
             company_data = CompanyGroupSerializer(company,context={'request': request}).data
             with transaction.atomic():
                 self.log_action('DELETE', company, company_data)
+                if company.logo:
+                    path = company.logo.path
+                    if os.path.isfile(path):
+                        os.remove(path)
                 company.delete()
             return Response({'message': 'Company Group deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
         except CompanyGroupSerializer.DoesNotExist:
