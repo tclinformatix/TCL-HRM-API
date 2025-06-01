@@ -173,6 +173,9 @@ class Company(models.Model):
     founded_date = models.DateField(blank=True, null=True)
     industries = models.ManyToManyField(Industry, blank=True, related_name='companies')
     logo = models.ImageField(upload_to=company_logo_path, blank=True, null=True)
+    big_logo = models.ImageField(upload_to=company_logo_path, blank=True, null=True)
+    small_logo = models.ImageField(upload_to=company_logo_path, blank=True, null=True)
+    favicon = models.ImageField(upload_to=company_logo_path, blank=True, null=True)
     
     # Status
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='ACTIVE')
