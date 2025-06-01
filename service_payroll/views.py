@@ -10,6 +10,7 @@ from .audit_utils import AuditLogMixin
 from .models import *
 from .serializers import *
 from business_company.models import Company
+from .utils import SalaryStructureUtils,PayrollCalculationUtils,SalaryStructureValidator
 
 class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -287,7 +288,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
                     request=request,
                     action='CREATE',
                     model_name='PayrollSettings',
-                    record_id=str(new_settings.id),
+                    record_id=str(new_settings.pk),
                     changes={
                         'action': 'CLONE',
                         'source_id': str(pk),
@@ -585,7 +586,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
                         record_id=str(pk),
                         changes={
                             'action': 'STATUS_UPDATE',
-                            **changes
+                            **changes # type: ignore
                         }
                     )
                     
@@ -773,7 +774,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
                         
                         # Move to next period
                         if payroll_settings.payroll_frequency in ['MONTHLY', 'SEMI_MONTHLY']:
-                            current_start = next_month_start
+                            current_start = next_month_start # type: ignore
                         else:
                             current_start = period_end + datetime.timedelta(days=1)
                             
@@ -858,7 +859,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
                                 record_id=str(period_id),
                                 changes={
                                     'action': 'BULK_STATUS_UPDATE',
-                                    **changes
+                                    **changes # type: ignore
                                 }
                             )
                             
@@ -2519,3 +2520,813 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Failed to bulk update deduction types: {str(e)}"}, 
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+
+class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing salary structures.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return SalaryStructure.objects.select_related('company', 'salary_grade').all()
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all salary structures"""
+        queryset = self.get_queryset()
+        serializer = SalaryStructureSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='SalaryStructure',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_salary_structure(self, request, pk=None):
+        """Fetch a single salary structure"""
+        try:
+            salary_structure = get_object_or_404(SalaryStructure, pk=pk)
+            serializer = SalaryStructureDetailSerializer(salary_structure)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructure',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'])
+    def create_salary_structure(self, request):
+        """Create a new salary structure"""
+        serializer = SalaryStructureSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            with transaction.atomic():
+                salary_structure = serializer.save()
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='SalaryStructure',
+                    record_id=str(salary_structure.id),
+                    changes=serializer.data
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_salary_structure(self, request, pk=None):
+        """Update a salary structure"""
+        try:
+            salary_structure = get_object_or_404(SalaryStructure, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = SalaryStructureSerializer(salary_structure).data
+            
+            serializer = SalaryStructureSerializer(salary_structure, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='SalaryStructure',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['delete'])
+    def delete_salary_structure(self, request, pk=None):
+        """Delete a salary structure"""
+        try:
+            salary_structure = get_object_or_404(SalaryStructure, pk=pk)
+            
+            # Get data for logging before deleting
+            salary_structure_data = SalaryStructureSerializer(salary_structure).data
+            
+            with transaction.atomic():
+                salary_structure.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='SalaryStructure',
+                    record_id=pk,
+                    changes=salary_structure_data
+                )
+                
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'])
+    def get_related_data(self, request):
+        """Get related data for salary structure creation/editing"""
+        try:
+            # Get companies
+            companies = Company.objects.filter(status='ACTIVE')
+            companies_data = CompanyListSerializer(companies, many=True).data
+            
+            # Get salary grades
+            salary_grades = SalaryGrade.objects.filter(is_active=True)
+            salary_grades_data = SalaryGradeListSerializer(salary_grades, many=True).data
+            
+            data = {
+                'companies': companies_data,
+                'salary_grades': salary_grades_data
+            }
+            
+            return Response(data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class SalaryStructureAllowanceViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing salary structure allowances.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return SalaryStructureAllowance.objects.select_related(
+            'salary_structure', 'allowance_type'
+        ).all()
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all salary structure allowances"""
+        queryset = self.get_queryset()
+        serializer = SalaryStructureAllowanceSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='SalaryStructureAllowance',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=False, methods=['get'])
+    def fetch_by_structure(self, request):
+        """Fetch allowances for a specific salary structure"""
+        structure_id = request.query_params.get('structure_id')
+        if not structure_id:
+            return Response({"error": "structure_id parameter is required"}, 
+                          status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            queryset = self.get_queryset().filter(salary_structure_id=structure_id)
+            serializer = SalaryStructureAllowanceSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructureAllowance',
+                record_id=f'structure_{structure_id}'
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_allowance(self, request, pk=None):
+        """Fetch a single salary structure allowance"""
+        try:
+            allowance = get_object_or_404(SalaryStructureAllowance, pk=pk)
+            serializer = SalaryStructureAllowanceSerializer(allowance)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructureAllowance',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'])
+    def create_allowance(self, request):
+        """Create a new salary structure allowance"""
+        serializer = SalaryStructureAllowanceSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            with transaction.atomic():
+                allowance = serializer.save()
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='SalaryStructureAllowance',
+                    record_id=str(allowance.id),
+                    changes=serializer.data
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_allowance(self, request, pk=None):
+        """Update a salary structure allowance"""
+        try:
+            allowance = get_object_or_404(SalaryStructureAllowance, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = SalaryStructureAllowanceSerializer(allowance).data
+            
+            serializer = SalaryStructureAllowanceSerializer(allowance, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='SalaryStructureAllowance',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['delete'])
+    def delete_allowance(self, request, pk=None):
+        """Delete a salary structure allowance"""
+        try:
+            allowance = get_object_or_404(SalaryStructureAllowance, pk=pk)
+            
+            # Get data for logging before deleting
+            allowance_data = SalaryStructureAllowanceSerializer(allowance).data
+            
+            with transaction.atomic():
+                allowance.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='SalaryStructureAllowance',
+                    record_id=pk,
+                    changes=allowance_data
+                )
+                
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'])
+    def get_allowance_types(self, request):
+        """Get available allowance types for a company"""
+        company_id = request.query_params.get('company_id')
+        if not company_id:
+            return Response({"error": "company_id parameter is required"}, 
+                          status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            allowance_types = AllowanceType.objects.filter(
+                company_id=company_id, 
+                is_active=True
+            )
+            serializer = AllowanceTypeListSerializer(allowance_types, many=True)
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class SalaryStructureDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing salary structure deductions.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return SalaryStructureDeduction.objects.select_related(
+            'salary_structure', 'deduction_type'
+        ).all()
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all salary structure deductions"""
+        queryset = self.get_queryset()
+        serializer = SalaryStructureDeductionSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='SalaryStructureDeduction',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=False, methods=['get'])
+    def fetch_by_structure(self, request):
+        """Fetch deductions for a specific salary structure"""
+        structure_id = request.query_params.get('structure_id')
+        if not structure_id:
+            return Response({"error": "structure_id parameter is required"}, 
+                          status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            queryset = self.get_queryset().filter(salary_structure_id=structure_id)
+            serializer = SalaryStructureDeductionSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructureDeduction',
+                record_id=f'structure_{structure_id}'
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_deduction(self, request, pk=None):
+        """Fetch a single salary structure deduction"""
+        try:
+            deduction = get_object_or_404(SalaryStructureDeduction, pk=pk)
+            serializer = SalaryStructureDeductionSerializer(deduction)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructureDeduction',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'])
+    def create_deduction(self, request):
+        """Create a new salary structure deduction"""
+        serializer = SalaryStructureDeductionSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            with transaction.atomic():
+                deduction = serializer.save()
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='SalaryStructureDeduction',
+                    record_id=str(deduction.id),
+                    changes=serializer.data
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_deduction(self, request, pk=None):
+        """Update a salary structure deduction"""
+        try:
+            deduction = get_object_or_404(SalaryStructureDeduction, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = SalaryStructureDeductionSerializer(deduction).data
+            
+            serializer = SalaryStructureDeductionSerializer(deduction, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='SalaryStructureDeduction',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['delete'])
+    def delete_deduction(self, request, pk=None):
+        """Delete a salary structure deduction"""
+        try:
+            deduction = get_object_or_404(SalaryStructureDeduction, pk=pk)
+            
+            # Get data for logging before deleting
+            deduction_data = SalaryStructureDeductionSerializer(deduction).data
+            
+            with transaction.atomic():
+                deduction.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='SalaryStructureDeduction',
+                    record_id=pk,
+                    changes=deduction_data
+                )
+                
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'])
+    def get_deduction_types(self, request):
+        """Get available deduction types for a company"""
+        company_id = request.query_params.get('company_id')
+        if not company_id:
+            return Response({"error": "company_id parameter is required"}, 
+                          status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            deduction_types = DeductionType.objects.filter(
+                company_id=company_id, 
+                is_active=True
+            )
+            serializer = DeductionTypeListSerializer(deduction_types, many=True)
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+class SalaryStructureAdvancedViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    Advanced operations for salary structures including copying, calculations, and bulk operations.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    @action(detail=True, methods=['post'])
+    def copy_structure(self, request, pk=None):
+        """Copy an existing salary structure with all its components"""
+        try:
+            source_structure = get_object_or_404(SalaryStructure, pk=pk)
+            
+            # Get parameters from request
+            new_name = request.data.get('new_name')
+            company_id = request.data.get('company_id')
+            copy_allowances = request.data.get('copy_allowances', True)
+            copy_deductions = request.data.get('copy_deductions', True)
+            
+            if not new_name:
+                return Response(
+                    {"error": "new_name is required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get company if company_id is provided
+            company = None
+            if company_id:
+                try:
+                    company = Company.objects.get(id=company_id)
+                except Company.DoesNotExist:
+                    return Response(
+                        {"error": "Company not found"}, 
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Check if structure with same name exists
+            target_company = company or source_structure.company
+            if SalaryStructure.objects.filter(
+                company=target_company, 
+                structure_name=new_name
+            ).exists():
+                return Response(
+                    {"error": "A salary structure with this name already exists"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            with transaction.atomic():
+                
+                # Copy the structure
+                new_structure = SalaryStructureUtils.copy_salary_structure(
+                    source_structure=source_structure,
+                    new_name=new_name,
+                    company=company,
+                    copy_allowances=copy_allowances,
+                    copy_deductions=copy_deductions
+                )
+                
+                # Log the action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='SalaryStructure',
+                    record_id=str(new_structure.id),
+                    changes={
+                        'action': 'copy_structure',
+                        'source_structure_id': source_structure.id,
+                        'new_name': new_name,
+                        'copy_allowances': copy_allowances,
+                        'copy_deductions': copy_deductions
+                    }
+                )
+                
+                # Return the new structure
+                serializer = SalaryStructureDetailSerializer(new_structure)
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+                
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=True, methods=['get'])
+    def calculate_salary_breakdown(self, request, pk=None):
+        """Calculate detailed salary breakdown for a structure"""
+        try:
+            structure = get_object_or_404(SalaryStructure, pk=pk)
+            
+            # Get custom base salary if provided
+            custom_base_salary = request.query_params.get('base_salary')
+            if custom_base_salary:
+                try:
+                    custom_base_salary = Decimal(custom_base_salary)
+                except:
+                    return Response(
+                        {"error": "Invalid base_salary value"}, 
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Calculate breakdown
+            breakdown = PayrollCalculationUtils.get_salary_breakdown_for_employee(
+                structure=structure,
+                custom_base_salary=custom_base_salary
+            )
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructure',
+                record_id=pk,
+                changes={'action': 'calculate_salary_breakdown'}
+            )
+            
+            return Response(breakdown)
+            
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['get'])
+    def validate_structure(self, request, pk=None):
+        """Validate if a salary structure is complete and ready for use"""
+        try:
+            structure = get_object_or_404(SalaryStructure, pk=pk)
+            
+            # Validate structure
+            validation_result = SalaryStructureValidator.validate_structure_completeness(structure)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructure',
+                record_id=pk,
+                changes={'action': 'validate_structure'}
+            )
+            
+            return Response(validation_result)
+            
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['put'])
+    def bulk_update_allowances(self, request, pk=None):
+        """Bulk update allowances for a salary structure"""
+        try:
+            structure = get_object_or_404(SalaryStructure, pk=pk)
+            allowances_data = request.data.get('allowances', [])
+            
+            if not isinstance(allowances_data, list):
+                return Response(
+                    {"error": "allowances must be a list"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            with transaction.atomic():
+                # Bulk update allowances
+                new_allowances = SalaryStructureUtils.bulk_update_allowances(
+                    structure=structure,
+                    allowances_data=allowances_data
+                )
+                
+                # Log the action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='SalaryStructure',
+                    record_id=pk,
+                    changes={
+                        'action': 'bulk_update_allowances',
+                        'allowances_count': len(new_allowances),
+                        'allowances_data': allowances_data
+                    }
+                )
+                
+                # Return updated structure
+                serializer = SalaryStructureDetailSerializer(structure)
+                return Response(serializer.data)
+                
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def bulk_update_deductions(self, request, pk=None):
+        """Bulk update deductions for a salary structure"""
+        try:
+            structure = get_object_or_404(SalaryStructure, pk=pk)
+            deductions_data = request.data.get('deductions', [])
+            
+            if not isinstance(deductions_data, list):
+                return Response(
+                    {"error": "deductions must be a list"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            with transaction.atomic():
+                # Bulk update deductions
+                new_deductions = SalaryStructureUtils.bulk_update_deductions(
+                    structure=structure,
+                    deductions_data=deductions_data
+                )
+                
+                # Log the action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='SalaryStructure',
+                    record_id=pk,
+                    changes={
+                        'action': 'bulk_update_deductions',
+                        'deductions_count': len(new_deductions),
+                        'deductions_data': deductions_data
+                    }
+                )
+                
+                # Return updated structure
+                serializer = SalaryStructureDetailSerializer(structure)
+                return Response(serializer.data)
+                
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=False, methods=['post'])
+    def compare_structures(self, request):
+        """Compare multiple salary structures"""
+        try:
+            structure_ids = request.data.get('structure_ids', [])
+            custom_base_salary = request.data.get('base_salary')
+            
+            if not structure_ids or len(structure_ids) < 2:
+                return Response(
+                    {"error": "At least 2 structure IDs are required for comparison"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if custom_base_salary:
+                try:
+                    custom_base_salary = Decimal(custom_base_salary)
+                except:
+                    return Response(
+                        {"error": "Invalid base_salary value"}, 
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Get structures and calculate breakdowns
+            comparison_data = []
+            
+            for structure_id in structure_ids:
+                try:
+                    structure = SalaryStructure.objects.get(pk=structure_id)
+                    breakdown = PayrollCalculationUtils.get_salary_breakdown_for_employee(
+                        structure=structure,
+                        custom_base_salary=custom_base_salary
+                    )
+                    
+                    comparison_data.append({
+                        'structure_id': structure.id,
+                        'structure_name': structure.structure_name,
+                        'company_name': structure.company.name,
+                        'breakdown': breakdown
+                    })
+                    
+                except SalaryStructure.DoesNotExist:
+                    return Response(
+                        {"error": f"Salary structure with ID {structure_id} not found"}, 
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+            
+            # Log the action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructure',
+                record_id='comparison',
+                changes={
+                    'action': 'compare_structures',
+                    'structure_ids': structure_ids,
+                    'custom_base_salary': str(custom_base_salary) if custom_base_salary else None
+                }
+            )
+            
+            return Response({
+                'comparison': comparison_data,
+                'base_salary_used': str(custom_base_salary) if custom_base_salary else 'structure_default'
+            })
+            
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=False, methods=['get'])
+    def get_company_structures_summary(self, request):
+        """Get summary of all salary structures for a company"""
+        try:
+            company_id = request.query_params.get('company_id')
+            if not company_id:
+                return Response(
+                    {"error": "company_id parameter is required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            structures = SalaryStructure.objects.filter(company_id=company_id).select_related('salary_grade')
+            
+            summary_data = []
+            for structure in structures:
+                breakdown = SalaryStructureUtils.calculate_net_salary(structure)
+                summary_data.append({
+                    'id': structure.id,
+                    'structure_name': structure.structure_name,
+                    'salary_grade': structure.salary_grade.grade_name if structure.salary_grade else None,
+                    'base_salary': structure.base_salary,
+                    'gross_salary': breakdown['gross_salary'],
+                    'net_salary': breakdown['net_salary'],
+                    'allowances_count': structure.salarystructureallowance_set.count(),
+                    'deductions_count': structure.salarystructurededuction_set.count(),
+                    'is_active': structure.is_active,
+                    'created_at': structure.created_at
+                })
+            
+            # Log the action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructure',
+                record_id=f'company_{company_id}',
+                changes={'action': 'get_company_structures_summary'}
+            )
+            
+            return Response({
+                'company_id': company_id,
+                'structures': summary_data,
+                'total_structures': len(summary_data)
+            })
+            
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

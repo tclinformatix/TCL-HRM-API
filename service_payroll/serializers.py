@@ -569,3 +569,208 @@ class DeductionTypeSerializer(serializers.ModelSerializer):
             })
         
         return data
+
+class SalaryStructureSerializer(serializers.ModelSerializer):
+    """Serializer for SalaryStructure model"""
+    
+    # Read-only fields for display
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    salary_grade_name = serializers.CharField(source='salary_grade.grade_name', read_only=True)
+    allowances_count = serializers.SerializerMethodField()
+    deductions_count = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = SalaryStructure
+        fields = [
+            'id', 'company', 'company_name', 'structure_name', 'salary_grade', 
+            'salary_grade_name', 'base_salary', 'is_active', 'description', 
+            'allowances_count', 'deductions_count', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+    
+    def get_allowances_count(self, obj):
+        """Get count of allowances in this structure"""
+        return obj.salarystructureallowance_set.count()
+    
+    def get_deductions_count(self, obj):
+        """Get count of deductions in this structure"""
+        return obj.salarystructurededuction_set.count()
+    
+    def validate_company(self, value):
+        """Validate that the company exists and is active"""
+        if not value.status == 'ACTIVE':
+            raise serializers.ValidationError("Cannot create salary structure for inactive company.")
+        return value
+    
+    def validate_salary_grade(self, value):
+        """Validate salary grade if provided"""
+        if value and not value.is_active:
+            raise serializers.ValidationError("Cannot assign inactive salary grade.")
+        return value
+    
+    def validate_base_salary(self, value):
+        """Validate base salary amount"""
+        if value <= 0:
+            raise serializers.ValidationError("Base salary must be greater than zero.")
+        return value
+
+
+class SalaryStructureDetailSerializer(SalaryStructureSerializer):
+    """Detailed serializer for SalaryStructure with allowances and deductions"""
+    
+    allowances = serializers.SerializerMethodField()
+    deductions = serializers.SerializerMethodField()
+    
+    class Meta(SalaryStructureSerializer.Meta):
+        fields = SalaryStructureSerializer.Meta.fields + ['allowances', 'deductions']
+    
+    def get_allowances(self, obj):
+        """Get all allowances for this structure"""
+        allowances = obj.salarystructureallowance_set.select_related('allowance_type').all()
+        return SalaryStructureAllowanceSerializer(allowances, many=True).data
+    
+    def get_deductions(self, obj):
+        """Get all deductions for this structure"""
+        deductions = obj.salarystructurededuction_set.select_related('deduction_type').all()
+        return SalaryStructureDeductionSerializer(deductions, many=True).data
+
+
+class SalaryStructureAllowanceSerializer(serializers.ModelSerializer):
+    """Serializer for SalaryStructureAllowance model"""
+    
+    # Read-only fields for display
+    salary_structure_name = serializers.CharField(source='salary_structure.structure_name', read_only=True)
+    allowance_type_name = serializers.CharField(source='allowance_type.allowance_name', read_only=True)
+    allowance_type_code = serializers.CharField(source='allowance_type.allowance_code', read_only=True)
+    company_id = serializers.IntegerField(source='salary_structure.company.id', read_only=True)
+    
+    class Meta:
+        model = SalaryStructureAllowance
+        fields = [
+            'id', 'salary_structure', 'salary_structure_name', 'allowance_type', 
+            'allowance_type_name', 'allowance_type_code', 'amount', 'is_percentage',
+            'company_id'
+        ]
+        read_only_fields = ['id']
+    
+    def validate_amount(self, value):
+        """Validate allowance amount"""
+        if value < 0:
+            raise serializers.ValidationError("Allowance amount cannot be negative.")
+        return value
+    
+    def validate_is_percentage(self, value):
+        """Validate percentage field"""
+        if value and hasattr(self, 'initial_data'):
+            amount = self.initial_data.get('amount', 0)
+            if float(amount) > 100:
+                raise serializers.ValidationError("Percentage cannot be greater than 100%.")
+        return value
+    
+    def validate(self, attrs):
+        """Cross-field validation"""
+        salary_structure = attrs.get('salary_structure')
+        allowance_type = attrs.get('allowance_type')
+        
+        # Check if this combination already exists (for new records)
+        if not self.instance:
+            if SalaryStructureAllowance.objects.filter(
+                salary_structure=salary_structure, 
+                allowance_type=allowance_type
+            ).exists():
+                raise serializers.ValidationError({
+                    'non_field_errors': ['This allowance type is already added to this salary structure.']
+                })
+        
+        # Validate that allowance belongs to the same company
+        if allowance_type.company != salary_structure.company:
+            raise serializers.ValidationError({
+                'allowance_type': ['Allowance type must belong to the same company as the salary structure.']
+            })
+        
+        return attrs
+
+
+class SalaryStructureDeductionSerializer(serializers.ModelSerializer):
+    """Serializer for SalaryStructureDeduction model"""
+    
+    # Read-only fields for display
+    salary_structure_name = serializers.CharField(source='salary_structure.structure_name', read_only=True)
+    deduction_type_name = serializers.CharField(source='deduction_type.deduction_name', read_only=True)
+    deduction_type_code = serializers.CharField(source='deduction_type.deduction_code', read_only=True)
+    company_id = serializers.IntegerField(source='salary_structure.company.id', read_only=True)
+    
+    class Meta:
+        model = SalaryStructureDeduction
+        fields = [
+            'id', 'salary_structure', 'salary_structure_name', 'deduction_type', 
+            'deduction_type_name', 'deduction_type_code', 'amount', 'is_percentage',
+            'company_id'
+        ]
+        read_only_fields = ['id']
+    
+    def validate_amount(self, value):
+        """Validate deduction amount"""
+        if value < 0:
+            raise serializers.ValidationError("Deduction amount cannot be negative.")
+        return value
+    
+    def validate_is_percentage(self, value):
+        """Validate percentage field"""
+        if value and hasattr(self, 'initial_data'):
+            amount = self.initial_data.get('amount', 0)
+            if float(amount) > 100:
+                raise serializers.ValidationError("Percentage cannot be greater than 100%.")
+        return value
+    
+    def validate(self, attrs):
+        """Cross-field validation"""
+        salary_structure = attrs.get('salary_structure')
+        deduction_type = attrs.get('deduction_type')
+        
+        # Check if this combination already exists (for new records)
+        if not self.instance:
+            if SalaryStructureDeduction.objects.filter(
+                salary_structure=salary_structure, 
+                deduction_type=deduction_type
+            ).exists():
+                raise serializers.ValidationError({
+                    'non_field_errors': ['This deduction type is already added to this salary structure.']
+                })
+        
+        # Validate that deduction belongs to the same company
+        if deduction_type.company != salary_structure.company:
+            raise serializers.ValidationError({
+                'deduction_type': ['Deduction type must belong to the same company as the salary structure.']
+            })
+        
+        return attrs
+
+
+# Additional serializers for related models (for dropdown/selection purposes)
+class SalaryGradeListSerializer(serializers.ModelSerializer):
+    """Simple serializer for salary grade selection"""
+    class Meta:
+        model = SalaryGrade
+        fields = ['id', 'grade_name', 'grade_code', 'min_salary', 'max_salary']
+
+
+class AllowanceTypeListSerializer(serializers.ModelSerializer):
+    """Simple serializer for allowance type selection"""
+    class Meta:
+        model = AllowanceType
+        fields = ['id', 'allowance_name', 'allowance_code', 'calculation_type', 'default_amount']
+
+
+class DeductionTypeListSerializer(serializers.ModelSerializer):
+    """Simple serializer for deduction type selection"""
+    class Meta:
+        model = DeductionType
+        fields = ['id', 'deduction_name', 'deduction_code', 'calculation_type', 'default_amount']
+
+
+class CompanyListSerializer(serializers.ModelSerializer):
+    """Simple serializer for company selection"""
+    class Meta:
+        model = Company
+        fields = ['id', 'name', 'short_name']

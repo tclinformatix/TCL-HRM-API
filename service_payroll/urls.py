@@ -98,6 +98,49 @@ deduction_type_routes = [
     path('<int:pk>/delete/', DeductionTypeViewSet.as_view({'delete': 'delete_deduction_type'}), name='deduction-type-delete'),
 ]
 
+# Salary Structure routes
+salary_structure_routes = [
+    path('fetch-all/', SalaryStructureViewSet.as_view({'get': 'fetch_all'}), name='salary-structure-fetch-all'),
+    path('<int:pk>/fetch-salary-structure/', SalaryStructureViewSet.as_view({'get': 'fetch_salary_structure'}), name='salary-structure-fetch'),
+    path('create/', SalaryStructureViewSet.as_view({'post': 'create_salary_structure'}), name='salary-structure-create'),
+    path('<int:pk>/update/', SalaryStructureViewSet.as_view({'put': 'update_salary_structure'}), name='salary-structure-update'),
+    path('<int:pk>/delete/', SalaryStructureViewSet.as_view({'delete': 'delete_salary_structure'}), name='salary-structure-delete'),
+    path('get-related-data/', SalaryStructureViewSet.as_view({'get': 'get_related_data'}), name='salary-structure-related-data'),
+]
+
+# Salary Structure Allowance routes
+salary_structure_allowance_routes = [
+    path('fetch-all/', SalaryStructureAllowanceViewSet.as_view({'get': 'fetch_all'}), name='salary-structure-allowance-fetch-all'),
+    path('fetch-by-structure/', SalaryStructureAllowanceViewSet.as_view({'get': 'fetch_by_structure'}), name='salary-structure-allowance-fetch-by-structure'),
+    path('<int:pk>/fetch-allowance/', SalaryStructureAllowanceViewSet.as_view({'get': 'fetch_allowance'}), name='salary-structure-allowance-fetch'),
+    path('create/', SalaryStructureAllowanceViewSet.as_view({'post': 'create_allowance'}), name='salary-structure-allowance-create'),
+    path('<int:pk>/update/', SalaryStructureAllowanceViewSet.as_view({'put': 'update_allowance'}), name='salary-structure-allowance-update'),
+    path('<int:pk>/delete/', SalaryStructureAllowanceViewSet.as_view({'delete': 'delete_allowance'}), name='salary-structure-allowance-delete'),
+    path('get-allowance-types/', SalaryStructureAllowanceViewSet.as_view({'get': 'get_allowance_types'}), name='salary-structure-allowance-types'),
+]
+
+# Salary Structure Deduction routes
+salary_structure_deduction_routes = [
+    path('fetch-all/', SalaryStructureDeductionViewSet.as_view({'get': 'fetch_all'}), name='salary-structure-deduction-fetch-all'),
+    path('fetch-by-structure/', SalaryStructureDeductionViewSet.as_view({'get': 'fetch_by_structure'}), name='salary-structure-deduction-fetch-by-structure'),
+    path('<int:pk>/fetch-deduction/', SalaryStructureDeductionViewSet.as_view({'get': 'fetch_deduction'}), name='salary-structure-deduction-fetch'),
+    path('create/', SalaryStructureDeductionViewSet.as_view({'post': 'create_deduction'}), name='salary-structure-deduction-create'),
+    path('<int:pk>/update/', SalaryStructureDeductionViewSet.as_view({'put': 'update_deduction'}), name='salary-structure-deduction-update'),
+    path('<int:pk>/delete/', SalaryStructureDeductionViewSet.as_view({'delete': 'delete_deduction'}), name='salary-structure-deduction-delete'),
+    path('get-deduction-types/', SalaryStructureDeductionViewSet.as_view({'get': 'get_deduction_types'}), name='salary-structure-deduction-types'),
+]
+
+# Salary Structure Advanced Operations routes
+salary_structure_advanced_routes = [
+    path('<int:pk>/copy-structure/', SalaryStructureAdvancedViewSet.as_view({'post': 'copy_structure'}), name='salary-structure-copy'),
+    path('<int:pk>/calculate-breakdown/', SalaryStructureAdvancedViewSet.as_view({'get': 'calculate_salary_breakdown'}), name='salary-structure-calculate-breakdown'),
+    path('<int:pk>/validate/', SalaryStructureAdvancedViewSet.as_view({'get': 'validate_structure'}), name='salary-structure-validate'),
+    path('<int:pk>/bulk-update-allowances/', SalaryStructureAdvancedViewSet.as_view({'put': 'bulk_update_allowances'}), name='salary-structure-bulk-allowances'),
+    path('<int:pk>/bulk-update-deductions/', SalaryStructureAdvancedViewSet.as_view({'put': 'bulk_update_deductions'}), name='salary-structure-bulk-deductions'),
+    path('compare/', SalaryStructureAdvancedViewSet.as_view({'post': 'compare_structures'}), name='salary-structure-compare'),
+    path('company-summary/', SalaryStructureAdvancedViewSet.as_view({'get': 'get_company_structures_summary'}), name='salary-structure-company-summary'),
+]
+
 # Main URL patterns
 urlpatterns = [
     path('payroll-settings/', include(payroll_settings_routes)),
@@ -105,4 +148,8 @@ urlpatterns = [
     path('salary-grades/', include(salary_grade_routes)),
     path('allowance-types/', include(allowance_type_routes)),
     path('deduction-types/', include(deduction_type_routes)),
+    path('salary-structures/', include(salary_structure_routes)),
+    path('salary-structures-advanced/', include(salary_structure_advanced_routes)),
+    path('salary-structure-allowances/', include(salary_structure_allowance_routes)),
+    path('salary-structure-deductions/', include(salary_structure_deduction_routes)),
 ]

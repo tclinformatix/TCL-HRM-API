@@ -420,7 +420,7 @@ class OvertimeType(models.Model):
     overtime_code = models.CharField(max_length=20)
     
     calculation_type = models.CharField(max_length=20, choices=CALCULATION_TYPE_CHOICES, default='HOURLY')
-    rate_multiplier = models.DecimalField(max_digits=4, decimal_places=2, default=1.50, 
+    rate_multiplier = models.DecimalField(max_digits=4, decimal_places=2, default=1.50,  # type: ignore
                                         help_text="Multiplier for overtime rate")
     
     is_active = models.BooleanField(default=True)
@@ -495,7 +495,7 @@ class BonusType(models.Model):
     bonus_code = models.CharField(max_length=20)
     
     calculation_type = models.CharField(max_length=20, choices=CALCULATION_TYPE_CHOICES, default='FIXED')
-    default_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
+    default_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)]) # type: ignore
     
     is_taxable = models.BooleanField(default=True)
     is_active = models.BooleanField(default=True)
@@ -564,7 +564,7 @@ class LoanType(models.Model):
     loan_code = models.CharField(max_length=20)
     
     max_loan_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
-    interest_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0, validators=[MinValueValidator(0)], 
+    interest_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0, validators=[MinValueValidator(0)],  # type: ignore
                                       help_text="Annual interest rate as percentage")
     
     max_repayment_period_months = models.IntegerField(default=12, validators=[MinValueValidator(1)])
@@ -608,7 +608,7 @@ class EmployeeLoan(models.Model):
     total_installments = models.IntegerField(validators=[MinValueValidator(1)])
     installment_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
     
-    total_paid = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
+    total_paid = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)]) # type: ignore
     remaining_balance = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
     
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
@@ -644,7 +644,7 @@ class LoanRepayment(models.Model):
     amount_paid = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
     
     principal_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
-    interest_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
+    interest_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)]) # type: ignore
     
     remarks = models.TextField(blank=True)
     
@@ -681,7 +681,7 @@ class SalaryAdvance(models.Model):
                                               help_text="Number of installments for recovery")
     installment_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
     
-    total_recovered = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
+    total_recovered = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)]) # type: ignore
     remaining_balance = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
     
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
@@ -728,9 +728,9 @@ class PayrollRun(models.Model):
     run_name = models.CharField(max_length=100, help_text="e.g., 'Regular Payroll - Jan 2025'")
     
     total_employees = models.IntegerField(default=0)
-    total_gross_pay = models.DecimalField(max_digits=18, decimal_places=2, default=0)
-    total_deductions = models.DecimalField(max_digits=18, decimal_places=2, default=0)
-    total_net_pay = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    total_gross_pay = models.DecimalField(max_digits=18, decimal_places=2, default=0) # type: ignore
+    total_deductions = models.DecimalField(max_digits=18, decimal_places=2, default=0) # type: ignore
+    total_net_pay = models.DecimalField(max_digits=18, decimal_places=2, default=0) # type: ignore
     
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='DRAFT')
     
@@ -764,20 +764,20 @@ class PayrollRecord(models.Model):
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='payroll_records')
     
     # Salary components
-    base_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0)
-    total_allowances = models.DecimalField(max_digits=15, decimal_places=2, default=0)
-    total_overtime = models.DecimalField(max_digits=15, decimal_places=2, default=0)
-    total_bonuses = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    base_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
+    total_allowances = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
+    total_overtime = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
+    total_bonuses = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
     
-    gross_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    gross_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
     
     # Deductions
-    total_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0)
-    tax_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0)
-    loan_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0)
-    advance_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    total_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
+    tax_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
+    loan_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
+    advance_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
     
-    net_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    net_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
     
     # Working days information
     total_working_days = models.IntegerField(default=0)
@@ -786,7 +786,7 @@ class PayrollRecord(models.Model):
     days_on_leave = models.IntegerField(default=0)
     
     # Overtime information
-    overtime_hours = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+    overtime_hours = models.DecimalField(max_digits=6, decimal_places=2, default=0) # type: ignore
     
     # Status and notes
     is_paid = models.BooleanField(default=False)
@@ -891,14 +891,14 @@ class PaymentMethod(models.Model):
           self.MethodType.E_WALLET: {"wallet_id","provider_name"},
           # CASH and OTHER: no required keys
         }
-        required = mapping.get(self.method_type, set())
+        required = mapping.get(self.method_type, set()) # type: ignore
         provided = set(self.credentials.keys())
 
         missing = required - provided
         if missing:
             raise ValidationError({
               "credentials":
-                f"For {self.get_method_type_display()}, you must provide: {', '.join(sorted(missing))}"
+                f"For {self.get_method_type_display()}, you must provide: {', '.join(sorted(missing))}" # type: ignore
             })
 
     def save(self, *args, **kwargs):
@@ -911,4 +911,4 @@ class PaymentMethod(models.Model):
         return super().save(*args, **kwargs)
 
     def __str__(self):
-        return f"{self.employee.employee_id} → {self.get_method_type_display()}"
+        return f"{self.employee.employee_id} → {self.get_method_type_display()}" # type: ignore
