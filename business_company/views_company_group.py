@@ -90,6 +90,20 @@ class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
                     path = company.logo.path
                     if os.path.isfile(path):
                         os.remove(path)
+                if company.big_logo:
+                    path = company.big_logo.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if company.small_logo:
+                    path = company.small_logo.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if company.favicon:
+                    path = company.favicon.path
+                    if os.path.isfile(path):
+                        os.remove(path)
                 company.delete()
             return Response({'message': 'Company Group deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
         except CompanyGroupSerializer.DoesNotExist:

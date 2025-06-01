@@ -291,6 +291,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
                     path = company.logo.path
                     if os.path.isfile(path):
                         os.remove(path)
+
                 if company.big_logo:
                     path = company.big_logo.path
                     if os.path.isfile(path):
