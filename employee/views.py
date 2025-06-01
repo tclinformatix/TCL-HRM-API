@@ -123,8 +123,8 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Get old data for change tracking
             old_data = EmployeeBasicInformationSerializer(employee,context={'request': request}).data
-            
-            serializer = EmployeeBasicInformationSerializer(employee, data=request.data,context={'request': request})
+        
+            serializer = EmployeeBasicInformationSerializer(employee,data=request.data,context={'request': request})
             if serializer.is_valid():
                 with transaction.atomic():
                     serializer.save()
@@ -309,7 +309,7 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_all(self, request):
         """Fetch all employee educational information"""
         queryset = self.get_queryset()
-        serializer = EmployeeEducationalInformationSerializer(queryset, many=True)
+        serializer = EmployeeEducationalInformationSerializer(queryset, many=True,context={'request': request})
         
         # Log the read action
         self.log_action(
@@ -326,7 +326,7 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch educational information for a single employee"""
         try:
             educational_info = get_object_or_404(EmployeeEducationalInformation, employee_id=pk)
-            serializer = EmployeeEducationalInformationSerializer(educational_info)
+            serializer = EmployeeEducationalInformationSerializer(educational_info,context={'request': request})
             
             # Log the read action
             self.log_action(
@@ -343,7 +343,7 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['post'])
     def create_educational_info(self, request):
         """Create educational information for an employee"""
-        serializer = EmployeeEducationalInformationSerializer(data=request.data)
+        serializer = EmployeeEducationalInformationSerializer(data=request.data,context={'request': request})
         
         if serializer.is_valid():
             with transaction.atomic():
@@ -368,9 +368,9 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             educational_info = get_object_or_404(EmployeeEducationalInformation, employee_id=pk)
             
             # Get old data for change tracking
-            old_data = EmployeeEducationalInformationSerializer(educational_info).data
+            old_data = EmployeeEducationalInformationSerializer(educational_info,context={'request': request}).data
             
-            serializer = EmployeeEducationalInformationSerializer(educational_info, data=request.data)
+            serializer = EmployeeEducationalInformationSerializer(educational_info, data=request.data,context={'request': request})
             if serializer.is_valid():
                 with transaction.atomic():
                     serializer.save()
@@ -400,7 +400,7 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             educational_info = get_object_or_404(EmployeeEducationalInformation, employee_id=pk)
             
             # Get data for logging before deleting
-            educational_info_data = EmployeeEducationalInformationSerializer(educational_info).data
+            educational_info_data = EmployeeEducationalInformationSerializer(educational_info,context={'request': request}).data
             
             with transaction.atomic():
                 educational_info.delete()
@@ -431,7 +431,7 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_all(self, request):
         """Fetch all employee work experience information"""
         queryset = self.get_queryset()
-        serializer = EmployeeWorkExperienceSerializer(queryset, many=True)
+        serializer = EmployeeWorkExperienceSerializer(queryset, many=True,context={'request': request})
         
         # Log the read action
         self.log_action(
@@ -448,7 +448,7 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch work experience for a single employee"""
         try:
             work_experience = get_object_or_404(EmployeeWorkExperience, employee_id=pk)
-            serializer = EmployeeWorkExperienceSerializer(work_experience)
+            serializer = EmployeeWorkExperienceSerializer(work_experience,context={'request': request})
             
             # Log the read action
             self.log_action(
@@ -465,7 +465,7 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['post'])
     def create_work_experience(self, request):
         """Create work experience for an employee"""
-        serializer = EmployeeWorkExperienceSerializer(data=request.data)
+        serializer = EmployeeWorkExperienceSerializer(data=request.data,context={'request': request})
         
         if serializer.is_valid():
             with transaction.atomic():
@@ -490,9 +490,9 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
             work_experience = get_object_or_404(EmployeeWorkExperience, employee_id=pk)
             
             # Get old data for change tracking
-            old_data = EmployeeWorkExperienceSerializer(work_experience).data
+            old_data = EmployeeWorkExperienceSerializer(work_experience,context={'request': request}).data
             
-            serializer = EmployeeWorkExperienceSerializer(work_experience, data=request.data)
+            serializer = EmployeeWorkExperienceSerializer(work_experience, data=request.data,context={'request': request})
             if serializer.is_valid():
                 with transaction.atomic():
                     serializer.save()
@@ -522,7 +522,7 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
             work_experience = get_object_or_404(EmployeeWorkExperience, employee_id=pk)
             
             # Get data for logging before deleting
-            work_experience_data = EmployeeWorkExperienceSerializer(work_experience).data
+            work_experience_data = EmployeeWorkExperienceSerializer(work_experience,context={'request': request}).data
             
             with transaction.atomic():
                 work_experience.delete()
@@ -554,7 +554,7 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_all(self, request):
         """Fetch all employee nationality information"""
         queryset = self.get_queryset()
-        serializer = EmployeeNationalityInformationSerializer(queryset, many=True)
+        serializer = EmployeeNationalityInformationSerializer(queryset, many=True,context={'request': request})
         
         # Log the read action
         self.log_action(
@@ -571,7 +571,7 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch nationality information for a single employee"""
         try:
             nationality_info = get_object_or_404(EmployeeNationalityInformation, employee_id=pk)
-            serializer = EmployeeNationalityInformationSerializer(nationality_info)
+            serializer = EmployeeNationalityInformationSerializer(nationality_info,context={'request': request})
             
             # Log the read action
             self.log_action(
@@ -588,7 +588,7 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['post'])
     def create_nationality_info(self, request):
         """Create nationality information for an employee"""
-        serializer = EmployeeNationalityInformationSerializer(data=request.data)
+        serializer = EmployeeNationalityInformationSerializer(data=request.data,context={'request': request})
         
         if serializer.is_valid():
             with transaction.atomic():
@@ -613,9 +613,9 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             nationality_info = get_object_or_404(EmployeeNationalityInformation, employee_id=pk)
             
             # Get old data for change tracking
-            old_data = EmployeeNationalityInformationSerializer(nationality_info).data
+            old_data = EmployeeNationalityInformationSerializer(nationality_info,context={'request': request}).data
             
-            serializer = EmployeeNationalityInformationSerializer(nationality_info, data=request.data)
+            serializer = EmployeeNationalityInformationSerializer(nationality_info, data=request.data,context={'request': request})
             if serializer.is_valid():
                 with transaction.atomic():
                     serializer.save()
@@ -645,7 +645,7 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             nationality_info = get_object_or_404(EmployeeNationalityInformation, employee_id=pk)
             
             # Get data for logging before deleting
-            nationality_info_data = EmployeeNationalityInformationSerializer(nationality_info).data
+            nationality_info_data = EmployeeNationalityInformationSerializer(nationality_info,context={'request': request}).data
             
             with transaction.atomic():
                 nationality_info.delete()

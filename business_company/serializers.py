@@ -4,6 +4,7 @@ from .models import (
     CompanyDocument, ExternalContact, CompanyLocation,
     DepartmentType, CompanyDepartment, Designation,Holiday
 )
+import os
 
 class IndustrySerializer(serializers.ModelSerializer):
     class Meta:
@@ -13,13 +14,25 @@ class IndustrySerializer(serializers.ModelSerializer):
 
 class CompanyGroupSerializer(serializers.ModelSerializer):
     company_count = serializers.ReadOnlyField()
-    logo = serializers.SerializerMethodField()
+    logo_url = serializers.SerializerMethodField()
     class Meta:
         model = CompanyGroup
         fields = '__all__'
-        read_only_fields = ['id', 'created_at', 'updated_at', 'company_count','logo']
+        read_only_fields = ['id', 'created_at', 'updated_at', 'company_count']
+    
+    def update(self, instance, validated_data):
+        if 'logo' in validated_data and validated_data['logo']:
+            if instance.logo:
+                old_logo_path = instance.logo.path
+                if os.path.isfile(old_logo_path):
+                    try:
+                        os.remove(old_logo_path)
+                    except OSError as e:
+                        print(f"Error deleting old logo: {e}")
+        
+        return super().update(instance, validated_data)
 
-    def get_logo(self,obj):
+    def get_logo_url(self,obj):
         request = self.context.get('request')
         if obj.logo and request:
             return request.build_absolute_uri(obj.logo.url)
@@ -31,12 +44,24 @@ class CompanySerializer(serializers.ModelSerializer):
     sister_companies = serializers.SerializerMethodField()
     company_group_name = serializers.StringRelatedField(source='company_group', read_only=True)
     industries_names = serializers.StringRelatedField(source='industries', many=True, read_only=True)
-    logo = serializers.SerializerMethodField()
+    logo_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Company
         fields = '__all__'
         read_only_fields = ['id', 'created_at', 'updated_at', 'is_sister_concern']
+
+    def update(self, instance, validated_data):
+        if 'logo' in validated_data and validated_data['logo']:
+            if instance.logo:
+                old_logo_path = instance.logo.path
+                if os.path.isfile(old_logo_path):
+                    try:
+                        os.remove(old_logo_path)
+                    except OSError as e:
+                        print(f"Error deleting old company logo: {e}")
+        
+        return super().update(instance, validated_data)
     
     def get_sister_companies(self, obj):
         return [{'id': company.id, 'name': company.name} for company in obj.sister_companies]
@@ -50,7 +75,7 @@ class CompanySerializer(serializers.ModelSerializer):
             
         return representation
     
-    def get_logo(self,obj):
+    def get_logo_url(self,obj):
         request = self.context.get('request')
         if obj.logo and request:
             return request.build_absolute_uri(obj.logo.url)
