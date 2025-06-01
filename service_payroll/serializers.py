@@ -494,3 +494,78 @@ class AllowanceTypeSerializer(serializers.ModelSerializer):
             })
         
         return data
+class DeductionTypeSerializer(serializers.ModelSerializer):
+    """Serializer for DeductionType model"""
+    
+    company_details = CompanySerializer(source='company', read_only=True)
+    calculation_type_display = serializers.CharField(source='get_calculation_type_display', read_only=True)
+    category_display = serializers.CharField(source='get_category_display', read_only=True)
+    
+    class Meta:
+        model = DeductionType
+        fields = [
+            'id',
+            'company',
+            'company_details',
+            'deduction_name',
+            'deduction_code',
+            'category',
+            'category_display',
+            'calculation_type',
+            'calculation_type_display',
+            'default_amount',
+            'max_deduction_amount',
+            'is_mandatory',
+            'is_active',
+            'description',
+            'created_at',
+            'updated_at'
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at', 'company_details', 'calculation_type_display', 'category_display']
+    
+    def validate_deduction_code(self, value):
+        """Validate that deduction_code is unique within the company"""
+        company = self.initial_data.get('company')
+        if company:
+            # Check for existing deduction_code in the same company
+            existing = DeductionType.objects.filter(
+                company=company, 
+                deduction_code=value
+            ).exclude(id=getattr(self.instance, 'id', None))
+            
+            if existing.exists():
+                raise serializers.ValidationError(
+                    f"A deduction type with code '{value}' already exists for this company."
+                )
+        return value
+    
+    def validate_default_amount(self, value):
+        """Validate that default_amount is not negative"""
+        if value < 0:
+            raise serializers.ValidationError("Default amount cannot be negative.")
+        return value
+    
+    def validate_max_deduction_amount(self, value):
+        """Validate that max_deduction_amount is not negative if provided"""
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Maximum deduction amount cannot be negative.")
+        return value
+    
+    def validate(self, data):
+        """Cross-field validation"""
+        # Ensure percentage calculation type has reasonable default amount
+        if data.get('calculation_type') == 'PERCENTAGE' and data.get('default_amount', 0) > 100:
+            raise serializers.ValidationError({
+                'default_amount': 'For percentage calculation type, default amount should not exceed 100%.'
+            })
+        
+        # Ensure max_deduction_amount is greater than or equal to default_amount
+        default_amount = data.get('default_amount', 0)
+        max_deduction_amount = data.get('max_deduction_amount')
+        
+        if max_deduction_amount is not None and max_deduction_amount < default_amount:
+            raise serializers.ValidationError({
+                'max_deduction_amount': 'Maximum deduction amount cannot be less than default amount.'
+            })
+        
+        return data

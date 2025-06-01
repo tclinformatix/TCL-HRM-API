@@ -73,10 +73,36 @@ allowance_type_routes = [
     path('<int:pk>/delete/', AllowanceTypeViewSet.as_view({'delete': 'delete_allowance_type'}), name='allowance-type-delete'),
 ]
 
+deduction_type_routes = [
+    # Fetch operations
+    path('fetch-all/', DeductionTypeViewSet.as_view({'get': 'fetch_all'}), name='deduction-type-fetch-all'),
+    path('<int:pk>/fetch-deduction-type/', DeductionTypeViewSet.as_view({'get': 'fetch_deduction_type'}), name='deduction-type-fetch'),
+    path('fetch-by-company/', DeductionTypeViewSet.as_view({'get': 'fetch_by_company'}), name='deduction-type-fetch-by-company'),
+    path('fetch-active/', DeductionTypeViewSet.as_view({'get': 'fetch_active'}), name='deduction-type-fetch-active'),
+    path('fetch-by-category/', DeductionTypeViewSet.as_view({'get': 'fetch_by_category'}), name='deduction-type-fetch-by-category'),
+    path('fetch-mandatory/', DeductionTypeViewSet.as_view({'get': 'fetch_mandatory'}), name='deduction-type-fetch-mandatory'),
+    
+    # Create operations
+    path('create/', DeductionTypeViewSet.as_view({'post': 'create_deduction_type'}), name='deduction-type-create'),
+    path('bulk-create/', DeductionTypeViewSet.as_view({'post': 'bulk_create'}), name='deduction-type-bulk-create'),
+    
+    # Update operations
+    path('<int:pk>/update/', DeductionTypeViewSet.as_view({'put': 'update_deduction_type'}), name='deduction-type-update'),
+    path('<int:pk>/partial-update/', DeductionTypeViewSet.as_view({'patch': 'partial_update_deduction_type'}), name='deduction-type-partial-update'),
+    path('<int:pk>/toggle-status/', DeductionTypeViewSet.as_view({'patch': 'toggle_active_status'}), name='deduction-type-toggle-status'),
+    path('<int:pk>/toggle-mandatory-status/', DeductionTypeViewSet.as_view({'patch': 'toggle_mandatory_status'}), name='deduction-type-toggle-mandatory-status'),
+    path('bulk-update-status/', DeductionTypeViewSet.as_view({'patch': 'bulk_update_status'}), name='deduction-type-bulk-update-status'),
+    path('bulk-update-mandatory-status/', DeductionTypeViewSet.as_view({'patch': 'bulk_update_mandatory_status'}), name='deduction-type-bulk-update-mandatory-status'),
+    
+    # Delete operations
+    path('<int:pk>/delete/', DeductionTypeViewSet.as_view({'delete': 'delete_deduction_type'}), name='deduction-type-delete'),
+]
+
 # Main URL patterns
 urlpatterns = [
     path('payroll-settings/', include(payroll_settings_routes)),
     path('pay-periods/', include(pay_period_routes)),
     path('salary-grades/', include(salary_grade_routes)),
     path('allowance-types/', include(allowance_type_routes)),
+    path('deduction-types/', include(deduction_type_routes)),
 ]
