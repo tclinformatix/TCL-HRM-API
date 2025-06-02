@@ -682,7 +682,15 @@ class BiotimeService:
             )
             return employee
         except EmployeeBasicInformation.DoesNotExist:
-            pass
+            #looking up with companyprefix and ID only
+            try:
+                employee = EmployeeBasicInformation.objects.get(
+                employee_id=f"{self.company.employee_id_prefix}{emp_code}",
+                employee_company=self.company
+                )
+                return employee
+            except EmployeeBasicInformation.DoesNotExist:
+                pass
         
         # STEP 2: Check if it's just a number (no letters/prefixes)
         if re.match(r'^\d+$', emp_code):
