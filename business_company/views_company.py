@@ -18,6 +18,7 @@ from .serializers import (
     DesignationSerializer,
     DepartmentTypeSerializer
 )
+import os
 
 class AuditLogMixin:
     """Mixin to add audit logging functionality to viewsets"""
@@ -197,11 +198,9 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         from .serializers import CompanySerializer
         
-        print(f"Received data: {request.data}")
         serializer = CompanySerializer(data=request.data,context={'request': request})
         
         if not serializer.is_valid():
-            print(f"Validation errors: {serializer.errors}")
             return Response(
                 {
                     'error': 'Invalid data provided',
@@ -288,6 +287,26 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
             with transaction.atomic():
                 # Log action with simplified data
                 self.log_action('DELETE', company, company_data)
+                if company.logo:
+                    path = company.logo.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if company.big_logo:
+                    path = company.big_logo.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if company.small_logo:
+                    path = company.small_logo.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if company.favicon:
+                    path = company.favicon.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+                        
                 company.delete()
                 
             return Response(status=status.HTTP_204_NO_CONTENT)

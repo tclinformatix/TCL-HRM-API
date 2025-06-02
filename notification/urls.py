@@ -1,10 +1,10 @@
 from django.urls import path, include
+from rest_framework.routers import DefaultRouter
+from .notification_viewset import *
 
-notification_routes = [
-    
-]
+router = DefaultRouter()
+router.register('notification',NotificationViewSet,basename='notification')
 
-# Main URL patterns
 urlpatterns = [
-    path('notification-settings/', include(notification_routes)),
+    path('', include(router.urls)),
 ]
