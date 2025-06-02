@@ -28,7 +28,7 @@ from .serializers import (
     EmployeeDetailSerializer
 )
 from .audit_utils import AuditLogMixin
-import json
+import json,os
 
 
 class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -157,6 +157,68 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             employee_data = EmployeeBasicInformationSerializer(employee,context={'request': request}).data
             
             with transaction.atomic():
+
+                if employee.employee_photo:
+                    path = employee.employee_photo.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                educational_info = EmployeeEducationalInformation.objects.filter(employee_id=employee).first()
+                if educational_info:
+                    if educational_info.employee_bachelor_certificate:
+                        path = educational_info.employee_bachelor_certificate.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+
+                    if educational_info.employee_diploma_certificate:
+                        path = educational_info.employee_diploma_certificate.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+
+                    if educational_info.employee_hsc_certificate:
+                        path = educational_info.employee_hsc_certificate.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+
+                    if educational_info.employee_phd_certificate:
+                        path = educational_info.employee_phd_certificate.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+
+                    if educational_info.employee_ssc_certificate:
+                        path = educational_info.employee_ssc_certificate.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+
+                    if educational_info.employee_master_certificate:
+                        path = educational_info.employee_master_certificate.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+
+                work_experience = EmployeeWorkExperience.objects.filter(employee_id=employee).first()
+                if work_experience:
+                    if work_experience.employee_previous_organization_experience_certificate:
+                        path = work_experience.employee_previous_organization_experience_certificate.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+
+                nationality_info = EmployeeNationalityInformation.objects.filter(employee_id = employee).first()
+                if nationality_info:
+                    if nationality_info.employee_passport_scanned_copy:
+                        path = nationality_info.employee_passport_scanned_copy.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+
+                    if nationality_info.employee_national_id_scanned_copy:
+                        path = nationality_info.employee_national_id_scanned_copy.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+
+                    if nationality_info.employee_other_nationality_document:
+                        path = nationality_info.employee_other_nationality_document.path
+                        if os.path.isfile(path):
+                            os.remove(path)  
+   
                 employee.delete()
                 
                 # Log the delete action
@@ -403,6 +465,36 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             educational_info_data = EmployeeEducationalInformationSerializer(educational_info,context={'request': request}).data
             
             with transaction.atomic():
+                if educational_info.employee_bachelor_certificate:
+                    path = educational_info.employee_bachelor_certificate.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if educational_info.employee_diploma_certificate:
+                    path = educational_info.employee_diploma_certificate.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if educational_info.employee_hsc_certificate:
+                    path = educational_info.employee_hsc_certificate.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if educational_info.employee_phd_certificate:
+                    path = educational_info.employee_phd_certificate.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if educational_info.employee_ssc_certificate:
+                    path = educational_info.employee_ssc_certificate.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if educational_info.employee_master_certificate:
+                    path = educational_info.employee_master_certificate.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
                 educational_info.delete()
                 
                 # Log the delete action
@@ -525,6 +617,12 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
             work_experience_data = EmployeeWorkExperienceSerializer(work_experience,context={'request': request}).data
             
             with transaction.atomic():
+
+                if work_experience.employee_previous_organization_experience_certificate:
+                    path = work_experience.employee_previous_organization_experience_certificate.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
                 work_experience.delete()
                 
                 # Log the delete action
@@ -648,6 +746,22 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             nationality_info_data = EmployeeNationalityInformationSerializer(nationality_info,context={'request': request}).data
             
             with transaction.atomic():
+
+                if nationality_info.employee_passport_scanned_copy:
+                    path = nationality_info.employee_passport_scanned_copy.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if nationality_info.employee_national_id_scanned_copy:
+                    path = nationality_info.employee_national_id_scanned_copy.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if nationality_info.employee_other_nationality_document:
+                    path = nationality_info.employee_other_nationality_document.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
                 nationality_info.delete()
                 
                 # Log the delete action
