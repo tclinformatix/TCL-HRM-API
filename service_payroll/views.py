@@ -4,12 +4,13 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from django.shortcuts import get_object_or_404
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.core.exceptions import ValidationError
 from .audit_utils import AuditLogMixin
 from .models import *
 from .serializers import *
 from business_company.models import Company
+from .utils import SalaryStructureUtils,PayrollCalculationUtils,SalaryStructureValidator
 
 class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -287,7 +288,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
                     request=request,
                     action='CREATE',
                     model_name='PayrollSettings',
-                    record_id=str(new_settings.id),
+                    record_id=str(new_settings.pk),
                     changes={
                         'action': 'CLONE',
                         'source_id': str(pk),
@@ -585,7 +586,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
                         record_id=str(pk),
                         changes={
                             'action': 'STATUS_UPDATE',
-                            **changes
+                            **changes # type: ignore
                         }
                     )
                     
@@ -773,7 +774,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
                         
                         # Move to next period
                         if payroll_settings.payroll_frequency in ['MONTHLY', 'SEMI_MONTHLY']:
-                            current_start = next_month_start
+                            current_start = next_month_start # type: ignore
                         else:
                             current_start = period_end + datetime.timedelta(days=1)
                             
@@ -858,7 +859,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
                                 record_id=str(period_id),
                                 changes={
                                     'action': 'BULK_STATUS_UPDATE',
-                                    **changes
+                                    **changes # type: ignore
                                 }
                             )
                             
@@ -1418,4 +1419,1914 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": "Search failed"}, 
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+class AllowanceTypeViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing allowance types.
+    Provides CRUD operations with audit logging.
+    """
+    permission_classes = [IsAuthenticated]
     
+    def get_queryset(self):
+        return AllowanceType.objects.all().select_related('company')
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all allowance types"""
+        try:
+            queryset = self.get_queryset()
+            serializer = AllowanceTypeSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='AllowanceType',
+                record_id='all'
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch allowance types: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=True, methods=['get'])
+    def fetch_allowance_type(self, request, pk=None):
+        """Fetch a single allowance type"""
+        try:
+            allowance_type = get_object_or_404(AllowanceType, pk=pk)
+            serializer = AllowanceTypeSerializer(allowance_type)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='AllowanceType',
+                record_id=str(pk)
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Allowance type not found: {str(e)}"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=False, methods=['get'])
+    def fetch_by_company(self, request):
+        """Fetch allowance types by company"""
+        try:
+            company_id = request.query_params.get('company_id')
+            if not company_id:
+                return Response(
+                    {"error": "company_id parameter is required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            queryset = self.get_queryset().filter(company_id=company_id)
+            serializer = AllowanceTypeSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='AllowanceType',
+                record_id=f'company_{company_id}'
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch allowance types for company: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['get'])
+    def fetch_active(self, request):
+        """Fetch only active allowance types"""
+        try:
+            queryset = self.get_queryset().filter(is_active=True)
+            serializer = AllowanceTypeSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='AllowanceType',
+                record_id='active_only'
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch active allowance types: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['post'])
+    def create_allowance_type(self, request):
+        """Create a new allowance type"""
+        try:
+            # Handle invalid JSON data
+            if not hasattr(request, 'data') or request.data is None:
+                return Response(
+                    {"error": "Invalid JSON data"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+                
+            serializer = AllowanceTypeSerializer(data=request.data)
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    allowance_type = serializer.save()
+                    
+                    # Log the create action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='AllowanceType',
+                        record_id=str(allowance_type.id),
+                        changes=serializer.data
+                    )
+                    
+                    return Response(serializer.data, status=status.HTTP_201_CREATED)
+            
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
+        except (ValueError, TypeError) as e:
+            return Response(
+                {"error": "Invalid JSON data"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except IntegrityError as e:
+            return Response(
+                {"error": "Duplicate allowance code for this company"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to create allowance type: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=True, methods=['put'])
+    def update_allowance_type(self, request, pk=None):
+        """Update an allowance type"""
+        try:
+            # Handle invalid JSON data
+            if not hasattr(request, 'data') or request.data is None:
+                return Response(
+                    {"error": "Invalid data format"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+                
+            allowance_type = get_object_or_404(AllowanceType, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = AllowanceTypeSerializer(allowance_type).data
+            
+            serializer = AllowanceTypeSerializer(allowance_type, data=request.data)
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    updated_allowance_type = serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = AllowanceTypeSerializer(updated_allowance_type).data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='AllowanceType',
+                        record_id=str(pk),
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data, status=status.HTTP_200_OK)
+            
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
+        except (ValueError, TypeError) as e:
+            return Response(
+                {"error": "Invalid data format"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except IntegrityError as e:
+            return Response(
+                {"error": "Duplicate allowance code for this company"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to update allowance type: {str(e)}"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=True, methods=['patch'])
+    def partial_update_allowance_type(self, request, pk=None):
+        """Partially update an allowance type"""
+        try:
+            # Handle invalid JSON data
+            if not hasattr(request, 'data') or request.data is None:
+                return Response(
+                    {"error": "Invalid data format"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+                
+            allowance_type = get_object_or_404(AllowanceType, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = AllowanceTypeSerializer(allowance_type).data
+            
+            serializer = AllowanceTypeSerializer(allowance_type, data=request.data, partial=True)
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    updated_allowance_type = serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = AllowanceTypeSerializer(updated_allowance_type).data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='AllowanceType',
+                        record_id=str(pk),
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data, status=status.HTTP_200_OK)
+            
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
+        except (ValueError, TypeError) as e:
+            return Response(
+                {"error": "Invalid data format"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except IntegrityError as e:
+            return Response(
+                {"error": "Duplicate allowance code for this company"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to update allowance type: {str(e)}"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=True, methods=['delete'])
+    def delete_allowance_type(self, request, pk=None):
+        """Delete an allowance type"""
+        try:
+            allowance_type = get_object_or_404(AllowanceType, pk=pk)
+            
+            # Get data for logging before deleting
+            allowance_type_data = AllowanceTypeSerializer(allowance_type).data
+            
+            with transaction.atomic():
+                allowance_type.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='AllowanceType',
+                    record_id=str(pk),
+                    changes=allowance_type_data
+                )
+                
+                return Response(
+                    {"message": "Allowance type deleted successfully"}, 
+                    status=status.HTTP_204_NO_CONTENT
+                )
+                
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to delete allowance type: {str(e)}"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=True, methods=['patch'])
+    def toggle_active_status(self, request, pk=None):
+        """Toggle active status of an allowance type"""
+        try:
+            allowance_type = get_object_or_404(AllowanceType, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = AllowanceTypeSerializer(allowance_type).data
+            
+            with transaction.atomic():
+                allowance_type.is_active = not allowance_type.is_active
+                allowance_type.save()
+                
+                # Get new data and compare for changes
+                new_data = AllowanceTypeSerializer(allowance_type).data
+                changes = self._get_changes(old_data, new_data)
+                
+                # Log the update action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='AllowanceType',
+                    record_id=str(pk),
+                    changes=changes
+                )
+                
+                return Response(
+                    {
+                        "message": f"Allowance type {'activated' if allowance_type.is_active else 'deactivated'} successfully",
+                        "is_active": allowance_type.is_active
+                    }, 
+                    status=status.HTTP_200_OK
+                )
+                
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to toggle allowance type status: {str(e)}"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=False, methods=['post'])
+    def bulk_create(self, request):
+        """Bulk create allowance types"""
+        try:
+            # Handle invalid JSON data
+            if not hasattr(request, 'data') or request.data is None:
+                return Response(
+                    {"error": "Invalid data format"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+                
+            if not isinstance(request.data, list):
+                return Response(
+                    {"error": "Expected a list of allowance type data"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            created_allowance_types = []
+            errors = []
+            
+            with transaction.atomic():
+                for i, allowance_type_data in enumerate(request.data):
+                    serializer = AllowanceTypeSerializer(data=allowance_type_data)
+                    
+                    if serializer.is_valid():
+                        allowance_type = serializer.save()
+                        created_allowance_types.append(serializer.data)
+                        
+                        # Log individual create actions
+                        self.log_action(
+                            request=request,
+                            action='CREATE',
+                            model_name='AllowanceType',
+                            record_id=str(allowance_type.id),
+                            changes=serializer.data
+                        )
+                    else:
+                        errors.append({
+                            "index": i,
+                            "errors": serializer.errors
+                        })
+                
+                if errors:
+                    return Response(
+                        {
+                            "error": "Some allowance types could not be created",
+                            "created": created_allowance_types,
+                            "errors": errors
+                        }, 
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                
+                return Response(
+                    {
+                        "message": f"Successfully created {len(created_allowance_types)} allowance types",
+                        "created": created_allowance_types
+                    }, 
+                    status=status.HTTP_201_CREATED
+                )
+                
+        except (ValueError, TypeError) as e:
+            return Response(
+                {"error": "Invalid data format"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to bulk create allowance types: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['patch'])
+    def bulk_update_status(self, request):
+        """Bulk update active status of allowance types"""
+        try:
+            # Handle invalid JSON data
+            if not hasattr(request, 'data') or request.data is None:
+                return Response(
+                    {"error": "Invalid data format"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+                
+            allowance_type_ids = request.data.get('allowance_type_ids', [])
+            is_active = request.data.get('is_active', True)
+            
+            if not allowance_type_ids:
+                return Response(
+                    {"error": "allowance_type_ids is required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            updated_count = 0
+            
+            with transaction.atomic():
+                for allowance_type_id in allowance_type_ids:
+                    try:
+                        allowance_type = AllowanceType.objects.get(pk=allowance_type_id)
+                        old_data = AllowanceTypeSerializer(allowance_type).data
+                        
+                        allowance_type.is_active = is_active
+                        allowance_type.save()
+                        
+                        new_data = AllowanceTypeSerializer(allowance_type).data
+                        changes = self._get_changes(old_data, new_data)
+                        
+                        # Log the update action
+                        self.log_action(
+                            request=request,
+                            action='UPDATE',
+                            model_name='AllowanceType',
+                            record_id=str(allowance_type_id),
+                            changes=changes
+                        )
+                        
+                        updated_count += 1
+                        
+                    except AllowanceType.DoesNotExist:
+                        continue
+                
+                return Response(
+                    {
+                        "message": f"Successfully updated {updated_count} allowance types",
+                        "updated_count": updated_count,
+                        "is_active": is_active
+                    }, 
+                    status=status.HTTP_200_OK
+                )
+                
+        except (ValueError, TypeError) as e:
+            return Response(
+                {"error": "Invalid data format"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to bulk update allowance types: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing deduction types.
+    Provides CRUD operations with audit logging.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return DeductionType.objects.all().select_related('company')
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all deduction types"""
+        try:
+            queryset = self.get_queryset()
+            serializer = DeductionTypeSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='DeductionType',
+                record_id='all'
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch deduction types: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=True, methods=['get'])
+    def fetch_deduction_type(self, request, pk=None):
+        """Fetch a single deduction type"""
+        try:
+            deduction_type = get_object_or_404(DeductionType, pk=pk)
+            serializer = DeductionTypeSerializer(deduction_type)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='DeductionType',
+                record_id=str(pk)
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Deduction type not found: {str(e)}"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=False, methods=['get'])
+    def fetch_by_company(self, request):
+        """Fetch deduction types by company"""
+        try:
+            company_id = request.query_params.get('company_id')
+            if not company_id:
+                return Response(
+                    {"error": "company_id parameter is required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            queryset = self.get_queryset().filter(company_id=company_id)
+            serializer = DeductionTypeSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='DeductionType',
+                record_id=f'company_{company_id}'
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch deduction types for company: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['get'])
+    def fetch_active(self, request):
+        """Fetch only active deduction types"""
+        try:
+            queryset = self.get_queryset().filter(is_active=True)
+            serializer = DeductionTypeSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='DeductionType',
+                record_id='active_only'
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch active deduction types: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['get'])
+    def fetch_by_category(self, request):
+        """Fetch deduction types by category"""
+        try:
+            category = request.query_params.get('category')
+            if not category:
+                return Response(
+                    {"error": "category parameter is required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            queryset = self.get_queryset().filter(category=category)
+            serializer = DeductionTypeSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='DeductionType',
+                record_id=f'category_{category}'
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch deduction types for category: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['get'])
+    def fetch_mandatory(self, request):
+        """Fetch only mandatory deduction types"""
+        try:
+            queryset = self.get_queryset().filter(is_mandatory=True)
+            serializer = DeductionTypeSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='DeductionType',
+                record_id='mandatory_only'
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch mandatory deduction types: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['post'])
+    def create_deduction_type(self, request):
+        """Create a new deduction type"""
+        try:
+            # Handle invalid JSON data
+            if not hasattr(request, 'data') or request.data is None:
+                return Response(
+                    {"error": "Invalid JSON data"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+                
+            serializer = DeductionTypeSerializer(data=request.data)
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    deduction_type = serializer.save()
+                    
+                    # Log the create action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='DeductionType',
+                        record_id=str(deduction_type.id),
+                        changes=serializer.data
+                    )
+                    
+                    return Response(serializer.data, status=status.HTTP_201_CREATED)
+            
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
+        except (ValueError, TypeError) as e:
+            return Response(
+                {"error": "Invalid JSON data"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except IntegrityError as e:
+            return Response(
+                {"error": "Duplicate deduction code for this company"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to create deduction type: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=True, methods=['put'])
+    def update_deduction_type(self, request, pk=None):
+        """Update a deduction type"""
+        try:
+            # Handle invalid JSON data
+            if not hasattr(request, 'data') or request.data is None:
+                return Response(
+                    {"error": "Invalid data format"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+                
+            deduction_type = get_object_or_404(DeductionType, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = DeductionTypeSerializer(deduction_type).data
+            
+            serializer = DeductionTypeSerializer(deduction_type, data=request.data)
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    updated_deduction_type = serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = DeductionTypeSerializer(updated_deduction_type).data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='DeductionType',
+                        record_id=str(pk),
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data, status=status.HTTP_200_OK)
+            
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
+        except (ValueError, TypeError) as e:
+            return Response(
+                {"error": "Invalid data format"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except IntegrityError as e:
+            return Response(
+                {"error": "Duplicate deduction code for this company"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to update deduction type: {str(e)}"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=True, methods=['patch'])
+    def partial_update_deduction_type(self, request, pk=None):
+        """Partially update a deduction type"""
+        try:
+            # Handle invalid JSON data
+            if not hasattr(request, 'data') or request.data is None:
+                return Response(
+                    {"error": "Invalid data format"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+                
+            deduction_type = get_object_or_404(DeductionType, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = DeductionTypeSerializer(deduction_type).data
+            
+            serializer = DeductionTypeSerializer(deduction_type, data=request.data, partial=True)
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    updated_deduction_type = serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = DeductionTypeSerializer(updated_deduction_type).data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='DeductionType',
+                        record_id=str(pk),
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data, status=status.HTTP_200_OK)
+            
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
+        except (ValueError, TypeError) as e:
+            return Response(
+                {"error": "Invalid data format"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except IntegrityError as e:
+            return Response(
+                {"error": "Duplicate deduction code for this company"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to update deduction type: {str(e)}"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=True, methods=['delete'])
+    def delete_deduction_type(self, request, pk=None):
+        """Delete a deduction type"""
+        try:
+            deduction_type = get_object_or_404(DeductionType, pk=pk)
+            
+            # Get data for logging before deleting
+            deduction_type_data = DeductionTypeSerializer(deduction_type).data
+            
+            with transaction.atomic():
+                deduction_type.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='DeductionType',
+                    record_id=str(pk),
+                    changes=deduction_type_data
+                )
+                
+                return Response(
+                    {"message": "Deduction type deleted successfully"}, 
+                    status=status.HTTP_204_NO_CONTENT
+                )
+                
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to delete deduction type: {str(e)}"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=True, methods=['patch'])
+    def toggle_active_status(self, request, pk=None):
+        """Toggle active status of a deduction type"""
+        try:
+            deduction_type = get_object_or_404(DeductionType, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = DeductionTypeSerializer(deduction_type).data
+            
+            with transaction.atomic():
+                deduction_type.is_active = not deduction_type.is_active
+                deduction_type.save()
+                
+                # Get new data and compare for changes
+                new_data = DeductionTypeSerializer(deduction_type).data
+                changes = self._get_changes(old_data, new_data)
+                
+                # Log the update action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='DeductionType',
+                    record_id=str(pk),
+                    changes=changes
+                )
+                
+                return Response(
+                    {
+                        "message": f"Deduction type {'activated' if deduction_type.is_active else 'deactivated'} successfully",
+                        "is_active": deduction_type.is_active
+                    }, 
+                    status=status.HTTP_200_OK
+                )
+                
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to toggle deduction type status: {str(e)}"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=True, methods=['patch'])
+    def toggle_mandatory_status(self, request, pk=None):
+        """Toggle mandatory status of a deduction type"""
+        try:
+            deduction_type = get_object_or_404(DeductionType, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = DeductionTypeSerializer(deduction_type).data
+            
+            with transaction.atomic():
+                deduction_type.is_mandatory = not deduction_type.is_mandatory
+                deduction_type.save()
+                
+                # Get new data and compare for changes
+                new_data = DeductionTypeSerializer(deduction_type).data
+                changes = self._get_changes(old_data, new_data)
+                
+                # Log the update action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='DeductionType',
+                    record_id=str(pk),
+                    changes=changes
+                )
+                
+                return Response(
+                    {
+                        "message": f"Deduction type marked as {'mandatory' if deduction_type.is_mandatory else 'non-mandatory'} successfully",
+                        "is_mandatory": deduction_type.is_mandatory
+                    }, 
+                    status=status.HTTP_200_OK
+                )
+                
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to toggle deduction type mandatory status: {str(e)}"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=False, methods=['post'])
+    def bulk_create(self, request):
+        """Bulk create deduction types"""
+        try:
+            # Handle invalid JSON data
+            if not hasattr(request, 'data') or request.data is None:
+                return Response(
+                    {"error": "Invalid data format"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+                
+            if not isinstance(request.data, list):
+                return Response(
+                    {"error": "Expected a list of deduction type data"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            created_deduction_types = []
+            errors = []
+            
+            with transaction.atomic():
+                for i, deduction_type_data in enumerate(request.data):
+                    serializer = DeductionTypeSerializer(data=deduction_type_data)
+                    
+                    if serializer.is_valid():
+                        deduction_type = serializer.save()
+                        created_deduction_types.append(serializer.data)
+                        
+                        # Log individual create actions
+                        self.log_action(
+                            request=request,
+                            action='CREATE',
+                            model_name='DeductionType',
+                            record_id=str(deduction_type.id),
+                            changes=serializer.data
+                        )
+                    else:
+                        errors.append({
+                            "index": i,
+                            "errors": serializer.errors
+                        })
+                
+                if errors:
+                    return Response(
+                        {
+                            "error": "Some deduction types could not be created",
+                            "created": created_deduction_types,
+                            "errors": errors
+                        }, 
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                
+                return Response(
+                    {
+                        "message": f"Successfully created {len(created_deduction_types)} deduction types",
+                        "created": created_deduction_types
+                    }, 
+                    status=status.HTTP_201_CREATED
+                )
+                
+        except (ValueError, TypeError) as e:
+            return Response(
+                {"error": "Invalid data format"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to bulk create deduction types: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['patch'])
+    def bulk_update_status(self, request):
+        """Bulk update active status of deduction types"""
+        try:
+            # Handle invalid JSON data
+            if not hasattr(request, 'data') or request.data is None:
+                return Response(
+                    {"error": "Invalid data format"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+                
+            deduction_type_ids = request.data.get('deduction_type_ids', [])
+            is_active = request.data.get('is_active', True)
+            
+            if not deduction_type_ids:
+                return Response(
+                    {"error": "deduction_type_ids is required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            updated_count = 0
+            
+            with transaction.atomic():
+                for deduction_type_id in deduction_type_ids:
+                    try:
+                        deduction_type = DeductionType.objects.get(pk=deduction_type_id)
+                        old_data = DeductionTypeSerializer(deduction_type).data
+                        
+                        deduction_type.is_active = is_active
+                        deduction_type.save()
+                        
+                        new_data = DeductionTypeSerializer(deduction_type).data
+                        changes = self._get_changes(old_data, new_data)
+                        
+                        # Log the update action
+                        self.log_action(
+                            request=request,
+                            action='UPDATE',
+                            model_name='DeductionType',
+                            record_id=str(deduction_type_id),
+                            changes=changes
+                        )
+                        
+                        updated_count += 1
+                        
+                    except DeductionType.DoesNotExist:
+                        continue
+                
+                return Response(
+                    {
+                        "message": f"Successfully updated {updated_count} deduction types",
+                        "updated_count": updated_count,
+                        "is_active": is_active
+                    }, 
+                    status=status.HTTP_200_OK
+                )
+                
+        except (ValueError, TypeError) as e:
+            return Response(
+                {"error": "Invalid data format"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to bulk update deduction types: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['patch'])
+    def bulk_update_mandatory_status(self, request):
+        """Bulk update mandatory status of deduction types"""
+        try:
+            # Handle invalid JSON data
+            if not hasattr(request, 'data') or request.data is None:
+                return Response(
+                    {"error": "Invalid data format"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+                
+            deduction_type_ids = request.data.get('deduction_type_ids', [])
+            is_mandatory = request.data.get('is_mandatory', True)
+            
+            if not deduction_type_ids:
+                return Response(
+                    {"error": "deduction_type_ids is required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            updated_count = 0
+            
+            with transaction.atomic():
+                for deduction_type_id in deduction_type_ids:
+                    try:
+                        deduction_type = DeductionType.objects.get(pk=deduction_type_id)
+                        old_data = DeductionTypeSerializer(deduction_type).data
+                        
+                        deduction_type.is_mandatory = is_mandatory
+                        deduction_type.save()
+                        
+                        new_data = DeductionTypeSerializer(deduction_type).data
+                        changes = self._get_changes(old_data, new_data)
+                        
+                        # Log the update action
+                        self.log_action(
+                            request=request,
+                            action='UPDATE',
+                            model_name='DeductionType',
+                            record_id=str(deduction_type_id),
+                            changes=changes
+                        )
+                        
+                        updated_count += 1
+                        
+                    except DeductionType.DoesNotExist:
+                        continue
+                
+                return Response(
+                    {
+                        "message": f"Successfully updated {updated_count} deduction types",
+                        "updated_count": updated_count,
+                        "is_mandatory": is_mandatory
+                    }, 
+                    status=status.HTTP_200_OK
+                )
+                
+        except (ValueError, TypeError) as e:
+            return Response(
+                {"error": "Invalid data format"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to bulk update deduction types: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing salary structures.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return SalaryStructure.objects.select_related('company', 'salary_grade').all()
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all salary structures"""
+        queryset = self.get_queryset()
+        serializer = SalaryStructureSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='SalaryStructure',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_salary_structure(self, request, pk=None):
+        """Fetch a single salary structure"""
+        try:
+            salary_structure = get_object_or_404(SalaryStructure, pk=pk)
+            serializer = SalaryStructureDetailSerializer(salary_structure)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructure',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'])
+    def create_salary_structure(self, request):
+        """Create a new salary structure"""
+        serializer = SalaryStructureSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            with transaction.atomic():
+                salary_structure = serializer.save()
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='SalaryStructure',
+                    record_id=str(salary_structure.id),
+                    changes=serializer.data
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_salary_structure(self, request, pk=None):
+        """Update a salary structure"""
+        try:
+            salary_structure = get_object_or_404(SalaryStructure, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = SalaryStructureSerializer(salary_structure).data
+            
+            serializer = SalaryStructureSerializer(salary_structure, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='SalaryStructure',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['delete'])
+    def delete_salary_structure(self, request, pk=None):
+        """Delete a salary structure"""
+        try:
+            salary_structure = get_object_or_404(SalaryStructure, pk=pk)
+            
+            # Get data for logging before deleting
+            salary_structure_data = SalaryStructureSerializer(salary_structure).data
+            
+            with transaction.atomic():
+                salary_structure.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='SalaryStructure',
+                    record_id=pk,
+                    changes=salary_structure_data
+                )
+                
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'])
+    def get_related_data(self, request):
+        """Get related data for salary structure creation/editing"""
+        try:
+            # Get companies
+            companies = Company.objects.filter(status='ACTIVE')
+            companies_data = CompanyListSerializer(companies, many=True).data
+            
+            # Get salary grades
+            salary_grades = SalaryGrade.objects.filter(is_active=True)
+            salary_grades_data = SalaryGradeListSerializer(salary_grades, many=True).data
+            
+            data = {
+                'companies': companies_data,
+                'salary_grades': salary_grades_data
+            }
+            
+            return Response(data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class SalaryStructureAllowanceViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing salary structure allowances.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return SalaryStructureAllowance.objects.select_related(
+            'salary_structure', 'allowance_type'
+        ).all()
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all salary structure allowances"""
+        queryset = self.get_queryset()
+        serializer = SalaryStructureAllowanceSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='SalaryStructureAllowance',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=False, methods=['get'])
+    def fetch_by_structure(self, request):
+        """Fetch allowances for a specific salary structure"""
+        structure_id = request.query_params.get('structure_id')
+        if not structure_id:
+            return Response({"error": "structure_id parameter is required"}, 
+                          status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            queryset = self.get_queryset().filter(salary_structure_id=structure_id)
+            serializer = SalaryStructureAllowanceSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructureAllowance',
+                record_id=f'structure_{structure_id}'
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_allowance(self, request, pk=None):
+        """Fetch a single salary structure allowance"""
+        try:
+            allowance = get_object_or_404(SalaryStructureAllowance, pk=pk)
+            serializer = SalaryStructureAllowanceSerializer(allowance)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructureAllowance',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'])
+    def create_allowance(self, request):
+        """Create a new salary structure allowance"""
+        serializer = SalaryStructureAllowanceSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            with transaction.atomic():
+                allowance = serializer.save()
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='SalaryStructureAllowance',
+                    record_id=str(allowance.id),
+                    changes=serializer.data
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_allowance(self, request, pk=None):
+        """Update a salary structure allowance"""
+        try:
+            allowance = get_object_or_404(SalaryStructureAllowance, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = SalaryStructureAllowanceSerializer(allowance).data
+            
+            serializer = SalaryStructureAllowanceSerializer(allowance, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='SalaryStructureAllowance',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['delete'])
+    def delete_allowance(self, request, pk=None):
+        """Delete a salary structure allowance"""
+        try:
+            allowance = get_object_or_404(SalaryStructureAllowance, pk=pk)
+            
+            # Get data for logging before deleting
+            allowance_data = SalaryStructureAllowanceSerializer(allowance).data
+            
+            with transaction.atomic():
+                allowance.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='SalaryStructureAllowance',
+                    record_id=pk,
+                    changes=allowance_data
+                )
+                
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'])
+    def get_allowance_types(self, request):
+        """Get available allowance types for a company"""
+        company_id = request.query_params.get('company_id')
+        if not company_id:
+            return Response({"error": "company_id parameter is required"}, 
+                          status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            allowance_types = AllowanceType.objects.filter(
+                company_id=company_id, 
+                is_active=True
+            )
+            serializer = AllowanceTypeListSerializer(allowance_types, many=True)
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class SalaryStructureDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing salary structure deductions.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return SalaryStructureDeduction.objects.select_related(
+            'salary_structure', 'deduction_type'
+        ).all()
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all salary structure deductions"""
+        queryset = self.get_queryset()
+        serializer = SalaryStructureDeductionSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='SalaryStructureDeduction',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=False, methods=['get'])
+    def fetch_by_structure(self, request):
+        """Fetch deductions for a specific salary structure"""
+        structure_id = request.query_params.get('structure_id')
+        if not structure_id:
+            return Response({"error": "structure_id parameter is required"}, 
+                          status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            queryset = self.get_queryset().filter(salary_structure_id=structure_id)
+            serializer = SalaryStructureDeductionSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructureDeduction',
+                record_id=f'structure_{structure_id}'
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_deduction(self, request, pk=None):
+        """Fetch a single salary structure deduction"""
+        try:
+            deduction = get_object_or_404(SalaryStructureDeduction, pk=pk)
+            serializer = SalaryStructureDeductionSerializer(deduction)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructureDeduction',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'])
+    def create_deduction(self, request):
+        """Create a new salary structure deduction"""
+        serializer = SalaryStructureDeductionSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            with transaction.atomic():
+                deduction = serializer.save()
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='SalaryStructureDeduction',
+                    record_id=str(deduction.id),
+                    changes=serializer.data
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_deduction(self, request, pk=None):
+        """Update a salary structure deduction"""
+        try:
+            deduction = get_object_or_404(SalaryStructureDeduction, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = SalaryStructureDeductionSerializer(deduction).data
+            
+            serializer = SalaryStructureDeductionSerializer(deduction, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='SalaryStructureDeduction',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['delete'])
+    def delete_deduction(self, request, pk=None):
+        """Delete a salary structure deduction"""
+        try:
+            deduction = get_object_or_404(SalaryStructureDeduction, pk=pk)
+            
+            # Get data for logging before deleting
+            deduction_data = SalaryStructureDeductionSerializer(deduction).data
+            
+            with transaction.atomic():
+                deduction.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='SalaryStructureDeduction',
+                    record_id=pk,
+                    changes=deduction_data
+                )
+                
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'])
+    def get_deduction_types(self, request):
+        """Get available deduction types for a company"""
+        company_id = request.query_params.get('company_id')
+        if not company_id:
+            return Response({"error": "company_id parameter is required"}, 
+                          status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            deduction_types = DeductionType.objects.filter(
+                company_id=company_id, 
+                is_active=True
+            )
+            serializer = DeductionTypeListSerializer(deduction_types, many=True)
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+class SalaryStructureAdvancedViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    Advanced operations for salary structures including copying, calculations, and bulk operations.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    @action(detail=True, methods=['post'])
+    def copy_structure(self, request, pk=None):
+        """Copy an existing salary structure with all its components"""
+        try:
+            source_structure = get_object_or_404(SalaryStructure, pk=pk)
+            
+            # Get parameters from request
+            new_name = request.data.get('new_name')
+            company_id = request.data.get('company_id')
+            copy_allowances = request.data.get('copy_allowances', True)
+            copy_deductions = request.data.get('copy_deductions', True)
+            
+            if not new_name:
+                return Response(
+                    {"error": "new_name is required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get company if company_id is provided
+            company = None
+            if company_id:
+                try:
+                    company = Company.objects.get(id=company_id)
+                except Company.DoesNotExist:
+                    return Response(
+                        {"error": "Company not found"}, 
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Check if structure with same name exists
+            target_company = company or source_structure.company
+            if SalaryStructure.objects.filter(
+                company=target_company, 
+                structure_name=new_name
+            ).exists():
+                return Response(
+                    {"error": "A salary structure with this name already exists"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            with transaction.atomic():
+                
+                # Copy the structure
+                new_structure = SalaryStructureUtils.copy_salary_structure(
+                    source_structure=source_structure,
+                    new_name=new_name,
+                    company=company,
+                    copy_allowances=copy_allowances,
+                    copy_deductions=copy_deductions
+                )
+                
+                # Log the action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='SalaryStructure',
+                    record_id=str(new_structure.id),
+                    changes={
+                        'action': 'copy_structure',
+                        'source_structure_id': source_structure.id,
+                        'new_name': new_name,
+                        'copy_allowances': copy_allowances,
+                        'copy_deductions': copy_deductions
+                    }
+                )
+                
+                # Return the new structure
+                serializer = SalaryStructureDetailSerializer(new_structure)
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+                
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=True, methods=['get'])
+    def calculate_salary_breakdown(self, request, pk=None):
+        """Calculate detailed salary breakdown for a structure"""
+        try:
+            structure = get_object_or_404(SalaryStructure, pk=pk)
+            
+            # Get custom base salary if provided
+            custom_base_salary = request.query_params.get('base_salary')
+            if custom_base_salary:
+                try:
+                    custom_base_salary = Decimal(custom_base_salary)
+                except:
+                    return Response(
+                        {"error": "Invalid base_salary value"}, 
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Calculate breakdown
+            breakdown = PayrollCalculationUtils.get_salary_breakdown_for_employee(
+                structure=structure,
+                custom_base_salary=custom_base_salary
+            )
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructure',
+                record_id=pk,
+                changes={'action': 'calculate_salary_breakdown'}
+            )
+            
+            return Response(breakdown)
+            
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['get'])
+    def validate_structure(self, request, pk=None):
+        """Validate if a salary structure is complete and ready for use"""
+        try:
+            structure = get_object_or_404(SalaryStructure, pk=pk)
+            
+            # Validate structure
+            validation_result = SalaryStructureValidator.validate_structure_completeness(structure)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructure',
+                record_id=pk,
+                changes={'action': 'validate_structure'}
+            )
+            
+            return Response(validation_result)
+            
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['put'])
+    def bulk_update_allowances(self, request, pk=None):
+        """Bulk update allowances for a salary structure"""
+        try:
+            structure = get_object_or_404(SalaryStructure, pk=pk)
+            allowances_data = request.data.get('allowances', [])
+            
+            if not isinstance(allowances_data, list):
+                return Response(
+                    {"error": "allowances must be a list"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            with transaction.atomic():
+                # Bulk update allowances
+                new_allowances = SalaryStructureUtils.bulk_update_allowances(
+                    structure=structure,
+                    allowances_data=allowances_data
+                )
+                
+                # Log the action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='SalaryStructure',
+                    record_id=pk,
+                    changes={
+                        'action': 'bulk_update_allowances',
+                        'allowances_count': len(new_allowances),
+                        'allowances_data': allowances_data
+                    }
+                )
+                
+                # Return updated structure
+                serializer = SalaryStructureDetailSerializer(structure)
+                return Response(serializer.data)
+                
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def bulk_update_deductions(self, request, pk=None):
+        """Bulk update deductions for a salary structure"""
+        try:
+            structure = get_object_or_404(SalaryStructure, pk=pk)
+            deductions_data = request.data.get('deductions', [])
+            
+            if not isinstance(deductions_data, list):
+                return Response(
+                    {"error": "deductions must be a list"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            with transaction.atomic():
+                # Bulk update deductions
+                new_deductions = SalaryStructureUtils.bulk_update_deductions(
+                    structure=structure,
+                    deductions_data=deductions_data
+                )
+                
+                # Log the action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='SalaryStructure',
+                    record_id=pk,
+                    changes={
+                        'action': 'bulk_update_deductions',
+                        'deductions_count': len(new_deductions),
+                        'deductions_data': deductions_data
+                    }
+                )
+                
+                # Return updated structure
+                serializer = SalaryStructureDetailSerializer(structure)
+                return Response(serializer.data)
+                
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=False, methods=['post'])
+    def compare_structures(self, request):
+        """Compare multiple salary structures"""
+        try:
+            structure_ids = request.data.get('structure_ids', [])
+            custom_base_salary = request.data.get('base_salary')
+            
+            if not structure_ids or len(structure_ids) < 2:
+                return Response(
+                    {"error": "At least 2 structure IDs are required for comparison"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if custom_base_salary:
+                try:
+                    custom_base_salary = Decimal(custom_base_salary)
+                except:
+                    return Response(
+                        {"error": "Invalid base_salary value"}, 
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Get structures and calculate breakdowns
+            comparison_data = []
+            
+            for structure_id in structure_ids:
+                try:
+                    structure = SalaryStructure.objects.get(pk=structure_id)
+                    breakdown = PayrollCalculationUtils.get_salary_breakdown_for_employee(
+                        structure=structure,
+                        custom_base_salary=custom_base_salary
+                    )
+                    
+                    comparison_data.append({
+                        'structure_id': structure.id,
+                        'structure_name': structure.structure_name,
+                        'company_name': structure.company.name,
+                        'breakdown': breakdown
+                    })
+                    
+                except SalaryStructure.DoesNotExist:
+                    return Response(
+                        {"error": f"Salary structure with ID {structure_id} not found"}, 
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+            
+            # Log the action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructure',
+                record_id='comparison',
+                changes={
+                    'action': 'compare_structures',
+                    'structure_ids': structure_ids,
+                    'custom_base_salary': str(custom_base_salary) if custom_base_salary else None
+                }
+            )
+            
+            return Response({
+                'comparison': comparison_data,
+                'base_salary_used': str(custom_base_salary) if custom_base_salary else 'structure_default'
+            })
+            
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=False, methods=['get'])
+    def get_company_structures_summary(self, request):
+        """Get summary of all salary structures for a company"""
+        try:
+            company_id = request.query_params.get('company_id')
+            if not company_id:
+                return Response(
+                    {"error": "company_id parameter is required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            structures = SalaryStructure.objects.filter(company_id=company_id).select_related('salary_grade')
+            
+            summary_data = []
+            for structure in structures:
+                breakdown = SalaryStructureUtils.calculate_net_salary(structure)
+                summary_data.append({
+                    'id': structure.id,
+                    'structure_name': structure.structure_name,
+                    'salary_grade': structure.salary_grade.grade_name if structure.salary_grade else None,
+                    'base_salary': structure.base_salary,
+                    'gross_salary': breakdown['gross_salary'],
+                    'net_salary': breakdown['net_salary'],
+                    'allowances_count': structure.salarystructureallowance_set.count(),
+                    'deductions_count': structure.salarystructurededuction_set.count(),
+                    'is_active': structure.is_active,
+                    'created_at': structure.created_at
+                })
+            
+            # Log the action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructure',
+                record_id=f'company_{company_id}',
+                changes={'action': 'get_company_structures_summary'}
+            )
+            
+            return Response({
+                'company_id': company_id,
+                'structures': summary_data,
+                'total_structures': len(summary_data)
+            })
+            
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
