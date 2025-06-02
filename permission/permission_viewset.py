@@ -1,5 +1,5 @@
 from django.shortcuts import get_object_or_404
-from rest_framework import viewsets, status
+from rest_framework import viewsets, status,permissions
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -27,16 +27,19 @@ class AuditLogMixin:
         
         ip_address = self.request.META.get('REMOTE_ADDR')
         user_agent = self.request.META.get('HTTP_USER_AGENT', '')
-        
-        CRUDLog.objects.create(
-            user=self.request.user,
-            action=action,
-            model_name=model_name,
-            record_id=record_id,
-            ip_address=ip_address,
-            user_agent=user_agent,
-            changes=changes
-        )
+
+        try:
+            CRUDLog.objects.create(
+                user=self.request.user,
+                action=action,
+                model_name=model_name,
+                record_id=record_id,
+                ip_address=ip_address,
+                user_agent=user_agent,
+                changes=changes
+            )
+        except:
+            print("In permissions viewset could not update CRUDLog's as user logged in as superuser (not HRM User) or user logged in through django api page")
     
     def get_changes_dict(self, old_instance, new_data):
         """Get dictionary of changes between old and new data"""
@@ -53,7 +56,7 @@ class AuditLogMixin:
 class FeatureViewSet(AuditLogMixin, viewsets.ViewSet):
     
     queryset = Feature.objects.all()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_features(self, request):
@@ -119,7 +122,7 @@ class FeatureViewSet(AuditLogMixin, viewsets.ViewSet):
 class ActionViewSet(AuditLogMixin, viewsets.ViewSet):
     
     queryset = Action.objects.all()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_actions(self, request):
