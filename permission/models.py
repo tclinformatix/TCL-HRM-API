@@ -53,6 +53,20 @@ class Permission(models.Model):
 
     def __str__(self):
         return f"PK- {self.pk} - Feature Name:{self.feature.name} - Actions - {self.action.all()}"
+    
+class UserPermission(models.Model):
+
+    user = models.OneToOneField(HRMUser,on_delete=models.CASCADE,blank=False,null=False,related_name='user_permission')
+    permission = models.ManyToManyField(Permission,related_name='user_permission')
+
+    class Meta:
+
+        verbose_name = 'User Permission'
+        verbose_name_plural = 'User Permissions'
+        ordering = ['user__username','permission__feature__name']
+
+    def __str__(self):
+        return f"PK - {self.pk} User - {self.user.username} Permission - {self.permission.all()}"
 
 class Role(models.Model):
 
