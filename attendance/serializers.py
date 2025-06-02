@@ -43,12 +43,6 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Standard work hours must be between 1 and 24.")
         return value
     
-    def validate_grace_period_minutes(self, value):
-        """Validate that grace period is within allowed range."""
-        if value < 0 or value > 120:
-            raise serializers.ValidationError("Grace period must be between 0 and 120 minutes.")
-        return value
-    
     def validate(self, data):
         """Additional validation for combined fields."""
         if 'working_days' in data and not data['working_days']:

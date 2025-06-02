@@ -163,7 +163,6 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
                         'tracking_methods': list(attendance_settings.tracking_methods),
                         'working_days': list(attendance_settings.working_days),
                         'standard_work_hours': float(attendance_settings.standard_work_hours),
-                        'grace_period_minutes': attendance_settings.grace_period_minutes,
                         'overtime_enabled': attendance_settings.overtime_enabled,
                         'geolocation_required': attendance_settings.geolocation_required,
                         'strict_attendance': attendance_settings.strict_attendance,
@@ -219,7 +218,6 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
                             'tracking_methods': list(original_data['tracking_methods']),
                             'working_days': list(original_data['working_days']),
                             'standard_work_hours': float(original_data['standard_work_hours']),
-                            'grace_period_minutes': original_data['grace_period_minutes'],
                             'overtime_enabled': original_data['overtime_enabled'],
                             'geolocation_required': original_data['geolocation_required'],
                             'strict_attendance': original_data['strict_attendance'],
@@ -231,7 +229,6 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
                             'tracking_methods': list(updated_settings.tracking_methods),
                             'working_days': list(updated_settings.working_days),
                             'standard_work_hours': float(updated_settings.standard_work_hours),
-                            'grace_period_minutes': updated_settings.grace_period_minutes,
                             'overtime_enabled': updated_settings.overtime_enabled,
                             'geolocation_required': updated_settings.geolocation_required,
                             'strict_attendance': updated_settings.strict_attendance,
@@ -285,7 +282,6 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
                             'tracking_methods': list(original_data['tracking_methods']),
                             'working_days': list(original_data['working_days']),
                             'standard_work_hours': float(original_data['standard_work_hours']),
-                            'grace_period_minutes': original_data['grace_period_minutes'],
                             'overtime_enabled': original_data['overtime_enabled'],
                             'geolocation_required': original_data['geolocation_required']
                         }
