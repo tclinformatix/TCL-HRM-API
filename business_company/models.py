@@ -193,6 +193,33 @@ class Company(models.Model):
     def __str__(self):
         return self.name
     
+    def get_company_address(self):
+        parts = []
+        # Only append if the field is truthy (i.e. not None or not empty)
+        if self.address_line1:
+            parts.append(self.address_line1)
+
+        if self.address_line2:
+            parts.append(self.address_line2)
+
+        if self.city:
+            parts.append(self.city)
+
+        # Combine state and postal code with a hyphen, but only if at least one is non-empty
+        state_postal = ""
+        if self.state_province:
+            state_postal = self.state_province
+        if self.postal_code:
+            state_postal = f"{state_postal}-{self.postal_code}" if state_postal else self.postal_code
+
+        if state_postal:
+            parts.append(state_postal)
+
+        if self.country:
+            parts.append(self.country)
+
+        return ", ".join(parts)
+        
     @property
     def is_sister_concern(self):
         return bool(self.company_group and not self.is_parent_company)
