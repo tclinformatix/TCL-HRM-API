@@ -57,9 +57,7 @@ class FeatureViewSet(AuditLogMixin, viewsets.ViewSet):
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_features(self, request):
-        """
-        Retrieves all features.
-        """
+
         features = Feature.objects.all().order_by('-pk')
         serializer = FeatureSerializer(features, many=True)
         self.log_action('READ', changes={'count': features.count()})
@@ -647,10 +645,11 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
                 'error': 'user_id required'
             }, status=status.HTTP_400_BAD_REQUEST)
         
-        if (not feature_name or not feature_id):
-            return Response({
-                'error': 'feature_name or feature_id is required'
-            }, status=status.HTTP_400_BAD_REQUEST)
+        if not feature_name:
+            if not feature_id:
+                return Response({
+                    'error': 'feature_name or feature_id is required'
+                }, status=status.HTTP_400_BAD_REQUEST)
         
         if not action_name:
             return Response({
@@ -674,9 +673,9 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
             
             permission_source = None
             if role_permission:
-                permission_source = 'role'
+                permission_source = 'role-permission'
             elif user_permission:
-                permission_source = 'user'
+                permission_source = 'user-permission'
             
             response_data = {
                 'user_id': user_id,
