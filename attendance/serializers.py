@@ -27,7 +27,6 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
             'tracking_methods', 
             'working_days', 
             'standard_work_hours',
-            'grace_period_minutes', 
             'overtime_enabled', 
             'geolocation_required',
             'strict_attendance',
