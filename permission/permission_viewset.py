@@ -186,7 +186,7 @@ class ActionViewSet(AuditLogMixin, viewsets.ViewSet):
 class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
     
     queryset = Permission.objects.all()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_permissions(self, request):
@@ -275,7 +275,7 @@ class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
 class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
 
     queryset = Role.objects.all()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_roles(self, request):
@@ -342,7 +342,7 @@ class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
 class RolePermissionViewSet(AuditLogMixin, viewsets.ViewSet):
     
     queryset = RolePermission.objects.all()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_role_permissions(self, request):
@@ -437,7 +437,7 @@ class RolePermissionViewSet(AuditLogMixin, viewsets.ViewSet):
 class UserRoleViewSet(AuditLogMixin, viewsets.ViewSet):
     
     queryset = UserRole.objects.all()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_user_roles(self, request):
@@ -529,7 +529,7 @@ class UserRoleViewSet(AuditLogMixin, viewsets.ViewSet):
 class UserPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
     
     queryset = UserPermission.objects.all()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_user_permissions(self, request):
@@ -625,7 +625,7 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
     Checks role permissions first, then user-specific permissions.
     """
     
-    permission_classes = [IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
     
     @action(detail=False, methods=['POST'], url_path='check-permission', url_name='check-permission')
     def check_user_permission(self, request):
