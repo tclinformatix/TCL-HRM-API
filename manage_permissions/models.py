@@ -45,7 +45,6 @@ class Action(models.Model):
     )
 
     name = models.CharField(max_length=10, choices=CHOICE_LIST, null=False, blank=False, unique=True)
-    description = models.TextField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -109,8 +108,7 @@ class RolePermission(models.Model):
     """
     role = models.ForeignKey(Role, on_delete=models.CASCADE, null=False, blank=False, 
                             related_name='role_permissions')
-    permission = models.ForeignKey(Permission, on_delete=models.CASCADE, null=False, blank=False,
-                                 related_name='role_permissions')
+    permission = models.ManyToManyField(Permission, related_name='role_permissions')
     granted_by = models.ForeignKey(HRMUser, on_delete=models.SET_NULL, null=True, blank=True,
                                   help_text="User who granted this permission")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -119,7 +117,6 @@ class RolePermission(models.Model):
     class Meta:
         verbose_name = 'Role Permission'
         verbose_name_plural = 'Role Permissions'
-        unique_together = ('role', 'permission')
         ordering = ['role__name', 'permission__feature__name']
 
     def __str__(self):
@@ -131,8 +128,7 @@ class UserRole(models.Model):
     """
     user = models.ForeignKey(HRMUser, on_delete=models.CASCADE, blank=False, null=False, 
                             related_name='user_roles')
-    role = models.ForeignKey(Role, on_delete=models.CASCADE, blank=False, null=False,
-                            related_name='user_roles')
+    role = models.ManyToManyField(Role, related_name='user_roles')
     assigned_by = models.ForeignKey(HRMUser, on_delete=models.SET_NULL, null=True, blank=True,
                                    related_name='assigned_roles', help_text="User who assigned this role")
     effective_from = models.DateTimeField(auto_now_add=True)
@@ -144,7 +140,6 @@ class UserRole(models.Model):
     class Meta:
         verbose_name = 'User Role'
         verbose_name_plural = 'User Roles'
-        unique_together = ('user', 'role')
         ordering = ['user__username', 'role__name']
 
     def __str__(self):
@@ -164,7 +159,7 @@ class UserPermission(models.Model):
     ]
 
     user = models.ForeignKey(HRMUser, on_delete=models.CASCADE, blank=False, null=False)
-    permission = models.ForeignKey(Permission, on_delete=models.CASCADE, blank=False, null=False)
+    permission = models.ManyToManyField(Permission)
     
     permission_type = models.CharField(max_length=10, choices=PERMISSION_TYPE_CHOICES, default='GRANT')
     assigned_by = models.ForeignKey(HRMUser, on_delete=models.SET_NULL, null=True, blank=True,
@@ -179,7 +174,6 @@ class UserPermission(models.Model):
     class Meta:
         verbose_name = 'User Permission'
         verbose_name_plural = 'User Permissions'
-        unique_together = ('user', 'permission')
         ordering = ['user__username', 'permission__feature__name']
 
     def __str__(self):
