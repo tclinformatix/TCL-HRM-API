@@ -16,7 +16,7 @@ class Feature(models.Model):
         ordering = ['name']
 
     def __str__(self):
-        return f"PK- {self.pk} - Feature Name: {self.name}"
+        return f"PK: {self.pk} - Feature Name: {self.name}"
 
 class Action(models.Model):
 
@@ -37,7 +37,7 @@ class Action(models.Model):
         ordering = ['name']
 
     def __str__(self):
-        return f"PK- {self.pk} - Action Name: {self.name}"
+        return f"PK: {self.pk} - Action Name: {self.name}"
 
 class Permission(models.Model):
 
@@ -52,7 +52,21 @@ class Permission(models.Model):
         ordering = ['feature__name']
 
     def __str__(self):
-        return f"PK- {self.pk} - Feature Name:{self.feature.name} - Actions - {self.action.all()}"
+        return f"PK: {self.pk} - Feature Name: {self.feature.name} - Actions: {self.action.all()}"
+    
+class UserPermission(models.Model):
+
+    user = models.OneToOneField(HRMUser,on_delete=models.CASCADE,blank=False,null=False,related_name='user_permission')
+    permission = models.ManyToManyField(Permission,related_name='user_permission')
+
+    class Meta:
+
+        verbose_name = 'User Permission'
+        verbose_name_plural = 'User Permissions'
+        ordering = ['user__username','permission__feature__name']
+
+    def __str__(self):
+        return f"PK: {self.pk} - User: {self.user.username} - Permission: {self.permission.all()}"
 
 class Role(models.Model):
 
@@ -97,6 +111,6 @@ class UserRole(models.Model):
         ordering = ['user__username']
 
     def __str__(self):
-        return f"Pk: {self.pk} - Username: {self.user.username} Role - {self.role.all()}"
+        return f"Pk: {self.pk} - Username: {self.user.username} -  Role: {self.role.all()}"
 
 
