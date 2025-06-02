@@ -13,9 +13,10 @@ class Feature(models.Model):
     class Meta:
         verbose_name = 'Feature'
         verbose_name_plural = 'Features'
+        ordering = ['name']
 
     def __str__(self):
-        return f"Feature Name: {self.name}"
+        return f"PK- {self.pk} - Feature Name: {self.name}"
 
 class Action(models.Model):
 
@@ -27,48 +28,31 @@ class Action(models.Model):
     )
 
     name = models.CharField(max_length=10,choices=CHOICE_LIST,null=False,blank=False)
-    ordering = ['name']
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         verbose_name = 'Action'
         verbose_name_plural = 'Actions'
+        ordering = ['name']
 
     def __str__(self):
-        return f"Action Name: {self.name}"
+        return f"PK- {self.pk} - Action Name: {self.name}"
 
 class Permission(models.Model):
 
-    feature = models.ForeignKey(Feature,on_delete=models.CASCADE,null=False,blank=False,related_name='permission')
-    action = models.ForeignKey(Action,on_delete=models.CASCADE,null=False,blank=False,related_name='permission')
+    feature = models.OneToOneField(Feature,on_delete=models.CASCADE,null=False,blank=False,related_name='permission')
+    action = models.ManyToManyField(Action,related_name='permission')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         verbose_name = 'Permission'
         verbose_name_plural = 'Permissions'
-        unique_together = ['feature', 'action']
-        ordering = ['feature__name', 'action__name']
+        ordering = ['feature__name']
 
     def __str__(self):
-        return f"Action Name: {self.action.name} - Feature Name: {self.feature.name}"
-    
-class UserPermission(models.Model):
-
-    user = models.ForeignKey(HRMUser,on_delete=models.CASCADE,null=False,blank=False,related_name='user_permission')
-    permission = models.ForeignKey(Permission,on_delete=models.CASCADE,null=False,blank=False,related_name='user_permission')
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        verbose_name = 'User Permission'
-        verbose_name_plural = 'User Permissions'
-        unique_together = ['user', 'permission']
-        ordering = ['user__username', 'permission__feature__name']
-
-    def __str__(self):
-        return f"Username: {self.user.username} - Permission: {self.permission}"
+        return f"PK- {self.pk} - Feature Name:{self.feature.name} - Actions - {self.action.all()}"
 
 class Role(models.Model):
 
@@ -87,34 +71,32 @@ class Role(models.Model):
 
 class RolePermission(models.Model):
 
-    role = models.ForeignKey(Role,on_delete=models.CASCADE,null=False,blank=False,related_name='role_permission')
-    permission = models.ForeignKey(Permission,on_delete=models.CASCADE,blank=False,null=False,related_name='role_permission')
+    role = models.OneToOneField(Role,on_delete=models.CASCADE,null=False,blank=False,related_name='role_permission')
+    permission = models.ManyToManyField(Permission,related_name='role_permission')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         verbose_name = 'Role Permission'
         verbose_name_plural = 'RoleP ermissions'
-        unique_together = ['role', 'permission']
-        ordering = ['role__name', 'permission__feature__name']
+        ordering = ['role__name']
 
     def __str__(self):
-        return f"Role: {self.role.name} - Permission: {self.permission}"
+        return f"Role: {self.role.name} - Permissions: {self.permission.all()}"
 
 class UserRole(models.Model):
 
-    user = models.ForeignKey(HRMUser,on_delete=models.CASCADE,blank=False,null=False,related_name='user_role')
-    role = models.ForeignKey(Role,on_delete=models.CASCADE,null=False,blank=False,related_name='user_role')
+    user = models.OneToOneField(HRMUser,on_delete=models.CASCADE,blank=False,null=False,related_name='user_role')
+    role = models.ManyToManyField(Role,related_name='user_role')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         verbose_name = 'User Role'
         verbose_name_plural = 'User Roles'
-        unique_together = ['user', 'role'] 
-        ordering = ['user__username', 'role__name']
+        ordering = ['user__username']
 
     def __str__(self):
-        return f"Username: {self.user.username} - Role: {self.role.name}"
+        return f"Pk: {self.pk} - Username: {self.user.username} Role - {self.role.all()}"
 
 
