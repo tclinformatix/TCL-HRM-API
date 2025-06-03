@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from rest_framework import serializers
 from .models import AttendanceSettings, Company
+import pytz
 
 class AttendanceSettingsSerializer(serializers.ModelSerializer):
     """
@@ -261,6 +262,8 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
 class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField(read_only=True)
     approval_status = serializers.SerializerMethodField(read_only=True)
+    check_in_time = serializers.SerializerMethodField(read_only=True)
+    check_out_time = serializers.SerializerMethodField(read_only=True)
     
     class Meta:
         model = AttendanceRegularizationRequest
@@ -270,6 +273,8 @@ class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
             'employee',
             'employee_name',
             'date',
+            'check_in_time',
+            'check_out_time',
             'requested_check_in_time',
             'requested_check_out_time',
             'reason',
@@ -281,6 +286,22 @@ class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
             'updated_at'
         ]
         read_only_fields = ['created_at', 'updated_at', 'reviewed_at']
+
+    def get_check_in_time(self,obj):
+        company = obj.attendance_record.employee.employee_company
+        attendace_settings = AttendanceSettings.objects.filter(company=company).first()
+        if obj.attendance_record.check_in_time:
+            return obj.attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S')
+        else:
+            return '--:--:--'
+        
+    def get_check_out_time(self,obj):
+        company = obj.attendance_record.employee.employee_company
+        attendace_settings = AttendanceSettings.objects.filter(company=company).first()
+        if obj.attendance_record.check_out_time:
+            return obj.attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S')
+        else:
+            return '--:--:--'
     
     def get_employee_name(self, obj):
         """

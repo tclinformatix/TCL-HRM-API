@@ -54,6 +54,7 @@ class AttendanceSettings(models.Model):
         validators=[MinValueValidator(1), MaxValueValidator(31)],
         help_text="Day of the month when previous month's attendance gets locked (e.g., 5 means lock on 5th of each month)"
     )
+    time_zone = models.CharField(max_length=100,null=True,blank=True,default="Asia/Dhaka")
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -208,7 +209,6 @@ class BioTime(models.Model):
     bio_time_password = models.CharField(max_length=100, null=True, blank=True)
     bio_time_auth_url = models.CharField(max_length=1000,null=True,blank=True)
     bio_time_transaction_url = models.CharField(max_length=1000,null=True,blank=True)
-    bio_time_zone = models.CharField(max_length=100,null=True,blank=True,default="Asia/Dhaka")
 
 
 
