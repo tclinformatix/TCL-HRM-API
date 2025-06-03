@@ -208,6 +208,7 @@ class BioTime(models.Model):
     bio_time_password = models.CharField(max_length=100, null=True, blank=True)
     bio_time_auth_url = models.CharField(max_length=1000,null=True,blank=True)
     bio_time_transaction_url = models.CharField(max_length=1000,null=True,blank=True)
+    bio_time_zone = models.CharField(max_length=100,null=True,blank=True,default="Asia/Dhaka")
 
 
 
