@@ -30,6 +30,7 @@ urlpatterns = [
     path('api/service_attendance/',include('attendance.urls')),
     path('api/service_payroll/', include('service_payroll.urls')),
     path('api/service_notification/',include('notification.urls')),
+    path('api/service_permission/',include('manage_permissions.urls')),
 ]
 urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)

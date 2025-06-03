@@ -385,7 +385,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 employee=employee,
                 date__range=[start_date, end_date]
             ).order_by('date')
-            
             # Initialize BiotimeService if strict_attendance is enabled
             biotime_service = None
             if strict_attendance:
@@ -409,7 +408,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 effective_from__lte=end_date,
                 effective_to__gte=start_date
             ).first()
-            
             # Calculate duty duration from work schedule
             duty_duration_hours = 0
             if work_schedule and work_schedule.workshift:
@@ -435,7 +433,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             holiday_days = []
             weekend_days = []
             working_days_count = 0
-            
             # Create a record for each day of the month
             current_date = start_date
             while current_date <= end_date:
@@ -553,7 +550,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             record_data = {
                                 'employee_id': employee.employee_id,
                                 'first_name': employee.employee_first_name,
-                                'department_name': employee.employee_department.department_name if employee.employee_department else 'N/A',
+                                'department_name': employee.employee_department.name if employee.employee_department else 'N/A',
                                 'date': current_date.strftime('%Y-%m-%d'),
                                 'weekday': weekday,
                                 'clock_in': attendance_record.check_in_time.strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
@@ -578,7 +575,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             record_data = {
                                 'employee_id': employee.employee_id,
                                 'first_name': employee.employee_first_name,
-                                'department_name': employee.employee_department.department_name if employee.employee_department else 'N/A',
+                                'department_name': employee.employee_department.name if employee.employee_department else 'N/A',
                                 'date': current_date.strftime('%Y-%m-%d'),
                                 'weekday': weekday,
                                 'clock_in': attendance_record.check_in_time.strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
@@ -604,7 +601,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         record_data = {
                             'employee_id': employee.employee_id,
                             'first_name': employee.employee_first_name,
-                            'department_name': employee.employee_department.department_name if employee.employee_department else 'N/A',
+                            'department_name': employee.employee_department.name if employee.employee_department else 'N/A',
                             'date': current_date.strftime('%Y-%m-%d'),
                             'weekday': weekday,
                             'clock_in': attendance_record.check_in_time.strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
@@ -627,7 +624,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     base_record = {
                         'employee_id': employee.employee_id,
                         'first_name': employee.employee_first_name,
-                        'department_name': employee.employee_department.department_name if employee.employee_department else 'N/A',
+                        'department_name': employee.employee_department.name if employee.employee_department else 'N/A',
                         'date': current_date.strftime('%Y-%m-%d'),
                         'weekday': weekday,
                         'clock_in': '--:--:--',
@@ -699,7 +696,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'full_name': employee.employee_full_name(),
                     'first_name': employee.employee_first_name,
                     'last_name': employee.employee_last_name,
-                    'department': employee.employee_department.department_name if employee.employee_department else 'N/A',
+                    'department': employee.employee_department.name if employee.employee_department else 'N/A',
                     'company': company.name if company else 'N/A'
                 },
                 'report_period': {
@@ -1256,7 +1253,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'full_name': employee.employee_full_name(),
                     'first_name': employee.employee_first_name,
                     'last_name': employee.employee_last_name,
-                    'department': employee.employee_department.department_name if employee.employee_department else 'N/A',
+                    'department': employee.employee_department.name if employee.employee_department else 'N/A',
                     'company': company.name if company else 'N/A'
                 },
                 'report_date': {

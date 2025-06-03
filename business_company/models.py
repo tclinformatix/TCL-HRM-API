@@ -456,7 +456,7 @@ class Holiday(models.Model):
         self.clean()
         
         # Auto-populate non_working_days from AttendanceSettings if it's empty and weekly recurring
-        if self.is_recurring_weekly and not self.non_working_days and self.company_id:
+        if self.is_recurring_weekly and not self.non_working_days and self.company:
             try:
                 settings = self.company.attendance_settings
                 all_days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
@@ -517,7 +517,7 @@ class Holiday(models.Model):
     
     def __str__(self):
         date_str = self.date.strftime('%d %b %Y')
-        recurring_indicator = " (Recurring)" if self.is_recurring else ""
+        recurring_indicator = " (Recurring)" if self.is_recurring_weekly or self.is_recurring_monthly or self.is_recurring_yearly else ""
         return f"{self.name} - {date_str}{recurring_indicator} - {self.company.name}"
 
     class Meta:
