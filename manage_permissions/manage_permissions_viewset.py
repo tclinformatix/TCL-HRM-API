@@ -43,7 +43,7 @@ class AuditLogMixin:
                 changes=changes
             )
         except:
-            print("could not save in CRUDLog as use is superuser or not an HRMUser")
+            print("could not save in CRUDLog as user is superuser or not an HRMUser")
             
     def get_changes_dict(self, old_instance, new_data):
         """Get dictionary of changes between old and new data"""
