@@ -447,7 +447,7 @@ class BiotimeService:
                         if abs(working_hours - half_day_threshold) <= tolerance:
                             status = "half day"
                             if is_holiday:
-                                status = "half day"
+                                status = "present"
 
                     # Create or update attendance record
                     attendance_record, created = AttendanceRecord.objects.update_or_create(
