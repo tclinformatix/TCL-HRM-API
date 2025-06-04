@@ -990,10 +990,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         try:
             employee_id = request.query_params.get('employee_id')
             month = request.query_params.get('month')  # Format: YYYY-MM
+            company_id = request.query_params.get('company_id')
+
             
-            if not all([employee_id, month]):
+            if not all([employee_id, month, company_id]):
                 return Response(
-                    {"detail": "employee_id and month are required."},
+                    {"detail": "employee_id, company_id and month are required."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
@@ -1008,6 +1010,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
+            try:
+                company = Company.objects.get(id=company_id)
+            except Company.DoesNotExist:
+                return Response(
+                    {"detail": f"Company with ID {company_id} not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
             # Get employee with related data
             try:
                 employee = EmployeeBasicInformation.objects.select_related(
@@ -1019,9 +1029,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     {"detail": f"Employee with ID {employee_id} not found."},
                     status=status.HTTP_404_NOT_FOUND
                 )
-            
-            # Get company for holiday checking
-            company = employee.employee_company
+
             attendace_settings = AttendanceSettings.objects.filter(company=company).first()
             strict_attendance = attendace_settings.strict_attendance
             if not company:
@@ -1336,6 +1344,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 changes={
                     'report_type': 'detailed_monthly',
                     'employee_id': employee_id,
+                    'company_id': company_id,
                     'month': month,
                     'strict_attendance': strict_attendance,
                     'total_records': len(detailed_records),
@@ -1411,10 +1420,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         try:
             employee_id = request.query_params.get('employee_id')
             week_start = request.query_params.get('date')  # Format: YYYY-MM-DD
+            company_id = request.query_params.get('company_id')
             
-            if not all([employee_id, week_start]):
+            if not all([employee_id, week_start,company_id]):
                 return Response(
-                    {"detail": "employee_id and week_start are required."},
+                    {"detail": "employee_id, company_id and week_start are required."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
@@ -1426,6 +1436,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 return Response(
                     {"detail": "Invalid week_start format. Use YYYY-MM-DD."},
                     status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            try:
+                company = Company.objects.get(id=company_id)
+            except Company.DoesNotExist:
+                return Response(
+                    {"detail": f"Company with ID {company_id} not found."},
+                    status=status.HTTP_404_NOT_FOUND
                 )
             
             # Get employee with related data
@@ -1440,8 +1458,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Get company for biotime service and holiday checking
-            company = employee.employee_company
             attendace_settings = AttendanceSettings.objects.filter(company=company).first()
             strict_attendance = attendace_settings.strict_attendance
             if not company:
@@ -1713,6 +1729,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 changes={
                     'report_type': 'weekly_attendance',
                     'employee_id': employee_id,
+                    'company_id': company_id,
                     'week_start': week_start,
                     'week_end': end_date.strftime('%Y-%m-%d'),
                     'strict_attendance': strict_attendance,
@@ -1788,10 +1805,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         try:
             employee_id = request.query_params.get('employee_id')
             report_date = request.query_params.get('date')  # Format: YYYY-MM-DD
+            company_id = request.query_params.get('company_id')
             
-            if not all([employee_id, report_date]):
+            if not all([employee_id, report_date,company_id]):
                 return Response(
-                    {"detail": "employee_id and date are required."},
+                    {"detail": "employee_id, company_id and date are required."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
@@ -1804,6 +1822,15 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
+            try:
+                company = Company.objects.get(id=company_id)
+            except Company.DoesNotExist:
+                return Response(
+                    {"detail": f"Company with ID {company_id} not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            
             # Get employee with related data
             try:
                 employee = EmployeeBasicInformation.objects.select_related(
@@ -1815,9 +1842,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     {"detail": f"Employee with ID {employee_id} not found."},
                     status=status.HTTP_404_NOT_FOUND
                 )
-            
-            # Get company for biotime service
-            company = employee.employee_company
+
             attendance_settings = AttendanceSettings.objects.filter(company=company).first()
             strict_attendance = attendance_settings.strict_attendance
             if not company:
@@ -1896,6 +1921,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 changes={
                     'report_type': 'daily_attendance',
                     'employee_id': employee_id,
+                    'company_id': company_id,
                     'date': report_date,
                     'strict_attendance': strict_attendance,
                     'total_punches': len(all_punches)
