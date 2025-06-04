@@ -367,7 +367,7 @@ class DepartmentType(models.Model):
         verbose_name_plural = "Department Types"
     
     def __str__(self):
-        return f"{self.company} - {self.department_type}"
+        return f"{self.department_type} - {self.company}"
 class CompanyDepartment(models.Model):
     """Company department"""
     
@@ -399,6 +399,10 @@ class Designation(models.Model):
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name_plural = "Designations"
+        ordering=['designation_weight']
     
     def __str__(self):
         return f"{self.title} ({self.company.name})"
