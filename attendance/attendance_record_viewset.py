@@ -8,7 +8,7 @@ from django.db.models import Q
 from datetime import datetime, date, timedelta
 import uuid
 from .models import AttendanceRecord,AttendanceSettings
-from .serializers import AttendanceRecordSerializer
+from .serializers import AttendanceRecordSerializer,CompanyLocationSerializer
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
 from .biotime_service import BiotimeService
@@ -213,7 +213,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 'holiday_info': holiday_info,
                 'company': {
                     'id': company.id,
-                    'name': company.name
+                    'name': company.name,
+                    'company_location': CompanyLocationSerializer(CompanyLocation.objects.filter(company=company).first()).data
                 } if company else None,
                 'filters_applied': {
                     'company_id': company_id,
