@@ -1,7 +1,7 @@
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated,AllowAny
 from rest_framework.response import Response
 from django.db import transaction, IntegrityError
 from audit.models import CRUDLog
@@ -19,12 +19,17 @@ from .serializers import (
     DepartmentTypeSerializer
 )
 import os
+from django.db.models import Q,Count
 
 class AuditLogMixin:
     """Mixin to add audit logging functionality to viewsets"""
     
     def log_action(self, action, instance=None, changes=None):
         """Create an audit log entry"""
+        # Skip logging for anonymous users (when using AllowAny)
+        if not self.request.user.is_authenticated:
+            return
+            
         model_name = instance.__class__.__name__ if instance else self.queryset.model.__name__
         record_id = str(instance.pk) if instance else None
         
@@ -162,7 +167,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     
     queryset = Company.objects.all()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_companies(self, request):
@@ -490,7 +495,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     
     queryset = CompanyDepartment.objects.all()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_departments(self, request):
@@ -561,6 +566,406 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                 self.log_action('DELETE', department, department_data)
                 department.delete()
             return Response({'message': 'Department deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
+        except CompanyDepartment.DoesNotExist:
+            return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['GET'], url_path='get-department-employees', url_name='employees')
+    def get_department_employees(self, request, pk=None):
+        """Get all employees in a specific department with their designations."""
+        try:
+            department = CompanyDepartment.objects.get(pk=pk)
+            
+            # Get filter parameters
+            status_filter = request.query_params.get('status', 'Active')
+            search = request.query_params.get('search', '')
+            
+            # Filter employees
+            employees_query = EmployeeBasicInformation.objects.filter(
+                employee_department=department
+            ).select_related(
+                'employee_designation', 
+                'employee_company', 
+                'employee_appointment_location',
+                'employee_working_location'
+            )
+            
+            if status_filter and status_filter != 'All':
+                employees_query = employees_query.filter(employee_status=status_filter)
+            
+            if search:
+                employees_query = employees_query.filter(
+                    Q(employee_first_name__icontains=search) |
+                    Q(employee_last_name__icontains=search) |
+                    Q(employee_id__icontains=search)
+                )
+            
+            employees = employees_query.order_by('employee_designation__designation_weight', 'employee_id')
+            
+            employees_data = []
+            for emp in employees:
+                employees_data.append({
+                    'employee_id': emp.employee_id,
+                    'full_name': emp.employee_full_name(),
+                    'first_name': emp.employee_first_name,
+                    'middle_name': emp.employee_middle_name,
+                    'last_name': emp.employee_last_name,
+                    'status': emp.employee_status,
+                    'hiring_date': emp.employee_hiring_date,
+                    'joining_date': emp.employee_joining_date,
+                    'designation': {
+                        'id': emp.employee_designation.id,
+                        'title': emp.employee_designation.title,
+                        'weight': emp.employee_designation.designation_weight,
+                        'is_management': emp.employee_designation.is_management,
+                        'is_executive': emp.employee_designation.is_executive
+                    } if emp.employee_designation else None,
+                    'appointment_location': {
+                        'id': emp.employee_appointment_location.id,
+                        'name': emp.employee_appointment_location.name
+                    } if emp.employee_appointment_location else None,
+                    'working_location': {
+                        'id': emp.employee_working_location.id,
+                        'name': emp.employee_working_location.name
+                    } if emp.employee_working_location else None
+                })
+            
+            self.log_action('READ', department, {'operation': 'get_employees', 'count': len(employees_data)})
+            return Response({
+                'department': {
+                    'id': department.id,
+                    'name': department.name,
+                    'description': department.description
+                },
+                'total_employees': len(employees_data),
+                'employees': employees_data
+            }, status=status.HTTP_200_OK)
+            
+        except CompanyDepartment.DoesNotExist:
+            return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=True, methods=['GET'], url_path='all-designations', url_name='all-designations')
+    def get_all_designations(self, request, pk=None):
+        """Get all designations for a department."""
+        try:
+            department = CompanyDepartment.objects.get(pk=pk)
+            
+            designations = Designation.objects.filter(
+                Q(department=department) | Q(department__isnull=True),
+                company=department.company
+            ).order_by('designation_weight', 'title')
+            
+            designations_data = []
+            for designation in designations:
+                designations_data.append({
+                    'id': designation.id,
+                    'title': designation.title,
+                    'description': designation.description,
+                    'weight': designation.designation_weight,
+                    'is_management': designation.is_management,
+                    'is_executive': designation.is_executive,
+                    'department_specific': designation.department == department
+                })
+            
+            self.log_action('READ', department, {'operation': 'get_available_designations'})
+            return Response({
+                'department': department.name,
+                'designations': designations_data
+            }, status=status.HTTP_200_OK)
+            
+        except CompanyDepartment.DoesNotExist:
+            return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    
+    @action(detail=False, methods=['POST'], url_path='assign-employee-department', url_name='assign-employee')
+    def assign_employee_to_department(self, request):
+        """Assign or move employee to a department."""
+        employee_id = request.data.get('employee_id')
+        department_id = request.data.get('department_id')
+        designation_id = request.data.get('designation_id')
+        company_id = request.data.get('company_id')  # New company_id parameter
+        
+        if not employee_id or not department_id:
+            return Response({
+                'error': 'employee_id and department_id are required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            with transaction.atomic():
+                employee = EmployeeBasicInformation.objects.get(pk=employee_id)
+                department = CompanyDepartment.objects.get(pk=department_id)
+                
+                # If company_id is provided, validate all entities belong to this company
+                if company_id:
+                    try:
+                        company = Company.objects.get(pk=company_id)
+                        
+                        # Validate employee belongs to specified company
+                        if employee.employee_company != company:
+                            return Response({
+                                'error': f'Employee {employee_id} does not belong to company {company.name}'
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                        
+                        # Validate department belongs to specified company
+                        if department.company != company:
+                            return Response({
+                                'error': f'Department {department.name} does not belong to company {company.name}'
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                            
+                    except Company.DoesNotExist:
+                        return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
+                
+                # Validate department belongs to same company as employee (existing validation)
+                if department.company != employee.employee_company:
+                    return Response({
+                        'error': 'Department does not belong to employee company'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                
+                old_department = employee.employee_department
+                old_designation = employee.employee_designation
+                employee.employee_department = department
+                
+                # Optionally update designation
+                if designation_id:
+                    try:
+                        designation = Designation.objects.get(pk=designation_id)
+                        
+                        # Validate designation belongs to employee's company
+                        if designation.company != employee.employee_company:
+                            return Response({
+                                'error': 'Designation does not belong to employee company'
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                        
+                        # If company_id provided, also validate designation belongs to specified company
+                        if company_id and designation.company.id != int(company_id):
+                            return Response({
+                                'error': f'Designation {designation.title} does not belong to specified company'
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                        
+                        employee.employee_designation = designation
+                        
+                    except Designation.DoesNotExist:
+                        return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
+                
+                employee.save()
+                
+                # Enhanced logging with company information
+                log_changes = {
+                    'operation': 'assign_employee_to_department',
+                    'old_department': old_department.name if old_department else None,
+                    'new_department': department.name,
+                    'old_designation': old_designation.title if old_designation else None,
+                    'new_designation': employee.employee_designation.title if employee.employee_designation else None,
+                    'company': employee.employee_company.name if employee.employee_company else None,
+                    'specified_company_id': company_id
+                }
+                
+                if request.user.is_authenticated:
+                    self.log_action('UPDATE', employee, log_changes)
+                
+                return Response({
+                    'message': 'Employee assigned to department successfully',
+                    'employee': {
+                        'id': employee.employee_id,
+                        'name': employee.employee_full_name(),
+                        'company': employee.employee_company.name if employee.employee_company else None,
+                        'old_department': old_department.name if old_department else None,
+                        'new_department': department.name,
+                        'old_designation': old_designation.title if old_designation else None,
+                        'new_designation': employee.employee_designation.title if employee.employee_designation else None
+                    }
+                }, status=status.HTTP_200_OK)
+                
+        except EmployeeBasicInformation.DoesNotExist:
+            return Response({'error': 'Employee not found'}, status=status.HTTP_404_NOT_FOUND)
+        except CompanyDepartment.DoesNotExist:
+            return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=False, methods=['POST'], url_path='bulk-assign-employees-department', url_name='bulk-assign-employees')
+    def bulk_assign_employees(self, request):
+        """Bulk assign multiple employees to department with optional designation."""
+        employee_ids = request.data.get('employee_ids', [])
+        department_id = request.data.get('department_id')
+        designation_id = request.data.get('designation_id')  # Add designation_id parameter
+        company_id = request.data.get('company_id')
+        
+        if not employee_ids or not department_id:
+            return Response({
+                'error': 'employee_ids and department_id are required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        if not isinstance(employee_ids, list):
+            return Response({
+                'error': 'employee_ids must be a list'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            with transaction.atomic():
+                department = CompanyDepartment.objects.get(pk=department_id)
+                designation = None
+                
+                # If company_id is provided, validate department belongs to this company
+                if company_id:
+                    try:
+                        company = Company.objects.get(pk=company_id)
+                        
+                        # Validate department belongs to specified company
+                        if department.company != company:
+                            return Response({
+                                'error': f'Department {department.name} does not belong to company {company.name}'
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                            
+                    except Company.DoesNotExist:
+                        return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
+                
+                # Validate designation if provided
+                if designation_id:
+                    try:
+                        designation = Designation.objects.get(pk=designation_id)
+                        
+                        # Validate designation belongs to department's company
+                        if designation.company != department.company:
+                            return Response({
+                                'error': f'Designation {designation.title} does not belong to department company {department.company.name}'
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                        
+                        # If company_id provided, also validate designation belongs to specified company
+                        if company_id and designation.company.id != int(company_id):
+                            return Response({
+                                'error': f'Designation {designation.title} does not belong to specified company'
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                            
+                    except Designation.DoesNotExist:
+                        return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
+                
+                # Get employees
+                employees = EmployeeBasicInformation.objects.filter(employee_id__in=employee_ids)
+                
+                if len(employees) != len(employee_ids):
+                    found_ids = [emp.employee_id for emp in employees]
+                    missing_ids = [emp_id for emp_id in employee_ids if emp_id not in found_ids]
+                    return Response({
+                        'error': 'Some employees were not found',
+                        'missing_employee_ids': missing_ids
+                    }, status=status.HTTP_404_NOT_FOUND)
+                
+                # Track different types of results
+                updated_employees = []
+                skipped_employees = []
+                company_mismatch_employees = []
+                
+                for employee in employees:
+                    # If company_id provided, validate employee belongs to specified company
+                    if company_id and employee.employee_company.id != int(company_id):
+                        company_mismatch_employees.append({
+                            'employee_id': employee.employee_id,
+                            'name': employee.employee_full_name(),
+                            'current_company': employee.employee_company.name,
+                            'reason': f'Employee belongs to {employee.employee_company.name}, not specified company'
+                        })
+                        continue
+                    
+                    # Check if department belongs to same company as employee
+                    if department.company != employee.employee_company:
+                        skipped_employees.append({
+                            'employee_id': employee.employee_id,
+                            'name': employee.employee_full_name(),
+                            'employee_company': employee.employee_company.name,
+                            'department_company': department.company.name,
+                            'reason': 'Employee and department belong to different companies'
+                        })
+                        continue
+                    
+                    # Update employee department and designation
+                    old_dept = employee.employee_department
+                    old_designation = employee.employee_designation
+                    
+                    employee.employee_department = department
+                    
+                    # Update designation if provided
+                    if designation:
+                        employee.employee_designation = designation
+                    
+                    employee.save()
+                    
+                    updated_employees.append({
+                        'employee_id': employee.employee_id,
+                        'name': employee.employee_full_name(),
+                        'company': employee.employee_company.name,
+                        'old_department': old_dept.name if old_dept else None,
+                        'new_department': department.name,
+                        'old_designation': old_designation.title if old_designation else None,
+                        'new_designation': employee.employee_designation.title if employee.employee_designation else None
+                    })
+                
+                # Enhanced logging with detailed information
+                log_changes = {
+                    'operation': 'bulk_assign_employees',
+                    'total_requested': len(employee_ids),
+                    'successfully_updated': len(updated_employees),
+                    'skipped_company_mismatch': len(skipped_employees),
+                    'company_validation_failures': len(company_mismatch_employees),
+                    'department': department.name,
+                    'department_company': department.company.name,
+                    'designation': designation.title if designation else None,
+                    'designation_assigned': bool(designation_id),
+                    'specified_company_id': company_id,
+                    'requested_employee_ids': employee_ids
+                }
+                
+                if request.user.is_authenticated:
+                    self.log_action('UPDATE', department, log_changes)
+                
+                # Prepare response
+                assignment_message = f'department {department.name}'
+                if designation:
+                    assignment_message += f' with designation {designation.title}'
+                
+                response_data = {
+                    'message': f'Bulk assignment completed',
+                    'summary': {
+                        'total_requested': len(employee_ids),
+                        'successfully_assigned': len(updated_employees),
+                        'skipped_different_companies': len(skipped_employees),
+                        'company_validation_failures': len(company_mismatch_employees),
+                        'designation_assigned': bool(designation_id)
+                    },
+                    'assignment_details': {
+                        'department': {
+                            'id': department.id,
+                            'name': department.name,
+                            'company': department.company.name
+                        },
+                        'designation': {
+                            'id': designation.id,
+                            'title': designation.title,
+                            'is_management': designation.is_management,
+                            'is_executive': designation.is_executive
+                        } if designation else None
+                    },
+                    'updated_employees': updated_employees
+                }
+                
+                # Add skipped employees to response if any
+                if skipped_employees:
+                    response_data['skipped_employees'] = skipped_employees
+                
+                # Add company mismatch employees to response if any
+                if company_mismatch_employees:
+                    response_data['company_mismatch_employees'] = company_mismatch_employees
+                
+                # Determine response status and message
+                if len(updated_employees) == 0:
+                    response_data['message'] = 'No employees were assigned - all were skipped due to validation failures'
+                    status_code = status.HTTP_400_BAD_REQUEST
+                elif len(updated_employees) < len(employee_ids):
+                    response_data['message'] = f'Partial success: {len(updated_employees)} of {len(employee_ids)} employees assigned to {assignment_message}'
+                    status_code = status.HTTP_207_MULTI_STATUS  # Partial success
+                else:
+                    response_data['message'] = f'Successfully assigned all {len(updated_employees)} employees to {assignment_message}'
+                    status_code = status.HTTP_200_OK
+                
+                return Response(response_data, status=status_code)
+                    
         except CompanyDepartment.DoesNotExist:
             return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -641,6 +1046,165 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
                 self.log_action('DELETE', designation, designation_data)
                 designation.delete()
             return Response({'message': 'Designation deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
+        except Designation.DoesNotExist:
+            return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['POST'], url_path='assign-employee-designation', url_name='assign-employee')
+    def assign_employee_designation(self, request):
+        """Assign or update employee designation."""
+        employee_id = request.data.get('employee_id')
+        designation_id = request.data.get('designation_id')
+        
+        if not employee_id or not designation_id:
+            return Response({
+                'error': 'employee_id and designation_id are required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            with transaction.atomic():
+                employee = EmployeeBasicInformation.objects.get(pk=employee_id)
+                designation = Designation.objects.get(pk=designation_id)
+                
+                # Validate designation belongs to same company
+                if designation.company != employee.employee_company:
+                    return Response({
+                        'error': 'Designation does not belong to employee company'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                
+                # Update employee designation
+                old_designation = employee.employee_designation
+                employee.employee_designation = designation
+                employee.save()
+                
+                self.log_action('UPDATE', employee, {
+                    'operation': 'assign_employee_designation',
+                    'old_designation': old_designation.title if old_designation else None,
+                    'new_designation': designation.title
+                })
+                
+                return Response({
+                    'message': 'Employee designation updated successfully',
+                    'employee': {
+                        'id': employee.employee_id,
+                        'name': employee.employee_full_name(),
+                        'old_designation': old_designation.title if old_designation else None,
+                        'new_designation': designation.title
+                    }
+                }, status=status.HTTP_200_OK)
+                
+        except EmployeeBasicInformation.DoesNotExist:
+            return Response({'error': 'Employee not found'}, status=status.HTTP_404_NOT_FOUND)
+        except Designation.DoesNotExist:
+            return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=True, methods=['GET'], url_path='get-employees-desgignation', url_name='employees-designation')
+    def get_designation_employees(self, request, pk=None):
+        """Get all employees with a specific designation."""
+        try:
+            designation = Designation.objects.get(pk=pk)
+            
+            employees = EmployeeBasicInformation.objects.filter(
+                employee_designation=designation,
+                employee_status='Active'
+            ).select_related('employee_department', 'employee_company')
+            
+            employees_data = []
+            for emp in employees:
+                employees_data.append({
+                    'employee_id': emp.employee_id,
+                    'full_name': emp.employee_full_name(),
+                    'department': emp.employee_department.name if emp.employee_department else None,
+                    'status': emp.employee_status,
+                    'joining_date': emp.employee_joining_date
+                })
+            
+            self.log_action('READ', designation, {'operation': 'get_employees'})
+            return Response({
+                'designation': {
+                    'id': designation.id,
+                    'title': designation.title,
+                    'is_management': designation.is_management,
+                    'is_executive': designation.is_executive
+                },
+                'total_employees': len(employees_data),
+                'employees': employees_data
+            }, status=status.HTTP_200_OK)
+            
+        except Designation.DoesNotExist:
+            return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=False, methods=['GET'], url_path='by-department/(?P<department_id>[^/.]+)', url_name='by-department')
+    def get_by_department(self, request, department_id=None):
+        """Get all designations for a specific department."""
+        try:
+            if department_id == 'null':
+                designations = Designation.objects.filter(department__isnull=True)
+            else:
+                department = CompanyDepartment.objects.get(pk=department_id)
+                designations = Designation.objects.filter(
+                    Q(department=department) | Q(department__isnull=True),
+                    company=department.company
+                )
+            
+            designations = designations.order_by('designation_weight', 'title')
+            serializer = DesignationSerializer(designations, many=True)
+            
+            self.log_action('READ', changes={'operation': 'get_by_department', 'department_id': department_id})
+            return Response({
+                'department_id': department_id,
+                'designations': serializer.data
+            }, status=status.HTTP_200_OK)
+            
+        except CompanyDepartment.DoesNotExist:
+            return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=False, methods=['POST'], url_path='bulk-assign-employees', url_name='bulk-assign-employees')
+    def bulk_assign_employee_designations(self, request):
+        """Bulk assign designation to multiple employees."""
+        employee_ids = request.data.get('employee_ids', [])
+        designation_id = request.data.get('designation_id')
+        
+        if not employee_ids or not designation_id:
+            return Response({
+                'error': 'employee_ids and designation_id are required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            with transaction.atomic():
+                designation = Designation.objects.get(pk=designation_id)
+                employees = EmployeeBasicInformation.objects.filter(employee_id__in=employee_ids)
+                
+                if len(employees) != len(employee_ids):
+                    return Response({
+                        'error': 'Some employees were not found'
+                    }, status=status.HTTP_404_NOT_FOUND)
+                
+                updated_employees = []
+                for employee in employees:
+                    if designation.company != employee.employee_company:
+                        continue  # Skip employees from different companies
+                    
+                    old_designation = employee.employee_designation
+                    employee.employee_designation = designation
+                    employee.save()
+                    
+                    updated_employees.append({
+                        'employee_id': employee.employee_id,
+                        'name': employee.employee_full_name(),
+                        'old_designation': old_designation.title if old_designation else None,
+                        'new_designation': designation.title
+                    })
+                
+                self.log_action('UPDATE', designation, {
+                    'operation': 'bulk_assign_employees',
+                    'employee_count': len(updated_employees)
+                })
+                
+                return Response({
+                    'message': f'Successfully assigned {designation.title} to {len(updated_employees)} employees',
+                    'updated_employees': updated_employees
+                }, status=status.HTTP_200_OK)
+                
         except Designation.DoesNotExist:
             return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
 
