@@ -11,7 +11,7 @@ from .models import AttendanceRecord, AttendanceSettings, WorkShift,BioTime
 from employee.models import EmployeeBasicInformation, EmployeeWorkSchedule
 from business_company.models import Company
 import os
-
+from .serializers import AttendanceRecordSerializer
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -323,12 +323,13 @@ class BiotimeService:
                                 
                                 if session_out and session_out > session_in:
                                     session_minutes = int((session_out - session_in).total_seconds() / 60)
-                                    total_working_minutes += session_minutes
-                                    work_sessions.append({
-                                        'in': session_in,
-                                        'out': session_out,
-                                        'minutes': session_minutes
-                                    })
+                                    if session_minutes >= 5:
+                                        total_working_minutes += session_minutes
+                                        work_sessions.append({
+                                            'in': session_in,
+                                            'out': session_out,
+                                            'minutes': session_minutes
+                                        })
 
                         working_hours = 0
                         overtime_hours = 0
@@ -531,7 +532,7 @@ class BiotimeService:
                             'notes': notes
                         }
                     )
-                    
+                    attendance_record_serilizer = AttendanceRecordSerializer(attendance_record).data
                     processed_count += 1
                     self.logger.info(f"{'Created' if created else 'Updated'} attendance for {emp_code}")
 
@@ -546,7 +547,8 @@ class BiotimeService:
         return {
             'processed_count': processed_count,
             'error_count': error_count,
-            'errors': errors
+            'errors': errors,
+            'attendance_record_serilizer':attendance_record_serilizer
         }
     
     def determine_attendance_status(self, employee: EmployeeBasicInformation, date: datetime.date, check_in_time: datetime.datetime) -> str:
@@ -682,7 +684,15 @@ class BiotimeService:
             )
             return employee
         except EmployeeBasicInformation.DoesNotExist:
-            pass
+            #looking up with companyprefix and ID only
+            try:
+                employee = EmployeeBasicInformation.objects.get(
+                employee_id=f"{self.company.employee_id_prefix}{emp_code}",
+                employee_company=self.company
+                )
+                return employee
+            except EmployeeBasicInformation.DoesNotExist:
+                pass
         
         # STEP 2: Check if it's just a number (no letters/prefixes)
         if re.match(r'^\d+$', emp_code):

@@ -13,7 +13,7 @@ from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
 from .biotime_service import BiotimeService
 from business_company.models import Company, Holiday
-
+import pytz
 
 class AttendanceRecordViewSet(viewsets.ModelViewSet):
     """
@@ -385,9 +385,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 employee=employee,
                 date__range=[start_date, end_date]
             ).order_by('date')
-            
             # Initialize BiotimeService if strict_attendance is enabled
-            biotime_service = None
+            biotime_service = BiotimeService(company.pk)
             if strict_attendance:
                 try:
                     company_id = company.id
@@ -409,7 +408,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 effective_from__lte=end_date,
                 effective_to__gte=start_date
             ).first()
-            
             # Calculate duty duration from work schedule
             duty_duration_hours = 0
             if work_schedule and work_schedule.workshift:
@@ -435,7 +433,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             holiday_days = []
             weekend_days = []
             working_days_count = 0
-            
             # Create a record for each day of the month
             current_date = start_date
             while current_date <= end_date:
@@ -553,11 +550,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             record_data = {
                                 'employee_id': employee.employee_id,
                                 'first_name': employee.employee_first_name,
-                                'department_name': employee.employee_department.department_name if employee.employee_department else 'N/A',
+                                'department_name': employee.employee_department.name if employee.employee_department else 'N/A',
                                 'date': current_date.strftime('%Y-%m-%d'),
                                 'weekday': weekday,
-                                'clock_in': attendance_record.check_in_time.strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
-                                'clock_out': attendance_record.check_out_time.strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                                'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                                'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
                                 'all_punches': all_punches,  # All punch times with details
                                 'total_punches': len(all_punches),
                                 'duty_duration_hours': f"{duty_duration_hours:.2f}",
@@ -578,11 +575,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             record_data = {
                                 'employee_id': employee.employee_id,
                                 'first_name': employee.employee_first_name,
-                                'department_name': employee.employee_department.department_name if employee.employee_department else 'N/A',
+                                'department_name': employee.employee_department.name if employee.employee_department else 'N/A',
                                 'date': current_date.strftime('%Y-%m-%d'),
                                 'weekday': weekday,
-                                'clock_in': attendance_record.check_in_time.strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
-                                'clock_out': attendance_record.check_out_time.strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                                'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                                'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
                                 'all_punches': [],
                                 'total_punches': 0,
                                 'punch_fetch_error': str(e),
@@ -604,11 +601,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         record_data = {
                             'employee_id': employee.employee_id,
                             'first_name': employee.employee_first_name,
-                            'department_name': employee.employee_department.department_name if employee.employee_department else 'N/A',
+                            'department_name': employee.employee_department.name if employee.employee_department else 'N/A',
                             'date': current_date.strftime('%Y-%m-%d'),
                             'weekday': weekday,
-                            'clock_in': attendance_record.check_in_time.strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
-                            'clock_out': attendance_record.check_out_time.strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                            'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                            'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
                             'duty_duration_hours': f"{duty_duration_hours:.2f}",
                             'total_worked_hours': f"{worked_hours:.2f}",
                             'regular_hours': f"{regular_hours:.2f}",
@@ -627,7 +624,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     base_record = {
                         'employee_id': employee.employee_id,
                         'first_name': employee.employee_first_name,
-                        'department_name': employee.employee_department.department_name if employee.employee_department else 'N/A',
+                        'department_name': employee.employee_department.name if employee.employee_department else 'N/A',
                         'date': current_date.strftime('%Y-%m-%d'),
                         'weekday': weekday,
                         'clock_in': '--:--:--',
@@ -699,7 +696,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'full_name': employee.employee_full_name(),
                     'first_name': employee.employee_first_name,
                     'last_name': employee.employee_last_name,
-                    'department': employee.employee_department.department_name if employee.employee_department else 'N/A',
+                    'department': employee.employee_department.name if employee.employee_department else 'N/A',
                     'company': company.name if company else 'N/A'
                 },
                 'report_period': {
@@ -983,8 +980,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     daily_record = {
                         'date': current_date.strftime('%Y-%m-%d'),
                         'weekday': weekday,
-                        'clock_in': attendance_record.check_in_time.strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
-                        'clock_out': attendance_record.check_out_time.strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                        'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                        'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
                         'duty_duration_hours': f"{duty_duration_hours:.2f}",
                         'total_worked_hours': f"{daily_hours:.2f}",
                         'regular_hours': f"{regular_hours:.2f}",
@@ -1256,7 +1253,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'full_name': employee.employee_full_name(),
                     'first_name': employee.employee_first_name,
                     'last_name': employee.employee_last_name,
-                    'department': employee.employee_department.department_name if employee.employee_department else 'N/A',
+                    'department': employee.employee_department.name if employee.employee_department else 'N/A',
                     'company': company.name if company else 'N/A'
                 },
                 'report_date': {
@@ -1264,8 +1261,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'weekday': target_date.strftime('%A')
                 },
                 'attendance_data': {
-                    'clock_in': attendance_record.check_in_time.strftime('%H:%M:%S') if attendance_record and attendance_record.check_in_time else '--:--:--',
-                    'clock_out': attendance_record.check_out_time.strftime('%H:%M:%S') if attendance_record and attendance_record.check_out_time else '--:--:--',
+                    'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                    'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
                     'total_worked_hours': f"{worked_hours:.2f}",
                     'regular_hours': f"{regular_hours:.2f}",
                     'overtime_hours': f"{overtime_hours:.2f}",
