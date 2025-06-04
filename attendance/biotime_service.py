@@ -9,7 +9,7 @@ from django.utils import timezone
 import time
 from .models import AttendanceRecord, AttendanceSettings, WorkShift,BioTime
 from employee.models import EmployeeBasicInformation, EmployeeWorkSchedule
-from business_company.models import Company
+from business_company.models import Company,Holiday
 import os
 from .serializers import AttendanceRecordSerializer
 
@@ -198,11 +198,15 @@ class BiotimeService:
         return deduped_records
     
     def process_employee_attendance(self, biotime_records: List[Dict], date: str, company_id: Optional[str] = None, strict_attendance=False):
-
-        """Process BioTime records and create/update AttendanceRecord entries."""
+        """Process BioTime records and create/update AttendanceRecord entries with work shift logic."""
         processed_count = 0
         error_count = 0
         errors = []
+        
+        # Parse attendance date
+        attendance_date = datetime.datetime.strptime(date, '%Y-%m-%d').date()
+        current_date = datetime.datetime.now().date()
+        current_time = timezone.now()
         
         # Group records by employee
         employee_punches = {}
@@ -237,11 +241,7 @@ class BiotimeService:
                     # Sort punches by time
                     sorted_punches = sorted(punches, key=lambda x: x['punch_time'])
                     
-                    # Parse attendance date
-                    attendance_date = datetime.datetime.strptime(date, '%Y-%m-%d').date()
-
-                    # Get work schedule and shift end time
-                    six_pm_datetime = datetime.datetime.combine(attendance_date, datetime.time(18, 0))
+                    # Get work schedule and shift information
                     work_schedule = EmployeeWorkSchedule.objects.filter(
                         employee=employee,
                         is_current=True,
@@ -249,34 +249,58 @@ class BiotimeService:
                         effective_to__gte=attendance_date
                     ).first()
 
-                    work_shift = None
-                    employee_shift_end = six_pm_datetime
+                    # Determine work shift times
                     if work_schedule and work_schedule.workshift:
                         work_shift = work_schedule.workshift
-                        employee_shift_end = datetime.datetime.combine(attendance_date, work_shift.end_time)
+                        shift_start_time = work_shift.start_time
+                        shift_end_time = work_shift.end_time
+                        is_night_shift = work_shift.is_night_shift
+                        grace_period_minutes = work_shift.grace_period_minutes
+                        break_duration_minutes = work_shift.break_duration_minutes
+                    else:
+                        # Default work shift (8AM - 6PM)
+                        shift_start_time = datetime.time(8, 0)
+                        shift_end_time = datetime.time(18, 0)
+                        is_night_shift = False
+                        grace_period_minutes = 15  # Default grace period
+                        break_duration_minutes = 60  # Default break duration
 
+                    # Create shift datetime objects for the attendance date
+                    shift_start_datetime = timezone.make_aware(datetime.datetime.combine(attendance_date, shift_start_time))
+                    shift_end_datetime = timezone.make_aware(datetime.datetime.combine(attendance_date, shift_end_time))
+                    
+                    # Handle night shifts that cross midnight
+                    if is_night_shift and shift_end_time <= shift_start_time:
+                        shift_end_datetime = shift_end_datetime + datetime.timedelta(days=1)
+                    
+                    # Calculate grace time
+                    grace_time = shift_start_datetime + datetime.timedelta(minutes=grace_period_minutes)
+                    
+                    # Check if the date is a holiday
+                    is_holiday = Holiday.is_date_off(self.company, attendance_date)
+                    
                     if strict_attendance:
                         # STRICT ATTENDANCE MODE - Handle multiple check-ins/outs with sessions
-                        
                         check_ins = []
                         check_outs = []
 
                         # Assume odd punches are IN, even punches are OUT
                         for i, punch in enumerate(sorted_punches):
                             punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                            if timezone.is_naive(punch_time):
+                                punch_time = timezone.make_aware(punch_time)
                             if i % 2 == 0:  # Even index (0, 2, 4...) = IN
                                 check_ins.append(punch_time)
                             else:  # Odd index (1, 3, 5...) = OUT
                                 check_outs.append(punch_time)
 
-                        print("Printing check in array")
-                        print(check_ins)
-                        print("Printing checkout array")
-                        print(check_outs)
-
                         check_in_time = check_ins[0] if check_ins else None
-                        # Determine attendance status
-                        status = self.determine_attendance_status(employee, attendance_date, check_in_time) if check_in_time else 'absent'
+                        
+                        # Determine attendance status based on work shift
+                        status = self.determine_attendance_status_with_shift(
+                            employee, attendance_date, check_in_time, shift_start_datetime, 
+                            grace_time, is_holiday
+                        ) if check_in_time else ('holiday' if is_holiday else 'absent')
 
                         check_out_time = None
                         if check_in_time:
@@ -285,26 +309,16 @@ class BiotimeService:
                                 check_out_time = check_outs[-1]  # Use the last checkout
                             else:
                                 # No checkout punches found - handle missing checkout
-                                today = datetime.datetime.now().date()
-                                current_time = timezone.now()
-                                
-                                if attendance_date == today:
-                                    # Today's attendance - employee hasn't checked out yet
-                                    if current_time.time() < employee_shift_end.time():
-                                        # Still within shift - leave check_out_time as None for live calculation
-                                        check_out_time = None
-                                    else:
-                                        # Past shift end - assume they left at shift end
-                                        check_out_time = employee_shift_end
-                                else:
-                                    # Past date - assume they forgot to checkout, set to shift end
-                                    check_out_time = employee_shift_end
+                                check_out_time = self.determine_missing_checkout_time(
+                                    attendance_date, current_date, current_time, 
+                                    shift_end_datetime, check_in_time
+                                )
 
                         total_working_minutes = 0
                         work_sessions = []
 
-                        # Calculate work sessions only if we're not doing live calculation
-                        if check_out_time is not None:
+                        # Calculate work sessions
+                        if check_out_time is not None or (attendance_date == current_date and check_in_time):
                             # Process all check-in/check-out pairs
                             for i in range(len(check_ins)):
                                 session_in = check_ins[i]
@@ -316,13 +330,17 @@ class BiotimeService:
                                 else:
                                     # No matching checkout for this check-in
                                     if i == len(check_ins) - 1:  # This is the last check-in
-                                        session_out = check_out_time  # Use the final checkout time we determined
+                                        if attendance_date == current_date and check_out_time is None:
+                                            # Still working - use current time
+                                            session_out = current_time
+                                        else:
+                                            session_out = check_out_time  # Use the final checkout time we determined
                                     else:
                                         # This shouldn't happen in normal cases, but handle it gracefully
                                         continue
                                 
                                 if session_out and session_out > session_in:
-                                    session_minutes = int((session_out - session_in).total_seconds() / 60)
+                                    session_minutes = ((session_out - session_in).total_seconds() / 60)
                                     if session_minutes >= 5:
                                         total_working_minutes += session_minutes
                                         work_sessions.append({
@@ -331,77 +349,18 @@ class BiotimeService:
                                             'minutes': session_minutes
                                         })
 
-                        working_hours = 0
-                        overtime_hours = 0
-                        break_minutes = 0
-
-                        # Handle live calculation for today when no checkout
-                        if check_out_time is None and attendance_date == datetime.datetime.now().date():
-                            # Employee is still working - calculate live hours with no overtime
-                            current_time = timezone.now()
-                            if current_time > check_in_time:
-                                working_hours = (current_time - check_in_time).total_seconds() / 3600
-                                overtime_hours = 0  # No overtime for live calculation
-                                
-                                work_sessions = [{
-                                    'in': check_in_time,
-                                    'out': current_time,
-                                    'minutes': int((current_time - check_in_time).total_seconds() / 60)
-                                }]
-                        elif total_working_minutes > 0:
-                            # Normal calculation when we have checkout time
-                            try:
-                                if work_schedule and work_schedule.workshift:
-                                    work_shift = work_schedule.workshift
-                                    
-                                    # Calculate standard shift duration
-                                    shift_start = datetime.datetime.combine(attendance_date, work_shift.start_time)
-                                    shift_end = datetime.datetime.combine(attendance_date, work_shift.end_time)
-                                    
-                                    # Handle night shifts
-                                    if work_shift.is_night_shift and work_shift.end_time <= work_shift.start_time:
-                                        shift_end = shift_end + datetime.timedelta(days=1)
-                                    
-                                    # Standard work minutes (excluding scheduled break)
-                                    standard_shift_duration = (shift_end - shift_start).total_seconds() / 60
-                                    standard_work_minutes = int(standard_shift_duration - work_shift.break_duration_minutes)
-                                    standard_work_hours = standard_work_minutes / 60
-                                    
-                                    # Calculate break time taken (time between sessions)
-                                    if len(work_sessions) > 1:
-                                        for i in range(len(work_sessions) - 1):
-                                            break_start = work_sessions[i]['out']
-                                            break_end = work_sessions[i + 1]['in']
-                                            break_minutes += int((break_end - break_start).total_seconds() / 60)
-                                    
-                                    # Working hours
-                                    working_hours = total_working_minutes / 60
-
-                                    tolerance = 0.5
-                                    if working_hours > 0:
-                                        if abs(working_hours - (standard_work_hours/2)) <= tolerance:
-                                            status = "half day"
-                                    
-                                    # Overtime calculation (only if not live calculation)
-                                    if check_out_time is not None:
-                                        overtime_minutes = max(0, total_working_minutes - standard_work_minutes)
-                                        overtime_hours = overtime_minutes / 60
-                                    else:
-                                        overtime_hours = 0  # No overtime for live calculation
-                                        
-                                else:
-                                    # No work schedule found
-                                    working_hours = total_working_minutes / 60
-                                    self.logger.warning(f"No work schedule found for employee {emp_code} on {attendance_date}")
-                                    
-                            except Exception as e:
-                                working_hours = total_working_minutes / 60
-                                self.logger.error(f"Error calculating work hours for {emp_code}: {str(e)}")
+                        # Calculate working hours and overtime
+                        working_hours, overtime_hours, break_minutes = self.calculate_work_hours_with_shift(
+                            total_working_minutes, work_sessions, shift_start_datetime, 
+                            shift_end_datetime, break_duration_minutes, attendance_date, current_date
+                        )
 
                         # Build session details for notes
                         session_details = []
                         for session in work_sessions:
-                            if check_out_time is None and attendance_date == datetime.datetime.now().date() and session == work_sessions[-1]:
+                            if (attendance_date == current_date and 
+                                session == work_sessions[-1] and 
+                                check_out_time is None):
                                 # Live session - show as ongoing
                                 session_details.append(f"{session['in'].strftime('%H:%M')}-ongoing")
                             else:
@@ -410,7 +369,7 @@ class BiotimeService:
                         notes = f"Auto-imported from BioTime. Sessions: {', '.join(session_details) if session_details else 'None'}. "
                         notes += f"Total punches: {len(sorted_punches)} (IN: {len(check_ins)}, OUT: {len(check_outs)}). "
 
-                        if check_out_time is None and attendance_date == datetime.datetime.now().date():
+                        if attendance_date == current_date and check_out_time is None:
                             notes += f"Still working (live calculation)"
                         elif len(check_outs) == 0:
                             notes += f"Missing checkout - assumed shift end"
@@ -421,15 +380,20 @@ class BiotimeService:
 
                     else:
                         # NON-STRICT ATTENDANCE MODE - Simple first IN, last OUT logic
-                        
-                        punches = []
-                        for i, punch in enumerate(sorted_punches):
+                        punches_datetime = []
+                        for punch in sorted_punches:
                             punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
-                            punches.append(punch_time)
+                            if timezone.is_naive(punch_time):
+                                punch_time = timezone.make_aware(punch_time)
+                            punches_datetime.append(punch_time)
 
-                        check_in_time = punches[0] if len(punches) > 0 else None
-                        # Determine attendance status
-                        status = self.determine_attendance_status(employee, attendance_date, check_in_time) if check_in_time else 'absent'
+                        check_in_time = punches_datetime[0] if len(punches_datetime) > 0 else None
+                        
+                        # Determine attendance status based on work shift
+                        status = self.determine_attendance_status_with_shift(
+                            employee, attendance_date, check_in_time, shift_start_datetime, 
+                            grace_time, is_holiday
+                        ) if check_in_time else ('holiday' if is_holiday else 'absent')
 
                         check_out_time = None
                         total_working_minutes = 0
@@ -439,80 +403,47 @@ class BiotimeService:
                         
                         if check_in_time:
                             # Determine if we have a valid checkout
-                            if len(punches) > 1 and punches[0] != punches[-1]:
-                                check_out_time = punches[-1]
+                            if (len(punches_datetime) > 1 and punches_datetime[0] != punches_datetime[-1] and (punches_datetime[-1] - punches_datetime[0]).total_seconds() >= 300): #mus tbe 5min gap
+                                check_out_time = punches_datetime[-1]
                             else:
-                                check_out_time = None
+                                check_out_time = self.determine_missing_checkout_time(
+                                    attendance_date, current_date, current_time, 
+                                    shift_end_datetime, check_in_time
+                                )
                             
-                            # Handle missing checkout time
-                            if check_out_time is None:
-                                today = datetime.datetime.now().date()
-                                current_time = timezone.now()
-                                
-                                if attendance_date == today:
-                                    # Today's attendance - employee hasn't checked out yet
-                                    if current_time.time() < employee_shift_end.time():
-                                        # Still within shift - calculate hours up to now, no overtime
-                                        working_hours = (current_time - check_in_time).total_seconds() / 3600
-                                        overtime_hours = 0
-                                        # Don't set check_out_time - they're still working
-                                    else:
-                                        # Past shift end - assume they left at shift end
-                                        check_out_time = employee_shift_end
-                                else:
-                                    # Past date - assume they forgot to checkout, set to shift end
-                                    check_out_time = employee_shift_end
-                            
-                            # Calculate total working time if we have checkout time
+                            # Calculate total working time
                             if check_out_time:
-                                total_working_minutes = int((check_out_time - check_in_time).total_seconds() / 60)
-                                
-                                if total_working_minutes > 0:
-                                    try:
-                                        if work_schedule and work_schedule.workshift:
-                                            work_shift = work_schedule.workshift
-                                            
-                                            # Calculate standard shift duration
-                                            shift_start = datetime.datetime.combine(attendance_date, work_shift.start_time)
-                                            shift_end = datetime.datetime.combine(attendance_date, work_shift.end_time)
-                                            
-                                            # Handle night shifts
-                                            if work_shift.is_night_shift and work_shift.end_time <= work_shift.start_time:
-                                                shift_end = shift_end + datetime.timedelta(days=1)
-                                            
-                                            # Standard work minutes (excluding scheduled break)
-                                            standard_shift_duration = (shift_end - shift_start).total_seconds() / 60
-                                            standard_work_minutes = int(standard_shift_duration - work_shift.break_duration_minutes)
-                                            standard_work_hours = standard_work_minutes / 60
-                                            
-                                            working_hours = total_working_minutes / 60
+                                total_working_minutes = ((check_out_time - check_in_time).total_seconds() / 60)
+                            elif attendance_date == current_date:
+                                # Still working today - calculate up to current time
+                                total_working_minutes = ((current_time - check_in_time).total_seconds() / 60)
+                                check_out_time = None  # Keep as None to indicate still working
+                            
+                            # Calculate working hours and overtime
+                            if total_working_minutes > 0:
+                                working_hours, overtime_hours, _ = self.calculate_work_hours_with_shift(
+                                    total_working_minutes, [], shift_start_datetime, 
+                                    shift_end_datetime, break_duration_minutes, attendance_date, current_date
+                                )
 
-                                            tolerance = 0.5
-                                            if working_hours > 0:
-                                                if abs(working_hours - (standard_work_hours/2)) <= tolerance:
-                                                    status = "half day"
-                                            
-                                            # Calculate overtime (only if they actually checked out or it's a past date)
-                                            if attendance_date != datetime.datetime.now().date() or check_out_time:
-                                                overtime_minutes = max(0, total_working_minutes - standard_work_minutes)
-                                                overtime_hours = overtime_minutes / 60
-                                            else:
-                                                # Still working today - no overtime calculation
-                                                overtime_hours = 0
-                                                
-                                        else:
-                                            # No work schedule found
-                                            working_hours = total_working_minutes / 60
-                                            self.logger.warning(f"No work schedule found for employee {emp_code} on {attendance_date}")
-                                            
-                                    except Exception as e:
-                                        working_hours = total_working_minutes / 60
-                                        self.logger.error(f"Error calculating work hours for {emp_code}: {str(e)}")
-
-                            # Build notes
-                            notes = f"Auto-imported from BioTime. "
-                            notes += f"Total punches: {len(sorted_punches)} (IN: {check_in_time}, OUT: {check_out_time or 'Still working' if attendance_date == datetime.datetime.now().date() else 'Missing - assumed shift end'}). "
+                            if attendance_date == current_date and check_out_time is None:
+                                checkout_status = 'Still working'
+                            elif len(punches_datetime) <= 1:
+                                checkout_status = 'Missing - assumed shift end'
+                            else:
+                                checkout_status = check_out_time
+                            notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)} (IN: {check_in_time}, OUT: {checkout_status}). "
                             print(notes)
+
+                    # Handle half-day detection
+                    if working_hours > 0:
+                        standard_work_duration = (shift_end_datetime - shift_start_datetime).total_seconds() / 3600
+                        standard_work_hours = max(0, standard_work_duration - (break_duration_minutes / 60))
+                        half_day_threshold = standard_work_hours / 2
+                        tolerance = 0.5
+                        
+                        if abs(working_hours - half_day_threshold) <= tolerance:
+                            status = "half day"
 
                     # Create or update attendance record
                     attendance_record, created = AttendanceRecord.objects.update_or_create(
@@ -523,7 +454,7 @@ class BiotimeService:
                             'check_out_time': check_out_time,
                             'status': status,
                             'check_in_method': 'biometric',
-                            'check_out_method': 'biometric' if check_out_time else None,
+                            'check_out_method': 'biometric' if check_out_time else '',
                             'check_in_location': sorted_punches[0].get('area_alias', 'Unknown') if sorted_punches else 'Unknown',
                             'check_out_location': sorted_punches[-1].get('area_alias', 'Unknown') if len(sorted_punches) > 1 else 'Unknown',
                             'is_regularized': False,
@@ -548,9 +479,110 @@ class BiotimeService:
             'processed_count': processed_count,
             'error_count': error_count,
             'errors': errors,
-            'attendance_record_serilizer':attendance_record_serilizer
+            'attendance_record_serilizer': attendance_record_serilizer
         }
     
+    def determine_attendance_status_with_shift(self, employee, date, check_in_time, shift_start_datetime, grace_time, is_holiday):
+        """Determine attendance status based on work shift and check-in time."""
+        try:
+            if is_holiday:
+                return 'holiday'
+            
+            if not check_in_time:
+                return 'absent'
+            
+            # Compare actual check-in with grace time
+            if check_in_time <= grace_time:
+                return 'present'
+            else:
+                return 'late'
+                    
+        except Exception as e:
+            self.logger.error(f"Error determining attendance status: {str(e)}")
+            return 'present'  # Default to present on error
+
+    def determine_missing_checkout_time(self, attendance_date, current_date, current_time, shift_end_datetime, check_in_time):
+        """Determine checkout time when no checkout punch is found."""
+        try:
+            if attendance_date == current_date:
+                # Today's attendance - employee hasn't checked out yet
+                if current_time.time() < shift_end_datetime.time():
+                    # Still within shift - return None for live calculation
+                    return None
+                else:
+                    # Past shift end - assume they left at shift end
+                    return shift_end_datetime
+            else:
+                # Past date - assume they forgot to checkout, set to shift end
+                return shift_end_datetime
+        except Exception as e:
+            self.logger.error(f"Error determining missing checkout time: {str(e)}")
+            return shift_end_datetime
+
+    def calculate_work_hours_with_shift(self, total_working_minutes, work_sessions, shift_start_datetime, shift_end_datetime, break_duration_minutes, attendance_date, current_date):
+        """Calculate working hours and overtime based on work shift."""
+        try:
+            # Calculate standard shift duration in hours
+            standard_shift_duration = (shift_end_datetime - shift_start_datetime).total_seconds() / 3600
+            standard_work_hours = max(0, standard_shift_duration - (break_duration_minutes / 60))
+            print("standark_work_hours")
+            print(standard_work_hours)
+            
+            # Calculate break time taken (for strict mode with sessions)
+            break_minutes = 0
+            if len(work_sessions) > 1:
+                for i in range(len(work_sessions) - 1):
+                    break_start = work_sessions[i]['out']
+                    break_end = work_sessions[i + 1]['in']
+                    break_minutes += int((break_end - break_start).total_seconds() / 60)
+            else:
+                # For non-strict mode, use scheduled break if work time exceeds break duration
+                if total_working_minutes > break_duration_minutes:
+                    break_minutes = break_duration_minutes
+            # Calculate net working hours
+            net_working_minutes = max(0, total_working_minutes - break_minutes)
+            working_hours = net_working_minutes / 60
+
+            # Calculate overtime (only if not live calculation for current date)
+            overtime_hours = 0
+            if attendance_date != current_date or any(session.get('out') for session in work_sessions if session.get('out') != timezone.now()):
+                overtime_hours = max(0, working_hours - standard_work_hours)
+            
+            return round(working_hours, 2), round(overtime_hours, 2), break_minutes
+            
+        except Exception as e:
+            self.logger.error(f"Error calculating work hours: {str(e)}")
+            working_hours = total_working_minutes / 60
+            return round(working_hours, 2), 0, 0
+
+    def handle_overnight_attendance(self, employee, punches, attendance_date, next_work_day_start):
+        """Handle attendance that extends past midnight into the next work day."""
+        try:
+            # Filter punches that are within the current work period
+            current_day_start = datetime.datetime.combine(attendance_date, datetime.time(0, 0))
+            next_day_start = current_day_start + datetime.timedelta(days=1)
+            
+            # Separate punches by day
+            current_day_punches = []
+            next_day_punches = []
+            
+            for punch in punches:
+                punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                if punch_time.date() == attendance_date:
+                    current_day_punches.append(punch)
+                elif punch_time.date() == attendance_date + datetime.timedelta(days=1):
+                    # Check if punch is before next work day starts
+                    if punch_time < next_work_day_start:
+                        current_day_punches.append(punch)  # Include in current day's work
+                    else:
+                        next_day_punches.append(punch)  # Part of next day's work
+            
+            return current_day_punches, next_day_punches
+            
+        except Exception as e:
+            self.logger.error(f"Error handling overnight attendance: {str(e)}")
+            return punches, []
+
     def determine_attendance_status(self, employee: EmployeeBasicInformation, date: datetime.date, check_in_time: datetime.datetime) -> str:
         """Determine attendance status based on employee's work schedule and check-in time."""
         try:
