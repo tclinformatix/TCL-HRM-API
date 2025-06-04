@@ -664,26 +664,36 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         """Edit an existing manual attendance record."""
         try:
             # Get data from request
-            attendance_record_id = request.data.get('attendance_record_id')
             employee_id = request.data.get('employee_id')
             date_str = request.data.get('date')
             
-            # Validate identification parameters - need at least one method to identify the record
-            if not attendance_record_id:
+        
+            # Get the attendance record
+            attendance_record = None
+            
+            # Find by employee_id and date
+            try:
+                target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
+            except ValueError:
                 return Response(
-                    {"detail": "Attendance_record_id is required."},
+                    {"detail": "Invalid date format. Use YYYY-MM-DD."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            
-            # Get the attendance record
-            attendance_record = None
-
             try:
-                attendance_record = AttendanceRecord.objects.get(id=attendance_record_id)
+                employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+                attendance_record = AttendanceRecord.objects.get(
+                    employee=employee,
+                    date=target_date
+                )
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response(
+                    {"detail": f"Employee with ID {employee_id} not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
             except AttendanceRecord.DoesNotExist:
                 return Response(
-                    {"detail": f"Attendance record with ID {attendance_record_id} not found."},
+                    {"detail": f"Attendance record for employee {employee_id} on {date_str} not found."},
                     status=status.HTTP_404_NOT_FOUND
                 )
             
