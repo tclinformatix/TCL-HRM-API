@@ -352,7 +352,8 @@ class BiotimeService:
                         # Calculate working hours and overtime
                         working_hours, overtime_hours, break_minutes = self.calculate_work_hours_with_shift(
                             total_working_minutes, work_sessions, shift_start_datetime, 
-                            shift_end_datetime, break_duration_minutes, attendance_date, current_date
+                            shift_end_datetime, break_duration_minutes, attendance_date, current_date,
+                            is_holiday
                         )
 
                         # Build session details for notes
@@ -423,7 +424,8 @@ class BiotimeService:
                             if total_working_minutes > 0:
                                 working_hours, overtime_hours, _ = self.calculate_work_hours_with_shift(
                                     total_working_minutes, [], shift_start_datetime, 
-                                    shift_end_datetime, break_duration_minutes, attendance_date, current_date
+                                    shift_end_datetime, break_duration_minutes, attendance_date, current_date,
+                                    is_holiday
                                 )
 
                             if attendance_date == current_date and check_out_time is None:
@@ -444,6 +446,8 @@ class BiotimeService:
                         
                         if abs(working_hours - half_day_threshold) <= tolerance:
                             status = "half day"
+                            if is_holiday:
+                                status = "half day"
 
                     # Create or update attendance record
                     attendance_record, created = AttendanceRecord.objects.update_or_create(
@@ -519,34 +523,38 @@ class BiotimeService:
             self.logger.error(f"Error determining missing checkout time: {str(e)}")
             return shift_end_datetime
 
-    def calculate_work_hours_with_shift(self, total_working_minutes, work_sessions, shift_start_datetime, shift_end_datetime, break_duration_minutes, attendance_date, current_date):
+    def calculate_work_hours_with_shift(self, total_working_minutes, work_sessions, shift_start_datetime, shift_end_datetime, break_duration_minutes, attendance_date, current_date,is_holiday = False):
         """Calculate working hours and overtime based on work shift."""
         try:
             # Calculate standard shift duration in hours
             standard_shift_duration = (shift_end_datetime - shift_start_datetime).total_seconds() / 3600
             standard_work_hours = max(0, standard_shift_duration - (break_duration_minutes / 60))
-            print("standark_work_hours")
-            print(standard_work_hours)
             
             # Calculate break time taken (for strict mode with sessions)
-            break_minutes = 0
-            if len(work_sessions) > 1:
-                for i in range(len(work_sessions) - 1):
-                    break_start = work_sessions[i]['out']
-                    break_end = work_sessions[i + 1]['in']
-                    break_minutes += int((break_end - break_start).total_seconds() / 60)
-            else:
-                # For non-strict mode, use scheduled break if work time exceeds break duration
-                if total_working_minutes > break_duration_minutes:
-                    break_minutes = break_duration_minutes
-            # Calculate net working hours
-            net_working_minutes = max(0, total_working_minutes - break_minutes)
-            working_hours = net_working_minutes / 60
+            if not is_holiday:
+                break_minutes = 0
+                if len(work_sessions) > 1:
+                    for i in range(len(work_sessions) - 1):
+                        break_start = work_sessions[i]['out']
+                        break_end = work_sessions[i + 1]['in']
+                        break_minutes += int((break_end - break_start).total_seconds() / 60)
+                else:
+                    # For non-strict mode, use scheduled break if work time exceeds break duration
+                    if total_working_minutes > break_duration_minutes:
+                        break_minutes = break_duration_minutes
+                # Calculate net working hours
+                net_working_minutes = max(0, total_working_minutes - break_minutes)
+                working_hours = net_working_minutes / 60
 
-            # Calculate overtime (only if not live calculation for current date)
-            overtime_hours = 0
-            if attendance_date != current_date or any(session.get('out') for session in work_sessions if session.get('out') != timezone.now()):
-                overtime_hours = max(0, working_hours - standard_work_hours)
+                # Calculate overtime (only if not live calculation for current date)
+                overtime_hours = 0
+                if attendance_date != current_date or any(session.get('out') for session in work_sessions if session.get('out') != timezone.now()):
+                    overtime_hours = max(0, working_hours - standard_work_hours)
+            else:
+                break_minutes = 0
+                working_hours = total_working_minutes / 60
+                overtime_hours = total_working_minutes / 60
+            
             
             return round(working_hours, 2), round(overtime_hours, 2), break_minutes
             
