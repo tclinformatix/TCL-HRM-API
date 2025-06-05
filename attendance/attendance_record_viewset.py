@@ -246,7 +246,22 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             company_id = request.query_params.get('company_id')
             location_id = request.query_params.get('location_id')
             department_id = request.query_params.get('department_id')
+            date_str = request.query_params.get('date')
+
+            if not date_str:
+                return Response(
+                    {"detail": "Date parameter is required."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             
+            try:
+                target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
+            except ValueError:
+                return Response(
+                    {"detail": "Invalid date format. Use YYYY-MM-DD."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
             # Validate required parameters
             if not company_id:
                 return Response(
@@ -306,6 +321,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Prepare employee data
             employees_data = []
             for employee in employee_queryset:
+                employee_attendance = AttendanceRecord.objects.filter(date=target_date,employee=employee).first()
+                employee_attendance_data = AttendanceRecordSerializer(employee_attendance).data
                 employee_data = {
                     'employee_id': employee.employee_id,
                     'full_name': employee.employee_full_name(),
@@ -320,7 +337,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'title': employee.employee_designation.title if employee.employee_designation else 'N/A'
                     },
                     'status': employee.employee_status,
-                    'joining_date': employee.employee_joining_date.strftime('%Y-%m-%d') if employee.employee_joining_date else None
+                    'joining_date': employee.employee_joining_date.strftime('%Y-%m-%d') if employee.employee_joining_date else None,
+                    'attendance_record':employee_attendance_data
                 }
                 employees_data.append(employee_data)
             
@@ -573,7 +591,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         overtime_hours = max(0, work_hours - standard_hours)
                     
                     # Create attendance record
-                    attendance_record = AttendanceRecord.objects.create(
+                    attendance_record, created = AttendanceRecord.objects.update_or_create(
                         employee=employee,
                         date=target_date,
                         check_in_time=check_in_time,
