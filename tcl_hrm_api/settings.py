@@ -80,6 +80,9 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     # CRUD Logging Middleware for employee app
     'employee.audit_utils.AuditLogMiddleware',
+    # Permissions Middleware
+    'manage_permissions.check_permissions_middleware.CreteAndCheckPermissionsMiddleware',
+    
 ]
 
 ROOT_URLCONF = 'tcl_hrm_api.urls'
