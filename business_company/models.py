@@ -142,7 +142,7 @@ class Company(models.Model):
     legal_name = models.CharField(max_length=255, blank=True)
     trading_name = models.CharField(max_length=255, blank=True)
     short_name = models.CharField(max_length=50, blank=True,help_text="Enter the short name of the company which will be used to generate the Employee ID")
-    employee_id_prefix = models.CharField(max_length=10, blank=True, help_text="Enter the employee ID prefix which will be used to generate the Employee ID")
+    employee_id_prefix = models.CharField(max_length=10, blank=True, help_text="Enter the employee ID prefix which will be used to generate the Employee ID",default='')
     company_type = models.CharField(max_length=30, choices=COMPANY_TYPES, default='LLC')
     registration_number = models.CharField(max_length=100, blank=True)
     tax_id = models.CharField(max_length=100, blank=True)
@@ -297,7 +297,7 @@ class CompanyLocation(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE)
     name = models.CharField(max_length=255)
     location_type = models.CharField(max_length=10, choices=LOCATION_TYPES, default='HQ')
-    location_id_prefix=models.IntegerField(default=0, help_text="Enter the location ID prefix which will be used to generate the Employee ID",null=False, blank=False)
+    location_id_prefix=models.CharField(default='', help_text="Enter the location ID prefix which will be used to generate the Employee ID",null=False, blank=False)
     
     address_line1 = models.CharField(max_length=255)
     address_line2 = models.CharField(max_length=255, blank=True)
@@ -340,6 +340,7 @@ class CompanyDepartment(models.Model):
     location=models.ForeignKey(CompanyLocation, on_delete=models.SET_NULL, null=True, blank=True,)
     name = models.CharField(max_length=100)
     department_type = models.ManyToManyField(DepartmentType,null=True, blank=True)
+    department_id_prefix=models.CharField(default='', help_text="Enter the department ID prefix which will be used to generate the Employee ID",null=False, blank=False)
     description = models.TextField(blank=True)
     parent_department = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, verbose_name='Parent Department')
     
