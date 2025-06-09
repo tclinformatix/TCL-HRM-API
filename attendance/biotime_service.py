@@ -12,6 +12,7 @@ from employee.models import EmployeeBasicInformation, EmployeeWorkSchedule
 from business_company.models import Company,Holiday
 import os
 from .serializers import AttendanceRecordSerializer
+from service_leave_management.models import LeaveRequest
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -308,6 +309,10 @@ class BiotimeService:
                             grace_time, is_holiday
                         ) if check_in_time else ('holiday' if is_holiday else 'absent')
 
+                        on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=date, leave_end_date__gte=date, status='Approved').exists()
+                        if on_leave:
+                            status = 'on leave'
+
                         check_out_time = None
                         if check_in_time:
                             # Determine the final checkout time
@@ -401,6 +406,10 @@ class BiotimeService:
                             employee, attendance_date, check_in_time, shift_start_datetime, 
                             grace_time, is_holiday
                         ) if check_in_time else ('holiday' if is_holiday else 'absent')
+
+                        on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=date, leave_end_date__gte=date, status='Approved').exists()
+                        if on_leave:
+                            status = 'on leave'
 
                         check_out_time = None
                         total_working_minutes = 0
