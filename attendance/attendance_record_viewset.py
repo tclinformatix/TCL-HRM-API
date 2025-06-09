@@ -2296,7 +2296,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             response = HttpResponse(
                 content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
             )
-            response['Content-Disposition'] = f'attachment; filename="Attendance_Report_{employee.employee_id}_{start_date.strftime("%Y_%m")}.xlsx"'
+            response['Content-Disposition'] = f'attachment; filename="{employee.employee_id}_{start_date.strftime("%Y_%m")}_Attendance_Report.xlsx"'
             
             # Save workbook to response
             wb.save(response)
