@@ -1,0 +1,286 @@
+# celery_beat.py
+from celery.schedules import crontab
+from django_celery_beat.models import PeriodicTask, CrontabSchedule
+from django.utils import timezone
+from datetime import datetime, time
+import json
+import logging
+
+from .models import AttendanceSettings, WorkShift
+from business_company.models import Company
+
+logger = logging.getLogger(__name__)
+
+
+def setup_attendance_schedules():
+    """
+    Set up Celery Beat schedules for all companies based on their attendance settings.
+    This should be called when attendance settings are created or updated.
+    """
+    try:
+        # Get all companies with attendance settings
+        companies_with_settings = AttendanceSettings.objects.select_related('company').all()
+        
+        for settings in companies_with_settings:
+            if 'biometric' in settings.tracking_methods:
+                setup_company_attendance_schedule(settings)
+                logger.info(f"Set up attendance schedule for {settings.company.name}")
+        
+        return True
+    except Exception as e:
+        logger.error(f"Error setting up attendance schedules: {str(e)}")
+        return False
+
+
+def setup_company_attendance_schedule(attendance_settings):
+    """
+    Set up Celery Beat schedule for a specific company.
+    Now handles multiple work shifts properly.
+    """
+    company = attendance_settings.company
+    
+    # Get all work shifts for the company, ordered by start time
+    company_shifts = WorkShift.objects.filter(
+        company=company
+    ).order_by('start_time')
+    
+    if not company_shifts.exists():
+        logger.warning(f"No work shifts found for company {company.name}")
+        return
+    
+    # Use the earliest shift for the main attendance processing
+    earliest_shift = company_shifts.first()
+    
+    # Calculate run time (start time + grace period from attendance settings)
+    start_hour = earliest_shift.start_time.hour
+    start_minute = earliest_shift.start_time.minute + earliest_shift.grace_period_minutes
+
+    print(start_hour)
+    print(start_minute)
+    
+    # Handle minute overflow
+    if start_minute >= 60:
+        start_hour += start_minute // 60
+        start_minute = start_minute % 60
+    
+    # Create crontab schedules for each working day
+    for day_name in attendance_settings.working_days:
+        day_number = get_weekday_number(day_name)
+        
+        if day_number is not None:
+            # Create or update crontab schedule for attendance processing
+            schedule, created = CrontabSchedule.objects.get_or_create(
+                minute=start_minute,
+                hour=start_hour,
+                day_of_week=day_number,
+                day_of_month='*',
+                month_of_year='*'
+            )
+
+            print("Crontab Schedule:")
+            print(schedule.minute)
+            print(schedule.hour)
+            
+            # Create or update periodic task for attendance processing
+            task_name = f"attendance_{company.id}_{day_name}"
+            
+            PeriodicTask.objects.update_or_create(
+                name=task_name,
+                defaults={
+                    'task': 'attendance.tasks.process_company_attendance',
+                    'crontab': schedule,
+                    'args': json.dumps([str(company.id)]),
+                    'kwargs': json.dumps({}),
+                    'enabled': True,
+                    'description': f'Process attendance for {company.name} on {day_name} (Based on earliest shift: {earliest_shift.name})'
+                }
+            )
+            
+            logger.info(f"Created/updated attendance task for {company.name} on {day_name}")
+    
+    # Set up late arrival checks for each shift
+    for shift in company_shifts:
+        setup_late_check_for_shift(company, shift, attendance_settings.working_days)
+
+
+def setup_late_check_for_shift(company, workshift, working_days):
+    """
+    Set up late arrival check for a specific workshift.
+    """
+    # Calculate late check time (30 minutes after shift start + grace period)
+    late_check_minute = workshift.start_time.minute + workshift.grace_period_minutes + 30
+    late_check_hour = workshift.start_time.hour
+    
+    # Handle minute overflow
+    if late_check_minute >= 60:
+        late_check_hour += late_check_minute // 60
+        late_check_minute = late_check_minute % 60
+    
+    # Handle hour overflow
+    if late_check_hour >= 24:
+        late_check_hour = late_check_hour % 24
+    
+    for day_name in working_days:
+        day_number = get_weekday_number(day_name)
+        
+        if day_number is not None:
+            # Create late check schedule
+            late_schedule, created = CrontabSchedule.objects.get_or_create(
+                minute=late_check_minute,
+                hour=late_check_hour,
+                day_of_week=day_number,
+                day_of_month='*',
+                month_of_year='*'
+            )
+            
+            # Create late check task with shift-specific name
+            late_task_name = f"late_check_{company.id}_{workshift.id}_{day_name}"
+            
+            PeriodicTask.objects.update_or_create(
+                name=late_task_name,
+                defaults={
+                    'task': 'attendance.tasks.check_late_arrivals',
+                    'crontab': late_schedule,
+                    'args': json.dumps([str(company.id)]),
+                    'kwargs': json.dumps({'workshift_id': str(workshift.id)}),
+                    'enabled': True,
+                    'description': f'Check late arrivals for {company.name} - {workshift.name} on {day_name}'
+                }
+            )
+            
+            logger.info(f"Created/updated late check task for {company.name} - {workshift.name} on {day_name}")
+
+
+def update_company_attendance_schedule(company_id):
+    """
+    Update attendance schedule for a specific company when settings change.
+    Now handles both attendance settings and workshift changes.
+    """
+    try:
+        # Clean up ALL old tasks for this company (attendance and late checks)
+        old_attendance_tasks = PeriodicTask.objects.filter(
+            name__startswith=f"attendance_{company_id}_"
+        )
+        old_late_tasks = PeriodicTask.objects.filter(
+            name__startswith=f"late_check_{company_id}_"
+        )
+        
+        # Count for logging
+        total_old_tasks = old_attendance_tasks.count() + old_late_tasks.count()
+        
+        # Delete old tasks
+        old_attendance_tasks.delete()
+        old_late_tasks.delete()
+        
+        logger.info(f"Deleted {total_old_tasks} old tasks for company {company_id}")
+        
+        # Check if company has attendance settings
+        try:
+            attendance_settings = AttendanceSettings.objects.get(company_id=company_id)
+            
+            # Only set up new schedule if biometric tracking is enabled
+            if 'biometric' in attendance_settings.tracking_methods:
+                setup_company_attendance_schedule(attendance_settings)
+                logger.info(f"Successfully updated attendance schedules for company {company_id}")
+            else:
+                logger.info(f"Biometric tracking not enabled for company {company_id} - schedules not created")
+                
+        except AttendanceSettings.DoesNotExist:
+            logger.warning(f"No attendance settings found for company {company_id} - schedules not created")
+        
+        return True
+        
+    except Exception as e:
+        logger.error(f"Error updating company attendance schedule for {company_id}: {str(e)}")
+        return False
+
+
+def disable_company_attendance_schedule(company_id):
+    """
+    Disable attendance schedule for a company.
+    Now handles both attendance and late check tasks.
+    """
+    try:
+        # Find all attendance and late check tasks for this company
+        attendance_tasks = PeriodicTask.objects.filter(
+            name__startswith=f"attendance_{company_id}_"
+        )
+        late_check_tasks = PeriodicTask.objects.filter(
+            name__startswith=f"late_check_{company_id}_"
+        )
+        
+        # Disable and delete them
+        total_tasks = attendance_tasks.count() + late_check_tasks.count()
+        
+        attendance_tasks.delete()
+        late_check_tasks.delete()
+        
+        logger.info(f"Disabled and deleted {total_tasks} attendance tasks for company {company_id}")
+        return True
+        
+    except Exception as e:
+        logger.error(f"Error disabling company attendance schedule for {company_id}: {str(e)}")
+        return False
+
+
+def get_weekday_number(day_name):
+    """
+    Convert day name to crontab day number.
+    Sunday = 0, Monday = 1, ..., Saturday = 6
+    """
+    day_map = {
+        'sunday': 0,
+        'monday': 1,
+        'tuesday': 2,
+        'wednesday': 3,
+        'thursday': 4,
+        'friday': 5,
+        'saturday': 6
+    }
+    return day_map.get(day_name.lower())
+
+
+def create_daily_report_schedule():
+    """
+    Create a daily report generation schedule that runs at end of day.
+    """
+    # Run at 6 PM every day
+    schedule, created = CrontabSchedule.objects.get_or_create(
+        minute=0,
+        hour=18,
+        day_of_week='*',
+        day_of_month='*',
+        month_of_year='*'
+    )
+    
+    PeriodicTask.objects.update_or_create(
+        name='daily_attendance_report_all_companies',
+        defaults={
+            'task': 'attendance.tasks.generate_all_companies_daily_report',
+            'crontab': schedule,
+            'enabled': True,
+            'description': 'Generate daily attendance reports for all companies'
+        }
+    )
+
+
+def cleanup_orphaned_schedules():
+    """
+    Clean up orphaned crontab schedules that are no longer used by any periodic tasks.
+    Call this periodically to keep the database clean.
+    """
+    try:
+        # Find CrontabSchedules that are not referenced by any PeriodicTask
+        orphaned_schedules = CrontabSchedule.objects.filter(
+            periodictask__isnull=True
+        )
+        
+        count = orphaned_schedules.count()
+        orphaned_schedules.delete()
+        
+        logger.info(f"Cleaned up {count} orphaned crontab schedules")
+        return count
+        
+    except Exception as e:
+        logger.error(f"Error cleaning up orphaned schedules: {str(e)}")
+        return 0

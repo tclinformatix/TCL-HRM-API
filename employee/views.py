@@ -28,7 +28,7 @@ from .serializers import (
     EmployeeDetailSerializer
 )
 from .audit_utils import AuditLogMixin
-import json
+import json,os
 
 
 class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -44,7 +44,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_all(self, request):
         """Fetch all employees"""
         queryset = self.get_queryset()
-        serializer = EmployeeBasicInformationSerializer(queryset, many=True)
+        serializer = EmployeeBasicInformationSerializer(queryset, many=True,context={'request': request})
         
         # Log the read action
         self.log_action(
@@ -61,7 +61,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch a single employee by ID"""
         try:
             employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
-            serializer = EmployeeBasicInformationSerializer(employee)
+            serializer = EmployeeBasicInformationSerializer(employee,context={'request': request})
             
             # Log the read action
             self.log_action(
@@ -80,7 +80,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch detailed information for a single employee"""
         try:
             employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
-            serializer = EmployeeDetailSerializer(employee)
+            serializer = EmployeeDetailSerializer(employee,context={'request': request})
             
             # Log the read action
             self.log_action(
@@ -97,7 +97,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['post'])
     def create_employee(self, request):
         """Create a new employee"""
-        serializer = EmployeeBasicInformationSerializer(data=request.data)
+        serializer = EmployeeBasicInformationSerializer(data=request.data,context={'request': request})
         
         if serializer.is_valid():
             with transaction.atomic():
@@ -122,9 +122,9 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
             
             # Get old data for change tracking
-            old_data = EmployeeBasicInformationSerializer(employee).data
-            
-            serializer = EmployeeBasicInformationSerializer(employee, data=request.data)
+            old_data = EmployeeBasicInformationSerializer(employee,context={'request': request}).data
+        
+            serializer = EmployeeBasicInformationSerializer(employee,data=request.data,context={'request': request})
             if serializer.is_valid():
                 with transaction.atomic():
                     serializer.save()
@@ -154,9 +154,71 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
             
             # Get data for logging before deleting
-            employee_data = EmployeeBasicInformationSerializer(employee).data
+            employee_data = EmployeeBasicInformationSerializer(employee,context={'request': request}).data
             
             with transaction.atomic():
+
+                if employee.employee_photo:
+                    path = employee.employee_photo.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                educational_info = EmployeeEducationalInformation.objects.filter(employee_id=employee).first()
+                if educational_info:
+                    if educational_info.employee_bachelor_certificate:
+                        path = educational_info.employee_bachelor_certificate.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+
+                    if educational_info.employee_diploma_certificate:
+                        path = educational_info.employee_diploma_certificate.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+
+                    if educational_info.employee_hsc_certificate:
+                        path = educational_info.employee_hsc_certificate.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+
+                    if educational_info.employee_phd_certificate:
+                        path = educational_info.employee_phd_certificate.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+
+                    if educational_info.employee_ssc_certificate:
+                        path = educational_info.employee_ssc_certificate.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+
+                    if educational_info.employee_master_certificate:
+                        path = educational_info.employee_master_certificate.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+
+                work_experience = EmployeeWorkExperience.objects.filter(employee_id=employee).first()
+                if work_experience:
+                    if work_experience.employee_previous_organization_experience_certificate:
+                        path = work_experience.employee_previous_organization_experience_certificate.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+
+                nationality_info = EmployeeNationalityInformation.objects.filter(employee_id = employee).first()
+                if nationality_info:
+                    if nationality_info.employee_passport_scanned_copy:
+                        path = nationality_info.employee_passport_scanned_copy.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+
+                    if nationality_info.employee_national_id_scanned_copy:
+                        path = nationality_info.employee_national_id_scanned_copy.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+
+                    if nationality_info.employee_other_nationality_document:
+                        path = nationality_info.employee_other_nationality_document.path
+                        if os.path.isfile(path):
+                            os.remove(path)  
+   
                 employee.delete()
                 
                 # Log the delete action
@@ -309,7 +371,7 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_all(self, request):
         """Fetch all employee educational information"""
         queryset = self.get_queryset()
-        serializer = EmployeeEducationalInformationSerializer(queryset, many=True)
+        serializer = EmployeeEducationalInformationSerializer(queryset, many=True,context={'request': request})
         
         # Log the read action
         self.log_action(
@@ -326,7 +388,7 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch educational information for a single employee"""
         try:
             educational_info = get_object_or_404(EmployeeEducationalInformation, employee_id=pk)
-            serializer = EmployeeEducationalInformationSerializer(educational_info)
+            serializer = EmployeeEducationalInformationSerializer(educational_info,context={'request': request})
             
             # Log the read action
             self.log_action(
@@ -343,7 +405,7 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['post'])
     def create_educational_info(self, request):
         """Create educational information for an employee"""
-        serializer = EmployeeEducationalInformationSerializer(data=request.data)
+        serializer = EmployeeEducationalInformationSerializer(data=request.data,context={'request': request})
         
         if serializer.is_valid():
             with transaction.atomic():
@@ -368,9 +430,9 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             educational_info = get_object_or_404(EmployeeEducationalInformation, employee_id=pk)
             
             # Get old data for change tracking
-            old_data = EmployeeEducationalInformationSerializer(educational_info).data
+            old_data = EmployeeEducationalInformationSerializer(educational_info,context={'request': request}).data
             
-            serializer = EmployeeEducationalInformationSerializer(educational_info, data=request.data)
+            serializer = EmployeeEducationalInformationSerializer(educational_info, data=request.data,context={'request': request})
             if serializer.is_valid():
                 with transaction.atomic():
                     serializer.save()
@@ -400,9 +462,39 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             educational_info = get_object_or_404(EmployeeEducationalInformation, employee_id=pk)
             
             # Get data for logging before deleting
-            educational_info_data = EmployeeEducationalInformationSerializer(educational_info).data
+            educational_info_data = EmployeeEducationalInformationSerializer(educational_info,context={'request': request}).data
             
             with transaction.atomic():
+                if educational_info.employee_bachelor_certificate:
+                    path = educational_info.employee_bachelor_certificate.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if educational_info.employee_diploma_certificate:
+                    path = educational_info.employee_diploma_certificate.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if educational_info.employee_hsc_certificate:
+                    path = educational_info.employee_hsc_certificate.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if educational_info.employee_phd_certificate:
+                    path = educational_info.employee_phd_certificate.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if educational_info.employee_ssc_certificate:
+                    path = educational_info.employee_ssc_certificate.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if educational_info.employee_master_certificate:
+                    path = educational_info.employee_master_certificate.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
                 educational_info.delete()
                 
                 # Log the delete action
@@ -431,7 +523,7 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_all(self, request):
         """Fetch all employee work experience information"""
         queryset = self.get_queryset()
-        serializer = EmployeeWorkExperienceSerializer(queryset, many=True)
+        serializer = EmployeeWorkExperienceSerializer(queryset, many=True,context={'request': request})
         
         # Log the read action
         self.log_action(
@@ -448,7 +540,7 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch work experience for a single employee"""
         try:
             work_experience = get_object_or_404(EmployeeWorkExperience, employee_id=pk)
-            serializer = EmployeeWorkExperienceSerializer(work_experience)
+            serializer = EmployeeWorkExperienceSerializer(work_experience,context={'request': request})
             
             # Log the read action
             self.log_action(
@@ -465,7 +557,7 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['post'])
     def create_work_experience(self, request):
         """Create work experience for an employee"""
-        serializer = EmployeeWorkExperienceSerializer(data=request.data)
+        serializer = EmployeeWorkExperienceSerializer(data=request.data,context={'request': request})
         
         if serializer.is_valid():
             with transaction.atomic():
@@ -490,9 +582,9 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
             work_experience = get_object_or_404(EmployeeWorkExperience, employee_id=pk)
             
             # Get old data for change tracking
-            old_data = EmployeeWorkExperienceSerializer(work_experience).data
+            old_data = EmployeeWorkExperienceSerializer(work_experience,context={'request': request}).data
             
-            serializer = EmployeeWorkExperienceSerializer(work_experience, data=request.data)
+            serializer = EmployeeWorkExperienceSerializer(work_experience, data=request.data,context={'request': request})
             if serializer.is_valid():
                 with transaction.atomic():
                     serializer.save()
@@ -522,9 +614,15 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
             work_experience = get_object_or_404(EmployeeWorkExperience, employee_id=pk)
             
             # Get data for logging before deleting
-            work_experience_data = EmployeeWorkExperienceSerializer(work_experience).data
+            work_experience_data = EmployeeWorkExperienceSerializer(work_experience,context={'request': request}).data
             
             with transaction.atomic():
+
+                if work_experience.employee_previous_organization_experience_certificate:
+                    path = work_experience.employee_previous_organization_experience_certificate.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
                 work_experience.delete()
                 
                 # Log the delete action
@@ -554,7 +652,7 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_all(self, request):
         """Fetch all employee nationality information"""
         queryset = self.get_queryset()
-        serializer = EmployeeNationalityInformationSerializer(queryset, many=True)
+        serializer = EmployeeNationalityInformationSerializer(queryset, many=True,context={'request': request})
         
         # Log the read action
         self.log_action(
@@ -571,7 +669,7 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch nationality information for a single employee"""
         try:
             nationality_info = get_object_or_404(EmployeeNationalityInformation, employee_id=pk)
-            serializer = EmployeeNationalityInformationSerializer(nationality_info)
+            serializer = EmployeeNationalityInformationSerializer(nationality_info,context={'request': request})
             
             # Log the read action
             self.log_action(
@@ -588,7 +686,7 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['post'])
     def create_nationality_info(self, request):
         """Create nationality information for an employee"""
-        serializer = EmployeeNationalityInformationSerializer(data=request.data)
+        serializer = EmployeeNationalityInformationSerializer(data=request.data,context={'request': request})
         
         if serializer.is_valid():
             with transaction.atomic():
@@ -613,9 +711,9 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             nationality_info = get_object_or_404(EmployeeNationalityInformation, employee_id=pk)
             
             # Get old data for change tracking
-            old_data = EmployeeNationalityInformationSerializer(nationality_info).data
+            old_data = EmployeeNationalityInformationSerializer(nationality_info,context={'request': request}).data
             
-            serializer = EmployeeNationalityInformationSerializer(nationality_info, data=request.data)
+            serializer = EmployeeNationalityInformationSerializer(nationality_info, data=request.data,context={'request': request})
             if serializer.is_valid():
                 with transaction.atomic():
                     serializer.save()
@@ -645,9 +743,25 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             nationality_info = get_object_or_404(EmployeeNationalityInformation, employee_id=pk)
             
             # Get data for logging before deleting
-            nationality_info_data = EmployeeNationalityInformationSerializer(nationality_info).data
+            nationality_info_data = EmployeeNationalityInformationSerializer(nationality_info,context={'request': request}).data
             
             with transaction.atomic():
+
+                if nationality_info.employee_passport_scanned_copy:
+                    path = nationality_info.employee_passport_scanned_copy.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if nationality_info.employee_national_id_scanned_copy:
+                    path = nationality_info.employee_national_id_scanned_copy.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if nationality_info.employee_other_nationality_document:
+                    path = nationality_info.employee_other_nationality_document.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
                 nationality_info.delete()
                 
                 # Log the delete action

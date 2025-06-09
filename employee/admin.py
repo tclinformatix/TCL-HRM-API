@@ -19,10 +19,10 @@ class EmployeeBasicInformationAdmin(admin.ModelAdmin):
         'employee_id',
         'employee_first_name',
         'employee_last_name',
-        'employee_company',
-        'employee_working_location',
-        'employee_department',
-        'employee_designation',
+        'employee_company__name',          # Fixed: specify the field to search in Company model
+        'employee_working_location__name', # Fixed: specify the field to search in CompanyLocation model
+        'employee_department__name',       # Fixed: specify the field to search in CompanyDepartment model
+        'employee_designation__title',     # Fixed: specify the field to search in CompanyDesignation model
         )
     list_filter=(
         'employee_status',
@@ -244,4 +244,11 @@ class EmployeeBankInformationAdmin(admin.ModelAdmin):
 
 @admin.register(EmployeeWorkSchedule)
 class EmployeeWorkScheduleAdmin(admin.ModelAdmin):
-    pass
+    list_display = [
+        'employee',
+        'workshift',
+        'effective_from',
+        'effective_to',
+        'is_current',
+        'created_at'
+    ]

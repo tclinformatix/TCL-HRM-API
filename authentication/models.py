@@ -3,7 +3,6 @@ from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, Permis
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 import uuid
-from employee.models import EmployeeBasicInformation
 
 class CustomUserManager(BaseUserManager):
     
@@ -37,7 +36,7 @@ class HRMUser(AbstractBaseUser, PermissionsMixin):
     
     # Link to employee if applicable - renamed field to avoid clash with employee_id
     employee_profile = models.OneToOneField(
-        EmployeeBasicInformation, 
+        'employee.EmployeeBasicInformation', 
         on_delete=models.SET_NULL, 
         null=True, 
         blank=True,

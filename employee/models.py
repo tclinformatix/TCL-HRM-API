@@ -128,7 +128,13 @@ class EmployeeBasicInformation(models.Model):
             self.employee_middle_name,
             self.employee_last_name
         ]
-        return " ".join(part for part in name_parts if part)
+        # Handle None, empty strings, NaN, and convert to string
+        valid_parts = []
+        for part in name_parts:
+            if part is not None and str(part).strip() and str(part).lower() != 'nan':
+                valid_parts.append(str(part).strip())
+        
+        return " ".join(valid_parts)
     
     def employee_formatted_name(self):
         name_parts = [
@@ -346,7 +352,7 @@ class EmployeeBankInformation(models.Model):
     bank_address=models.TextField(null=True,blank=True,verbose_name="Bank Address")
     
     account_holder_name=models.CharField(max_length=100,null=True,blank=True,verbose_name="Account Holder Name")
-    account_number=models.CharField(max_length=20,null=False,blank=False,verbose_name="Account Number")
+    account_number=models.CharField(max_length=50,null=False,blank=False,verbose_name="Account Number")
     account_type=models.CharField(max_length=20,choices=ACCOUNT_TYPE,default='Salary',verbose_name="Account Type")
     
     class Meta:

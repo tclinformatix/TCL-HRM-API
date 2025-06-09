@@ -9,6 +9,7 @@ from audit.models import CRUDLog
 from .serializers import AttendanceSettingsSerializer
 from rest_framework.permissions import AllowAny
 from decimal import Decimal
+from business_company.models import Company
 
 class AttendanceSettingsViewSet(viewsets.ModelViewSet):
     """
@@ -68,7 +69,7 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
             self.create_log(
                 request=request,
                 action='READ',
-                model_name='EmployeeWorkSchedule',
+                model_name='AttendanceSettings',
                 record_id=None,
                 changes={'query_params': request.query_params.dict()}
             )
@@ -77,25 +78,46 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @action(detail=True, methods=['get'], url_path='get-attendance-settings-id')
-    def get_attendance_settings_by_id(self, request, pk=None):
-        """Retrieve a specific attendance settings by ID."""
+    @action(detail=False, methods=['get'], url_path='company/(?P<company_id>[^/.]+)/get-attendance-settings-id')
+    def get_attendance_settings_by_company(self, request, company_id=None):
+        """Retrieve attendance settings for a specific company."""
         try:
-            instance = self.get_object()
-            serializer = self.get_serializer(instance)
+            # Verify company exists and get attendance settings
+            company = Company.objects.get(id=company_id)
+            attendance_settings = company.attendance_settings
+            
+            serializer = self.get_serializer(attendance_settings)
             
             # Log the read action
             self.create_log(
                 request=request,
                 action='READ',
-                model_name='EmployeeWorkSchedule',
-                record_id=instance.id,
-                changes={'id': instance.id}
+                model_name='AttendanceSettings',
+                record_id=attendance_settings.id,
+                changes={'company_id': company_id}
             )
             
-            return Response(serializer.data)
+            return Response({
+                'company_id': company_id,
+                'company_name': company.name if hasattr(company, 'name') else 'Unknown',
+                'attendance_settings': serializer.data
+            })
+            
+        except Company.DoesNotExist:
+            return Response(
+                {"error": f"Company with ID {company_id} not found"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+        except AttributeError:
+            return Response(
+                {"error": f"No attendance settings found for company {company_id}"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
         except Exception as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": str(e)}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
     
     @action(detail=False, methods=['post'], url_path='create-attendance-settings')
     def create_attendance_settings(self, request):
@@ -141,9 +163,11 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
                         'tracking_methods': list(attendance_settings.tracking_methods),
                         'working_days': list(attendance_settings.working_days),
                         'standard_work_hours': float(attendance_settings.standard_work_hours),
-                        'grace_period_minutes': attendance_settings.grace_period_minutes,
                         'overtime_enabled': attendance_settings.overtime_enabled,
-                        'geolocation_required': attendance_settings.geolocation_required
+                        'geolocation_required': attendance_settings.geolocation_required,
+                        'strict_attendance': attendance_settings.strict_attendance,
+                        'auto_lock_enabled':attendance_settings.auto_lock_enabled,
+                        'lock_day_of_month':attendance_settings.lock_day_of_month
                     }
                 )
             
@@ -194,18 +218,22 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
                             'tracking_methods': list(original_data['tracking_methods']),
                             'working_days': list(original_data['working_days']),
                             'standard_work_hours': float(original_data['standard_work_hours']),
-                            'grace_period_minutes': original_data['grace_period_minutes'],
                             'overtime_enabled': original_data['overtime_enabled'],
-                            'geolocation_required': original_data['geolocation_required']
+                            'geolocation_required': original_data['geolocation_required'],
+                            'strict_attendance': original_data['strict_attendance'],
+                            'auto_lock_enabled':original_data['auto_lock_enabled'],
+                            'lock_day_of_month':original_data['lock_day_of_month']
                         },
                         'after': {
                             'company_id': updated_settings.company.id,
                             'tracking_methods': list(updated_settings.tracking_methods),
                             'working_days': list(updated_settings.working_days),
                             'standard_work_hours': float(updated_settings.standard_work_hours),
-                            'grace_period_minutes': updated_settings.grace_period_minutes,
                             'overtime_enabled': updated_settings.overtime_enabled,
-                            'geolocation_required': updated_settings.geolocation_required
+                            'geolocation_required': updated_settings.geolocation_required,
+                            'strict_attendance': updated_settings.strict_attendance,
+                            'auto_lock_enabled':updated_settings.auto_lock_enabled,
+                            'lock_day_of_month':updated_settings.lock_day_of_month,
                         },
                         'changed_fields': list(request.data.keys())
                     }
@@ -254,7 +282,6 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
                             'tracking_methods': list(original_data['tracking_methods']),
                             'working_days': list(original_data['working_days']),
                             'standard_work_hours': float(original_data['standard_work_hours']),
-                            'grace_period_minutes': original_data['grace_period_minutes'],
                             'overtime_enabled': original_data['overtime_enabled'],
                             'geolocation_required': original_data['geolocation_required']
                         }
@@ -269,7 +296,4 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
                 {"detail": str(e), "traceback": error_details},
                 status=status.HTTP_400_BAD_REQUEST
             )
-    
-
-        
-    
+  

@@ -3,7 +3,14 @@ from django.core.validators import MinValueValidator, MaxValueValidator
 from django.contrib.postgres.fields import ArrayField
 from business_company.models import Company,CompanyDepartment,CompanyLocation
 from multiselectfield import MultiSelectField
+from django.contrib.auth.models import User
+from django.utils import timezone
+from datetime import timedelta
+import uuid
+from django.conf import settings 
+from django.contrib.auth import get_user_model 
 
+User = get_user_model()
 
 class AttendanceSettings(models.Model):
 
@@ -37,11 +44,17 @@ class AttendanceSettings(models.Model):
         decimal_places=2,
         validators=[MinValueValidator(1), MaxValueValidator(24)]
     )
-    grace_period_minutes = models.IntegerField(
-        validators=[MinValueValidator(0), MaxValueValidator(120)]
-    )
     overtime_enabled = models.BooleanField(default=False)
     geolocation_required = models.BooleanField(default=False)
+    strict_attendance = models.BooleanField(default=False)
+
+    auto_lock_enabled = models.BooleanField(default=True, help_text="Enable automatic monthly attendance locking")
+    lock_day_of_month = models.IntegerField(
+        default=5,
+        validators=[MinValueValidator(1), MaxValueValidator(31)],
+        help_text="Day of the month when previous month's attendance gets locked (e.g., 5 means lock on 5th of each month)"
+    )
+    time_zone = models.CharField(max_length=100,null=True,blank=True,default="Asia/Dhaka")
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -66,11 +79,11 @@ class WorkShift(models.Model):
     start_time=models.TimeField(auto_now=False, auto_now_add=False)
     end_time=models.TimeField(auto_now=False, auto_now_add=False)
     break_duration_minutes=models.IntegerField()
-    flexible_hours=models.BooleanField()
+    flexible_hours=models.BooleanField(default=False)
     grace_period_minutes=models.IntegerField(
         validators=[MinValueValidator(0), MaxValueValidator(120)])
     
-    is_night_shift=models.BooleanField()
+    is_night_shift=models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -86,7 +99,6 @@ class WorkShift(models.Model):
     class Meta:
         verbose_name="WorkShift"
         verbose_name_plural="WorkShifts"
-
 
 class AttendanceRecord(models.Model):
     """
@@ -114,17 +126,28 @@ class AttendanceRecord(models.Model):
         related_name="attendance_records"
     )
     date=models.DateField(auto_now=False, auto_now_add=False)  
-    check_in_time=models.DateTimeField(auto_now=False, auto_now_add=False)  
-    check_out_time=models.DateTimeField(auto_now=False, auto_now_add=False) 
+    check_in_time=models.DateTimeField(auto_now=False, auto_now_add=False,null=True,blank=True)  
+    check_out_time=models.DateTimeField(auto_now=False, auto_now_add=False,null=True,blank=True) 
     status=models.CharField(max_length=255,choices=ATTENDANCE_STATUS)
     check_in_method=models.CharField(max_length=255,choices=ATTENDANCE_METHOD_CHOICES)
     check_out_method=models.CharField(max_length=255,choices=ATTENDANCE_METHOD_CHOICES)
     check_in_location=models.CharField(max_length=255,blank=False,null=False)
     check_out_location=models.CharField(max_length=255,blank=False,null=False)
-    workhours=models.DecimalField(max_digits=5, decimal_places=2)  
-    overtime_hours=models.DecimalField(max_digits=5, decimal_places=2)  
-    is_regularized=models.BooleanField()
+    workhours=models.DecimalField(max_digits=5, decimal_places=2,null=True,blank=True)  
+    overtime_hours=models.DecimalField(max_digits=5, decimal_places=2,null=True,blank=True)  
+    is_regularized=models.BooleanField(default=False)
     notes=models.TextField(max_length=255,blank=True,null=True)
+    
+    is_locked = models.BooleanField(default=False, help_text="Is this record in a locked period?")
+    locked_at = models.DateTimeField(null=True,blank=True)
+    locked_by = models.ForeignKey(
+        User, 
+        on_delete=models.DO_NOTHING, 
+        related_name='attendance_locked_records', 
+        null=True, 
+        blank=True,
+    )
+    
     created_at=models.DateTimeField(auto_now_add=True)
     updated_at=models.DateTimeField(auto_now=True)
 
@@ -150,8 +173,9 @@ class AttendanceRegularizationRequest(models.Model):
     date=models.DateField(auto_now=False,auto_now_add=False)
     requested_check_in_time=models.DateTimeField(auto_now=False,auto_now_add=False)
     requested_check_out_time=models.DateTimeField(auto_now=False,auto_now_add=False)
+    status=models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
     reason=models.TextField()
-    # reviewed_by (HRMuser (FK))
+    reviewed_by = models.ForeignKey(User,on_delete=models.DO_NOTHING,related_name='attendance_regularization_request',null=True,blank=True)
     reviewed_at=models.DateTimeField(auto_now_add=True)
     reviewer_comments=models.TextField()
     created_at=models.DateTimeField(auto_now_add=True)
@@ -173,3 +197,18 @@ class AttendanceRegularizationRequest(models.Model):
     class Meta:
         verbose_name="AttendanceRegularizationRequest"
         verbose_name_plural="AttendanceRegularizationRequests"
+
+class BioTime(models.Model):
+
+    company = models.OneToOneField(Company, on_delete=models.CASCADE, related_name='bio_time')
+    terminals = models.JSONField(default = list,null=True,blank=True)
+
+    #apis for biotime
+    bio_time_base_url = models.CharField(max_length=1000,null=True,blank=True)
+    bio_time_username = models.CharField(max_length=100,null=True,blank=True)
+    bio_time_password = models.CharField(max_length=100, null=True, blank=True)
+    bio_time_auth_url = models.CharField(max_length=1000,null=True,blank=True)
+    bio_time_transaction_url = models.CharField(max_length=1000,null=True,blank=True)
+
+
+

@@ -8,8 +8,10 @@ from django.utils import timezone
 import uuid
 from .serializers import EmployeeWorkScheduleSerializer
 from . models import EmployeeWorkSchedule,EmployeeBasicInformation
+from attendance.models import WorkShift
+from business_company.models import Company
 
-class EmployeeWorkScheduleViewSet(viewsets.GenericViewSet):
+class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
     """
     Custom ViewSet for EmployeeWorkSchedule model with specified actions and CRUD logging.
     Does not use default ModelViewSet actions.
@@ -53,8 +55,9 @@ class EmployeeWorkScheduleViewSet(viewsets.GenericViewSet):
         except Exception as e:
             # Don't fail if logging fails - just print to console
             print(f"Error creating CRUD log: {str(e)}")
-    
-    @action(detail=False, methods=['post'], url_path='employee/(?P<employee_code>[^/.]+)/create')
+
+    @action(detail=False, methods=['post'], url_path='(?P<employee_code>[^/.]+)/create')
+
     def create_employee_schedule(self, request, employee_code=None):
         """Create a new employee work schedule for a specific employee."""
         try:
@@ -115,7 +118,7 @@ class EmployeeWorkScheduleViewSet(viewsets.GenericViewSet):
                 return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
     
-    @action(detail=False, methods=['patch'], url_path='employee/(?P<employee_code>[^/.]+)/update')
+    @action(detail=False, methods=['patch'], url_path='(?P<employee_code>[^/.]+)/update')
     def update_employee_schedule(self, request, employee_code=None):
         """Update an existing employee work schedule using employee code."""
         try:
@@ -176,7 +179,7 @@ class EmployeeWorkScheduleViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @action(detail=False, methods=['delete'], url_path='employee/(?P<employee_code>[^/.]+)/delete')
+    @action(detail=False, methods=['delete'], url_path='(?P<employee_code>[^/.]+)/delete')
     def delete_employee_schedule(self, request, employee_code=None):
         """Delete an employee work schedule using employee code."""
         try:
@@ -225,7 +228,7 @@ class EmployeeWorkScheduleViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @action(detail=False, methods=['get'], url_path='employee/(?P<employee_code>[^/.]+)/current')
+    @action(detail=False, methods=['get'], url_path='(?P<employee_code>[^/.]+)/current')
     def get_current_schedule(self, request, employee_code=None):
         """Get the current work schedule for a specific employee."""
         try:
@@ -258,5 +261,134 @@ class EmployeeWorkScheduleViewSet(viewsets.GenericViewSet):
             )
             
             return Response(serializer.data)
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=False, methods=['get'], url_path='all-employees-schedules')
+    def get_all_employees_schedules(self, request):
+        """Get all work schedules for all employees across all companies."""
+        try:
+            from django.utils import timezone
+            
+            # Get all schedules
+            queryset = EmployeeWorkSchedule.objects.all()
+            
+            # Optional filters
+            current_only = request.query_params.get('current_only', 'false').lower() == 'true'
+            if current_only:
+                today = timezone.now().date()
+                queryset = queryset.filter(
+                    effective_from__lte=today,
+                    effective_to__gte=today,
+                    is_current=True
+                )
+            
+            # Filter by date range
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+            if start_date and end_date:
+                queryset = queryset.filter(
+                    effective_from__lte=end_date,
+                    effective_to__gte=start_date
+                )
+            
+            # Filter by workshift
+            workshift_id = request.query_params.get('workshift_id')
+            if workshift_id:
+                queryset = queryset.filter(workshift_id=workshift_id)
+            
+            # Filter by specific employee
+            employee_code = request.query_params.get('employee_code')
+            if employee_code:
+                queryset = queryset.filter(employee=employee_code)
+            
+            # Filter by company (optional)
+            company_id = request.query_params.get('company_id')
+            if company_id:
+                # Get employees of specific company
+                company_employees = EmployeeBasicInformation.objects.filter(company_id=company_id)
+                employee_codes = list(company_employees.values_list('employee_id', flat=True))
+                queryset = queryset.filter(employee__in=employee_codes)
+            
+            # Order by employee and effective_from
+            queryset = queryset.order_by('employee', '-effective_from')
+            
+            # Apply pagination if needed
+            page = self.paginate_queryset(queryset)
+            if page is not None:
+                serializer = self.get_serializer(page, many=True)
+                
+                # Log the read action
+                self.create_log(
+                    request=request,
+                    action='READ',
+                    model_name='EmployeeWorkSchedule',
+                    changes={
+                        'total_schedules': queryset.count(),
+                        'filters': {
+                            'current_only': current_only,
+                            'start_date': start_date,
+                            'end_date': end_date,
+                            'workshift_id': workshift_id,
+                            'employee_code': employee_code,
+                            'company_id': company_id
+                        }
+                    }
+                )
+                
+                # Get paginated response and add summary
+                paginated_response = self.get_paginated_response(serializer.data)
+                paginated_response.data['summary'] = {
+                    'total_schedules': queryset.count(),
+                    'total_employees': queryset.values('employee').distinct().count(),
+                    'filters_applied': {
+                        'current_only': current_only,
+                        'start_date': start_date,
+                        'end_date': end_date,
+                        'workshift_id': workshift_id,
+                        'employee_code': employee_code,
+                        'company_id': company_id
+                    }
+                }
+                
+                return paginated_response
+            
+            # If no pagination
+            serializer = self.get_serializer(queryset, many=True)
+            
+            # Log the read action
+            self.create_log(
+                request=request,
+                action='READ',
+                model_name='EmployeeWorkSchedule',
+                changes={
+                    'total_schedules': queryset.count(),
+                    'filters': {
+                        'current_only': current_only,
+                        'start_date': start_date,
+                        'end_date': end_date,
+                        'workshift_id': workshift_id,
+                        'employee_code': employee_code,
+                        'company_id': company_id
+                    }
+                }
+            )
+            
+            return Response({
+                'summary': {
+                    'total_schedules': queryset.count(),
+                    'total_employees': queryset.values('employee').distinct().count(),
+                    'filters_applied': {
+                        'current_only': current_only,
+                        'start_date': start_date,
+                        'end_date': end_date,
+                        'workshift_id': workshift_id,
+                        'employee_code': employee_code,
+                        'company_id': company_id
+                    }
+                },
+                'schedules': serializer.data
+            })
+            
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)

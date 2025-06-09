@@ -12,6 +12,7 @@ from .serializers import (
     CompanyGroupSerializer, CompanyRelationshipSerializer
 )
 from .views_company import AuditLogMixin
+import os
 
 class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
     queryset = CompanyGroup.objects.all()
@@ -23,7 +24,7 @@ class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
         Retrieves all Company Groups.
         """
         company_groups = CompanyGroup.objects.all().order_by('-pk')
-        serializer = CompanyGroupSerializer(company_groups, many=True)
+        serializer = CompanyGroupSerializer(company_groups, many=True,context={'request': request})
         self.log_action('READ')
         return Response(serializer.data, status=status.HTTP_200_OK)
     
@@ -34,7 +35,7 @@ class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
         """
         try:
             company_groups = CompanyGroup.objects.get(pk=pk)
-            serializer = CompanyGroupSerializer(company_groups)
+            serializer = CompanyGroupSerializer(company_groups,context={'request': request})
             self.log_action('READ', company_groups)
             return Response(serializer.data, status=status.HTTP_200_OK)
         except CompanyGroup.DoesNotExist:
@@ -45,7 +46,7 @@ class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
         """
         Creates a new company group.
         """
-        serializer = CompanyGroup(data=request.data)
+        serializer = CompanyGroupSerializer(data=request.data)
         if serializer.is_valid():
             try:
                 with transaction.atomic():
@@ -63,8 +64,8 @@ class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
         """
         try:
             company_group = CompanyGroup.objects.get(pk=pk)
-            old_data = CompanyGroupSerializer(company_group).data
-            serializer = CompanyGroupSerializer(company_group, data=request.data)
+            old_data = CompanyGroupSerializer(company_group,context={'request': request}).data
+            serializer = CompanyGroupSerializer(company_group, data=request.data,context={'request': request})
             if serializer.is_valid():
                 with transaction.atomic():
                     changes = self.get_changes_dict(company_group, serializer.validated_data)
@@ -82,9 +83,27 @@ class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
         """
         try:
             company = CompanyGroup.objects.get(pk=pk)
-            company_data = CompanyGroupSerializer(company).data
+            company_data = CompanyGroupSerializer(company,context={'request': request}).data
             with transaction.atomic():
                 self.log_action('DELETE', company, company_data)
+                if company.logo:
+                    path = company.logo.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+                if company.big_logo:
+                    path = company.big_logo.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if company.small_logo:
+                    path = company.small_logo.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if company.favicon:
+                    path = company.favicon.path
+                    if os.path.isfile(path):
+                        os.remove(path)
                 company.delete()
             return Response({'message': 'Company Group deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
         except CompanyGroupSerializer.DoesNotExist:

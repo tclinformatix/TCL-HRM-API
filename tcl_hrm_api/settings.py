@@ -14,6 +14,9 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 from datetime import timedelta
+from celery.schedules import crontab
+
+load_dotenv()
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -50,6 +53,8 @@ INSTALLED_APPS = [
     'rest_framework.authtoken',
     'rest_framework_simplejwt.token_blacklist',
     'django_countries',
+    'django_celery_beat',
+    'corsheaders',
     # Applications
     'business_company',
     'employee',
@@ -59,10 +64,14 @@ INSTALLED_APPS = [
     'audit',
     'attendance',
     'service_leave_management',
+    'service_payroll',
+    'notification',
+    'manage_permissions'
 ]
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'corsheaders.middleware.CorsMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -71,16 +80,35 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     # CRUD Logging Middleware for employee app
     'employee.audit_utils.AuditLogMiddleware',
+    # Permissions Middleware
+    'manage_permissions.check_permissions_middleware.CreteAndCheckPermissionsMiddleware',
+    
 ]
 
 ROOT_URLCONF = 'tcl_hrm_api.urls'
 
 
+
+# Update CORS settings
+if project_environment == 'development':
+    CORS_ALLOWED_ORIGINS = [
+        "http://localhost:2186",
+        "http://localhost:3000",  # React frontend domain
+        "http://192.168.68.109:3000",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:8000",
+        "http://localhost:5173",
+    ]
+elif project_environment == 'production':
+    CORS_ALLOWED_ORIGINS = [
+        "http://localhost:2186",  # React frontend domain
+    ]
+
 # CORS Settings
 if DEBUG==True:
-    CORS_ORIGIN_ALLOW_ALL = True
+    CORS_ALLOW_ALL_ORIGINS = True
 else:
-    CORS_ORIGIN_ALLOW_ALL = False
+    CORS_ALLOW_ALL_ORIGINS = False
 
 CORS_ALLOW_CREDENTIALS = True
 
@@ -243,12 +271,26 @@ elif project_environment=='production':
     }
 
 
+if project_environment=='development':
+    CSRF_TRUSTED_ORIGINS = [
+        'http://localhost:3000',
+        'http://192.168.68.109:3000',
+        'http://127.0.0.1:3000',
+        'http://127.0.0.1:8000',
+        "http://localhost:5173",
+    ]
+elif project_environment=='production':
+    CSRF_TRUSTED_ORIGINS = [
+    'http://localhost:2186',
+
+    ]
+
 # Internationalization
 # https://docs.djangoproject.com/en/5.2/topics/i18n/
 
 LANGUAGE_CODE = 'en-us'
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = 'Asia/Dhaka'
 
 USE_I18N = True
 
@@ -290,3 +332,34 @@ DJANGORESIZED_DEFAULT_NORMALIZE_ROTATION = True
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+#celery configuration
+if os.environ.get('SETTINGS')=='production':
+    CELERY_BROKER_URL = f"redis://:{os.environ.get('REDIS_SERVER_PASSWORD')}@localhost:{os.environ.get('REDIS_SERVER_PORT')}/0"
+    CELERY_RESULT_BACKEND = f"redis://:{os.environ.get('REDIS_SERVER_PASSWORD')}@localhost:{os.environ.get('REDIS_SERVER_PORT')}/0"
+    CELERY_ACCEPT_CONTENT = ['json']
+    CELERY_TASK_SERIALIZER = 'json'
+    CELERY_RESULT_SERIALIZER = 'json'
+    CELERY_TIMEZONE = 'Asia/Dhaka'
+else:
+    CELERY_BROKER_URL = f"redis://:{os.environ.get('REDIS_SERVER_PASSWORD')}@{os.environ.get('VPS_SERVER_IP')}:{os.environ.get('REDIS_SERVER_PORT')}/0"
+    CELERY_RESULT_BACKEND = f"redis://:{os.environ.get('REDIS_SERVER_PASSWORD')}@{os.environ.get('VPS_SERVER_IP')}:{os.environ.get('REDIS_SERVER_PORT')}/0"
+    CELERY_ACCEPT_CONTENT = ['json']
+    CELERY_TASK_SERIALIZER = 'json'
+    CELERY_RESULT_SERIALIZER = 'json'
+    CELERY_TIMEZONE = 'Asia/Dhaka'
+
+CELERY_BEAT_SCHEDULER = 'django_celery_beat.schedulers:DatabaseScheduler'
+
+FIREBASE_CONFIG = {
+    "type":  os.environ.get('TYPE'),
+    "project_id": os.environ.get('PROJECT_ID'),
+    "private_key_id": os.environ.get('PRIVATE_KEY_ID'),
+    "private_key": os.environ.get('PRIVATE_KEY', '').replace('\\n', '\n'),
+    "client_email": os.environ.get('CLIENT_EMAIL'),
+    "client_id": os.environ.get('CLIENT_ID'),
+    "auth_uri": os.environ.get('AUTH_URI'),
+    "token_uri": os.environ.get('TOKEN_URI'),
+    "auth_provider_x509_cert_url": os.environ.get('AUTH_PROVIDER_X509_CERT_URL'),
+    "client_x509_cert_url": os.environ.get('CLIENT_X509_CERT_URL', '')
+}

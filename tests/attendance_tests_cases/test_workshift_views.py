@@ -51,13 +51,13 @@ class WorkShiftViewSetTests(TestCase):
         self.workshift.location.add(self.location)
         
         # Use hardcoded URL paths instead of reverse() to avoid URL resolution issues
-        self.list_url = '/attendance/workshifts/get-workshifts/'
-        self.detail_url = f'/attendance/workshifts/{self.workshift.id}/detail/'
-        self.create_url = '/attendance/workshifts/create-workshift/'
-        self.update_url = f'/attendance/workshifts/{self.workshift.id}/update-workshift/'
-        self.delete_url = f'/attendance/workshifts/{self.workshift.id}/delete-workshift/'
-        self.time_settings_url = f'/attendance/workshifts/{self.workshift.id}/update-time-settings/'
-        self.grace_period_url = f'/attendance/workshifts/{self.workshift.id}/grace-period/'
+        self.list_url = '/api/service_attendance/workshifts/get-workshifts/'
+        self.detail_url = f'/api/service_attendance/workshifts/{self.workshift.id}/detail/'
+        self.create_url = '/api/service_attendance/workshifts/create-workshift/'
+        self.update_url = f'/api/service_attendance/workshifts/{self.workshift.id}/update-workshift/'
+        self.delete_url = f'/api/service_attendance/workshifts/{self.workshift.id}/delete-workshift/'
+        self.time_settings_url = f'/api/service_attendance/workshifts/{self.workshift.id}/update-time-settings/'
+        self.grace_period_url = f'/api/service_attendance/workshifts/{self.workshift.id}/grace-period/'
     
     def test_list_workshifts(self):
         """Test retrieving all workshifts."""
@@ -237,3 +237,4 @@ class WorkShiftViewSetTests(TestCase):
         
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('must be between 0 and 120', response.data['detail'])
+        
