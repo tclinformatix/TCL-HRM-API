@@ -3,6 +3,21 @@ from business_company.serializers import CompanySerializer
 from .models import *
 from business_company.models import Company
 
+class EmployeeBasicInfoSerializer(serializers.ModelSerializer):
+    """Basic employee information for dropdowns and references"""
+    full_name = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = EmployeeBasicInformation
+        fields = [
+            'employee_id', 'employee_first_name', 'employee_middle_name', 
+            'employee_last_name', 'full_name', 'employee_status'
+        ]
+    
+    def get_full_name(self, obj):
+        parts = [obj.employee_first_name, obj.employee_middle_name, obj.employee_last_name]
+        return ' '.join(filter(None, parts))
+    
 class PayrollSettingsSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)
     
@@ -774,3 +789,265 @@ class CompanyListSerializer(serializers.ModelSerializer):
     class Meta:
         model = Company
         fields = ['id', 'name', 'short_name']
+
+class SalaryStructureBasicSerializer(serializers.ModelSerializer):
+    """Basic salary structure information for references"""
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    salary_grade_name = serializers.CharField(source='salary_grade.grade_name', read_only=True)
+    
+    class Meta:
+        model = SalaryStructure
+        fields = [
+            'id', 'structure_name', 'company_name', 'salary_grade_name', 
+            'base_salary', 'is_active'
+        ]
+
+
+class AllowanceTypeBasicSerializer(serializers.ModelSerializer):
+    """Basic allowance type information for references"""
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    
+    class Meta:
+        model = AllowanceType
+        fields = [
+            'id', 'allowance_name', 'allowance_code', 'company_name',
+            'calculation_type', 'default_amount', 'is_taxable', 'is_active'
+        ]
+
+
+class DeductionTypeBasicSerializer(serializers.ModelSerializer):
+    """Basic deduction type information for references"""
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    
+    class Meta:
+        model = DeductionType
+        fields = [
+            'id', 'deduction_name', 'deduction_code', 'company_name',
+            'category', 'calculation_type', 'default_amount', 'is_active'
+        ]
+
+
+class EmployeeSalaryStructureSerializer(serializers.ModelSerializer):
+    """Serializer for employee salary structure assignments"""
+    employee_name = serializers.CharField(source='employee.employee_first_name', read_only=True)
+    employee_full_name = serializers.SerializerMethodField(read_only=True)
+    structure_name = serializers.CharField(source='salary_structure.structure_name', read_only=True)
+    company_name = serializers.CharField(source='salary_structure.company.name', read_only=True)
+    base_salary_from_structure = serializers.DecimalField(
+        source='salary_structure.base_salary', 
+        max_digits=15, 
+        decimal_places=2, 
+        read_only=True
+    )
+    
+    class Meta:
+        model = EmployeeSalaryStructure
+        fields = [
+            'id', 'employee', 'employee_name', 'employee_full_name',
+            'salary_structure', 'structure_name', 'company_name',
+            'effective_from', 'effective_to', 'custom_base_salary',
+            'base_salary_from_structure', 'is_active', 'remarks',
+            'created_at', 'updated_at'
+        ]
+    
+    def get_employee_full_name(self, obj):
+        parts = [
+            obj.employee.employee_first_name,
+            obj.employee.employee_middle_name,
+            obj.employee.employee_last_name
+        ]
+        return ' '.join(filter(None, parts))
+    
+    def validate(self, data):
+        """Validate the salary structure assignment"""
+        effective_from = data.get('effective_from')
+        effective_to = data.get('effective_to')
+        
+        if effective_to and effective_to < effective_from:
+            raise serializers.ValidationError(
+                "Effective to date cannot be before effective from date."
+            )
+        
+        return data
+
+
+class EmployeeSalaryStructureDetailSerializer(EmployeeSalaryStructureSerializer):
+    """Detailed serializer with nested objects"""
+    employee = EmployeeBasicInfoSerializer(read_only=True)
+    salary_structure = SalaryStructureBasicSerializer(read_only=True)
+    actual_base_salary = serializers.DecimalField(
+        max_digits=15, 
+        decimal_places=2, 
+        read_only=True
+    )
+    
+    class Meta(EmployeeSalaryStructureSerializer.Meta):
+        fields = EmployeeSalaryStructureSerializer.Meta.fields + ['actual_base_salary']
+
+
+class EmployeeAllowanceSerializer(serializers.ModelSerializer):
+    """Serializer for employee allowances"""
+    employee_name = serializers.CharField(source='employee.employee_first_name', read_only=True)
+    employee_full_name = serializers.SerializerMethodField(read_only=True)
+    allowance_name = serializers.CharField(source='allowance_type.allowance_name', read_only=True)
+    allowance_code = serializers.CharField(source='allowance_type.allowance_code', read_only=True)
+    is_taxable = serializers.BooleanField(source='allowance_type.is_taxable', read_only=True)
+    
+    class Meta:
+        model = EmployeeAllowance
+        fields = [
+            'id', 'employee', 'employee_name', 'employee_full_name',
+            'allowance_type', 'allowance_name', 'allowance_code', 'is_taxable',
+            'amount', 'effective_from', 'effective_to', 'is_active', 'remarks',
+            'created_at', 'updated_at'
+        ]
+    
+    def get_employee_full_name(self, obj):
+        parts = [
+            obj.employee.employee_first_name,
+            obj.employee.employee_middle_name,
+            obj.employee.employee_last_name
+        ]
+        return ' '.join(filter(None, parts))
+    
+    def validate(self, data):
+        """Validate the allowance assignment"""
+        effective_from = data.get('effective_from')
+        effective_to = data.get('effective_to')
+        amount = data.get('amount')
+        
+        if effective_to and effective_to < effective_from:
+            raise serializers.ValidationError(
+                "Effective to date cannot be before effective from date."
+            )
+        
+        if amount and amount <= 0:
+            raise serializers.ValidationError(
+                "Allowance amount must be greater than zero."
+            )
+        
+        return data
+
+
+class EmployeeAllowanceDetailSerializer(EmployeeAllowanceSerializer):
+    """Detailed serializer with nested objects"""
+    employee = EmployeeBasicInfoSerializer(read_only=True)
+    allowance_type = AllowanceTypeBasicSerializer(read_only=True)
+
+
+class EmployeeDeductionSerializer(serializers.ModelSerializer):
+    """Serializer for employee deductions"""
+    employee_name = serializers.CharField(source='employee.employee_first_name', read_only=True)
+    employee_full_name = serializers.SerializerMethodField(read_only=True)
+    deduction_name = serializers.CharField(source='deduction_type.deduction_name', read_only=True)
+    deduction_code = serializers.CharField(source='deduction_type.deduction_code', read_only=True)
+    deduction_category = serializers.CharField(source='deduction_type.category', read_only=True)
+    
+    class Meta:
+        model = EmployeeDeduction
+        fields = [
+            'id', 'employee', 'employee_name', 'employee_full_name',
+            'deduction_type', 'deduction_name', 'deduction_code', 'deduction_category',
+            'amount', 'effective_from', 'effective_to', 'is_active', 'remarks',
+            'created_at', 'updated_at'
+        ]
+    
+    def get_employee_full_name(self, obj):
+        parts = [
+            obj.employee.employee_first_name,
+            obj.employee.employee_middle_name,
+            obj.employee.employee_last_name
+        ]
+        return ' '.join(filter(None, parts))
+    
+    def validate(self, data):
+        """Validate the deduction assignment"""
+        effective_from = data.get('effective_from')
+        effective_to = data.get('effective_to')
+        amount = data.get('amount')
+        
+        if effective_to and effective_to < effective_from:
+            raise serializers.ValidationError(
+                "Effective to date cannot be before effective from date."
+            )
+        
+        if amount and amount <= 0:
+            raise serializers.ValidationError(
+                "Deduction amount must be greater than zero."
+            )
+        
+        return data
+
+
+class EmployeeDeductionDetailSerializer(EmployeeDeductionSerializer):
+    """Detailed serializer with nested objects"""
+    employee = EmployeeBasicInfoSerializer(read_only=True)
+    deduction_type = DeductionTypeBasicSerializer(read_only=True)
+
+
+# List serializers for dropdowns and related data
+class CompanyListSerializer(serializers.ModelSerializer):
+    """Simple company serializer for lists"""
+    class Meta:
+        model = Company
+        fields = ['id', 'name', 'short_name', 'status']
+
+
+class SalaryGradeListSerializer(serializers.ModelSerializer):
+    """Simple salary grade serializer for lists"""
+    class Meta:
+        model = SalaryGrade
+        fields = ['id', 'grade_name', 'grade_code', 'min_salary', 'max_salary']
+
+
+class SalaryStructureListSerializer(serializers.ModelSerializer):
+    """Simple salary structure serializer for lists"""
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    
+    class Meta:
+        model = SalaryStructure
+        fields = [
+            'id', 'structure_name', 'company', 'company_name', 
+            'base_salary', 'is_active'
+        ]
+
+
+class AllowanceTypeListSerializer(serializers.ModelSerializer):
+    """Simple allowance type serializer for lists"""
+    class Meta:
+        model = AllowanceType
+        fields = [
+            'id', 'allowance_name', 'allowance_code', 'calculation_type',
+            'default_amount', 'is_taxable', 'is_active'
+        ]
+
+
+class DeductionTypeListSerializer(serializers.ModelSerializer):
+    """Simple deduction type serializer for lists"""
+    class Meta:
+        model = DeductionType
+        fields = [
+            'id', 'deduction_name', 'deduction_code', 'category',
+            'calculation_type', 'default_amount', 'is_active'
+        ]
+
+
+class EmployeeListSerializer(serializers.ModelSerializer):
+    """Simple employee serializer for lists"""
+    full_name = serializers.SerializerMethodField()
+    company_name = serializers.CharField(source='employee_company.name', read_only=True)
+    department_name = serializers.CharField(source='employee_department.name', read_only=True)
+    designation_title = serializers.CharField(source='employee_designation.title', read_only=True)
+    
+    class Meta:
+        model = EmployeeBasicInformation
+        fields = [
+            'employee_id', 'employee_first_name', 'employee_middle_name',
+            'employee_last_name', 'full_name', 'employee_status',
+            'company_name', 'department_name', 'designation_title',
+            'employee_joining_date'
+        ]
+    
+    def get_full_name(self, obj):
+        parts = [obj.employee_first_name, obj.employee_middle_name, obj.employee_last_name]
+        return ' '.join(filter(None, parts))
