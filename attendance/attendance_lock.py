@@ -18,10 +18,13 @@ class AttendanceLock:
         companies = Company.objects.all()
         auto_lock_enabled_companies = []
         for i in companies:
-            attendance_settings = AttendanceSettings.objects.filter(company=i).first()
-            if attendance_settings.auto_lock_enabled:
-                if attendance_settings.lock_day_of_month == today.day:
-                    auto_lock_enabled_companies.append(i)
+            try:
+                attendance_settings = AttendanceSettings.objects.filter(company=i).first()
+                if attendance_settings and attendance_settings.auto_lock_enabled:
+                    if attendance_settings.lock_day_of_month == today.day:
+                        auto_lock_enabled_companies.append(i)
+            except AttendanceSettings.DoesNotExist:
+                print(f"No attendance settings found for company {i.name}, skipping auto-lock check.")
 
         for company in auto_lock_enabled_companies:
             # Calculate previous month to lock

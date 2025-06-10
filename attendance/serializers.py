@@ -61,6 +61,7 @@ class WorkShiftSerializer(serializers.ModelSerializer):
     class Meta:
         model = WorkShift
         fields = [
+            'id',
             'company',
             'department',
             'location',
