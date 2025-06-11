@@ -2651,7 +2651,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 filename_parts.append(department.name.replace(' ', '_'))
             filename_parts.append(start_date.strftime('%Y_%m'))
             
-            filename = f"Company_Attendance_{'_'.join(filename_parts)}.xlsx"
+            filename = f"{'_'.join(filename_parts)}.xlsx"
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
             
             # Save workbook to response
