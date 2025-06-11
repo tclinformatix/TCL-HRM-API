@@ -1051,3 +1051,151 @@ class EmployeeListSerializer(serializers.ModelSerializer):
     def get_full_name(self, obj):
         parts = [obj.employee_first_name, obj.employee_middle_name, obj.employee_last_name]
         return ' '.join(filter(None, parts))
+
+class TaxBracketSerializer(serializers.ModelSerializer):
+    """Serializer for TaxBracket model"""
+    
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    
+    class Meta:
+        model = TaxBracket
+        fields = [
+            'id',
+            'company',
+            'company_name',
+            'bracket_name',
+            'min_amount',
+            'max_amount',
+            'tax_rate',
+            'effective_from',
+            'effective_to',
+            'is_active',
+            'created_at',
+            'updated_at'
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at', 'company_name']
+
+    def validate(self, data):
+        """Custom validation for TaxBracket"""
+        min_amount = data.get('min_amount')
+        max_amount = data.get('max_amount')
+        effective_from = data.get('effective_from')
+        effective_to = data.get('effective_to')
+        company = data.get('company')
+        
+        # Validate amount range
+        if max_amount and min_amount and max_amount < min_amount:
+            raise serializers.ValidationError({
+                'max_amount': 'Maximum amount cannot be less than minimum amount.'
+            })
+        
+        # Validate date range
+        if effective_to and effective_from and effective_to < effective_from:
+            raise serializers.ValidationError({
+                'effective_to': 'Effective to date cannot be before effective from date.'
+            })
+        
+        # Check for overlapping tax brackets in the same company
+        if company:
+            queryset = TaxBracket.objects.filter(
+                company=company,
+                is_active=True
+            )
+            
+            # Exclude current instance if updating
+            if self.instance:
+                queryset = queryset.exclude(pk=self.instance.pk)
+            
+            # Check for overlapping amount ranges
+            for bracket in queryset:
+                # Check if the new bracket overlaps with existing ones
+                new_min = min_amount
+                new_max = max_amount or Decimal('999999999999.99')  # Use large number if no max
+                
+                existing_min = bracket.min_amount
+                existing_max = bracket.max_amount or Decimal('999999999999.99')
+                
+                # Check for overlap
+                if not (new_max < existing_min or new_min > existing_max):
+                    raise serializers.ValidationError({
+                        'min_amount': f'Tax bracket range overlaps with existing bracket: {bracket.bracket_name}'
+                    })
+        
+        return data
+
+    def validate_tax_rate(self, value):
+        """Validate tax rate"""
+        if value < 0 or value > 100:
+            raise serializers.ValidationError('Tax rate must be between 0 and 100 percent.')
+        return value
+
+    def validate_min_amount(self, value):
+        """Validate minimum amount"""
+        if value < 0:
+            raise serializers.ValidationError('Minimum amount cannot be negative.')
+        return value
+
+    def validate_max_amount(self, value):
+        """Validate maximum amount"""
+        if value is not None and value < 0:
+            raise serializers.ValidationError('Maximum amount cannot be negative.')
+        return value
+
+class TaxBracketDetailSerializer(TaxBracketSerializer):
+    """Detailed serializer for TaxBracket with additional company information"""
+    
+    company_details = serializers.SerializerMethodField()
+    
+    class Meta(TaxBracketSerializer.Meta):
+        fields = TaxBracketSerializer.Meta.fields + ['company_details']
+    
+    def get_company_details(self, obj):
+        """Get additional company details"""
+        if obj.company:
+            return {
+                'id': obj.company.id,
+                'name': obj.company.name,
+                'short_name': obj.company.short_name,
+                'company_type': obj.company.company_type
+            }
+        return None
+
+class TaxBracketCreateUpdateSerializer(TaxBracketSerializer):
+    """Serializer for creating and updating tax brackets with enhanced validation"""
+    
+    def validate_company(self, value):
+        """Validate company exists and is active"""
+        if not value:
+            raise serializers.ValidationError('Company is required.')
+        
+        if value.status != 'ACTIVE':
+            raise serializers.ValidationError('Cannot create tax bracket for inactive company.')
+        
+        return value
+
+class TaxBracketListSerializer(serializers.ModelSerializer):
+    """Lightweight serializer for listing tax brackets"""
+    
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    amount_range = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = TaxBracket
+        fields = [
+            'id',
+            'company',
+            'company_name',
+            'bracket_name',
+            'amount_range',
+            'tax_rate',
+            'effective_from',
+            'effective_to',
+            'is_active'
+        ]
+    
+    def get_amount_range(self, obj):
+        """Get formatted amount range"""
+        if obj.max_amount:
+            return f"{obj.min_amount} - {obj.max_amount}"
+        else:
+            return f"{obj.min_amount}+"
