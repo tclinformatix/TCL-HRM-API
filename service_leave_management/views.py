@@ -725,7 +725,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             employee = current_user.employee_profile
             if not employee:
-                return Response({"error": "No employee profile found for this user"}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({"error": "No employee profile found for this user"}, status=status.HTTP_200_OK)
                 
             # Find all signatory layers where this employee is the approver
             signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatory=employee)
