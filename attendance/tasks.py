@@ -240,6 +240,7 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
     """
     try:
         print(f"RUNNING TASK CHECK LATE ARRIVALS - COMPANY ID:{company_id}\n\n")
+        email_service = AutomatedEmailService()
         logger.info(f"Checking late arrivals for company {company_id}, workshift {workshift_id}")
         
         if not date:
@@ -311,6 +312,13 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
         
         logger.info(f"Found {late_count} late arrivals for {date}")
         print("FINISHED RUNNING CHECK LATE ARRIVALS\n\n")
+        email_status, email_message, log_id = email_service.send_email(
+                to_emails=['sahamimsak@gmail.com'],
+                subject="HRM CELERY - FINISHED RUNNING CHECK LATE ARRIVALS",
+                text_content=f"FINISHED RUNNING CHECK LATE ARRIVALS for HRM",
+                purpose='auth'
+            )
+        
         return {
             'success': True,
             'late_count': late_count,
