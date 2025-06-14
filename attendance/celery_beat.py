@@ -125,30 +125,34 @@ def setup_late_check_for_shift(company, workshift, working_days):
         
         if day_number is not None:
             # Create late check schedule
-            late_schedule, created = CrontabSchedule.objects.get_or_create(
-                minute=late_check_minute,
-                hour=late_check_hour,
-                day_of_week=day_number,
-                day_of_month='*',
-                month_of_year='*'
-            )
-            
-            # Create late check task with shift-specific name
-            late_task_name = f"late_check_{company.id}_{workshift.id}_{day_name}"
-            
-            PeriodicTask.objects.update_or_create(
-                name=late_task_name,
-                defaults={
-                    'task': 'attendance.tasks.check_late_arrivals',
-                    'crontab': late_schedule,
-                    'args': json.dumps([str(company.id)]),
-                    'kwargs': json.dumps({'workshift_id': str(workshift.id)}),
-                    'enabled': True,
-                    'description': f'Check late arrivals for {company.name} - {workshift.name} on {day_name}'
-                }
-            )
-            
-            logger.info(f"Created/updated late check task for {company.name} - {workshift.name} on {day_name}")
+            count = 0
+            while (late_check_hour < workshift.end_time.hour):
+                late_schedule, created = CrontabSchedule.objects.get_or_create(
+                    minute=late_check_minute,
+                    hour=late_check_hour,
+                    day_of_week=day_number,
+                    day_of_month='*',
+                    month_of_year='*'
+                )
+                
+                # Create late check task with shift-specific name
+                late_task_name = f"late_check_{company.id}_{workshift.id}_{day_name}_{count}"
+                
+                PeriodicTask.objects.update_or_create(
+                    name=late_task_name,
+                    defaults={
+                        'task': 'attendance.tasks.check_late_arrivals',
+                        'crontab': late_schedule,
+                        'args': json.dumps([str(company.id)]),
+                        'kwargs': json.dumps({'workshift_id': str(workshift.id)}),
+                        'enabled': True,
+                        'description': f'Check late arrivals for {company.name} - {workshift.name} on {day_name}'
+                    }
+                )
+                
+                logger.info(f"Created/updated late check task for {company.name} - {workshift.name} on {day_name}")
+                late_check_hour += 2
+                count += 1
 
 
 def update_company_attendance_schedule(company_id):
