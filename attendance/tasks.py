@@ -21,6 +21,7 @@ def process_company_attendance(company_id: str, date: str = None):
     If no date is provided, uses today's date.
     """
     try:
+        print(f"RUNNING TASK PROCESS COMPANY ATTENDANCE - COMPANY ID:{company_id}\n\n")
         logger.info(f"Starting attendance processing for company {company_id}")
         
         # Get company
@@ -40,7 +41,6 @@ def process_company_attendance(company_id: str, date: str = None):
         # Use provided date or today
         if not date:
             date = timezone.now().date().strftime('%Y-%m-%d')
-        
         # Parse date for holiday checking
         check_date = datetime.strptime(date, '%Y-%m-%d').date()
         
@@ -77,13 +77,12 @@ def process_company_attendance(company_id: str, date: str = None):
                 'tracking_methods': list(attendance_settings.tracking_methods),
                 'processed': False
             }
-        
         # Initialize BioTime service and process attendance
         biotime_service = BiotimeService(company_id)
         result = biotime_service.process_attendance_for_date(date, company_id)
-        
         logger.info(f"Completed attendance processing for company {company.name}: {result}")
         result['processed'] = True
+        print("FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE\n\n")
         return result
         
     except Exception as e:
@@ -231,6 +230,7 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
     Now supports checking for specific workshift.
     """
     try:
+        print(f"RUNNING TASK CHECK LATE ARRIVALS - COMPANY ID:{company_id}\n\n")
         logger.info(f"Checking late arrivals for company {company_id}, workshift {workshift_id}")
         
         if not date:
@@ -301,6 +301,7 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
                     logger.info(f"Marked {record.employee.employee_id} as late for {workshift.name}")
         
         logger.info(f"Found {late_count} late arrivals for {date}")
+        print("FINISHED RUNNING CHECK LATE ARRIVALS\n\n")
         return {
             'success': True,
             'late_count': late_count,
@@ -320,6 +321,7 @@ def generate_daily_attendance_report(company_id: str, date: str = None):
     Generate daily attendance report for a company.
     """
     try:
+        print(f"RUNNING TASK GENERATE DAILY ATTENDANCE REPORT, COMPANY ID-{company_id}\n\n")
         logger.info(f"Generating daily attendance report for company {company_id}")
         
         if not date:
@@ -417,6 +419,7 @@ def generate_daily_attendance_report(company_id: str, date: str = None):
         }
         
         logger.info(f"Generated attendance report for {company.name}: {report['summary']}")
+        print("FINISHED RUNNING GENERATE DAILY REPORT\n\n")
         return report
         
     except Exception as e:
@@ -498,6 +501,7 @@ def auto_lock_attendance(company_id: str = None):
     Auto lock attendance for a specific company or all companies.
     """
     try:
+        print("running task - AUTO LOCK ATTENDANCE")
         if company_id:
             # Lock for specific company
             locked_count = AttendanceLock.check_and_lock_attendance(company_id=company_id)
@@ -507,6 +511,7 @@ def auto_lock_attendance(company_id: str = None):
             locked_count = AttendanceLock.check_and_lock_attendance()
             logger.info(f"Auto-lock completed for all companies. Locked attendance for {locked_count} companies.")
         
+        print("FINISHED RUNNING AUTO LOCK ATTENDANCE")
         return {
             'success': True,
             'locked_companies': locked_count,
