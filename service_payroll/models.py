@@ -320,7 +320,7 @@ class EmployeeSalaryStructure(models.Model):
 class EmployeeAllowance(models.Model):
     """Individual allowances assigned to employees"""
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='allowances')
-    allowance_type = models.ForeignKey(AllowanceType, on_delete=models.CASCADE)
+    allowance_type = models.ForeignKey(SalaryStructureAllowance, on_delete=models.CASCADE)
     
     amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
     
@@ -343,12 +343,12 @@ class EmployeeAllowance(models.Model):
             raise ValidationError("Effective to date cannot be before effective from date.")
     
     def __str__(self):
-        return f"{self.employee.employee_id} - {self.allowance_type.allowance_name}"
+        return f"{self.employee.employee_id} - {self.allowance_type.allowance_type.allowance_name}"
 
 class EmployeeDeduction(models.Model):
     """Individual deductions assigned to employees"""
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='deductions')
-    deduction_type = models.ForeignKey(DeductionType, on_delete=models.CASCADE)
+    deduction_type = models.ForeignKey(SalaryStructureDeduction, on_delete=models.CASCADE)
     
     amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
     
@@ -371,7 +371,7 @@ class EmployeeDeduction(models.Model):
             raise ValidationError("Effective to date cannot be before effective from date.")
     
     def __str__(self):
-        return f"{self.employee.employee_id} - {self.deduction_type.deduction_name}"
+        return f"{self.employee.employee_id} - {self.deduction_type.deduction_type.deduction_name}"
 
 class TaxBracket(models.Model):
     """Tax brackets for progressive tax calculation"""

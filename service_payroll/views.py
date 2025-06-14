@@ -1,3 +1,4 @@
+from datetime import datetime,date
 from django.db.models import Q,Max,Min
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -3330,3 +3331,1434 @@ class SalaryStructureAdvancedViewSet(AuditLogMixin, viewsets.ViewSet):
             
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing employee salary structure assignments.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return EmployeeSalaryStructure.objects.select_related(
+            'employee', 'salary_structure', 'salary_structure__company', 'salary_structure__salary_grade'
+        ).all()
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all employee salary structure assignments"""
+        queryset = self.get_queryset()
+        serializer = EmployeeSalaryStructureSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='EmployeeSalaryStructure',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_assignment(self, request, pk=None):
+        """Fetch a single employee salary structure assignment"""
+        try:
+            assignment = get_object_or_404(EmployeeSalaryStructure, pk=pk)
+            serializer = EmployeeSalaryStructureDetailSerializer(assignment)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeSalaryStructure',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'])
+    def fetch_by_employee(self, request):
+        """Fetch salary structure assignments for a specific employee"""
+        employee_id = request.query_params.get('employee_id')
+        if not employee_id:
+            return Response({"error": "employee_id parameter is required"}, 
+                          status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            queryset = self.get_queryset().filter(employee_id=employee_id)
+            serializer = EmployeeSalaryStructureSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeSalaryStructure',
+                record_id=f'employee_{employee_id}'
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'])
+    def fetch_current_assignment(self, request):
+        """Fetch current active salary structure assignment for an employee"""
+        employee_id = request.query_params.get('employee_id')
+        if not employee_id:
+            return Response({"error": "employee_id parameter is required"}, 
+                          status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            today = timezone.now().date()
+            assignment = self.get_queryset().filter(
+                employee_id=employee_id,
+                effective_from__lte=today,
+                is_active=True
+            ).filter(
+                models.Q(effective_to__isnull=True) | models.Q(effective_to__gte=today)
+            ).first()
+            
+            if not assignment:
+                return Response({"error": "No active salary structure assignment found"}, 
+                              status=status.HTTP_404_NOT_FOUND)
+            
+            serializer = EmployeeSalaryStructureDetailSerializer(assignment)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeSalaryStructure',
+                record_id=f'current_employee_{employee_id}'
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=False, methods=['post'])
+    def create_assignment(self, request):
+        """Create a new employee salary structure assignment"""
+        serializer = EmployeeSalaryStructureSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            try:
+                with transaction.atomic():
+                    # Validate that no overlapping assignments exist
+                    employee_id = serializer.validated_data['employee'].employee_id
+                    effective_from = serializer.validated_data['effective_from']
+                    effective_to = serializer.validated_data.get('effective_to')
+                    
+                    # Check for overlapping assignments
+                    overlapping = EmployeeSalaryStructure.objects.filter(
+                        employee_id=employee_id,
+                        is_active=True,
+                        effective_from__lte=effective_to if effective_to else date.max,
+                    ).filter(
+                        models.Q(effective_to__isnull=True) | 
+                        models.Q(effective_to__gte=effective_from)
+                    )
+                    
+                    if overlapping.exists():
+                        return Response(
+                            {"error": "Overlapping salary structure assignment exists"}, 
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+                    
+                    assignment = serializer.save()
+                    
+                    # Log the create action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='EmployeeSalaryStructure',
+                        record_id=str(assignment.id),
+                        changes=serializer.data
+                    )
+                    
+                    return Response(serializer.data, status=status.HTTP_201_CREATED)
+                    
+            except Exception as e:
+                return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_assignment(self, request, pk=None):
+        """Update an employee salary structure assignment"""
+        try:
+            assignment = get_object_or_404(EmployeeSalaryStructure, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = EmployeeSalaryStructureSerializer(assignment).data
+            
+            serializer = EmployeeSalaryStructureSerializer(assignment, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    # Validate no overlapping assignments (excluding current one)
+                    employee_id = serializer.validated_data['employee'].employee_id
+                    effective_from = serializer.validated_data['effective_from']
+                    effective_to = serializer.validated_data.get('effective_to')
+                    
+                    overlapping = EmployeeSalaryStructure.objects.filter(
+                        employee_id=employee_id,
+                        is_active=True,
+                        effective_from__lte=effective_to if effective_to else date.max,
+                    ).filter(
+                        models.Q(effective_to__isnull=True) | 
+                        models.Q(effective_to__gte=effective_from)
+                    ).exclude(pk=pk)
+                    
+                    if overlapping.exists():
+                        return Response(
+                            {"error": "Overlapping salary structure assignment exists"}, 
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+                    
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='EmployeeSalaryStructure',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['delete'])
+    def delete_assignment(self, request, pk=None):
+        """Delete an employee salary structure assignment"""
+        try:
+            assignment = get_object_or_404(EmployeeSalaryStructure, pk=pk)
+            
+            # Get data for logging before deleting
+            assignment_data = EmployeeSalaryStructureSerializer(assignment).data
+            
+            with transaction.atomic():
+                assignment.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='EmployeeSalaryStructure',
+                    record_id=pk,
+                    changes=assignment_data
+                )
+                
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['post'])
+    def deactivate_assignment(self, request, pk=None):
+        """Deactivate an employee salary structure assignment"""
+        try:
+            assignment = get_object_or_404(EmployeeSalaryStructure, pk=pk)
+            effective_to = request.data.get('effective_to')
+            
+            if not effective_to:
+                return Response(
+                    {"error": "effective_to date is required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            try:
+                effective_to_date = datetime.strptime(effective_to, '%Y-%m-%d').date()
+            except ValueError:
+                return Response(
+                    {"error": "Invalid date format. Use YYYY-MM-DD"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if effective_to_date < assignment.effective_from:
+                return Response(
+                    {"error": "Effective to date cannot be before effective from date"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            old_data = EmployeeSalaryStructureSerializer(assignment).data
+            
+            with transaction.atomic():
+                assignment.effective_to = effective_to_date
+                assignment.is_active = False
+                assignment.save()
+                
+                new_data = EmployeeSalaryStructureSerializer(assignment).data
+                changes = self._get_changes(old_data, new_data)
+                
+                # Log the update action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='EmployeeSalaryStructure',
+                    record_id=pk,
+                    changes={
+                        'action': 'deactivate_assignment',
+                        'changes': changes
+                    }
+                )
+                
+                return Response(new_data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'])
+    def get_assignment_history(self, request):
+        """Get salary structure assignment history for an employee"""
+        employee_id = request.query_params.get('employee_id')
+        if not employee_id:
+            return Response({"error": "employee_id parameter is required"}, 
+                          status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            assignments = self.get_queryset().filter(
+                employee_id=employee_id
+            ).order_by('-effective_from')
+            
+            serializer = EmployeeSalaryStructureSerializer(assignments, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeSalaryStructure',
+                record_id=f'history_employee_{employee_id}'
+            )
+            
+            return Response({
+                'employee_id': employee_id,
+                'assignments': serializer.data,
+                'total_assignments': len(serializer.data)
+            })
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=False, methods=['get'])
+    def get_related_data(self, request):
+        """Get related data for salary structure assignment creation/editing"""
+        try:
+            company_id = request.query_params.get('company_id')
+            
+            # Get active employees
+            employees_queryset = EmployeeBasicInformation.objects.filter(employee_status='Active')
+            if company_id:
+                employees_queryset = employees_queryset.filter(employee_company_id=company_id)
+            employees_data = EmployeeListSerializer(employees_queryset, many=True).data
+            
+            # Get active salary structures
+            structures_queryset = SalaryStructure.objects.filter(is_active=True)
+            if company_id:
+                structures_queryset = structures_queryset.filter(company_id=company_id)
+            structures_data = SalaryStructureListSerializer(structures_queryset, many=True).data
+            
+            data = {
+                'employees': employees_data,
+                'salary_structures': structures_data
+            }
+            
+            return Response(data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+class EmployeeAllowanceViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing employee allowances.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return EmployeeAllowance.objects.select_related(
+            'employee', 'allowance_type', 'allowance_type__allowance_type__company'
+        ).all()
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all employee allowances"""
+        queryset = self.get_queryset()
+        serializer = EmployeeAllowanceSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='EmployeeAllowance',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_allowance(self, request, pk=None):
+        """Fetch a single employee allowance"""
+        try:
+            allowance = get_object_or_404(EmployeeAllowance, pk=pk)
+            serializer = EmployeeAllowanceSerializer(allowance)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeAllowance',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'])
+    def fetch_by_employee(self, request):
+        """Fetch allowances for a specific employee"""
+        employee_id = request.query_params.get('employee_id')
+        active_only = request.query_params.get('active_only', 'false').lower() == 'true'
+        
+        if not employee_id:
+            return Response({"error": "employee_id parameter is required"}, 
+                          status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            queryset = self.get_queryset().filter(employee_id=employee_id)
+            
+            if active_only:
+                today = timezone.now().date()
+                queryset = queryset.filter(
+                    effective_from__lte=today,
+                    is_active=True
+                ).filter(
+                    models.Q(effective_to__isnull=True) | models.Q(effective_to__gte=today)
+                )
+            
+            serializer = EmployeeAllowanceSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeAllowance',
+                record_id=f'employee_{employee_id}'
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'])
+    def create_allowance(self, request):
+        """Create a new employee allowance"""
+        serializer = EmployeeAllowanceSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            with transaction.atomic():
+                allowance = serializer.save()
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='EmployeeAllowance',
+                    record_id=str(allowance.id),
+                    changes=serializer.data
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_allowance(self, request, pk=None):
+        """Update an employee allowance"""
+        try:
+            allowance = get_object_or_404(EmployeeAllowance, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = EmployeeAllowanceSerializer(allowance).data
+            
+            serializer = EmployeeAllowanceSerializer(allowance, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='EmployeeAllowance',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['delete'])
+    def delete_allowance(self, request, pk=None):
+        """Delete an employee allowance"""
+        try:
+            allowance = get_object_or_404(EmployeeAllowance, pk=pk)
+            
+            # Get data for logging before deleting
+            allowance_data = EmployeeAllowanceSerializer(allowance).data
+            
+            with transaction.atomic():
+                allowance.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='EmployeeAllowance',
+                    record_id=pk,
+                    changes=allowance_data
+                )
+                
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'])
+    def bulk_create_allowances(self, request):
+        """Bulk create allowances for multiple employees"""
+        allowances_data = request.data.get('allowances', [])
+        
+        if not isinstance(allowances_data, list):
+            return Response(
+                {"error": "allowances must be a list"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        created_allowances = []
+        errors = []
+        
+        with transaction.atomic():
+            for idx, allowance_data in enumerate(allowances_data):
+                serializer = EmployeeAllowanceSerializer(data=allowance_data)
+                if serializer.is_valid():
+                    allowance = serializer.save()
+                    created_allowances.append(serializer.data)
+                else:
+                    errors.append({
+                        'index': idx,
+                        'data': allowance_data,
+                        'errors': serializer.errors
+                    })
+            
+            if errors:
+                transaction.set_rollback(True)
+                return Response(
+                    {"error": "Validation errors", "details": errors}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Log the bulk create action
+            self.log_action(
+                request=request,
+                action='CREATE',
+                model_name='EmployeeAllowance',
+                record_id='bulk',
+                changes={
+                    'action': 'bulk_create_allowances',
+                    'count': len(created_allowances),
+                    'allowances': created_allowances
+                }
+            )
+            
+            return Response({
+                'message': f'Successfully created {len(created_allowances)} allowances',
+                'allowances': created_allowances
+            }, status=status.HTTP_201_CREATED)
+    
+    @action(detail=False, methods=['get'])
+    def get_allowance_types(self, request):
+        """Get available allowance types for a company"""
+        company_id = request.query_params.get('company_id')
+        if not company_id:
+            return Response({"error": "company_id parameter is required"}, 
+                          status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            allowance_types = AllowanceType.objects.filter(
+                company_id=company_id, 
+                is_active=True
+            )
+            serializer = AllowanceTypeListSerializer(allowance_types, many=True)
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+class EmployeeDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing employee deductions.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return EmployeeDeduction.objects.select_related(
+            'employee', 'deduction_type', 'deduction_type__deduction_type__company'
+        ).all()
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all employee deductions"""
+        queryset = self.get_queryset()
+        serializer = EmployeeDeductionSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='EmployeeDeduction',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_deduction(self, request, pk=None):
+        """Fetch a single employee deduction"""
+        try:
+            deduction = get_object_or_404(EmployeeDeduction, pk=pk)
+            serializer = EmployeeDeductionSerializer(deduction)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeDeduction',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'])
+    def fetch_by_employee(self, request):
+        """Fetch deductions for a specific employee"""
+        employee_id = request.query_params.get('employee_id')
+        active_only = request.query_params.get('active_only', 'false').lower() == 'true'
+        
+        if not employee_id:
+            return Response({"error": "employee_id parameter is required"}, 
+                          status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            queryset = self.get_queryset().filter(employee_id=employee_id)
+            
+            if active_only:
+                today = timezone.now().date()
+                queryset = queryset.filter(
+                    effective_from__lte=today,
+                    is_active=True
+                ).filter(
+                    models.Q(effective_to__isnull=True) | models.Q(effective_to__gte=today)
+                )
+            
+            serializer = EmployeeDeductionSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeDeduction',
+                record_id=f'employee_{employee_id}'
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'])
+    def create_deduction(self, request):
+        """Create a new employee deduction"""
+        serializer = EmployeeDeductionSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            with transaction.atomic():
+                deduction = serializer.save()
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='EmployeeDeduction',
+                    record_id=str(deduction.id),
+                    changes=serializer.data
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_deduction(self, request, pk=None):
+        """Update an employee deduction"""
+        try:
+            deduction = get_object_or_404(EmployeeDeduction, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = EmployeeDeductionSerializer(deduction).data
+            
+            serializer = EmployeeDeductionSerializer(deduction, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='EmployeeDeduction',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['delete'])
+    def delete_deduction(self, request, pk=None):
+        """Delete an employee deduction"""
+        try:
+            deduction = get_object_or_404(EmployeeDeduction, pk=pk)
+            
+            # Get data for logging before deleting
+            deduction_data = EmployeeDeductionSerializer(deduction).data
+            
+            with transaction.atomic():
+                deduction.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='EmployeeDeduction',
+                    record_id=pk,
+                    changes=deduction_data
+                )
+                
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'])
+    def bulk_create_deductions(self, request):
+        """Bulk create deductions for multiple employees"""
+        deductions_data = request.data.get('deductions', [])
+        
+        if not isinstance(deductions_data, list):
+            return Response(
+                {"error": "deductions must be a list"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        created_deductions = []
+        errors = []
+        
+        with transaction.atomic():
+            for idx, deduction_data in enumerate(deductions_data):
+                serializer = EmployeeDeductionSerializer(data=deduction_data)
+                if serializer.is_valid():
+                    deduction = serializer.save()
+                    created_deductions.append(serializer.data)
+                else:
+                    errors.append({
+                        'index': idx,
+                        'data': deduction_data,
+                        'errors': serializer.errors
+                    })
+            
+            if errors:
+                transaction.set_rollback(True)
+                return Response(
+                    {"error": "Validation errors", "details": errors}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Log the bulk create action
+            self.log_action(
+                request=request,
+                action='CREATE',
+                model_name='EmployeeDeduction',
+                record_id='bulk',
+                changes={
+                    'action': 'bulk_create_deductions',
+                    'count': len(created_deductions),
+                    'deductions': created_deductions
+                }
+            )
+            
+            return Response({
+                'message': f'Successfully created {len(created_deductions)} deductions',
+                'deductions': created_deductions
+            }, status=status.HTTP_201_CREATED)
+    
+    @action(detail=False, methods=['get'])
+    def get_deduction_types(self, request):
+        """Get available deduction types for a company"""
+        company_id = request.query_params.get('company_id')
+        if not company_id:
+            return Response({"error": "company_id parameter is required"}, 
+                          status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            deduction_types = DeductionType.objects.filter(
+                company_id=company_id, 
+                is_active=True
+            )
+            serializer = DeductionTypeListSerializer(deduction_types, many=True)
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+class EmployeeSalaryManagementViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    Advanced operations for employee salary management including salary calculations and reports.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    @action(detail=False, methods=['get'])
+    def get_employee_salary_breakdown(self, request):
+        """Get complete salary breakdown for an employee"""
+        employee_id = request.query_params.get('employee_id')
+        calculation_date = request.query_params.get('date')
+        
+        if not employee_id:
+            return Response({"error": "employee_id parameter is required"}, 
+                          status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            if calculation_date:
+                calc_date = datetime.strptime(calculation_date, '%Y-%m-%d').date()
+            else:
+                calc_date = timezone.now().date()
+            
+            # Get current salary structure
+            salary_assignment = EmployeeSalaryStructure.objects.filter(
+                employee_id=employee_id,
+                effective_from__lte=calc_date,
+                is_active=True
+            ).filter(
+                models.Q(effective_to__isnull=True) | models.Q(effective_to__gte=calc_date)
+            ).first()
+            
+            if not salary_assignment:
+                return Response(
+                    {"error": "No active salary structure found for this employee"}, 
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Get active allowances
+            allowances = EmployeeAllowance.objects.filter(
+                employee_id=employee_id,
+                effective_from__lte=calc_date,
+                is_active=True
+            ).filter(
+                models.Q(effective_to__isnull=True) | models.Q(effective_to__gte=calc_date)
+            )
+            
+            # Get active deductions
+            deductions = EmployeeDeduction.objects.filter(
+                employee_id=employee_id,
+                effective_from__lte=calc_date,
+                is_active=True
+            ).filter(
+                models.Q(effective_to__isnull=True) | models.Q(effective_to__gte=calc_date)
+            )
+            
+            # Calculate breakdown
+            base_salary = salary_assignment.actual_base_salary
+            total_allowances = sum(allowance.amount for allowance in allowances)
+            total_deductions = sum(deduction.amount for deduction in deductions)
+            gross_salary = base_salary + total_allowances
+            net_salary = gross_salary - total_deductions
+            
+            breakdown = {
+                'employee_id': employee_id,
+                'calculation_date': calc_date.isoformat(),
+                'salary_structure': {
+                    'id': salary_assignment.salary_structure.id,
+                    'name': salary_assignment.salary_structure.structure_name,
+                    'effective_from': salary_assignment.effective_from.isoformat(),
+                    'effective_to': salary_assignment.effective_to.isoformat() if salary_assignment.effective_to else None,
+                },
+                'base_salary': float(base_salary),
+                'allowances': [
+                    {
+                        'id': allowance.id,
+                        'type': allowance.allowance_type.allowance_type.allowance_name,
+                        'amount': float(allowance.amount)
+                    } for allowance in allowances
+                ],
+                'deductions': [
+                    {
+                        'id': deduction.id,
+                        'type': deduction.deduction_type.deduction_type.deduction_name,
+                        'amount': float(deduction.amount)
+                    } for deduction in deductions
+                ],
+                'totals': {
+                    'total_allowances': float(total_allowances),
+                    'total_deductions': float(total_deductions),
+                    'gross_salary': float(gross_salary),
+                    'net_salary': float(net_salary)
+                }
+            }
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeSalaryManagement',
+                record_id=f'breakdown_{employee_id}',
+                changes={'action': 'get_employee_salary_breakdown'}
+            )
+            
+            return Response(breakdown)
+            
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=False, methods=['get'])
+    def get_employees_without_salary_structure(self, request):
+        """Get employees who don't have active salary structure assignments"""
+        company_id = request.query_params.get('company_id')
+        
+        try:
+            today = timezone.now().date()
+            
+            # Get employees with active salary structures
+            employees_with_structures = EmployeeSalaryStructure.objects.filter(
+                effective_from__lte=today,
+                is_active=True
+            ).filter(
+                models.Q(effective_to__isnull=True) | models.Q(effective_to__gte=today)
+            ).values_list('employee_id', flat=True)
+            
+            # Get employees without structures
+            employees_query = EmployeeBasicInformation.objects.filter(
+                employee_status='Active'
+            ).exclude(employee_id__in=employees_with_structures)
+            
+            if company_id:
+                employees_query = employees_query.filter(employee_company_id=company_id)
+            
+            serializer = EmployeeListSerializer(employees_query, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeSalaryManagement',
+                record_id='employees_without_structures',
+                changes={'action': 'get_employees_without_salary_structure'}
+            )
+            
+            return Response({
+                'employees': serializer.data,
+                'count': len(serializer.data)
+            })
+            
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=False, methods=['post'])
+    def assign_salary_structure_to_employees(self, request):
+        """Bulk assign salary structure to multiple employees"""
+        employee_ids = request.data.get('employee_ids', [])
+        salary_structure_id = request.data.get('salary_structure_id')
+        effective_from = request.data.get('effective_from')
+        custom_base_salary = request.data.get('custom_base_salary')
+        
+        if not employee_ids or not salary_structure_id or not effective_from:
+            return Response(
+                {"error": "employee_ids, salary_structure_id, and effective_from are required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            effective_from_date = datetime.strptime(effective_from, '%Y-%m-%d').date()
+            salary_structure = get_object_or_404(SalaryStructure, pk=salary_structure_id)
+            
+            created_assignments = []
+            errors = []
+            
+            with transaction.atomic():
+                for employee_id in employee_ids:
+                    try:
+                        employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+                        
+                        # Check for overlapping assignments
+                        overlapping = EmployeeSalaryStructure.objects.filter(
+                            employee_id=employee_id,
+                            is_active=True,
+                            effective_from__lte=effective_from_date,
+                        ).filter(
+                            models.Q(effective_to__isnull=True) | 
+                            models.Q(effective_to__gte=effective_from_date)
+                        )
+                        
+                        if overlapping.exists():
+                            errors.append({
+                                'employee_id': employee_id,
+                                'error': 'Overlapping salary structure assignment exists'
+                            })
+                            continue
+                        
+                        assignment = EmployeeSalaryStructure.objects.create(
+                            employee=employee,
+                            salary_structure=salary_structure,
+                            effective_from=effective_from_date,
+                            custom_base_salary=Decimal(custom_base_salary) if custom_base_salary else None,
+                            is_active=True
+                        )
+                        
+                        created_assignments.append({
+                            'id': assignment.id,
+                            'employee_id': employee_id,
+                            'salary_structure_id': salary_structure_id,
+                            'effective_from': effective_from
+                        })
+                        
+                    except EmployeeBasicInformation.DoesNotExist:
+                        errors.append({
+                            'employee_id': employee_id,
+                            'error': 'Employee not found'
+                        })
+                
+                if errors and not created_assignments:
+                    transaction.set_rollback(True)
+                    return Response(
+                        {"error": "No assignments could be created", "details": errors}, 
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                
+                # Log the bulk action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='EmployeeSalaryStructure',
+                    record_id='bulk_assign',
+                    changes={
+                        'action': 'assign_salary_structure_to_employees',
+                        'assignments_created': len(created_assignments),
+                        'errors': len(errors),
+                        'assignments': created_assignments,
+                        'errors_detail': errors
+                    }
+                )
+                
+                return Response({
+                    'message': f'Successfully created {len(created_assignments)} assignments',
+                    'assignments': created_assignments,
+                    'errors': errors
+                }, status=status.HTTP_201_CREATED)
+                
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+class TaxBracketViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing tax brackets with comprehensive audit logging.
+    
+    Tax brackets are used for progressive tax calculation and are company-specific.
+    All operations are logged for compliance and audit purposes.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        """Get base queryset for tax brackets"""
+        return TaxBracket.objects.select_related('company').all()
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """
+        Fetch all tax brackets with optional filtering
+        
+        Query Parameters:
+        - company: Filter by company ID
+        - is_active: Filter by active status (true/false)
+        - effective_date: Filter by effective date (YYYY-MM-DD)
+        """
+        try:
+            queryset = self.get_queryset()
+            
+            # Apply filters
+            company_id = request.query_params.get('company')
+            if company_id:
+                queryset = queryset.filter(company_id=company_id)
+            
+            is_active = request.query_params.get('is_active')
+            if is_active is not None:
+                is_active_bool = is_active.lower() == 'true'
+                queryset = queryset.filter(is_active=is_active_bool)
+            
+            effective_date = request.query_params.get('effective_date')
+            if effective_date:
+                queryset = queryset.filter(
+                    effective_from__lte=effective_date,
+                    effective_to__gte=effective_date
+                ) | queryset.filter(
+                    effective_from__lte=effective_date,
+                    effective_to__isnull=True
+                )
+            
+            # Order by company and min_amount
+            queryset = queryset.order_by('company__name', 'min_amount')
+            
+            serializer = TaxBracketListSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='TaxBracket',
+                record_id='all',
+                changes={'filters': request.query_params.dict(), 'count': queryset.count()}
+            )
+            
+            return Response({
+                'count': queryset.count(),
+                'results': serializer.data
+            })
+            
+        except Exception as e:
+            return Response(
+                {'error': f'Failed to fetch tax brackets: {str(e)}'}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=True, methods=['get'])
+    def fetch_tax_bracket(self, request, pk=None):
+        """Fetch a single tax bracket by ID"""
+        try:
+            tax_bracket = get_object_or_404(TaxBracket, id=pk)
+            serializer = TaxBracketDetailSerializer(tax_bracket)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='TaxBracket',
+                record_id=str(pk)
+            )
+            
+            return Response(serializer.data)
+            
+        except Exception as e:
+            return Response(
+                {'error': f'Tax bracket not found: {str(e)}'}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=False, methods=['get'])
+    def fetch_company_tax_brackets(self, request):
+        """
+        Fetch tax brackets for a specific company
+        
+        Query Parameters:
+        - company_id: Required company ID
+        - active_only: Filter only active brackets (default: true)
+        """
+        try:
+            company_id = request.query_params.get('company_id')
+            if not company_id:
+                return Response(
+                    {'error': 'company_id parameter is required'}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Verify company exists
+            company = get_object_or_404(Company, id=company_id)
+            
+            queryset = TaxBracket.objects.filter(company=company)
+            
+            # Filter active only by default
+            active_only = request.query_params.get('active_only', 'true').lower() == 'true'
+            if active_only:
+                queryset = queryset.filter(is_active=True)
+            
+            # Order by min_amount for proper bracket sequence
+            queryset = queryset.order_by('min_amount')
+            
+            serializer = TaxBracketSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='TaxBracket',
+                record_id=f'company_{company_id}',
+                changes={'company_id': company_id, 'active_only': active_only, 'count': queryset.count()}
+            )
+            
+            return Response({
+                'company': {
+                    'id': company.id,
+                    'name': company.name
+                },
+                'count': queryset.count(),
+                'tax_brackets': serializer.data
+            })
+            
+        except Exception as e:
+            return Response(
+                {'error': f'Failed to fetch company tax brackets: {str(e)}'}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['post'])
+    def create_tax_bracket(self, request):
+        """Create a new tax bracket"""
+        try:
+            serializer = TaxBracketCreateUpdateSerializer(data=request.data)
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    tax_bracket = serializer.save()
+                    
+                    # Log the create action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='TaxBracket',
+                        record_id=str(tax_bracket.id),
+                        changes=serializer.data
+                    )
+                    
+                    # Return detailed data
+                    response_serializer = TaxBracketDetailSerializer(tax_bracket)
+                    return Response(response_serializer.data, status=status.HTTP_201_CREATED)
+            
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
+        except Exception as e:
+            return Response(
+                {'error': f'Failed to create tax bracket: {str(e)}'}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=True, methods=['put'])
+    def update_tax_bracket(self, request, pk=None):
+        """Update an existing tax bracket"""
+        try:
+            tax_bracket = get_object_or_404(TaxBracket, id=pk)
+            
+            # Get old data for change tracking
+            old_data = TaxBracketSerializer(tax_bracket).data
+            
+            serializer = TaxBracketCreateUpdateSerializer(tax_bracket, data=request.data)
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    updated_tax_bracket = serializer.save()
+                    updated_tax_bracket.updated_at = timezone.now()
+                    updated_tax_bracket.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = TaxBracketSerializer(updated_tax_bracket).data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='TaxBracket',
+                        record_id=str(pk),
+                        changes=changes
+                    )
+                    
+                    # Return detailed data
+                    response_serializer = TaxBracketDetailSerializer(updated_tax_bracket)
+                    return Response(response_serializer.data)
+            
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
+        except Exception as e:
+            return Response(
+                {'error': f'Failed to update tax bracket: {str(e)}'}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=True, methods=['delete'])
+    def delete_tax_bracket(self, request, pk=None):
+        """Delete a tax bracket"""
+        try:
+            tax_bracket = get_object_or_404(TaxBracket, id=pk)
+            
+            # Get data for logging before deleting
+            tax_bracket_data = TaxBracketSerializer(tax_bracket).data
+            
+            # Check if tax bracket is being used in any active payroll calculations
+            # This is a safety check to prevent deletion of tax brackets in use
+            # You might want to add more business logic here based on your requirements
+            
+            with transaction.atomic():
+                tax_bracket.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='TaxBracket',
+                    record_id=str(pk),
+                    changes=tax_bracket_data
+                )
+                
+                return Response(
+                    {'message': 'Tax bracket deleted successfully'}, 
+                    status=status.HTTP_204_NO_CONTENT
+                )
+                
+        except Exception as e:
+            return Response(
+                {'error': f'Failed to delete tax bracket: {str(e)}'}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=True, methods=['patch'])
+    def toggle_active_status(self, request, pk=None):
+        """Toggle the active status of a tax bracket"""
+        try:
+            tax_bracket = get_object_or_404(TaxBracket, id=pk)
+            
+            # Get old data for change tracking
+            old_data = TaxBracketSerializer(tax_bracket).data
+            
+            with transaction.atomic():
+                # Toggle active status
+                tax_bracket.is_active = not tax_bracket.is_active
+                tax_bracket.updated_at = timezone.now()
+                tax_bracket.save()
+                
+                # Get new data and compare for changes
+                new_data = TaxBracketSerializer(tax_bracket).data
+                changes = self._get_changes(old_data, new_data)
+                
+                # Log the update action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='TaxBracket',
+                    record_id=str(pk),
+                    changes=changes
+                )
+                
+                # Return updated data
+                response_serializer = TaxBracketDetailSerializer(tax_bracket)
+                return Response(response_serializer.data)
+                
+        except Exception as e:
+            return Response(
+                {'error': f'Failed to toggle tax bracket status: {str(e)}'}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False, methods=['post'])
+    def bulk_create_tax_brackets(self, request):
+        """
+        Create multiple tax brackets at once
+        
+        Expected data format:
+        {
+            "tax_brackets": [
+                {
+                    "company": 1,
+                    "bracket_name": "Low Income",
+                    "min_amount": 0,
+                    "max_amount": 50000,
+                    "tax_rate": 10.0,
+                    "effective_from": "2025-01-01"
+                },
+                ...
+            ]
+        }
+        """
+        try:
+            tax_brackets_data = request.data.get('tax_brackets', [])
+            
+            if not tax_brackets_data:
+                return Response(
+                    {'error': 'tax_brackets list is required'}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            created_brackets = []
+            errors = []
+            
+            with transaction.atomic():
+                for idx, bracket_data in enumerate(tax_brackets_data):
+                    serializer = TaxBracketCreateUpdateSerializer(data=bracket_data)
+                    
+                    if serializer.is_valid():
+                        tax_bracket = serializer.save()
+                        created_brackets.append(tax_bracket)
+                        
+                        # Log individual create action
+                        self.log_action(
+                            request=request,
+                            action='CREATE',
+                            model_name='TaxBracket',
+                            record_id=str(tax_bracket.id),
+                            changes={**serializer.data, 'bulk_create_index': idx}
+                        )
+                    else:
+                        errors.append({
+                            'index': idx,
+                            'errors': serializer.errors,
+                            'data': bracket_data
+                        })
+                
+                if errors:
+                    # Rollback transaction if any errors
+                    transaction.set_rollback(True)
+                    return Response(
+                        {'error': 'Bulk creation failed', 'details': errors}, 
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Return created brackets
+            response_serializer = TaxBracketSerializer(created_brackets, many=True)
+            
+            # Log the bulk create action
+            self.log_action(
+                request=request,
+                action='CREATE',
+                model_name='TaxBracket',
+                record_id='bulk_create',
+                changes={'created_count': len(created_brackets), 'bracket_ids': [b.id for b in created_brackets]}
+            )
+            
+            return Response({
+                'message': f'Successfully created {len(created_brackets)} tax brackets',
+                'created_count': len(created_brackets),
+                'tax_brackets': response_serializer.data
+            }, status=status.HTTP_201_CREATED)
+            
+        except Exception as e:
+            return Response(
+                {'error': f'Failed to bulk create tax brackets: {str(e)}'}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    

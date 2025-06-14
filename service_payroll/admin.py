@@ -1,8 +1,11 @@
+from django import forms
 from django.contrib import admin
+from django.urls import reverse
 from django.utils.html import format_html
 from django.utils import timezone
 from django.db.models import Q
 from .models import *
+from .tax_utils import TaxCalculationService
 
 @admin.register(PayrollSettings)
 class PayrollSettingsAdmin(admin.ModelAdmin):
@@ -455,3 +458,232 @@ class SalaryGradeAdmin(admin.ModelAdmin):
                 pass
         
         return queryset, use_distinct
+
+class TaxBracketAdminForm(forms.ModelForm):
+    """Custom form for TaxBracket admin with enhanced validation"""
+    
+    class Meta:
+        model = TaxBracket
+        fields = '__all__'
+        widgets = {
+            'effective_from': forms.DateInput(attrs={'type': 'date'}),
+            'effective_to': forms.DateInput(attrs={'type': 'date'}),
+            'min_amount': forms.NumberInput(attrs={'step': '0.01', 'min': '0'}),
+            'max_amount': forms.NumberInput(attrs={'step': '0.01', 'min': '0'}),
+            'tax_rate': forms.NumberInput(attrs={'step': '0.01', 'min': '0', 'max': '100'}),
+        }
+    
+    def clean(self):
+        cleaned_data = super().clean()
+        company = cleaned_data.get('company')
+        min_amount = cleaned_data.get('min_amount')
+        max_amount = cleaned_data.get('max_amount')
+        
+        if company and min_amount is not None:
+            # Validate tax bracket structure
+            validation_result = TaxCalculationService.validate_tax_bracket_structure(
+                company, exclude_bracket_id=self.instance.pk if self.instance else None
+            )
+            
+            if validation_result['errors']:
+                raise forms.ValidationError(
+                    f"Tax bracket structure issues: {'; '.join(validation_result['errors'])}"
+                )
+        
+        return cleaned_data
+
+@admin.register(TaxBracket)
+class TaxBracketAdmin(admin.ModelAdmin):
+    """Admin configuration for TaxBracket model"""
+    
+    form = TaxBracketAdminForm
+    
+    # List display configuration
+    list_display = [
+        'bracket_name',
+        'company_link',
+        'amount_range_display',
+        'tax_rate_display',
+        'effective_period_display',
+        'is_active_display',
+        'created_at'
+    ]
+    
+    list_filter = [
+        'is_active',
+        'company',
+        'effective_from',
+        'tax_rate',
+        'created_at'
+    ]
+    
+    search_fields = [
+        'bracket_name',
+        'company__name',
+        'company__short_name'
+    ]
+    
+    ordering = ['company__name', 'min_amount']
+    
+    # Form configuration
+    fieldsets = (
+        ('Basic Information', {
+            'fields': ('company', 'bracket_name', 'is_active')
+        }),
+        ('Tax Configuration', {
+            'fields': ('min_amount', 'max_amount', 'tax_rate'),
+            'description': 'Configure the tax bracket amounts and rate. Leave max_amount blank for the highest bracket.'
+        }),
+        ('Effective Period', {
+            'fields': ('effective_from', 'effective_to'),
+            'description': 'Define when this tax bracket is applicable. Leave effective_to blank if it\'s currently active.'
+        }),
+    )
+    
+    readonly_fields = ['created_at', 'updated_at']
+    
+    # Actions
+    actions = ['activate_brackets', 'deactivate_brackets', 'validate_tax_structure']
+    
+    def get_queryset(self, request):
+        """Optimize queryset with select_related"""
+        queryset = super().get_queryset(request)
+        return queryset.select_related('company')
+    
+    def company_link(self, obj):
+        """Display company name with link to company admin"""
+        if obj.company:
+            url = reverse('admin:business_company_company_change', args=[obj.company.pk])
+            return format_html('<a href="{}">{}</a>', url, obj.company.name)
+        return '-'
+    company_link.short_description = 'Company'
+    company_link.admin_order_field = 'company__name'
+    
+    def amount_range_display(self, obj):
+        """Display formatted amount range"""
+        if obj.max_amount:
+            return f"${obj.min_amount:,.2f} - ${obj.max_amount:,.2f}"
+        else:
+            return f"${obj.min_amount:,.2f}+"
+    amount_range_display.short_description = 'Amount Range'
+    amount_range_display.admin_order_field = 'min_amount'
+    
+    def tax_rate_display(self, obj):
+        """Display formatted tax rate"""
+        return f"{obj.tax_rate}%"
+    tax_rate_display.short_description = 'Tax Rate'
+    tax_rate_display.admin_order_field = 'tax_rate'
+    
+    def effective_period_display(self, obj):
+        """Display effective period"""
+        if obj.effective_to:
+            return f"{obj.effective_from} to {obj.effective_to}"
+        else:
+            return f"{obj.effective_from} onwards"
+    effective_period_display.short_description = 'Effective Period'
+    effective_period_display.admin_order_field = 'effective_from'
+    
+    def is_active_display(self, obj):
+        """Display active status with colored indicator"""
+        if obj.is_active:
+            return format_html(
+                '<span style="color: green; font-weight: bold;">✓ Active</span>'
+            )
+        else:
+            return format_html(
+                '<span style="color: red; font-weight: bold;">✗ Inactive</span>'
+            )
+    is_active_display.short_description = 'Status'
+    is_active_display.admin_order_field = 'is_active'
+    
+    def activate_brackets(self, request, queryset):
+        """Bulk action to activate tax brackets"""
+        count = queryset.update(is_active=True)
+        self.message_user(
+            request,
+            f"Successfully activated {count} tax bracket(s)."
+        )
+    activate_brackets.short_description = "Activate selected tax brackets"
+    
+    def deactivate_brackets(self, request, queryset):
+        """Bulk action to deactivate tax brackets"""
+        count = queryset.update(is_active=False)
+        self.message_user(
+            request,
+            f"Successfully deactivated {count} tax bracket(s)."
+        )
+    deactivate_brackets.short_description = "Deactivate selected tax brackets"
+    
+    def validate_tax_structure(self, request, queryset):
+        """Bulk action to validate tax bracket structures"""
+        companies = set(obj.company for obj in queryset if obj.company)
+        
+        validation_results = []
+        for company in companies:
+            result = TaxCalculationService.validate_tax_bracket_structure(company)
+            validation_results.append({
+                'company': company.name,
+                'is_valid': result['is_valid'],
+                'errors': result['errors'],
+                'warnings': result['warnings']
+            })
+        
+        # Create summary message
+        valid_count = sum(1 for r in validation_results if r['is_valid'])
+        total_count = len(validation_results)
+        
+        message = f"Validated {total_count} company tax structures. {valid_count} valid, {total_count - valid_count} with issues."
+        
+        if any(r['errors'] for r in validation_results):
+            # Show detailed errors
+            error_details = []
+            for result in validation_results:
+                if result['errors']:
+                    error_details.append(f"{result['company']}: {'; '.join(result['errors'])}")
+            
+            message += f" Errors found: {'; '.join(error_details)}"
+            self.message_user(request, message, level='ERROR')
+        else:
+            self.message_user(request, message)
+    
+    validate_tax_structure.short_description = "Validate tax bracket structures"
+    
+    def get_form(self, request, obj=None, **kwargs):
+        """Customize form based on user permissions and object state"""
+        form = super().get_form(request, obj, **kwargs)
+        
+        # Add help text for tax rate field
+        if 'tax_rate' in form.base_fields:
+            form.base_fields['tax_rate'].help_text = (
+                "Enter tax rate as a percentage (e.g., 15.5 for 15.5%). "
+                "Rate must be between 0 and 100."
+            )
+        
+        # Add help text for amount fields
+        if 'min_amount' in form.base_fields:
+            form.base_fields['min_amount'].help_text = (
+                "Minimum amount for this tax bracket (inclusive)."
+            )
+        
+        if 'max_amount' in form.base_fields:
+            form.base_fields['max_amount'].help_text = (
+                "Maximum amount for this tax bracket (inclusive). "
+                "Leave blank for the highest tax bracket."
+            )
+        
+        return form
+    
+    def save_model(self, request, obj, form, change):
+        """Custom save logic with validation"""
+        # Perform additional validation before saving
+        if obj.company:
+            validation_result = TaxCalculationService.validate_tax_bracket_structure(
+                obj.company, exclude_bracket_id=obj.pk if change else None
+            )
+            
+            if validation_result['warnings']:
+                # Log warnings for admin user
+                warning_msg = f"Tax bracket saved with warnings: {'; '.join(validation_result['warnings'])}"
+                self.message_user(request, warning_msg, level='WARNING')
+        
+        super().save_model(request, obj, form, change)
