@@ -126,10 +126,11 @@ def setup_late_check_for_shift(company, workshift, working_days):
         if day_number is not None:
             # Create late check schedule
             count = 0
-            while (late_check_hour < workshift.end_time.hour):
+            late_check_hours = late_check_hour
+            while (late_check_hours < workshift.end_time.hour):
                 late_schedule, created = CrontabSchedule.objects.get_or_create(
                     minute=late_check_minute,
-                    hour=late_check_hour,
+                    hour=late_check_hours,
                     day_of_week=day_number,
                     day_of_month='*',
                     month_of_year='*'
@@ -151,7 +152,7 @@ def setup_late_check_for_shift(company, workshift, working_days):
                 )
                 
                 logger.info(f"Created/updated late check task for {company.name} - {workshift.name} on {day_name}")
-                late_check_hour += 2
+                late_check_hours += 2
                 count += 1
 
 
