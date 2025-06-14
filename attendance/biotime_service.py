@@ -12,6 +12,7 @@ from employee.models import EmployeeBasicInformation, EmployeeWorkSchedule
 from business_company.models import Company,Holiday
 import os
 from .serializers import AttendanceRecordSerializer
+from service_leave_management.models import LeaveRequest
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -207,6 +208,8 @@ class BiotimeService:
         attendance_date = datetime.datetime.strptime(date, '%Y-%m-%d').date()
         current_date = datetime.datetime.now().date()
         current_time = timezone.now()
+        # Check if the date is a holiday
+        is_holiday = Holiday.is_date_off(self.company, attendance_date)
         
         # Group records by employee
         employee_punches = {}
@@ -216,6 +219,8 @@ class BiotimeService:
                 if emp_code not in employee_punches:
                     employee_punches[emp_code] = []
                 employee_punches[emp_code].append(record)
+
+        all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
         
         # Process each employee's punches
         with transaction.atomic():
@@ -223,6 +228,7 @@ class BiotimeService:
                 try:
                     try:
                         employee = self._find_employee_by_numeric_id(emp_code)
+                        all_company_employees.exclude(employee_id=employee.employee_id)
                         if not employee:
                             raise EmployeeBasicInformation.DoesNotExist()
                     except EmployeeBasicInformation.DoesNotExist:
@@ -276,8 +282,6 @@ class BiotimeService:
                     # Calculate grace time
                     grace_time = shift_start_datetime + datetime.timedelta(minutes=grace_period_minutes)
                     
-                    # Check if the date is a holiday
-                    is_holiday = Holiday.is_date_off(self.company, attendance_date)
                     
                     if strict_attendance:
                         # STRICT ATTENDANCE MODE - Handle multiple check-ins/outs with sessions
@@ -294,6 +298,12 @@ class BiotimeService:
                             else:  # Odd index (1, 3, 5...) = OUT
                                 check_outs.append(punch_time)
 
+                            #use this after proper integration on zkbiotime
+                            # if punch['punch_state'] == 0:  # Even index (0, 2, 4...) = IN
+                            #     check_ins.append(punch_time)
+                            # elif punch['punch_state']==1:  # Odd index (1, 3, 5...) = OUT
+                            #     check_outs.append(punch_time)
+
                         check_in_time = check_ins[0] if check_ins else None
                         
                         # Determine attendance status based on work shift
@@ -301,6 +311,10 @@ class BiotimeService:
                             employee, attendance_date, check_in_time, shift_start_datetime, 
                             grace_time, is_holiday
                         ) if check_in_time else ('holiday' if is_holiday else 'absent')
+
+                        on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=date, leave_end_date__gte=date, status='Approved').exists()
+                        if on_leave:
+                            status = 'on leave'
 
                         check_out_time = None
                         if check_in_time:
@@ -396,6 +410,10 @@ class BiotimeService:
                             grace_time, is_holiday
                         ) if check_in_time else ('holiday' if is_holiday else 'absent')
 
+                        on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=date, leave_end_date__gte=date, status='Approved').exists()
+                        if on_leave:
+                            status = 'on leave'
+
                         check_out_time = None
                         total_working_minutes = 0
                         working_hours = 0
@@ -478,6 +496,43 @@ class BiotimeService:
                         'error': str(e)
                     })
                     error_count += 1
+
+            #marking others as absent for the company employees if not holiday
+            if not is_holiday:
+                print("length of rest all employees")
+                print(len(all_company_employees))
+                print(all_company_employees)
+                for employee in all_company_employees:
+                    work_schedule = EmployeeWorkSchedule.objects.filter(
+                        employee=employee,
+                        effective_from__lte=attendance_date,
+                        effective_to__gte=attendance_date,
+                        is_current=True
+                    ).first()
+                    if not work_schedule:
+                        continue
+
+                    attendance_exists = AttendanceRecord.objects.filter(
+                        employee=employee,
+                        date=attendance_date
+                    ).exists()
+                    if not attendance_exists:
+                        # Create absent record
+                        AttendanceRecord.objects.create(
+                            employee=employee,
+                            date=attendance_date,
+                            check_in_time=None,
+                            check_out_time=None,
+                            status='absent',
+                            check_in_method='',
+                            check_out_method='',
+                            check_in_location='N/A',
+                            check_out_location='N/A',
+                            workhours=0,
+                            overtime_hours=0,
+                            is_regularized=False,
+                            notes='Auto-marked absent - No punch records found'
+                        )
         
         return {
             'processed_count': processed_count,

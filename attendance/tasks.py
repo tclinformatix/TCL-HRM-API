@@ -82,10 +82,6 @@ def process_company_attendance(company_id: str, date: str = None):
         biotime_service = BiotimeService(company_id)
         result = biotime_service.process_attendance_for_date(date, company_id)
         
-        # Mark absent employees who didn't punch in (only if not a holiday)
-        if result.get('success'):
-            mark_absent_employees.delay(company_id, date)
-        
         logger.info(f"Completed attendance processing for company {company.name}: {result}")
         result['processed'] = True
         return result
@@ -497,16 +493,24 @@ def get_next_attendance_run_time(company_id: str):
         return None
     
 @shared_task
-def auto_lock_attendance():
+def auto_lock_attendance(company_id: str = None):
+    """
+    Auto lock attendance for a specific company or all companies.
+    """
     try:
-        
-        locked_count = AttendanceLock.check_and_lock_attendance()
-        
-        logger.info(f"Auto-lock completed. Locked attendance for {locked_count} companies.")
+        if company_id:
+            # Lock for specific company
+            locked_count = AttendanceLock.check_and_lock_attendance(company_id=company_id)
+            logger.info(f"Auto-lock completed for company {company_id}. Locked attendance for {locked_count} records.")
+        else:
+            # Lock for all companies (legacy behavior)
+            locked_count = AttendanceLock.check_and_lock_attendance()
+            logger.info(f"Auto-lock completed for all companies. Locked attendance for {locked_count} companies.")
         
         return {
             'success': True,
             'locked_companies': locked_count,
+            'company_id': company_id,
             'date': timezone.now().date().isoformat()
         }
         
@@ -514,5 +518,6 @@ def auto_lock_attendance():
         logger.error(f"Error in auto-lock task: {str(e)}")
         return {
             'success': False,
-            'error': str(e)
+            'error': str(e),
+            'company_id': company_id
         }

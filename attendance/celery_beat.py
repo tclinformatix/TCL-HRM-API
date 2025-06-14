@@ -284,3 +284,90 @@ def cleanup_orphaned_schedules():
     except Exception as e:
         logger.error(f"Error cleaning up orphaned schedules: {str(e)}")
         return 0
+    
+
+def setup_auto_lock_schedule(attendance_settings):
+    """
+    Set up auto lock schedule for a specific company.
+    """
+    if not attendance_settings.auto_lock_enabled:
+        return
+    
+    company = attendance_settings.company
+    lock_day = attendance_settings.lock_day_of_month
+    
+    # Create crontab schedule - runs at 2 AM on the specified day of each month
+    schedule, created = CrontabSchedule.objects.get_or_create(
+        minute=0,
+        hour=2,
+        day_of_week='*',
+        day_of_month=lock_day,
+        month_of_year='*'
+    )
+    
+    # Create or update periodic task
+    task_name = f"auto_lock_{company.id}"
+    
+    PeriodicTask.objects.update_or_create(
+        name=task_name,
+        defaults={
+            'task': 'attendance.tasks.auto_lock_attendance',
+            'crontab': schedule,
+            'args': json.dumps([str(company.id)]),
+            'kwargs': json.dumps({}),
+            'enabled': True,
+            'description': f'Auto lock attendance for {company.name} on day {lock_day} of each month'
+        }
+    )
+    
+    logger.info(f"Created/updated auto lock task for {company.name} - runs on day {lock_day}")
+
+
+def update_company_auto_lock_schedule(company_id):
+    """
+    Update auto lock schedule for a specific company.
+    """
+    try:
+        # Clean up old auto lock task
+        old_task = PeriodicTask.objects.filter(name=f"auto_lock_{company_id}")
+        if old_task.exists():
+            old_task.delete()
+            logger.info(f"Deleted old auto lock task for company {company_id}")
+        
+        # Check if company has attendance settings with auto lock enabled
+        try:
+            attendance_settings = AttendanceSettings.objects.get(company_id=company_id)
+            
+            if attendance_settings.auto_lock_enabled:
+                setup_auto_lock_schedule(attendance_settings)
+                logger.info(f"Successfully updated auto lock schedule for company {company_id}")
+            else:
+                logger.info(f"Auto lock disabled for company {company_id} - schedule not created")
+                
+        except AttendanceSettings.DoesNotExist:
+            logger.warning(f"No attendance settings found for company {company_id} - auto lock not created")
+        
+        return True
+        
+    except Exception as e:
+        logger.error(f"Error updating auto lock schedule for company {company_id}: {str(e)}")
+        return False
+
+
+def disable_company_auto_lock_schedule(company_id):
+    """
+    Disable auto lock schedule for a company.
+    """
+    try:
+        # Find and delete auto lock task for this company
+        auto_lock_task = PeriodicTask.objects.filter(name=f"auto_lock_{company_id}")
+        
+        if auto_lock_task.exists():
+            auto_lock_task.delete()
+            logger.info(f"Disabled auto lock task for company {company_id}")
+        
+        return True
+        
+    except Exception as e:
+        logger.error(f"Error disabling auto lock schedule for company {company_id}: {str(e)}")
+        return False

@@ -100,7 +100,7 @@ class Role(models.Model):
         ordering = ['name']
 
     def __str__(self):
-        return f"{self.id} - {self.name}"
+        return f"{self.name}"
 
 class RolePermission(models.Model):
     """

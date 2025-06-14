@@ -26,7 +26,7 @@ class WriteEmployeeBasicInformationFromCSV:
                     employee_joining_date=df['Joining_Date'][i],
                     employee_appointment_location=CompanyLocation.objects.get(pk=df['Appointment'][i]),
                     employee_working_location=CompanyLocation.objects.get(pk=df['Site_Location'][i]),
-                    employee_company=Company.objects.get(pk=1),
+                    employee_company=Company.objects.get(pk=9),
                 )
                 new_employee.save()
                 print(f"Employee {i+1}: {new_employee.employee_id}-{new_employee.employee_full_name()} saved successfully.")

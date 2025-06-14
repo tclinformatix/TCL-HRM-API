@@ -3,7 +3,7 @@ from django.db.models.signals import post_save, post_delete, m2m_changed
 from django.dispatch import receiver
 from .models import AttendanceSettings, WorkShift
 from celery.utils.log import get_task_logger
-from .celery_beat import update_company_attendance_schedule, disable_company_attendance_schedule
+from .celery_beat import update_company_attendance_schedule, disable_company_attendance_schedule,update_company_auto_lock_schedule,disable_company_auto_lock_schedule
 
 logger = get_task_logger(__name__)
 
@@ -15,6 +15,7 @@ def attendance_settings_saved(sender, instance, created, **kwargs):
     action = 'created' if created else 'updated'
     logger.info(f"Attendance settings {action} for {instance.company.name}")
     update_company_attendance_schedule(instance.company.id)
+    update_company_auto_lock_schedule(instance.company.id)
 
 
 @receiver(post_delete, sender=AttendanceSettings)
@@ -24,6 +25,7 @@ def attendance_settings_deleted(sender, instance, **kwargs):
     """
     logger.info(f"Attendance settings deleted for {instance.company.name}")
     disable_company_attendance_schedule(instance.company.id)
+    disable_company_auto_lock_schedule(instance.company.id)
 
 
 @receiver(post_save, sender=WorkShift)
