@@ -1199,3 +1199,217 @@ class TaxBracketListSerializer(serializers.ModelSerializer):
             return f"{obj.min_amount} - {obj.max_amount}"
         else:
             return f"{obj.min_amount}+"
+
+class OvertimeTypeSerializer(serializers.ModelSerializer):
+    """Serializer for OvertimeType model"""
+    
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    
+    class Meta:
+        model = OvertimeType
+        fields = [
+            'id', 'company', 'company_name', 'overtime_name', 'overtime_code',
+            'calculation_type', 'rate_multiplier', 'is_active', 'description',
+            'created_at', 'updated_at'
+        ]
+        read_only_fields = ('id', 'created_at', 'updated_at', 'company_name')
+    
+    def validate(self, data):
+        """Custom validation for OvertimeType"""
+        company = data.get('company')
+        overtime_code = data.get('overtime_code')
+        
+        # Check for duplicate overtime_code within the same company
+        if company and overtime_code:
+            queryset = OvertimeType.objects.filter(
+                company=company, 
+                overtime_code=overtime_code
+            )
+            
+            # Exclude current instance during update
+            if self.instance:
+                queryset = queryset.exclude(pk=self.instance.pk)
+            
+            if queryset.exists():
+                raise serializers.ValidationError({
+                    'overtime_code': f'Overtime type with code "{overtime_code}" already exists for this company.'
+                })
+        
+        return data
+    
+    def validate_rate_multiplier(self, value):
+        """Validate rate multiplier"""
+        if value <= 0:
+            raise serializers.ValidationError("Rate multiplier must be greater than 0.")
+        if value > 10:  # Reasonable upper limit
+            raise serializers.ValidationError("Rate multiplier cannot exceed 10.")
+        return value
+
+
+class OvertimeRecordSerializer(serializers.ModelSerializer):
+    """Serializer for OvertimeRecord model"""
+    
+    employee_name = serializers.SerializerMethodField()
+    employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
+    overtime_type_name = serializers.CharField(source='overtime_type.overtime_name', read_only=True)
+    pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
+    approved_by_name = serializers.SerializerMethodField()
+    calculated_total = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = OvertimeRecord
+        fields = [
+            'id', 'employee', 'employee_name', 'employee_id_display',
+            'overtime_type', 'overtime_type_name', 'pay_period', 'pay_period_name',
+            'overtime_date', 'hours_worked', 'hourly_rate', 'total_amount',
+            'calculated_total', 'status', 'approved_by', 'approved_by_name',
+            'approved_at', 'remarks', 'created_at', 'updated_at'
+        ]
+        read_only_fields = (
+            'id', 'total_amount', 'approved_at', 'created_at', 'updated_at',
+            'employee_name', 'employee_id_display', 'overtime_type_name',
+            'pay_period_name', 'approved_by_name', 'calculated_total'
+        )
+    
+    def get_employee_name(self, obj):
+        """Get employee full name"""
+        if obj.employee:
+            names = [
+                obj.employee.employee_first_name,
+                obj.employee.employee_middle_name,
+                obj.employee.employee_last_name
+            ]
+            return ' '.join(filter(None, names))
+        return None
+    
+    def get_approved_by_name(self, obj):
+        """Get approver full name"""
+        if obj.approved_by:
+            names = [
+                obj.approved_by.employee_first_name,
+                obj.approved_by.employee_middle_name,
+                obj.approved_by.employee_last_name
+            ]
+            return ' '.join(filter(None, names))
+        return None
+    
+    def get_calculated_total(self, obj):
+        """Get calculated total amount"""
+        if obj.hours_worked and obj.hourly_rate and obj.overtime_type:
+            return obj.hours_worked * obj.hourly_rate * obj.overtime_type.rate_multiplier
+        return 0
+    
+    def validate(self, data):
+        """Custom validation for OvertimeRecord"""
+        overtime_date = data.get('overtime_date')
+        pay_period = data.get('pay_period')
+        employee = data.get('employee')
+        overtime_type = data.get('overtime_type')
+        
+        # Validate overtime date is within pay period
+        if overtime_date and pay_period:
+            if not (pay_period.start_date <= overtime_date <= pay_period.end_date):
+                raise serializers.ValidationError({
+                    'overtime_date': 'Overtime date must be within the selected pay period.'
+                })
+        
+        # Validate employee belongs to the same company as overtime type
+        if employee and overtime_type:
+            if employee.employee_company != overtime_type.company:
+                raise serializers.ValidationError({
+                    'employee': 'Employee must belong to the same company as the overtime type.'
+                })
+        
+        # Validate pay period belongs to the same company
+        if pay_period and overtime_type:
+            if pay_period.company != overtime_type.company:
+                raise serializers.ValidationError({
+                    'pay_period': 'Pay period must belong to the same company as the overtime type.'
+                })
+        
+        return data
+    
+    def validate_hours_worked(self, value):
+        """Validate hours worked"""
+        if value <= 0:
+            raise serializers.ValidationError("Hours worked must be greater than 0.")
+        if value > 24:  # Reasonable daily limit
+            raise serializers.ValidationError("Hours worked cannot exceed 24 hours per day.")
+        return value
+    
+    def validate_hourly_rate(self, value):
+        """Validate hourly rate"""
+        if value <= 0:
+            raise serializers.ValidationError("Hourly rate must be greater than 0.")
+        return value
+    
+    def validate_status(self, value):
+        """Validate status changes"""
+        if self.instance and self.instance.status == 'PAID':
+            # Cannot change status of paid overtime
+            if value != 'PAID':
+                raise serializers.ValidationError("Cannot change status of paid overtime records.")
+        return value
+    
+    def update(self, instance, validated_data):
+        """Custom update to ensure total_amount is recalculated"""
+        # Update the instance
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        
+        # Save the instance (this will trigger the model's save method which recalculates total_amount)
+        instance.save()
+        
+        return instance
+
+
+class OvertimeRecordApprovalSerializer(serializers.ModelSerializer):
+    """Serializer specifically for overtime approval operations"""
+    
+    class Meta:
+        model = OvertimeRecord
+        fields = ['id', 'status', 'approved_by', 'approved_at', 'remarks']
+        read_only_fields = ('id', 'approved_at')
+    
+    def validate_status(self, value):
+        """Validate status for approval"""
+        if value not in ['APPROVED', 'REJECTED']:
+            raise serializers.ValidationError("Status must be either 'APPROVED' or 'REJECTED' for approval operations.")
+        return value
+    
+    def update(self, instance, validated_data):
+        """Custom update logic for approval"""
+        from django.utils import timezone
+        
+        if validated_data.get('status') in ['APPROVED', 'REJECTED']:
+            validated_data['approved_at'] = timezone.now()
+        
+        return super().update(instance, validated_data)
+
+
+class OvertimeRecordListSerializer(serializers.ModelSerializer):
+    """Simplified serializer for listing overtime records"""
+    
+    employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
+    employee_name = serializers.SerializerMethodField()
+    overtime_type_name = serializers.CharField(source='overtime_type.overtime_name', read_only=True)
+    pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
+    
+    class Meta:
+        model = OvertimeRecord
+        fields = [
+            'id', 'employee_id_display', 'employee_name', 'overtime_type_name',
+            'pay_period_name', 'overtime_date', 'hours_worked', 'total_amount',
+            'status', 'created_at'
+        ]
+    
+    def get_employee_name(self, obj):
+        """Get employee full name"""
+        if obj.employee:
+            names = [
+                obj.employee.employee_first_name,
+                obj.employee.employee_middle_name,
+                obj.employee.employee_last_name
+            ]
+            return ' '.join(filter(None, names))
+        return None

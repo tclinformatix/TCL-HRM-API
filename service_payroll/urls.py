@@ -201,6 +201,28 @@ tax_bracket_routes = [
     path('bulk-create/', TaxBracketViewSet.as_view({'post': 'bulk_create_tax_brackets'}), name='tax-bracket-bulk-create'),
 ]
 
+# Overtime Type routes
+overtime_type_routes = [
+    path('fetch-all/', OvertimeTypeViewSet.as_view({'get': 'fetch_all'}), name='overtime-type-fetch-all'),
+    path('<int:pk>/fetch-overtime-type/', OvertimeTypeViewSet.as_view({'get': 'fetch_overtime_type'}), name='overtime-type-fetch'),
+    path('create/', OvertimeTypeViewSet.as_view({'post': 'create_overtime_type'}), name='overtime-type-create'),
+    path('<int:pk>/update/', OvertimeTypeViewSet.as_view({'put': 'update_overtime_type'}), name='overtime-type-update'),
+    path('<int:pk>/delete/', OvertimeTypeViewSet.as_view({'delete': 'delete_overtime_type'}), name='overtime-type-delete'),
+    path('<int:pk>/toggle-active/', OvertimeTypeViewSet.as_view({'patch': 'toggle_active'}), name='overtime-type-toggle-active'),
+]
+
+# Overtime Record routes
+overtime_record_routes = [
+    path('fetch-all/', OvertimeRecordViewSet.as_view({'get': 'fetch_all'}), name='overtime-record-fetch-all'),
+    path('<int:pk>/fetch-overtime-record/', OvertimeRecordViewSet.as_view({'get': 'fetch_overtime_record'}), name='overtime-record-fetch'),
+    path('create/', OvertimeRecordViewSet.as_view({'post': 'create_overtime_record'}), name='overtime-record-create'),
+    path('<int:pk>/update/', OvertimeRecordViewSet.as_view({'put': 'update_overtime_record'}), name='overtime-record-update'),
+    path('<int:pk>/delete/', OvertimeRecordViewSet.as_view({'delete': 'delete_overtime_record'}), name='overtime-record-delete'),
+    path('<int:pk>/approve/', OvertimeRecordViewSet.as_view({'patch': 'approve_overtime'}), name='overtime-record-approve'),
+    path('pending-approvals/', OvertimeRecordViewSet.as_view({'get': 'pending_approvals'}), name='overtime-record-pending-approvals'),
+    path('employee-summary/', OvertimeRecordViewSet.as_view({'get': 'employee_overtime_summary'}), name='overtime-record-employee-summary'),
+]
+
 # Main URL patterns
 urlpatterns = [
     path('payroll-settings/', include(payroll_settings_routes)),
@@ -217,5 +239,6 @@ urlpatterns = [
     path('employee-deductions/', include(employee_deduction_routes)),
     path('employee-salary-management/', include(employee_salary_management_routes)),
     path('tax-brackets/', include(tax_bracket_routes)),
-
+    path('overtime-types/', include(overtime_type_routes)),
+    path('overtime-records/', include(overtime_record_routes)),
 ]

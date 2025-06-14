@@ -11,7 +11,7 @@ from .models import (
 
 @admin.register(Feature)
 class FeatureAdmin(admin.ModelAdmin):
-    list_display = ['pk', 'name', 'parent_feature', 'get_children_count', 'get_permissions_count', 'is_active', 'created_at']
+    list_display = ['pk', 'name', 'parent_feature', 'get_children_count', 'is_active', 'created_at']
     list_filter = ['is_active', 'parent_feature', 'created_at']
     search_fields = ['name', 'description']
     ordering = ['name']
@@ -41,16 +41,16 @@ class FeatureAdmin(admin.ModelAdmin):
         return "0"
     get_children_count.short_description = 'Child Features'
     
-    def get_permissions_count(self, obj):
-        count = obj.permissions.count()
-        if count > 0:
-            url = reverse('admin:permissions_permission_changelist')
-            return format_html(
-                '<a href="{}?feature__id__exact={}">{} permissions</a>',
-                url, obj.id, count
-            )
-        return "0"
-    get_permissions_count.short_description = 'Permissions'
+    # def get_permissions_count(self, obj):
+    #     count = obj.permissions.count()
+    #     if count > 0:
+    #         url = reverse('admin:permissions_permission_changelist')
+    #         return format_html(
+    #             '<a href="{}?feature__id__exact={}">{} permissions</a>',
+    #             url, obj.id, count
+    #         )
+    #     return "0"
+    # get_permissions_count.short_description = 'Permissions'
     
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('parent_feature')
