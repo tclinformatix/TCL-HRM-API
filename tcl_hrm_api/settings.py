@@ -66,7 +66,8 @@ INSTALLED_APPS = [
     'service_leave_management',
     'service_payroll',
     'notification',
-    'manage_permissions'
+    'manage_permissions',
+    'service_inventory',
 ]
 
 MIDDLEWARE = [

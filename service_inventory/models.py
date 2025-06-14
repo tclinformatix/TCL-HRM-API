@@ -1,0 +1,101 @@
+from django.db import models
+from business_company.models import Company,CompanyLocation
+from django.core.validators import MinValueValidator
+from employee.models import EmployeeBasicInformation
+from django.conf import settings
+
+# Create your models here.
+class Category(models.Model):
+    name=models.CharField(max_length=255)
+    description=models.TextField(blank=True)
+    created_at=models.DateTimeField(auto_now_add=True)
+    company=models.ForeignKey(Company,on_delete=models.CASCADE,related_name='categories',default=1)
+
+
+    class Meta:
+        verbose_name='Category'
+        verbose_name_plural='Categories'
+        ordering=['name']
+
+    def __str__(self):
+        return self.name
+
+class Item(models.Model):
+    
+    name=models.CharField(max_length=255)
+    description=models.TextField(blank=True)
+    category=models.ForeignKey(Category,on_delete=models.CASCADE,related_name='items')
+    brand=models.CharField(max_length=255,blank=True)
+    model=models.CharField(max_length=255,blank=True)
+    serial_number=models.CharField(max_length=255,blank=True)
+    purchase_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    purchase_date=models.DateField(null=True,blank=True)
+    total_quantity=models.PositiveIntegerField(validators=[MinValueValidator(0)])
+    quantity_available = models.PositiveIntegerField(validators=[MinValueValidator(0)])
+    is_active=models.BooleanField(default=True)
+    created_at=models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name='Item'
+        verbose_name_plural='Items'
+
+    def __str__(self):
+        return self.name
+    
+    def save(self, *args, **kwargs):
+        # Ensure quantity_available doesn't exceed quantity_total
+        if self.quantity_available > self.total_quantity:
+            self.quantity_available = self.total_quantity
+        super().save(*args, **kwargs)
+    
+class ItemRequest(models.Model):
+
+    STATUS_CHOICES=[
+        ('pending','PENDING'),
+        ('rejected','REJECTED'),
+        ('approved','APPROVED')
+    ]
+
+    PRIORITY_CHOICES=[
+        ('low','LOW'),
+        ('medium','MEDIUM'),
+        ('high','HIGH'),
+        ('urgent','URGENT')
+    ]
+
+    employee=models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE,related_name='employee_item_requests')
+    item=models.ForeignKey(Item,on_delete=models.CASCADE,related_name='item_requests',default=True)
+    requested_date=models.DateField()
+    priority = models.CharField(max_length=20, choices=PRIORITY_CHOICES, default='medium')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES,null=True,blank=True, default='pending')
+    quantity=models.CharField(max_length=255,default=1)
+
+    class Meta:
+        verbose_name='Item Request'
+        verbose_name_plural='Item Requests'
+
+    def __str__(self):
+        return f'{self.employee} requested for {self.item} on {self.requested_date}'
+
+class ItemRequestApproval(models.Model):
+    STATUS_CHOICES=[
+        ('pending','PENDING'),
+        ('rejected','REJECTED'),
+        ('approved','APPROVED')
+    ]
+    employee=models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE,related_name='employee_item_request_approval')
+    item=models.ForeignKey(Item,on_delete=models.CASCADE,related_name='item_request_approval')
+    request = models.ForeignKey(ItemRequest, on_delete=models.SET_NULL, null=True, blank=True, related_name='item_request_approve')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    quantity_approved = models.PositiveIntegerField(default=0, validators=[MinValueValidator(0)])
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='approved_requests')
+    approval_date = models.DateTimeField(null=True, blank=True)
+    comments = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Item Request Approval'
+        verbose_name_plural = 'Item Request Approvals'
+
+    def __str__(self):
+        return f'{self.employee} - {self.item} - {self.status}'
