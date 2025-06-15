@@ -1,6 +1,6 @@
 from rest_framework import serializers
-from .models import Category, Item, ItemRequest, ItemRequestApproval
-
+from .models import Category, Item, ItemRequest,ItemAssignment
+from django.utils import timezone
 
 class CategorySerializer(serializers.ModelSerializer):
     class Meta:
@@ -53,43 +53,116 @@ class ItemRequestSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class ItemRequestApprovalSerializer(serializers.ModelSerializer):
+class ItemAssignmentSerializer(serializers.ModelSerializer):
+    # Read-only related fields for employee
+    employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
+    employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
+    employee_department = serializers.CharField(source='employee.employee_department.name', read_only=True)
+    employee_designation = serializers.CharField(source='employee.employee_designation.title', read_only=True)
+    employee_status = serializers.CharField(source='employee.employee_status', read_only=True)
+    
+    # Read-only related fields for item
+    item_name = serializers.CharField(source='item.name', read_only=True)
+    item_category = serializers.CharField(source='item.category.name', read_only=True)
+    item_brand = serializers.CharField(source='item.brand', read_only=True)
+    item_model = serializers.CharField(source='item.model', read_only=True)
+    
+    # Read-only related fields for request
+    request_priority = serializers.CharField(source='item_request.priority', read_only=True)
+    request_date = serializers.DateField(source='item_request.requested_date', read_only=True)
+    request_status = serializers.CharField(source='item_request.status', read_only=True)
+    
+    # Computed fields
+    days_assigned = serializers.SerializerMethodField()
+    
     class Meta:
-        model = ItemRequestApproval
-        fields = '__all__'
-        read_only_fields = ['created_at']
-    
-    def validate_quantity_approved(self, value):
-        if value < 0:
-            raise serializers.ValidationError("Approved quantity cannot be negative")
+        model = ItemAssignment
+        fields = [
+            'id',
+            'employee',
+            'employee_id',
+            'employee_name',
+            'employee_department',
+            'employee_designation',
+            'employee_status',
+            'item',
+            'item_name',
+            'item_category',
+            'item_brand',
+            'item_model',
+            'item_request',
+            'request_priority',
+            'request_date',
+            'request_status',
+            'quantity_assigned',
+            'assigned_date',
+            'status',
+            'notes',
+            'days_assigned'
+        ]
+        read_only_fields = [
+            'id',
+            'assigned_date',
+            'employee_id',
+            'employee_name',
+            'employee_department',
+            'employee_designation',
+            'employee_status',
+            'item_name',
+            'item_category',
+            'item_brand',
+            'item_model',
+            'request_priority',
+            'request_date',
+            'request_status',
+            'days_assigned'
+        ]
+
+    def get_days_assigned(self, obj):
+        """Calculate number of days since assignment"""
+        if obj.assigned_date:
+            return (timezone.now().date() - obj.assigned_date.date()).days
+        return 0
+
+    def validate_quantity_assigned(self, value):
+        """Validate quantity is positive"""
+        if value <= 0:
+            raise serializers.ValidationError("Quantity assigned must be greater than 0")
         return value
-    
+
+    def validate_employee(self, value):
+        """Validate employee is active"""
+        if value.employee_status not in ['Active']:
+            raise serializers.ValidationError(f"Cannot assign items to {value.employee_status.lower()} employee")
+        return value
+
     def validate(self, attrs):
-        item = attrs.get('item')
-        quantity_approved = attrs.get('quantity_approved', 0)
-        request = attrs.get('request')
-        status = attrs.get('status')
+        """Cross-field validation"""
+        # Validate status transitions
+        if self.instance:
+            old_status = self.instance.status
+            new_status = attrs.get('status', old_status)
+            
+            # Define valid status transitions
+            valid_transitions = {
+                'assigned': ['lost', 'damaged'],
+                'lost': ['damaged'],
+                'damaged': ['lost']
+            }
+            
+            if old_status != new_status and new_status not in valid_transitions.get(old_status, []):
+                raise serializers.ValidationError({
+                    'status': f'Invalid status transition from {old_status} to {new_status}'
+                })
+
+        # Validate employee and item belong to same company
+        employee = attrs.get('employee') or (self.instance.employee if self.instance else None)
+        item = attrs.get('item') or (self.instance.item if self.instance else None)
         
-        # If approving, check available quantity
-        if status == 'approved' and item and quantity_approved > 0:
-            if quantity_approved > item.quantity_available:
-                raise serializers.ValidationError(
-                    f"Cannot approve {quantity_approved} items. Only {item.quantity_available} available"
-                )
-        
-        # If request exists, check against requested quantity
-        if request and quantity_approved > 0:
-            try:
-                requested_qty = int(request.quantity)
-                if quantity_approved > requested_qty:
-                    raise serializers.ValidationError(
-                        f"Approved quantity ({quantity_approved}) cannot exceed requested quantity ({requested_qty})"
-                    )
-            except ValueError:
-                pass
-        
-        # If rejected, quantity should be 0
-        if status == 'rejected':
-            attrs['quantity_approved'] = 0
-        
+        if employee and item:
+            if hasattr(item, 'company') and employee.employee_company != item.company:
+                raise serializers.ValidationError({
+                    'item': 'Item and employee must belong to the same company'
+                })
+
         return attrs

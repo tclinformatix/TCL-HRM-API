@@ -81,25 +81,25 @@ class ItemRequest(models.Model):
     def __str__(self):
         return f'{self.employee} requested for {self.item} on {self.requested_date}'
 
-class ItemRequestApproval(models.Model):
-    STATUS_CHOICES=[
-        ('pending','PENDING'),
-        ('rejected','REJECTED'),
-        ('approved','APPROVED')
+class ItemAssignment(models.Model):
+    STATUS_CHOICES = [
+        ('assigned', 'ASSIGNED'),
+        ('lost', 'LOST'),
+        ('damaged', 'DAMAGED')
     ]
-    employee=models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE,related_name='employee_item_request_approval')
-    item=models.ForeignKey(Item,on_delete=models.CASCADE,related_name='item_request_approval')
-    request = models.ForeignKey(ItemRequest, on_delete=models.SET_NULL, null=True, blank=True, related_name='item_request_approve')
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
-    quantity_approved = models.PositiveIntegerField(default=0, validators=[MinValueValidator(0)])
-    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='approved_requests')
-    approval_date = models.DateTimeField(null=True, blank=True)
-    comments = models.TextField(blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
+    
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='item_assignments')
+    item = models.ForeignKey(Item, on_delete=models.CASCADE, related_name='assignments')
+    item_request = models.ForeignKey(ItemRequest, on_delete=models.CASCADE, related_name='assignments')
+    quantity_assigned = models.PositiveIntegerField()
+    assigned_date = models.DateTimeField(auto_now_add=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES)
+    notes = models.TextField(blank=True)
+    
     class Meta:
-        verbose_name = 'Item Request Approval'
-        verbose_name_plural = 'Item Request Approvals'
-
+        verbose_name = 'Item Assignment'
+        verbose_name_plural = 'Item Assignments'
+        ordering = ['-assigned_date']
+    
     def __str__(self):
-        return f'{self.employee} - {self.item} - {self.status}'
+        return f"{self.employee.employee_full_name()} - {self.item.name} - {self.quantity_assigned} units"

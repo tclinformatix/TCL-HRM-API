@@ -385,9 +385,9 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    @action(detail=True, methods=['patch'], url_path='approve-request')
-    def approve_request(self, request, pk=None):
-        """Approve an item request and deduct from available quantity"""
+    @action(detail=True, methods=['patch'], url_path='approve-and-assign')
+    def approve_and_assign(self, request, pk=None):
+        """Approve request and create item assignment"""
         try:
             item_request = get_object_or_404(ItemRequest, pk=pk)
             
@@ -395,68 +395,49 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({"error": "Only pending requests can be approved"}, 
                             status=status.HTTP_400_BAD_REQUEST)
             
-            # Get approved quantity from admin input or use requested quantity
-            approved_quantity_input = request.data.get('approved_quantity', None)
-            requested_quantity = int(item_request.quantity)
-            
-            if approved_quantity_input:
-                try:
-                    approved_quantity = int(approved_quantity_input)
-                    if approved_quantity <= 0:
-                        return Response({"error": "Approved quantity must be greater than 0"}, 
-                                    status=status.HTTP_400_BAD_REQUEST)
-                except ValueError:
-                    return Response({"error": "Approved quantity must be a valid number"}, 
-                                status=status.HTTP_400_BAD_REQUEST)
-            else:
-                approved_quantity = requested_quantity
-            
+            approved_quantity = int(request.data.get('approved_quantity', item_request.quantity))
             item = item_request.item
             
-            # Check if enough quantity is available
             if item.quantity_available < approved_quantity:
                 return Response({
-                    "error": f"Insufficient quantity. Available: {item.quantity_available}, Approved: {approved_quantity}"
+                    "error": f"Insufficient quantity. Available: {item.quantity_available}, Requested: {approved_quantity}"
                 }, status=status.HTTP_400_BAD_REQUEST)
             
+            # Simple transaction - update everything at once
             with transaction.atomic():
-                # Update request status
+                # Update request
                 item_request.status = 'approved'
-                
-                # Update the quantity in the request to reflect what was actually approved
                 item_request.quantity = str(approved_quantity)
-                item_request.save()
+                item_request.save(update_fields=['status', 'quantity'])
                 
-                # Deduct from available quantity
+                # Update item quantity
                 item.quantity_available -= approved_quantity
-                item.save()
+                item.save(update_fields=['quantity_available'])
                 
-                self.log_action(
-                    request=request,
-                    action='APPROVE',
-                    model_name='ItemRequest',
-                    record_id=pk,
-                    changes={
-                        'requested_quantity': requested_quantity,
-                        'approved_quantity': approved_quantity,
-                        'remaining_quantity': item.quantity_available
-                    }
+                # Create assignment
+                assignment = ItemAssignment.objects.create(
+                    employee=item_request.employee,
+                    item=item,
+                    item_request=item_request,
+                    quantity_assigned=approved_quantity,
+                    status='assigned'
                 )
             
-            serializer = ItemRequestSerializer(item_request)
+            # Return response
             return Response({
-                'request': serializer.data,
-                'approved_quantity': approved_quantity,
-                'remaining_quantity': item.quantity_available,
-                'message': f'Request approved with quantity {approved_quantity}'
+                'request': ItemRequestSerializer(item_request).data,
+                'assignment': {
+                    'assignment_id': assignment.id,
+                    'employee_id': assignment.employee.employee_id,
+                    'employee_name': assignment.employee.employee_full_name(),
+                    'quantity_assigned': assignment.quantity_assigned,
+                    'status': assignment.status
+                },
+                'message': f'{approved_quantity} items assigned to {item_request.employee.employee_full_name()}'
             })
             
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
-
-   
-   
 
     @action(detail=True, methods=['patch'], url_path='reverse-approval')
     def reverse_approval(self, request, pk=None):
@@ -465,77 +446,44 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             item_request = get_object_or_404(ItemRequest, pk=pk)
             
             if item_request.status != 'approved':
-                return Response({"error": "Only approved requests can be reversed"}, 
-                            status=status.HTTP_400_BAD_REQUEST)
-            
-            # Refresh from database to get latest data
-            item_request.refresh_from_db()
-            item = item_request.item
-            item.refresh_from_db()
+                return Response({
+                    "error": f"Only approved requests can be reversed. Current status: '{item_request.status}'"
+                }, status=status.HTTP_400_BAD_REQUEST)
             
             approved_quantity = int(item_request.quantity)
-            current_available = item.quantity_available
-            total_quantity = item.total_quantity
+            item = item_request.item
             
-            print(f"  Item ID: {item.id}")
-            print(f"  Total quantity: {total_quantity}")
-            print(f"  Current available: {current_available}")
-            print(f"  Approved quantity: {approved_quantity}")
-            print(f"  Expected after reverse: {current_available + approved_quantity}")
+            # Check for assignments
+            assignments = ItemAssignment.objects.filter(item_request=item_request)
             
+            # Simple transaction - update everything at once
             with transaction.atomic():
-                # Update request status
+                # Delete assignments if they exist
+                assignment_count = assignments.count()
+                assignments.delete()
+                
+                # Update request status back to pending
                 item_request.status = 'pending'
-                item_request.save()
+                item_request.save(update_fields=['status'])
                 
-                # Calculate new available quantity
-                new_available_quantity = current_available + approved_quantity
-                
-                # Ensure we don't exceed total quantity
-                if new_available_quantity > total_quantity:
-                    new_available_quantity = total_quantity
-                    print(f"WARNING - Capped available quantity to total: {total_quantity}")
-                
-                # Update item quantity
-                item.quantity_available = new_available_quantity
-                item.save()
-                
-                # Verify the save worked
-                item.refresh_from_db()
-                final_available = item.quantity_available
-                
-                print(f"  Final available: {final_available}")
-                print(f"  Save successful: {final_available == new_available_quantity}")
-                
-                self.log_action(
-                    request=request,
-                    action='REVERSE_APPROVAL',
-                    model_name='ItemRequest',
-                    record_id=pk,
-                    changes={
-                        'reversed_quantity': approved_quantity,
-                        'old_available_quantity': current_available,
-                        'new_available_quantity': final_available,
-                        'total_quantity': total_quantity
-                    }
-                )
+                # Add back quantity to available stock
+                item.quantity_available += approved_quantity
+                item.save(update_fields=['quantity_available'])
             
-            serializer = ItemRequestSerializer(item_request)
+            # Return response
             return Response({
-                'request': serializer.data,
-                'info': {
+                'request': ItemRequestSerializer(item_request).data,
+                'reverse_info': {
                     'reversed_quantity': approved_quantity,
-                    'old_available': current_available,
                     'new_available': item.quantity_available,
-                    'total_quantity': total_quantity,
+                    'assignments_deleted': assignment_count
                 },
-                'message': f'Approval reversed. {approved_quantity} items added back to stock'
+                'message': f'Approval reversed. {approved_quantity} items returned to inventory'
             })
             
         except Exception as e:
-            print(f"ERROR in reverse_approval: {str(e)}")
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        
+
     @action(detail=True, methods=['patch'], url_path='reject-request')
     def reject_request(self, request, pk=None):
         """Reject an item request"""
@@ -544,20 +492,39 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             
             if item_request.status != 'pending':
                 return Response({"error": "Only pending requests can be rejected"}, 
-                              status=status.HTTP_400_BAD_REQUEST)
+                            status=status.HTTP_400_BAD_REQUEST)
             
-            item_request.status = 'rejected'
-            item_request.save()
+            # Store old status for logging
+            old_status = item_request.status
             
-            self.log_action(
-                request=request,
-                action='REJECT',
-                model_name='ItemRequest',
-                record_id=pk
-            )
+            # Add optional rejection reason
+            rejection_reason = request.data.get('rejection_reason', '')
+            
+            with transaction.atomic():
+                item_request.status = 'rejected'
+                item_request.save()
+                
+                # Log the action with reason if provided
+                self.log_action(
+                    request=request,
+                    action='REJECT',
+                    model_name='ItemRequest',
+                    record_id=pk,
+                    changes={
+                        'status': {'old': old_status, 'new': 'rejected'},
+                        'rejection_reason': rejection_reason
+                    }
+                )
             
             serializer = ItemRequestSerializer(item_request)
-            return Response(serializer.data)
+            return Response({
+                'request': serializer.data,
+                'rejection_info': {
+                    'rejected_quantity': item_request.quantity,
+                    'reason': rejection_reason if rejection_reason else 'No reason provided'
+                },
+                'message': 'Request rejected successfully'
+            })
             
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
