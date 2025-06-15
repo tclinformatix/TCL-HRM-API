@@ -264,8 +264,8 @@ class BiotimeService:
                         grace_period_minutes = work_shift.grace_period_minutes
                         break_duration_minutes = work_shift.break_duration_minutes
                     else:
-                        # Default work shift (8AM - 6PM)
-                        shift_start_time = datetime.time(8, 0)
+                        # Default work shift (10AM - 6PM)
+                        shift_start_time = datetime.time(10, 0)
                         shift_end_time = datetime.time(18, 0)
                         is_night_shift = False
                         grace_period_minutes = 15  # Default grace period
