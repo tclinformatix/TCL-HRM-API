@@ -2,6 +2,7 @@ from rest_framework import serializers
 from business_company.serializers import CompanySerializer
 from .models import *
 from business_company.models import Company
+from datetime import date
 
 class EmployeeBasicInfoSerializer(serializers.ModelSerializer):
     """Basic employee information for dropdowns and references"""
@@ -1566,4 +1567,557 @@ class BonusRecordApprovalSerializer(serializers.ModelSerializer):
         """Validate status for approval operations"""
         if value not in ['APPROVED', 'REJECTED']:
             raise serializers.ValidationError("Status must be either 'APPROVED' or 'REJECTED' for approval operations.")
+        return value
+
+class LoanTypeSerializer(serializers.ModelSerializer):
+    """Serializer for LoanType model"""
+    
+    class Meta:
+        model = LoanType
+        fields = [
+            'id', 'company', 'loan_name', 'loan_code', 'max_loan_amount',
+            'interest_rate', 'max_repayment_period_months', 'repayment_type',
+            'is_active', 'description', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+    
+    def validate_loan_code(self, value):
+        """Validate that loan_code is unique within company"""
+        if self.instance:
+            # Update case - exclude current instance
+            if LoanType.objects.filter(
+                company=self.initial_data.get('company', self.instance.company),
+                loan_code=value
+            ).exclude(id=self.instance.id).exists():
+                raise serializers.ValidationError("Loan code already exists for this company.")
+        else:
+            # Create case
+            if LoanType.objects.filter(
+                company=self.initial_data.get('company'),
+                loan_code=value
+            ).exists():
+                raise serializers.ValidationError("Loan code already exists for this company.")
+        return value
+    
+    def validate_max_loan_amount(self, value):
+        """Validate max loan amount"""
+        if value <= 0:
+            raise serializers.ValidationError("Maximum loan amount must be greater than 0.")
+        return value
+    
+    def validate_interest_rate(self, value):
+        """Validate interest rate"""
+        if value < 0 or value > 100:
+            raise serializers.ValidationError("Interest rate must be between 0 and 100.")
+        return value
+    
+    def validate_max_repayment_period_months(self, value):
+        """Validate repayment period"""
+        if value < 1:
+            raise serializers.ValidationError("Repayment period must be at least 1 month.")
+        return value
+
+class EmployeeLoanSerializer(serializers.ModelSerializer):
+    """Serializer for EmployeeLoan model"""
+    
+    employee_name = serializers.CharField(source='employee.employee_first_name', read_only=True)
+    loan_type_name = serializers.CharField(source='loan_type.loan_name', read_only=True)
+    
+    class Meta:
+        model = EmployeeLoan
+        fields = [
+            'id', 'employee', 'employee_name', 'loan_type', 'loan_type_name',
+            'loan_amount', 'interest_rate', 'loan_date', 'repayment_start_date',
+            'total_installments', 'installment_amount', 'total_paid',
+            'remaining_balance', 'status', 'approved_by', 'approved_at',
+            'remarks', 'created_at', 'updated_at'
+        ]
+        read_only_fields = [
+            'id', 'remaining_balance', 'approved_at', 'created_at', 'updated_at',
+            'employee_name', 'loan_type_name'
+        ]
+    
+    def validate_loan_amount(self, value):
+        """Validate loan amount against loan type maximum"""
+        loan_type_id = self.initial_data.get('loan_type')
+        if loan_type_id:
+            try:
+                loan_type = LoanType.objects.get(id=loan_type_id)
+                if value > loan_type.max_loan_amount:
+                    raise serializers.ValidationError(
+                        f"Loan amount cannot exceed maximum limit of {loan_type.max_loan_amount} "
+                        f"for {loan_type.loan_name}."
+                    )
+            except LoanType.DoesNotExist:
+                raise serializers.ValidationError("Invalid loan type.")
+        return value
+    
+    def validate_interest_rate(self, value):
+        """Validate interest rate"""
+        if value < 0 or value > 100:
+            raise serializers.ValidationError("Interest rate must be between 0 and 100.")
+        return value
+    
+    def validate_total_installments(self, value):
+        """Validate total installments against loan type maximum"""
+        loan_type_id = self.initial_data.get('loan_type')
+        if loan_type_id:
+            try:
+                loan_type = LoanType.objects.get(id=loan_type_id)
+                if value > loan_type.max_repayment_period_months:
+                    raise serializers.ValidationError(
+                        f"Total installments cannot exceed {loan_type.max_repayment_period_months} "
+                        f"months for {loan_type.loan_name}."
+                    )
+            except LoanType.DoesNotExist:
+                raise serializers.ValidationError("Invalid loan type.")
+        return value
+    
+    def validate(self, data):
+        """Cross-field validation"""
+        loan_date = data.get('loan_date')
+        repayment_start_date = data.get('repayment_start_date')
+        
+        if loan_date and repayment_start_date:
+            if repayment_start_date < loan_date:
+                raise serializers.ValidationError(
+                    "Repayment start date cannot be before loan date."
+                )
+        
+        # Calculate installment amount if loan_amount and total_installments are provided
+        loan_amount = data.get('loan_amount')
+        total_installments = data.get('total_installments')
+        interest_rate = data.get('interest_rate', 0)
+        
+        if loan_amount and total_installments:
+            # Simple calculation: (loan_amount + interest) / installments
+            total_with_interest = loan_amount * (1 + (interest_rate / 100))
+            data['installment_amount'] = total_with_interest / total_installments
+        
+        return data
+
+class LoanRepaymentSerializer(serializers.ModelSerializer):
+    """Serializer for LoanRepayment model"""
+    
+    employee_id = serializers.CharField(source='loan.employee.employee_id', read_only=True)
+    loan_type_name = serializers.CharField(source='loan.loan_type.loan_name', read_only=True)
+    
+    class Meta:
+        model = LoanRepayment
+        fields = [
+            'id', 'loan', 'employee_id', 'loan_type_name', 'pay_period',
+            'repayment_date', 'amount_paid', 'principal_amount', 'interest_amount',
+            'remarks', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at', 'employee_id', 'loan_type_name']
+    
+    def validate_amount_paid(self, value):
+        """Validate amount paid"""
+        if value <= 0:
+            raise serializers.ValidationError("Amount paid must be greater than 0.")
+        return value
+    
+    def validate_principal_amount(self, value):
+        """Validate principal amount"""
+        if value < 0:
+            raise serializers.ValidationError("Principal amount cannot be negative.")
+        return value
+    
+    def validate_interest_amount(self, value):
+        """Validate interest amount"""
+        if value < 0:
+            raise serializers.ValidationError("Interest amount cannot be negative.")
+        return value
+    
+    def validate(self, data):
+        """Cross-field validation"""
+        amount_paid = data.get('amount_paid')
+        principal_amount = data.get('principal_amount', 0)
+        interest_amount = data.get('interest_amount', 0)
+        
+        if amount_paid and (principal_amount + interest_amount) != amount_paid:
+            raise serializers.ValidationError(
+                "Principal amount + Interest amount must equal Amount paid."
+            )
+        
+        # Validate against loan remaining balance
+        loan = data.get('loan')
+        if loan and amount_paid:
+            if amount_paid > loan.remaining_balance:
+                raise serializers.ValidationError(
+                    f"Payment amount ({amount_paid}) cannot exceed remaining balance "
+                    f"({loan.remaining_balance})."
+                )
+        
+        return data
+
+
+class EmployeeLoanDetailSerializer(EmployeeLoanSerializer):
+    """Detailed serializer for EmployeeLoan with repayment history"""
+    
+    repayments = LoanRepaymentSerializer(many=True, read_only=True)
+    total_repayments = serializers.SerializerMethodField()
+    
+    class Meta(EmployeeLoanSerializer.Meta):
+        fields = EmployeeLoanSerializer.Meta.fields + ['repayments', 'total_repayments']
+    
+    def get_total_repayments(self, obj):
+        """Get total number of repayments made"""
+        return obj.repayments.count()
+
+
+class LoanSummarySerializer(serializers.Serializer):
+    """Serializer for loan summary data"""
+    
+    total_loans = serializers.IntegerField()
+    active_loans = serializers.IntegerField()
+    completed_loans = serializers.IntegerField()
+    total_loan_amount = serializers.DecimalField(max_digits=15, decimal_places=2)
+    total_outstanding = serializers.DecimalField(max_digits=15, decimal_places=2)
+    total_paid = serializers.DecimalField(max_digits=15, decimal_places=2)
+
+
+class LoanCalculationSerializer(serializers.Serializer):
+    """Serializer for loan calculation requests"""
+    
+    loan_amount = serializers.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    interest_rate = serializers.DecimalField(max_digits=5, decimal_places=2, validators=[MinValueValidator(0), MaxValueValidator(100)])
+    total_installments = serializers.IntegerField(validators=[MinValueValidator(1)])
+    calculation_method = serializers.ChoiceField(choices=[('simple', 'Simple'), ('compound', 'Compound')], default='simple')
+    start_date = serializers.DateField(required=False)
+    
+    def validate(self, data):
+        """Cross-field validation for calculation data"""
+        if data['loan_amount'] <= 0:
+            raise serializers.ValidationError("Loan amount must be greater than 0")
+        
+        if data['total_installments'] <= 0:
+            raise serializers.ValidationError("Total installments must be greater than 0")
+        
+        return data
+
+
+class LoanCalculationResponseSerializer(serializers.Serializer):
+    """Serializer for loan calculation responses"""
+    
+    loan_amount = serializers.DecimalField(max_digits=15, decimal_places=2)
+    interest_rate = serializers.DecimalField(max_digits=5, decimal_places=2)
+    total_installments = serializers.IntegerField()
+    calculation_method = serializers.CharField()
+    installment_amount = serializers.DecimalField(max_digits=15, decimal_places=2)
+    total_interest = serializers.DecimalField(max_digits=15, decimal_places=2)
+    total_payable = serializers.DecimalField(max_digits=15, decimal_places=2)
+    effective_rate = serializers.DecimalField(max_digits=5, decimal_places=2)
+
+
+class AmortizationScheduleItemSerializer(serializers.Serializer):
+    """Serializer for individual amortization schedule items"""
+    
+    installment_number = serializers.IntegerField()
+    due_date = serializers.DateField()
+    installment_amount = serializers.DecimalField(max_digits=15, decimal_places=2)
+    principal_amount = serializers.DecimalField(max_digits=15, decimal_places=2)
+    interest_amount = serializers.DecimalField(max_digits=15, decimal_places=2)
+    balance_before = serializers.DecimalField(max_digits=15, decimal_places=2)
+    balance_after = serializers.DecimalField(max_digits=15, decimal_places=2)
+
+
+class AmortizationScheduleSerializer(serializers.Serializer):
+    """Serializer for complete amortization schedule"""
+    
+    loan_details = LoanCalculationSerializer()
+    summary = LoanCalculationResponseSerializer()
+    schedule = AmortizationScheduleItemSerializer(many=True)
+
+
+class LoanEligibilityRequestSerializer(serializers.Serializer):
+    """Serializer for loan eligibility check requests"""
+    
+    employee_id = serializers.CharField(max_length=20)
+    loan_type_id = serializers.IntegerField()
+    requested_amount = serializers.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    
+    def validate_requested_amount(self, value):
+        """Validate requested amount"""
+        if value <= 0:
+            raise serializers.ValidationError("Requested amount must be greater than 0")
+        return value
+
+
+class EligibilityCheckSerializer(serializers.Serializer):
+    """Serializer for individual eligibility checks"""
+    
+    check = serializers.CharField()
+    passed = serializers.BooleanField()
+    message = serializers.CharField()
+
+
+class LoanEligibilityResponseSerializer(serializers.Serializer):
+    """Serializer for loan eligibility check responses"""
+    
+    eligible = serializers.BooleanField()
+    checks = EligibilityCheckSerializer(many=True)
+    recommended_amount = serializers.DecimalField(max_digits=15, decimal_places=2)
+    estimated_installment = serializers.DecimalField(max_digits=15, decimal_places=2)
+    total_monthly_obligations = serializers.DecimalField(max_digits=15, decimal_places=2)
+    details = serializers.DictField()
+
+
+class EarlySettlementRequestSerializer(serializers.Serializer):
+    """Serializer for early settlement calculation requests"""
+    
+    settlement_date = serializers.DateField(required=False)
+    penalty_rate = serializers.DecimalField(max_digits=5, decimal_places=2, default=0, validators=[MinValueValidator(0)])
+    
+    def validate_settlement_date(self, value):
+        """Validate settlement date"""
+        if value and value < date.today():
+            raise serializers.ValidationError("Settlement date cannot be in the past")
+        return value
+
+
+class EarlySettlementResponseSerializer(serializers.Serializer):
+    """Serializer for early settlement calculation responses"""
+    
+    remaining_principal = serializers.DecimalField(max_digits=15, decimal_places=2)
+    accrued_interest = serializers.DecimalField(max_digits=15, decimal_places=2)
+    penalty_amount = serializers.DecimalField(max_digits=15, decimal_places=2)
+    total_settlement_amount = serializers.DecimalField(max_digits=15, decimal_places=2)
+    settlement_date = serializers.DateField()
+    days_since_last_payment = serializers.IntegerField()
+
+
+class LoanAnalyticsSerializer(serializers.Serializer):
+    """Serializer for loan analytics data"""
+    
+    total_loans = serializers.IntegerField()
+    active_loans = serializers.IntegerField()
+    completed_loans = serializers.IntegerField()
+    pending_loans = serializers.IntegerField()
+    approved_loans = serializers.IntegerField()
+    rejected_loans = serializers.IntegerField()
+    total_disbursed = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_outstanding = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_collected = serializers.DecimalField(max_digits=18, decimal_places=2)
+    collection_rate = serializers.DecimalField(max_digits=5, decimal_places=2)
+    default_loans = serializers.IntegerField()
+    default_rate = serializers.DecimalField(max_digits=5, decimal_places=2)
+    avg_loan_size = serializers.DecimalField(max_digits=15, decimal_places=2)
+    portfolio_yield = serializers.DecimalField(max_digits=5, decimal_places=2)
+
+
+class MonthlyTrendSerializer(serializers.Serializer):
+    """Serializer for monthly trend data"""
+    
+    month = serializers.CharField()
+    loan_count = serializers.IntegerField()
+    total_amount = serializers.DecimalField(max_digits=18, decimal_places=2)
+
+
+class RepaymentPerformanceSerializer(serializers.Serializer):
+    """Serializer for repayment performance data"""
+    
+    total_repayments = serializers.IntegerField()
+    total_amount_collected = serializers.DecimalField(max_digits=18, decimal_places=2)
+    avg_repayment_amount = serializers.DecimalField(max_digits=15, decimal_places=2)
+    monthly_trend = MonthlyTrendSerializer(many=True)
+
+
+class LoanTypeAnalysisSerializer(serializers.Serializer):
+    """Serializer for loan type analysis data"""
+    
+    loan_type_name = serializers.CharField()
+    loan_type_code = serializers.CharField()
+    total_loans = serializers.IntegerField()
+    active_loans = serializers.IntegerField()
+    completed_loans = serializers.IntegerField()
+    total_disbursed = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_outstanding = serializers.DecimalField(max_digits=18, decimal_places=2)
+    avg_loan_size = serializers.DecimalField(max_digits=15, decimal_places=2)
+    completion_rate = serializers.DecimalField(max_digits=5, decimal_places=2)
+
+
+class OverdueLoanSerializer(serializers.Serializer):
+    """Serializer for overdue loan data"""
+    
+    loan_id = serializers.IntegerField()
+    employee_id = serializers.CharField()
+    employee_name = serializers.CharField()
+    loan_type = serializers.CharField()
+    loan_amount = serializers.DecimalField(max_digits=15, decimal_places=2)
+    remaining_balance = serializers.DecimalField(max_digits=15, decimal_places=2)
+    expected_payment_date = serializers.DateField()
+    days_overdue = serializers.IntegerField()
+    installment_amount = serializers.DecimalField(max_digits=15, decimal_places=2)
+
+
+class LoanReportFilterSerializer(serializers.Serializer):
+    """Serializer for loan report filters"""
+    
+    company_id = serializers.IntegerField(required=False)
+    status = serializers.ChoiceField(
+        choices=[
+            ('PENDING', 'Pending'),
+            ('APPROVED', 'Approved'),
+            ('ACTIVE', 'Active'),
+            ('COMPLETED', 'Completed'),
+            ('REJECTED', 'Rejected'),
+            ('CANCELLED', 'Cancelled'),
+        ],
+        required=False
+    )
+    loan_type_id = serializers.IntegerField(required=False)
+    date_from = serializers.DateField(required=False)
+    date_to = serializers.DateField(required=False)
+    
+    def validate(self, data):
+        """Validate date range"""
+        date_from = data.get('date_from')
+        date_to = data.get('date_to')
+        
+        if date_from and date_to and date_from > date_to:
+            raise serializers.ValidationError("date_from cannot be after date_to")
+        
+        return data
+
+
+class DetailedLoanReportSerializer(serializers.Serializer):
+    """Serializer for detailed loan report data"""
+    
+    loan_id = serializers.IntegerField()
+    employee_id = serializers.CharField()
+    employee_name = serializers.CharField()
+    company = serializers.CharField()
+    loan_type = serializers.CharField()
+    loan_amount = serializers.DecimalField(max_digits=15, decimal_places=2)
+    interest_rate = serializers.DecimalField(max_digits=5, decimal_places=2)
+    loan_date = serializers.DateField()
+    repayment_start_date = serializers.DateField()
+    total_installments = serializers.IntegerField()
+    installment_amount = serializers.DecimalField(max_digits=15, decimal_places=2)
+    total_paid = serializers.DecimalField(max_digits=15, decimal_places=2)
+    remaining_balance = serializers.DecimalField(max_digits=15, decimal_places=2)
+    status = serializers.CharField()
+    repayments_made = serializers.IntegerField()
+    last_payment_date = serializers.DateField(allow_null=True)
+    progress_percentage = serializers.DecimalField(max_digits=5, decimal_places=2)
+    approved_by = serializers.CharField(allow_null=True)
+    approved_at = serializers.DateTimeField(allow_null=True)
+
+
+class LoanReportSummarySerializer(serializers.Serializer):
+    """Serializer for loan report summary"""
+    
+    total_loans = serializers.IntegerField()
+    total_amount = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_outstanding = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_collected = serializers.DecimalField(max_digits=18, decimal_places=2)
+    collection_rate = serializers.DecimalField(max_digits=5, decimal_places=2)
+
+
+class ScheduleReportItemSerializer(serializers.Serializer):
+    """Serializer for schedule report items"""
+    
+    loan_id = serializers.IntegerField()
+    employee_id = serializers.CharField()
+    employee_name = serializers.CharField()
+    loan_type = serializers.CharField()
+    due_date = serializers.DateField()
+    installment_number = serializers.IntegerField()
+    installment_amount = serializers.DecimalField(max_digits=15, decimal_places=2)
+    principal_amount = serializers.DecimalField(max_digits=15, decimal_places=2)
+    interest_amount = serializers.DecimalField(max_digits=15, decimal_places=2)
+    balance_before = serializers.DecimalField(max_digits=15, decimal_places=2)
+    balance_after = serializers.DecimalField(max_digits=15, decimal_places=2)
+
+
+class MonthlySummarySerializer(serializers.Serializer):
+    """Serializer for monthly summary data"""
+    
+    month = serializers.CharField()
+    total_collections = serializers.DecimalField(max_digits=18, decimal_places=2)
+    loan_count = serializers.IntegerField()
+    total_principal = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_interest = serializers.DecimalField(max_digits=18, decimal_places=2)
+
+
+class EmployeeLoanSummarySerializer(serializers.Serializer):
+    """Serializer for employee loan summary"""
+    
+    employee_id = serializers.CharField()
+    total_loans = serializers.IntegerField()
+    total_borrowed = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_outstanding = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_paid = serializers.DecimalField(max_digits=18, decimal_places=2)
+    active_loans = serializers.IntegerField()
+    completed_loans = serializers.IntegerField()
+    loans = EmployeeLoanSerializer(many=True)
+
+
+class LoanStatusUpdateSerializer(serializers.Serializer):
+    """Serializer for loan status updates"""
+    
+    status = serializers.ChoiceField(
+        choices=[
+            ('PENDING', 'Pending'),
+            ('APPROVED', 'Approved'),
+            ('ACTIVE', 'Active'),
+            ('COMPLETED', 'Completed'),
+            ('REJECTED', 'Rejected'),
+            ('CANCELLED', 'Cancelled'),
+        ]
+    )
+    remarks = serializers.CharField(required=False, allow_blank=True)
+    
+    def validate_status(self, value):
+        """Validate status transition"""
+        if hasattr(self, 'instance') and self.instance:
+            current_status = self.instance.status
+            
+            # Define valid status transitions
+            valid_transitions = {
+                'PENDING': ['APPROVED', 'REJECTED'],
+                'APPROVED': ['ACTIVE', 'CANCELLED'],
+                'ACTIVE': ['COMPLETED', 'CANCELLED'],
+                'COMPLETED': [],  # Cannot change from completed
+                'REJECTED': [],   # Cannot change from rejected
+                'CANCELLED': []   # Cannot change from cancelled
+            }
+            
+            if value not in valid_transitions.get(current_status, []):
+                raise serializers.ValidationError(
+                    f"Cannot change status from {current_status} to {value}"
+                )
+        
+        return value
+
+
+class BulkLoanActionSerializer(serializers.Serializer):
+    """Serializer for bulk loan actions"""
+    
+    loan_ids = serializers.ListField(
+        child=serializers.IntegerField(),
+        min_length=1,
+        max_length=100
+    )
+    action = serializers.ChoiceField(
+        choices=[
+            ('approve', 'Approve'),
+            ('reject', 'Reject'),
+            ('activate', 'Activate'),
+            ('cancel', 'Cancel')
+        ]
+    )
+    remarks = serializers.CharField(required=False, allow_blank=True)
+    
+    def validate_loan_ids(self, value):
+        """Validate that all loan IDs exist"""
+        from .models import EmployeeLoan
+        
+        existing_ids = set(EmployeeLoan.objects.filter(id__in=value).values_list('id', flat=True))
+        invalid_ids = set(value) - existing_ids
+        
+        if invalid_ids:
+            raise serializers.ValidationError(f"Invalid loan IDs: {list(invalid_ids)}")
+        
         return value
