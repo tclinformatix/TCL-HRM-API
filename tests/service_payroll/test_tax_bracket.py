@@ -5,12 +5,11 @@ from rest_framework import status
 from decimal import Decimal
 from django.utils import timezone
 from datetime import date, timedelta
-
 from audit.models import CRUDLog
 from business_company.models import Company
 from service_payroll.models import TaxBracket
 from service_payroll.serializers import TaxBracketSerializer
-from service_payroll.tax_utils import TaxCalculationService
+from service_payroll.utils_tax import TaxCalculationService
 
 User = get_user_model()
 

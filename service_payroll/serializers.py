@@ -1412,3 +1412,158 @@ class OvertimeRecordListSerializer(serializers.ModelSerializer):
             ]
             return ' '.join(filter(None, names))
         return None
+
+class BonusTypeSerializer(serializers.ModelSerializer):
+    """Serializer for BonusType model"""
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    
+    class Meta:
+        model = BonusType
+        fields = [
+            'id', 'company', 'company_name', 'bonus_name', 'bonus_code',
+            'calculation_type', 'default_amount', 'is_taxable', 'is_active',
+            'description', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at', 'company_name']
+    
+    def validate_bonus_code(self, value):
+        """Validate that bonus_code is unique within the company"""
+        company = self.initial_data.get('company')
+        if company:
+            # Check for existing bonus code in the same company
+            existing = BonusType.objects.filter(
+                company_id=company, 
+                bonus_code=value
+            )
+            
+            # If updating, exclude current instance
+            if self.instance:
+                existing = existing.exclude(pk=self.instance.pk)
+            
+            if existing.exists():
+                raise serializers.ValidationError(
+                    f"Bonus code '{value}' already exists for this company."
+                )
+        return value
+    
+    def validate_default_amount(self, value):
+        """Validate that default_amount is not negative"""
+        if value < 0:
+            raise serializers.ValidationError("Default amount cannot be negative.")
+        return value
+
+class BonusRecordSerializer(serializers.ModelSerializer):
+    """Serializer for BonusRecord model"""
+    employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
+    employee_name = serializers.SerializerMethodField()
+    bonus_type_name = serializers.CharField(source='bonus_type.bonus_name', read_only=True)
+    pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
+    approved_by_name = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = BonusRecord
+        fields = [
+            'id', 'employee', 'employee_id', 'employee_name', 'bonus_type', 
+            'bonus_type_name', 'pay_period', 'pay_period_name', 'bonus_amount', 
+            'bonus_date', 'status', 'approved_by', 'approved_by_name', 
+            'approved_at', 'remarks', 'created_at', 'updated_at'
+        ]
+        read_only_fields = [
+            'id', 'created_at', 'updated_at', 'employee_id', 'employee_name',
+            'bonus_type_name', 'pay_period_name', 'approved_by_name'
+        ]
+    
+    def get_employee_name(self, obj):
+        """Get full employee name"""
+        employee = obj.employee
+        names = [employee.employee_first_name, employee.employee_middle_name, employee.employee_last_name]
+        return ' '.join([name for name in names if name])
+    
+    def get_approved_by_name(self, obj):
+        """Get approver's full name"""
+        if obj.approved_by:
+            approver = obj.approved_by
+            names = [approver.employee_first_name, approver.employee_middle_name, approver.employee_last_name]
+            return ' '.join([name for name in names if name])
+        return None
+    
+    def validate_bonus_amount(self, value):
+        """Validate that bonus_amount is positive"""
+        if value <= 0:
+            raise serializers.ValidationError("Bonus amount must be greater than zero.")
+        return value
+    
+    def validate(self, data):
+        """Cross-field validation"""
+        # Validate that employee and bonus_type belong to the same company
+        employee = data.get('employee')
+        bonus_type = data.get('bonus_type')
+        
+        if employee and bonus_type:
+            if employee.employee_company != bonus_type.company:
+                raise serializers.ValidationError(
+                    "Employee and bonus type must belong to the same company."
+                )
+        
+        # Validate that pay_period belongs to the same company if provided
+        pay_period = data.get('pay_period')
+        if pay_period and bonus_type:
+            if pay_period.company != bonus_type.company:
+                raise serializers.ValidationError(
+                    "Pay period must belong to the same company as the bonus type."
+                )
+        
+        # Validate status transitions
+        if self.instance:
+            old_status = self.instance.status
+            new_status = data.get('status', old_status)
+            
+            # Define valid status transitions
+            valid_transitions = {
+                'PENDING': ['APPROVED', 'REJECTED'],
+                'APPROVED': ['PAID'],
+                'REJECTED': [],  # Cannot change from rejected
+                'PAID': []  # Cannot change from paid
+            }
+            
+            if old_status != new_status:
+                if new_status not in valid_transitions.get(old_status, []):
+                    raise serializers.ValidationError(
+                        f"Cannot change status from {old_status} to {new_status}"
+                    )
+        
+        return data
+
+class BonusRecordListSerializer(serializers.ModelSerializer):
+    
+    """Simplified serializer for listing bonus records"""
+    employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
+    employee_name = serializers.SerializerMethodField()
+    bonus_type_name = serializers.CharField(source='bonus_type.bonus_name', read_only=True)
+    company_name = serializers.CharField(source='bonus_type.company.name', read_only=True)
+    
+    class Meta:
+        model = BonusRecord
+        fields = [
+            'id', 'employee_id', 'employee_name', 'bonus_type_name', 
+            'company_name', 'bonus_amount', 'bonus_date', 'status', 'created_at'
+        ]
+    
+    def get_employee_name(self, obj):
+        """Get full employee name"""
+        employee = obj.employee
+        names = [employee.employee_first_name, employee.employee_middle_name, employee.employee_last_name]
+        return ' '.join([name for name in names if name])
+
+class BonusRecordApprovalSerializer(serializers.ModelSerializer):
+    """Serializer for bonus record approval operations"""
+    
+    class Meta:
+        model = BonusRecord
+        fields = ['status', 'remarks']
+    
+    def validate_status(self, value):
+        """Validate status for approval operations"""
+        if value not in ['APPROVED', 'REJECTED']:
+            raise serializers.ValidationError("Status must be either 'APPROVED' or 'REJECTED' for approval operations.")
+        return value

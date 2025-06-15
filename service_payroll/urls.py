@@ -223,6 +223,32 @@ overtime_record_routes = [
     path('employee-summary/', OvertimeRecordViewSet.as_view({'get': 'employee_overtime_summary'}), name='overtime-record-employee-summary'),
 ]
 
+# Bonus Type routes
+bonus_type_routes = [
+    path('fetch-all/', BonusTypeViewSet.as_view({'get': 'fetch_all'}), name='bonus-type-fetch-all'),
+    path('<int:pk>/fetch-bonus-type/', BonusTypeViewSet.as_view({'get': 'fetch_bonus_type'}), name='bonus-type-fetch'),
+    path('fetch-by-company/', BonusTypeViewSet.as_view({'get': 'fetch_by_company'}), name='bonus-type-fetch-by-company'),
+    path('create/', BonusTypeViewSet.as_view({'post': 'create_bonus_type'}), name='bonus-type-create'),
+    path('<int:pk>/update/', BonusTypeViewSet.as_view({'put': 'update_bonus_type'}), name='bonus-type-update'),
+    path('<int:pk>/delete/', BonusTypeViewSet.as_view({'delete': 'delete_bonus_type'}), name='bonus-type-delete'),
+    path('<int:pk>/toggle-active/', BonusTypeViewSet.as_view({'patch': 'toggle_active_status'}), name='bonus-type-toggle-active'),
+]
+
+# Bonus Record routes
+bonus_record_routes = [
+    path('fetch-all/', BonusRecordViewSet.as_view({'get': 'fetch_all'}), name='bonus-record-fetch-all'),
+    path('<int:pk>/fetch-bonus-record/', BonusRecordViewSet.as_view({'get': 'fetch_bonus_record'}), name='bonus-record-fetch'),
+    path('fetch-by-employee/', BonusRecordViewSet.as_view({'get': 'fetch_by_employee'}), name='bonus-record-fetch-by-employee'),
+    path('fetch-by-status/', BonusRecordViewSet.as_view({'get': 'fetch_by_status'}), name='bonus-record-fetch-by-status'),
+    path('fetch-pending-approvals/', BonusRecordViewSet.as_view({'get': 'fetch_pending_approvals'}), name='bonus-record-pending-approvals'),
+    path('create/', BonusRecordViewSet.as_view({'post': 'create_bonus_record'}), name='bonus-record-create'),
+    path('<int:pk>/update/', BonusRecordViewSet.as_view({'put': 'update_bonus_record'}), name='bonus-record-update'),
+    path('<int:pk>/approve/', BonusRecordViewSet.as_view({'patch': 'approve_bonus'}), name='bonus-record-approve'),
+    path('<int:pk>/reject/', BonusRecordViewSet.as_view({'patch': 'reject_bonus'}), name='bonus-record-reject'),
+    path('<int:pk>/mark-as-paid/', BonusRecordViewSet.as_view({'patch': 'mark_as_paid'}), name='bonus-record-mark-paid'),
+    path('<int:pk>/delete/', BonusRecordViewSet.as_view({'delete': 'delete_bonus_record'}), name='bonus-record-delete'),
+]
+
 # Main URL patterns
 urlpatterns = [
     path('payroll-settings/', include(payroll_settings_routes)),
@@ -241,4 +267,6 @@ urlpatterns = [
     path('tax-brackets/', include(tax_bracket_routes)),
     path('overtime-types/', include(overtime_type_routes)),
     path('overtime-records/', include(overtime_record_routes)),
+    path('bonus-types/', include(bonus_type_routes)),
+    path('bonus-records/', include(bonus_record_routes)),
 ]

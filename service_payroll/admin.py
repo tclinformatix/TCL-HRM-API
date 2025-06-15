@@ -3,9 +3,9 @@ from django.contrib import admin
 from django.urls import reverse
 from django.utils.html import format_html
 from django.utils import timezone
-from django.db.models import Q
+from django.db.models import Q,Count,Sum
 from .models import *
-from .tax_utils import TaxCalculationService
+from .utils_tax import TaxCalculationService
 
 @admin.register(PayrollSettings)
 class PayrollSettingsAdmin(admin.ModelAdmin):
@@ -687,3 +687,274 @@ class TaxBracketAdmin(admin.ModelAdmin):
                 self.message_user(request, warning_msg, level='WARNING')
         
         super().save_model(request, obj, form, change)
+
+@admin.register(BonusType)
+class BonusTypeAdmin(admin.ModelAdmin):
+    """Admin interface for BonusType model"""
+    
+    list_display = [
+        'bonus_name', 'company', 'bonus_code', 'calculation_type', 
+        'default_amount', 'is_taxable', 'is_active_display', 'bonus_records_count'
+    ]
+    list_filter = [
+        'company', 'calculation_type', 'is_taxable', 'is_active', 'created_at'
+    ]
+    search_fields = ['bonus_name', 'bonus_code', 'description', 'company__name']
+    ordering = ['company', 'bonus_name']
+    
+    fieldsets = (
+        ('Basic Information', {
+            'fields': ('company', 'bonus_name', 'bonus_code')
+        }),
+        ('Calculation Settings', {
+            'fields': ('calculation_type', 'default_amount', 'is_taxable')
+        }),
+        ('Status & Description', {
+            'fields': ('is_active', 'description')
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+    readonly_fields = ['created_at', 'updated_at']
+    
+    actions = ['activate_bonus_types', 'deactivate_bonus_types']
+    
+    def is_active_display(self, obj):
+        """Display active status with colored indicator"""
+        if obj.is_active:
+            return format_html(
+                '<span style="color: green; font-weight: bold;">✓ Active</span>'
+            )
+        else:
+            return format_html(
+                '<span style="color: red; font-weight: bold;">✗ Inactive</span>'
+            )
+    is_active_display.short_description = 'Status'
+    
+    def bonus_records_count(self, obj):
+        """Display count of bonus records using this type"""
+        count = obj.bonusrecord_set.count()
+        if count > 0:
+            url = reverse('admin:payroll_bonusrecord_changelist')
+            return format_html(
+                '<a href="{}?bonus_type__id__exact={}">{} records</a>',
+                url, obj.id, count
+            )
+        return "0 records"
+    bonus_records_count.short_description = 'Bonus Records'
+    
+    def activate_bonus_types(self, request, queryset):
+        """Bulk action to activate bonus types"""
+        updated = queryset.update(is_active=True)
+        self.message_user(
+            request, 
+            f"Successfully activated {updated} bonus type(s)."
+        )
+    activate_bonus_types.short_description = "Activate selected bonus types"
+    
+    def deactivate_bonus_types(self, request, queryset):
+        """Bulk action to deactivate bonus types"""
+        updated = queryset.update(is_active=False)
+        self.message_user(
+            request, 
+            f"Successfully deactivated {updated} bonus type(s)."
+        )
+    deactivate_bonus_types.short_description = "Deactivate selected bonus types"
+    
+    def get_queryset(self, request):
+        """Optimize queryset with related objects"""
+        queryset = super().get_queryset(request)
+        return queryset.select_related('company').annotate(
+            records_count=Count('bonusrecord')
+        )
+
+
+@admin.register(BonusRecord)
+class BonusRecordAdmin(admin.ModelAdmin):
+    """Admin interface for BonusRecord model"""
+    
+    list_display = [
+        'employee_display', 'bonus_type', 'bonus_amount', 'bonus_date', 
+        'status_display', 'approved_by_display', 'created_at'
+    ]
+    list_filter = [
+        'status', 'bonus_type', 'bonus_type__company', 'bonus_date', 
+        'created_at', 'approved_at'
+    ]
+    search_fields = [
+        'employee__employee_id', 'employee__employee_first_name', 
+        'employee__employee_last_name', 'bonus_type__bonus_name',
+        'remarks'
+    ]
+    ordering = ['-created_at']
+    date_hierarchy = 'bonus_date'
+    
+    fieldsets = (
+        ('Employee & Bonus Information', {
+            'fields': ('employee', 'bonus_type', 'pay_period')
+        }),
+        ('Amount & Date', {
+            'fields': ('bonus_amount', 'bonus_date')
+        }),
+        ('Status & Approval', {
+            'fields': ('status', 'approved_by', 'approved_at')
+        }),
+        ('Additional Information', {
+            'fields': ('remarks',)
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+    readonly_fields = ['created_at', 'updated_at', 'approved_at']
+    
+    actions = ['approve_bonus_records', 'mark_as_paid']
+    
+    def employee_display(self, obj):
+        """Display employee information with link"""
+        employee = obj.employee
+        full_name = f"{employee.employee_first_name} {employee.employee_last_name}"
+        return format_html(
+            '<strong>{}</strong><br/><small>ID: {}</small>',
+            full_name, employee.employee_id
+        )
+    employee_display.short_description = 'Employee'
+    
+    def status_display(self, obj):
+        """Display status with colored indicator"""
+        status_colors = {
+            'PENDING': 'orange',
+            'APPROVED': 'green',
+            'REJECTED': 'red',
+            'PAID': 'blue'
+        }
+        color = status_colors.get(obj.status, 'gray')
+        return format_html(
+            '<span style="color: {}; font-weight: bold;">{}</span>',
+            color, obj.get_status_display()
+        )
+    status_display.short_description = 'Status'
+    
+    def approved_by_display(self, obj):
+        """Display approver information"""
+        if obj.approved_by:
+            approver = obj.approved_by
+            full_name = f"{approver.employee_first_name} {approver.employee_last_name}"
+            return format_html(
+                '{}<br/><small>{}</small>',
+                full_name, 
+                obj.approved_at.strftime('%Y-%m-%d %H:%M') if obj.approved_at else ''
+            )
+        return "Not approved"
+    approved_by_display.short_description = 'Approved By'
+    
+    def approve_bonus_records(self, request, queryset):
+        """Bulk action to approve pending bonus records"""
+        pending_records = queryset.filter(status='PENDING')
+        
+        # Get current user's employee profile if available
+        user_employee = getattr(request.user, 'employee_profile', None)
+        if not user_employee:
+            self.message_user(
+                request, 
+                "Cannot approve bonuses: User must have an employee profile.",
+                level='ERROR'
+            )
+            return
+        
+        updated = pending_records.update(
+            status='APPROVED',
+            approved_by=user_employee,
+            approved_at=timezone.now()
+        )
+        
+        self.message_user(
+            request, 
+            f"Successfully approved {updated} bonus record(s)."
+        )
+    approve_bonus_records.short_description = "Approve selected bonus records"
+    
+    def mark_as_paid(self, request, queryset):
+        """Bulk action to mark approved bonus records as paid"""
+        approved_records = queryset.filter(status='APPROVED')
+        updated = approved_records.update(status='PAID')
+        
+        self.message_user(
+            request, 
+            f"Successfully marked {updated} bonus record(s) as paid."
+        )
+    mark_as_paid.short_description = "Mark selected records as paid"
+    
+    def get_queryset(self, request):
+        """Optimize queryset with related objects"""
+        queryset = super().get_queryset(request)
+        return queryset.select_related(
+            'employee', 'bonus_type', 'bonus_type__company', 
+            'pay_period', 'approved_by'
+        )
+    
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        """Customize foreign key fields"""
+        if db_field.name == "employee":
+            kwargs["queryset"] = db_field.related_model.objects.select_related(
+                'employee_company'
+            ).order_by('employee_id')
+        elif db_field.name == "bonus_type":
+            kwargs["queryset"] = db_field.related_model.objects.filter(
+                is_active=True
+            ).select_related('company').order_by('company__name', 'bonus_name')
+        elif db_field.name == "approved_by":
+            kwargs["queryset"] = db_field.related_model.objects.select_related(
+                'employee_company'
+            ).order_by('employee_id')
+        
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+# Custom admin site configuration for better organization
+class BonusAdminSite(admin.AdminSite):
+    """Custom admin site for bonus management"""
+    site_header = "Bonus Management System"
+    site_title = "Bonus Admin"
+    index_title = "Bonus Management"
+    
+    def index(self, request, extra_context=None):
+        """Custom admin index with bonus statistics"""
+        extra_context = extra_context or {}
+        
+        # Get bonus statistics
+        total_bonus_types = BonusType.objects.count()
+        active_bonus_types = BonusType.objects.filter(is_active=True).count()
+        
+        total_bonus_records = BonusRecord.objects.count()
+        pending_approvals = BonusRecord.objects.filter(status='PENDING').count()
+        approved_bonuses = BonusRecord.objects.filter(status='APPROVED').count()
+        paid_bonuses = BonusRecord.objects.filter(status='PAID').count()
+        
+        # Calculate total bonus amounts
+        total_bonus_amount = BonusRecord.objects.filter(
+            status__in=['APPROVED', 'PAID']
+        ).aggregate(total=Sum('bonus_amount'))['total'] or 0
+        
+        extra_context.update({
+            'bonus_stats': {
+                'total_bonus_types': total_bonus_types,
+                'active_bonus_types': active_bonus_types,
+                'total_bonus_records': total_bonus_records,
+                'pending_approvals': pending_approvals,
+                'approved_bonuses': approved_bonuses,
+                'paid_bonuses': paid_bonuses,
+                'total_bonus_amount': total_bonus_amount,
+            }
+        })
+        
+        return super().index(request, extra_context)
+
+
+# Register models with custom admin site
+bonus_admin_site = BonusAdminSite(name='bonus_admin')
+bonus_admin_site.register(BonusType, BonusTypeAdmin)
+bonus_admin_site.register(BonusRecord, BonusRecordAdmin)
