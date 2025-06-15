@@ -3,13 +3,14 @@ from business_company.models import Company,CompanyLocation
 from django.core.validators import MinValueValidator
 from employee.models import EmployeeBasicInformation
 from django.conf import settings
+from django_resized import ResizedImageField
 
 # Create your models here.
 class Category(models.Model):
     name=models.CharField(max_length=255)
     description=models.TextField(blank=True)
     created_at=models.DateTimeField(auto_now_add=True)
-    company=models.ForeignKey(Company,on_delete=models.CASCADE,related_name='categories',default=1)
+    company=models.ForeignKey(Company,on_delete=models.CASCADE,related_name='categories')
 
 
     class Meta:
@@ -20,11 +21,14 @@ class Category(models.Model):
     def __str__(self):
         return self.name
 
+def getItemImagePath(instance, filename):
+    return f'Item/Item_image/{filename}'
 class Item(models.Model):
     
     name=models.CharField(max_length=255)
     description=models.TextField(blank=True)
     category=models.ForeignKey(Category,on_delete=models.CASCADE,related_name='items')
+    image=ResizedImageField(upload_to=getItemImagePath,null=True,blank=True)
     brand=models.CharField(max_length=255,blank=True)
     model=models.CharField(max_length=255,blank=True)
     serial_number=models.CharField(max_length=255,blank=True)

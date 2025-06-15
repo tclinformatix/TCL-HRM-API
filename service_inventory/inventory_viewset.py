@@ -45,7 +45,7 @@ class CategoryViewset(AuditLogMixin,viewsets.ViewSet):
     
     @action(detail=True,methods=['get'],url_path='get-category')
     def fetch_category(self,request,pk=None):
-        """Fetch a single leave policy"""
+        """Fetch a single category"""
         try:
             category = get_object_or_404(Category, pk=pk)
             serializer = CategorySerializer(category)
@@ -95,7 +95,7 @@ class CategoryViewset(AuditLogMixin,viewsets.ViewSet):
     @action(detail=True, methods=['patch'],url_path='update-category')
     def update_category(self, request, pk=None):
 
-        """Update an existing leave policy"""
+        """Update an existing category"""
         try:
             category = get_object_or_404(Category, pk=pk)
             
@@ -127,6 +127,7 @@ class CategoryViewset(AuditLogMixin,viewsets.ViewSet):
         
     @action(detail=True, methods=['delete'],url_path='delete-category')
     def delete_category(self, request, pk=None):
+
         """Delete a category"""
         try:
             category = get_object_or_404(Category, pk=pk)
@@ -149,3 +150,17 @@ class CategoryViewset(AuditLogMixin,viewsets.ViewSet):
                 return Response(status=status.HTTP_204_NO_CONTENT)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+        
+
+class ItemViewset(AuditLogMixin,viewsets.ViewSet):
+    """
+    CRUD operation for Item model
+    """
+    permission_classes=[AllowAny]
+
+    def get_queryset(self):
+        return Item.objects.all()
+    
+    @action(detail=False, methods=['get'],url_path='get-all-item')
+    def fetch_all(self,request,pk=None):
+        """Fetch all items of a category"""
