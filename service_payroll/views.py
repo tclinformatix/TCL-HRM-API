@@ -5090,77 +5090,74 @@ class OvertimeRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=True, methods=['delete'])
     def delete_overtime_record(self, request, pk=None):
         """Delete an overtime record"""
-        try:
-            overtime_record = get_object_or_404(OvertimeRecord, pk=pk)
+        overtime_record = get_object_or_404(OvertimeRecord, pk=pk)
+        
+        # Check if record can be deleted
+        if overtime_record.status in ['APPROVED', 'PAID']:
+            return Response(
+                {"error": "Cannot delete approved or paid overtime records."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Get data for logging before deleting
+        overtime_record_data = OvertimeRecordSerializer(overtime_record).data
+        
+        with transaction.atomic():
+            overtime_record.delete()
             
-            # Check if record can be deleted
-            if overtime_record.status in ['APPROVED', 'PAID']:
-                return Response(
-                    {"error": "Cannot delete approved or paid overtime records."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Get data for logging before deleting
-            overtime_record_data = OvertimeRecordSerializer(overtime_record).data
-            
-            with transaction.atomic():
-                overtime_record.delete()
-                
-                # Log the delete action
-                self.log_action(
-                    request=request,
-                    action='DELETE',
-                    model_name='OvertimeRecord',
-                    record_id=pk,
-                    changes=overtime_record_data
-                )
-                
-                return Response(status=status.HTTP_204_NO_CONTENT)
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-    
+            # Log the delete action
+            self.log_action(
+                request=request,
+                action='DELETE',
+                model_name='OvertimeRecord',
+                record_id=pk,
+                changes=overtime_record_data
+            )
+        
+        return Response(status=status.HTTP_204_NO_CONTENT)
+         
     @action(detail=True, methods=['patch'])
     def approve_overtime(self, request, pk=None):
         """Approve or reject an overtime record"""
-        try:
-            overtime_record = get_object_or_404(OvertimeRecord, pk=pk)
-            
-            # Check if record can be approved
-            if overtime_record.status != 'PENDING':
-                return Response(
-                    {"error": "Only pending overtime records can be approved/rejected."},
-                    status=status.HTTP_400_BAD_REQUEST
+        overtime_record = get_object_or_404(OvertimeRecord, pk=pk)
+        
+        # Check if record can be approved
+        if overtime_record.status != 'PENDING':
+            return Response(
+                {"error": "Only pending overtime records can be approved/rejected."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Get old data for change tracking
+        old_data = OvertimeRecordSerializer(overtime_record).data
+        
+        # Add approved_by to request data
+        approval_data = request.data.copy()
+        if hasattr(request.user, 'employee_profile') and request.user.employee_profile:
+            approval_data['approved_by'] = request.user.employee_profile.pk
+        else:
+            approval_data['approved_by'] = None
+        
+        serializer = OvertimeRecordApprovalSerializer(overtime_record, data=approval_data, partial=True)
+        if serializer.is_valid():
+            with transaction.atomic():
+                serializer.save()
+                
+                # Get new data and compare for changes
+                new_data = OvertimeRecordSerializer(overtime_record).data
+                changes = self._get_changes(old_data, new_data)
+                
+                # Log the update action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='OvertimeRecord',
+                    record_id=pk,
+                    changes=changes
                 )
-            
-            # Get old data for change tracking
-            old_data = OvertimeRecordSerializer(overtime_record).data
-            
-            # Add approved_by to request data
-            approval_data = request.data.copy()
-            approval_data['approved_by'] = request.user.employee_profile.employee_id if hasattr(request.user, 'employee_profile') else None
-            
-            serializer = OvertimeRecordApprovalSerializer(overtime_record, data=approval_data, partial=True)
-            if serializer.is_valid():
-                with transaction.atomic():
-                    serializer.save()
-                    
-                    # Get new data and compare for changes
-                    new_data = OvertimeRecordSerializer(overtime_record).data
-                    changes = self._get_changes(old_data, new_data)
-                    
-                    # Log the update action
-                    self.log_action(
-                        request=request,
-                        action='UPDATE',
-                        model_name='OvertimeRecord',
-                        record_id=pk,
-                        changes=changes
-                    )
-                    
-                    return Response(OvertimeRecordSerializer(overtime_record).data)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+                
+                return Response(OvertimeRecordSerializer(overtime_record).data)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
     @action(detail=False, methods=['get'])
     def pending_approvals(self, request):

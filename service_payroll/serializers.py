@@ -1353,11 +1353,10 @@ class OvertimeRecordSerializer(serializers.ModelSerializer):
     
     def update(self, instance, validated_data):
         """Custom update to ensure total_amount is recalculated"""
-        # Update the instance
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
+        # Use the default update behavior first
+        instance = super().update(instance, validated_data)
         
-        # Save the instance (this will trigger the model's save method which recalculates total_amount)
+        # Force recalculation by calling save again
         instance.save()
         
         return instance
