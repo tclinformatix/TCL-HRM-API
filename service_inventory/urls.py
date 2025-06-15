@@ -7,6 +7,8 @@ app_name = 'service_inventory'
 router=DefaultRouter()
 
 router.register(r'category', CategoryViewset, basename='category')
+router.register(r'item',ItemViewset,basename='item')
+router.register(r'item-request',ItemRequestViewSet,basename='item-request')
 urlpatterns = [
     path('', include(router.urls)),
 ]
