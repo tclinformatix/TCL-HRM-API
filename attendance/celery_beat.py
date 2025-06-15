@@ -100,7 +100,8 @@ def setup_company_attendance_schedule(attendance_settings):
     
     # Set up late arrival checks for each shift
     for shift in company_shifts:
-        setup_late_check_for_shift(company, shift, attendance_settings.working_days)
+        if shift.repeat_late_schedule > 0:
+            setup_late_check_for_shift(company, shift, attendance_settings.working_days)
 
 
 def setup_late_check_for_shift(company, workshift, working_days):
@@ -152,9 +153,8 @@ def setup_late_check_for_shift(company, workshift, working_days):
                 )
                 
                 logger.info(f"Created/updated late check task for {company.name} - {workshift.name} on {day_name}")
-                late_check_hours += 2
+                late_check_hours += workshift.repeat_late_schedule
                 count += 1
-
 
 def update_company_attendance_schedule(company_id):
     """
