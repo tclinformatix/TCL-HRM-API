@@ -554,3 +554,163 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+        
+
+from django.db.models import Q
+
+import logging
+
+logger = logging.getLogger(__name__)
+
+
+class ItemAssignmentViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing item assignments with comprehensive filtering options.
+    
+    Provides endpoints for retrieving item assignments with support for:
+    - Employee-based filtering
+    - Company-based filtering  
+    - Status-based filtering
+    - Combined filtering options
+    """
+    
+    # Consider changing to IsAuthenticated for security
+    permission_classes = [AllowAny]  # TODO: Change to appropriate permission
+    
+    def get_queryset(self):
+        """
+        Get base queryset for ItemAssignment with optimized database queries.
+        
+        Returns:
+            QuerySet: Optimized queryset with related objects prefetched
+        """
+        return ItemAssignment.objects.select_related(
+            'employee', 
+            'item',
+            'item_request'
+        ).order_by('-assigned_date', 'id')
+    
+    @action(detail=False, methods=['get'], url_path='get-all-assignments')
+    def fetch_all(self, request, pk=None):
+        """
+        Fetch all item assignments with comprehensive filtering options.
+        
+        Query Parameters:
+        - employee_id (int): Filter by specific employee ID
+        - company_id (int): Filter by specific company ID
+        - status (str): Filter by assignment status
+        - search (str): Search in employee name or item name
+        - ordering (str): Order results by field (default: -assigned_date)
+        
+        Returns:
+            Response: JSON response with filtered assignment data
+        """
+        try:
+            queryset = self.get_queryset()
+            
+            # Company-wise filtering (through employee relationship)
+            company_id = request.query_params.get('company_id', None)
+            if company_id:
+                try:
+                    company_id = int(company_id)
+                    # Assuming company is accessed through employee
+                    queryset = queryset.filter(employee__company_id=company_id)
+                except (ValueError, TypeError):
+                    return Response(
+                        {'error': 'Invalid company_id format. Must be an integer.'},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Employee-wise filtering
+            employee_id = request.query_params.get('employee_id', None)
+            if employee_id:
+                try:
+                    employee_id = int(employee_id)
+                    queryset = queryset.filter(employee_id=employee_id)
+                except (ValueError, TypeError):
+                    return Response(
+                        {'error': 'Invalid employee_id format. Must be an integer.'},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Status filtering
+            status_filter = request.query_params.get('status', None)
+            if status_filter:
+                # Validate status against model choices if defined
+                valid_statuses = [choice[0] for choice in ItemAssignment.STATUS_CHOICES] if hasattr(ItemAssignment, 'STATUS_CHOICES') else None
+                if valid_statuses and status_filter not in valid_statuses:
+                    return Response(
+                        {'error': f'Invalid status. Valid options: {", ".join(valid_statuses)}'},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                queryset = queryset.filter(status=status_filter)
+            
+            # Search functionality
+            search_query = request.query_params.get('search', None)
+            if search_query:
+                queryset = queryset.filter(
+                    Q(employee__first_name__icontains=search_query) |
+                    Q(employee__last_name__icontains=search_query) |
+                    Q(item__name__icontains=search_query) |
+                    Q(notes__icontains=search_query)
+                )
+            
+            # Custom ordering
+            ordering = request.query_params.get('ordering', '-assigned_date')
+            valid_ordering_fields = [
+                'assigned_date', '-assigned_date',
+                'employee__first_name', '-employee__first_name',
+                'status', '-status',
+                'quantity_assigned', '-quantity_assigned'
+            ]
+            if ordering in valid_ordering_fields:
+                queryset = queryset.order_by(ordering)
+            
+            # Date range filtering
+            date_from = request.query_params.get('date_from', None)
+            date_to = request.query_params.get('date_to', None)
+            
+            if date_from:
+                queryset = queryset.filter(assigned_date__gte=date_from)
+            if date_to:
+                queryset = queryset.filter(assigned_date__lte=date_to)
+            
+            # Serialize the data
+            serializer = ItemAssignmentSerializer(queryset, many=True)
+            
+            # Log the action with correct model name
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='ItemAssignment',
+                record_id='filtered_list'
+            )
+            
+            # Return response with metadata
+            return Response({
+                'count': queryset.count(),
+                'results': serializer.data,
+                'filters_applied': {
+                    'company_id': company_id,
+                    'employee_id': employee_id,
+                    'status': status_filter,
+                    'search': search_query,
+                    'ordering': ordering
+                }
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            logger.error(f"Error in fetch_all: {str(e)}", exc_info=True)
+            
+            # Log the error action
+            self.log_action(
+                request=request,
+                action='ERROR',
+                model_name='ItemAssignment',
+                record_id='fetch_all_error'
+            )
+            
+            return Response(
+                {'error': 'An error occurred while fetching assignments.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )

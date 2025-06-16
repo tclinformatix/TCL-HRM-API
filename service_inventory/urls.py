@@ -9,6 +9,7 @@ router=DefaultRouter()
 router.register(r'category', CategoryViewset, basename='category')
 router.register(r'item',ItemViewset,basename='item')
 router.register(r'item-request',ItemRequestViewSet,basename='item-request')
+router.register(r'item-assignments',ItemAssignmentViewSet,basename='item-assignment')
 urlpatterns = [
     path('', include(router.urls)),
 ]
