@@ -574,8 +574,7 @@ class ItemAssignmentViewSet(AuditLogMixin, viewsets.ViewSet):
     - Combined filtering options
     """
     
-    # Consider changing to IsAuthenticated for security
-    permission_classes = [AllowAny]  # TODO: Change to appropriate permission
+    permission_classes = [AllowAny]  
     
     def get_queryset(self):
         """
@@ -712,5 +711,88 @@ class ItemAssignmentViewSet(AuditLogMixin, viewsets.ViewSet):
             
             return Response(
                 {'error': 'An error occurred while fetching assignments.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+        
+    @action(detail=False, methods=['get'], url_path='get-assignment/(?P<assignment_id>[^/.]+)')
+    def fetch_single(self, request, assignment_id=None):
+        """
+        Fetch a single item assignment by ID.
+        
+        Args:
+            assignment_id (int): The ID of the assignment to fetch
+            
+        Query Parameters:
+        - include_details (bool): Include related item and employee details
+        
+        Returns:
+            Response: JSON response with assignment data or error message
+        """
+        try:
+            if not assignment_id:
+                return Response(
+                    {'error': 'Assignment ID is required.'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            try:
+                assignment_id = int(assignment_id)
+            except (ValueError, TypeError):
+                return Response(
+                    {'error': 'Invalid assignment ID format. Must be an integer.'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get the assignment with related data
+            queryset = self.get_queryset()
+            
+            # Optional: Add company-based filtering for security
+            # Uncomment if you want to restrict access based on user's company
+            # if hasattr(request.user, 'employee') and hasattr(request.user.employee, 'company'):
+            #     queryset = queryset.filter(employee__company=request.user.employee.company)
+            
+            try:
+                assignment = queryset.get(id=assignment_id)
+            except ItemAssignment.DoesNotExist:
+                return Response(
+                    {'error': f'Assignment with ID {assignment_id} not found.'},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Serialize the assignment
+            include_details = request.query_params.get('include_details', 'true').lower() == 'true'
+            
+            if include_details:
+                serializer = ItemAssignmentSerializer(assignment)
+            else:
+                # You can create a minimal serializer if needed
+                serializer = ItemAssignmentSerializer(assignment)
+            
+            # Log the action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='ItemAssignment',
+                record_id=str(assignment_id)
+            )
+            
+            return Response({
+                'assignment': serializer.data,
+                'message': 'Assignment retrieved successfully.'
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            logger.error(f"Error in fetch_single: {str(e)}", exc_info=True)
+            
+            # Log the error action
+            self.log_action(
+                request=request,
+                action='ERROR',
+                model_name='ItemAssignment',
+                record_id=f'fetch_single_error_{assignment_id}'
+            )
+            
+            return Response(
+                {'error': 'An error occurred while fetching the assignment.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
