@@ -5,10 +5,21 @@ from . models import *
 
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
-    pass
+    list_display = ['name', 'company', 'created_at']
+    list_filter = ['company', 'created_at']
+    search_fields = ['name', 'description']
+    readonly_fields = ['created_at']
+    ordering = ['name']
+
+
 @admin.register(Item)
 class ItemAdmin(admin.ModelAdmin):
-    pass
+    list_display = ['name', 'category', 'brand', 'model', 'total_quantity', 'quantity_available', 'is_active', 'created_at']
+    list_filter = ['category', 'brand', 'is_active', 'created_at', 'category__company']
+    search_fields = ['name', 'description', 'brand', 'model', 'serial_number']
+    readonly_fields = ['created_at']
+    list_editable = ['is_active', 'quantity_available']
+    ordering = ['-created_at']
 
 @admin.register(ItemRequest)
 class ItemRequestAdmin(admin.ModelAdmin):
