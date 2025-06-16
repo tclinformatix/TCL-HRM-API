@@ -19,7 +19,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v4
         with:
-          python-version: '3.11.9'
+          python-version: '3.9'
 
       - name: Install dependencies
         run: |
@@ -27,8 +27,10 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run Django tests
-        run: |
-          python manage.py test
+        run: python manage.py test
+        env:
+          SECRET_KEY: 'django-insecure-test-key-for-ci-only'
+          DEBUG: 'True'
 
       - name: Build
         run: |
