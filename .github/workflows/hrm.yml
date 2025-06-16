@@ -19,38 +19,16 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v4
         with:
-          python-version: '3.9'
+          python-version: '3.11.9'
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Setup Django environment
-        run: |
-          export SECRET_KEY='django-insecure-test-key-for-ci-only-not-for-production'
-          export DEBUG=True
-          export DATABASE_URL='sqlite:///test_db.sqlite3'
-        env:
-          SECRET_KEY: 'django-insecure-test-key-for-ci-only-not-for-production'
-          DEBUG: 'True'
-          DATABASE_URL: 'sqlite:///test_db.sqlite3'
-
-      - name: Run Django migrations
-        run: |
-          python manage.py migrate
-        env:
-          SECRET_KEY: 'django-insecure-test-key-for-ci-only-not-for-production'
-          DEBUG: 'True'
-          DATABASE_URL: 'sqlite:///test_db.sqlite3'
-
       - name: Run Django tests
         run: |
           python manage.py test
-        env:
-          SECRET_KEY: 'django-insecure-test-key-for-ci-only-not-for-production'
-          DEBUG: 'True'
-          DATABASE_URL: 'sqlite:///test_db.sqlite3'
 
       - name: Build
         run: |
