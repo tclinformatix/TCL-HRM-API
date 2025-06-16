@@ -1,5 +1,5 @@
-from datetime import datetime,date
-from django.db.models import Q,Max,Min
+from datetime import datetime,date, timedelta
+from django.db.models import Q,Max,Min, Sum, Count, Avg
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -12,6 +12,8 @@ from .models import *
 from .serializers import *
 from business_company.models import Company
 from .utils import SalaryStructureUtils,PayrollCalculationUtils,SalaryStructureValidator
+from .utils_loan import LoanEligibilityChecker, LoanCalculator, LoanAnalytics
+
 
 class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -5781,3 +5783,1371 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(status=status.HTTP_204_NO_CONTENT)
         except Exception as e:
             return Response({"error": "Bonus record not found"}, status=status.HTTP_404_NOT_FOUND)
+
+class LoanTypeViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing loan types.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return LoanType.objects.all()
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all loan types"""
+        queryset = self.get_queryset()
+        serializer = LoanTypeSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='LoanType',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_loan_type(self, request, pk=None):
+        """Fetch a single loan type"""
+        try:
+            loan_type = get_object_or_404(LoanType, pk=pk)
+            serializer = LoanTypeSerializer(loan_type)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanType',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'])
+    def fetch_by_company(self, request):
+        """Fetch loan types by company"""
+        company_id = request.query_params.get('company_id')
+        if not company_id:
+            return Response(
+                {"error": "company_id parameter is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            queryset = LoanType.objects.filter(company_id=company_id, is_active=True)
+            serializer = LoanTypeSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanType',
+                record_id=f'company_{company_id}'
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'])
+    def create_loan_type(self, request):
+        """Create a new loan type"""
+        serializer = LoanTypeSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            with transaction.atomic():
+                loan_type = serializer.save()
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='LoanType',
+                    record_id=str(loan_type.id),
+                    changes=serializer.data
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_loan_type(self, request, pk=None):
+        """Update a loan type"""
+        try:
+            loan_type = get_object_or_404(LoanType, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = LoanTypeSerializer(loan_type).data
+            
+            serializer = LoanTypeSerializer(loan_type, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='LoanType',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['delete'])
+    def delete_loan_type(self, request, pk=None):
+        """Delete a loan type"""
+        try:
+            loan_type = get_object_or_404(LoanType, pk=pk)
+            
+            # Check if loan type is being used in any active loans
+            active_loans = EmployeeLoan.objects.filter(
+                loan_type=loan_type,
+                status__in=['PENDING', 'APPROVED', 'ACTIVE']
+            )
+            if active_loans.exists():
+                return Response(
+                    {"error": "Cannot delete loan type that has active loans"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get data for logging before deleting
+            loan_type_data = LoanTypeSerializer(loan_type).data
+            
+            with transaction.atomic():
+                loan_type.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='LoanType',
+                    record_id=pk,
+                    changes=loan_type_data
+                )
+                
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+
+class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing employee loans.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return EmployeeLoan.objects.select_related('employee', 'loan_type', 'approved_by')
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all employee loans"""
+        queryset = self.get_queryset()
+        serializer = EmployeeLoanSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='EmployeeLoan',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_loan(self, request, pk=None):
+        """Fetch a single employee loan"""
+        try:
+            loan = get_object_or_404(self.get_queryset(), pk=pk)
+            serializer = EmployeeLoanSerializer(loan)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeLoan',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_loan_detail(self, request, pk=None):
+        """Fetch detailed employee loan with repayment history"""
+        try:
+            loan = get_object_or_404(
+                self.get_queryset().prefetch_related('repayments'), 
+                pk=pk
+            )
+            serializer = EmployeeLoanDetailSerializer(loan)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeLoan',
+                record_id=f'{pk}_detail'
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'])
+    def fetch_by_employee(self, request):
+        """Fetch loans by employee"""
+        employee_id = request.query_params.get('employee_id')
+        if not employee_id:
+            return Response(
+                {"error": "employee_id parameter is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            queryset = self.get_queryset().filter(employee_id=employee_id)
+            serializer = EmployeeLoanSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeLoan',
+                record_id=f'employee_{employee_id}'
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'])
+    def fetch_by_status(self, request):
+        """Fetch loans by status"""
+        loan_status = request.query_params.get('status')
+        if not loan_status:
+            return Response(
+                {"error": "status parameter is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            queryset = self.get_queryset().filter(status=loan_status)
+            serializer = EmployeeLoanSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeLoan',
+                record_id=f'status_{loan_status}'
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'])
+    def create_loan(self, request):
+        """Create a new employee loan"""
+        serializer = EmployeeLoanSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            with transaction.atomic():
+                loan = serializer.save()
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='EmployeeLoan',
+                    record_id=str(loan.id),
+                    changes=serializer.data
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_loan(self, request, pk=None):
+        """Update an employee loan"""
+        try:
+            loan = get_object_or_404(EmployeeLoan, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = EmployeeLoanSerializer(loan).data
+            
+            serializer = EmployeeLoanSerializer(loan, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='EmployeeLoan',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['post'])
+    def approve_loan(self, request, pk=None):
+        """Approve a loan"""
+        try:
+            loan = get_object_or_404(EmployeeLoan, pk=pk)
+            
+            if loan.status != 'PENDING':
+                return Response(
+                    {"error": "Only pending loans can be approved"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get old data for change tracking
+            old_data = EmployeeLoanSerializer(loan).data
+            
+            with transaction.atomic():
+                loan.status = 'APPROVED'
+                loan.approved_by_id = request.user.employee_profile.employee_id if hasattr(request.user, 'employee_profile') else None
+                loan.approved_at = timezone.now()
+                loan.save()
+                
+                # Get new data
+                new_data = EmployeeLoanSerializer(loan).data
+                changes = self._get_changes(old_data, new_data)
+                
+                # Log the update action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='EmployeeLoan',
+                    record_id=pk,
+                    changes=changes
+                )
+                
+                return Response(new_data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['post'])
+    def reject_loan(self, request, pk=None):
+        """Reject a loan"""
+        try:
+            loan = get_object_or_404(EmployeeLoan, pk=pk)
+            
+            if loan.status != 'PENDING':
+                return Response(
+                    {"error": "Only pending loans can be rejected"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get old data for change tracking
+            old_data = EmployeeLoanSerializer(loan).data
+            
+            with transaction.atomic():
+                loan.status = 'REJECTED'
+                loan.remarks = request.data.get('remarks', loan.remarks)
+                loan.save()
+                
+                # Get new data
+                new_data = EmployeeLoanSerializer(loan).data
+                changes = self._get_changes(old_data, new_data)
+                
+                # Log the update action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='EmployeeLoan',
+                    record_id=pk,
+                    changes=changes
+                )
+                
+                return Response(new_data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['post'])
+    def activate_loan(self, request, pk=None):
+        """Activate an approved loan"""
+        try:
+            loan = get_object_or_404(EmployeeLoan, pk=pk)
+            
+            if loan.status != 'APPROVED':
+                return Response(
+                    {"error": "Only approved loans can be activated"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get old data for change tracking
+            old_data = EmployeeLoanSerializer(loan).data
+            
+            with transaction.atomic():
+                loan.status = 'ACTIVE'
+                loan.save()
+                
+                # Get new data
+                new_data = EmployeeLoanSerializer(loan).data
+                changes = self._get_changes(old_data, new_data)
+                
+                # Log the update action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='EmployeeLoan',
+                    record_id=pk,
+                    changes=changes
+                )
+                
+                return Response(new_data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['delete'])
+    def delete_loan(self, request, pk=None):
+        """Delete an employee loan"""
+        try:
+            loan = get_object_or_404(EmployeeLoan, pk=pk)
+            
+            # Check if loan has any repayments
+            if loan.repayments.exists():
+                return Response(
+                    {"error": "Cannot delete loan with existing repayments"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Only allow deletion of pending or rejected loans
+            if loan.status not in ['PENDING', 'REJECTED']:
+                return Response(
+                    {"error": "Only pending or rejected loans can be deleted"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get data for logging before deleting
+            loan_data = EmployeeLoanSerializer(loan).data
+            
+            with transaction.atomic():
+                loan.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='EmployeeLoan',
+                    record_id=pk,
+                    changes=loan_data
+                )
+                
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'])
+    def loan_summary(self, request):
+        """Get loan summary statistics"""
+        try:
+            company_id = request.query_params.get('company_id')
+            queryset = self.get_queryset()
+            
+            if company_id:
+                queryset = queryset.filter(loan_type__company_id=company_id)
+            
+            summary_data = {
+                'total_loans': queryset.count(),
+                'active_loans': queryset.filter(status='ACTIVE').count(),
+                'completed_loans': queryset.filter(status='COMPLETED').count(),
+                'total_loan_amount': queryset.aggregate(
+                    total=Sum('loan_amount'))['total'] or Decimal('0'),
+                'total_outstanding': queryset.aggregate(
+                    total=Sum('remaining_balance'))['total'] or Decimal('0'),
+                'total_paid': queryset.aggregate(
+                    total=Sum('total_paid'))['total'] or Decimal('0'),
+            }
+            
+            serializer = LoanSummarySerializer(summary_data)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeLoan',
+                record_id='summary'
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class LoanRepaymentViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing loan repayments.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return LoanRepayment.objects.select_related('loan', 'loan__employee', 'loan__loan_type')
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all loan repayments"""
+        queryset = self.get_queryset()
+        serializer = LoanRepaymentSerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='LoanRepayment',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['get'])
+    def fetch_repayment(self, request, pk=None):
+        """Fetch a single loan repayment"""
+        try:
+            repayment = get_object_or_404(self.get_queryset(), pk=pk)
+            serializer = LoanRepaymentSerializer(repayment)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanRepayment',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'])
+    def fetch_by_loan(self, request):
+        """Fetch repayments by loan"""
+        loan_id = request.query_params.get('loan_id')
+        if not loan_id:
+            return Response(
+                {"error": "loan_id parameter is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            queryset = self.get_queryset().filter(loan_id=loan_id)
+            serializer = LoanRepaymentSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanRepayment',
+                record_id=f'loan_{loan_id}'
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'])
+    def create_repayment(self, request):
+        """Create a new loan repayment"""
+        serializer = LoanRepaymentSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            with transaction.atomic():
+                repayment = serializer.save()
+                
+                # Update loan's total_paid and remaining_balance
+                loan = repayment.loan
+                loan.total_paid += repayment.amount_paid
+                loan.remaining_balance = loan.loan_amount - loan.total_paid
+                
+                # Check if loan is fully paid
+                if loan.remaining_balance <= 0:
+                    loan.status = 'COMPLETED'
+                    loan.remaining_balance = Decimal('0')
+                
+                loan.save()
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='LoanRepayment',
+                    record_id=str(repayment.id),
+                    changes=serializer.data
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_repayment(self, request, pk=None):
+        """Update a loan repayment"""
+        try:
+            repayment = get_object_or_404(LoanRepayment, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = LoanRepaymentSerializer(repayment).data
+            old_amount = repayment.amount_paid
+            
+            serializer = LoanRepaymentSerializer(repayment, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    # Calculate difference in payment amount
+                    new_amount = serializer.validated_data['amount_paid']
+                    amount_difference = new_amount - old_amount
+                    
+                    # Update repayment
+                    repayment = serializer.save()
+                    
+                    # Update loan's total_paid and remaining_balance
+                    loan = repayment.loan
+                    loan.total_paid += amount_difference
+                    loan.remaining_balance = loan.loan_amount - loan.total_paid
+                    
+                    # Update loan status based on remaining balance
+                    if loan.remaining_balance <= 0:
+                        loan.status = 'COMPLETED'
+                        loan.remaining_balance = Decimal('0')
+                    elif loan.status == 'COMPLETED' and loan.remaining_balance > 0:
+                        loan.status = 'ACTIVE'
+                    
+                    loan.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = LoanRepaymentSerializer(repayment).data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='LoanRepayment',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['delete'])
+    def delete_repayment(self, request, pk=None):
+        """Delete a loan repayment"""
+        try:
+            repayment = get_object_or_404(LoanRepayment, pk=pk)
+            
+            # Get data for logging before deleting
+            repayment_data = LoanRepaymentSerializer(repayment).data
+            amount_paid = repayment.amount_paid
+            
+            with transaction.atomic():
+                # Update loan's total_paid and remaining_balance
+                loan = repayment.loan
+                loan.total_paid -= amount_paid
+                loan.remaining_balance = loan.loan_amount - loan.total_paid
+                
+                # Update loan status if needed
+                if loan.status == 'COMPLETED' and loan.remaining_balance > 0:
+                    loan.status = 'ACTIVE'
+                
+                loan.save()
+                
+                # Delete repayment
+                repayment.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='LoanRepayment',
+                    record_id=pk,
+                    changes=repayment_data
+                )
+                
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+
+class LoanAnalyticsViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for loan analytics and reporting.
+    """
+    permission_classes = [IsAuthenticated]
+
+    @action(detail=False, methods=['get'])
+    def portfolio_summary(self, request):
+        """Get comprehensive loan portfolio summary"""
+        try:
+            company_id = request.query_params.get('company_id')
+
+            summary = LoanAnalytics.get_loan_portfolio_summary(
+                company_id=int(company_id) if company_id else None
+            )
+
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanAnalytics',
+                record_id='portfolio_summary'
+            )
+
+            return Response(summary)
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['get'])
+    def disbursement_trend(self, request):
+        """Get monthly loan disbursement trend"""
+        try:
+            months = int(request.query_params.get('months', 12))
+            company_id = request.query_params.get('company_id')
+
+            trend_data = LoanAnalytics.get_monthly_disbursement_trend(
+                months=months,
+                company_id=int(company_id) if company_id else None
+            )
+
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanAnalytics',
+                record_id='disbursement_trend'
+            )
+
+            return Response({
+                'period_months': months,
+                'trend_data': trend_data
+            })
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['get'])
+    def repayment_performance(self, request):
+        """Get repayment performance analytics"""
+        try:
+            company_id = request.query_params.get('company_id')
+
+            performance_data = LoanAnalytics.get_repayment_performance(
+                company_id=int(company_id) if company_id else None
+            )
+
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanAnalytics',
+                record_id='repayment_performance'
+            )
+
+            return Response(performance_data)
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['get'])
+    def loan_type_analysis(self, request):
+        """Get performance analysis by loan type"""
+        try:
+            company_id = request.query_params.get('company_id')
+
+            analysis_data = LoanAnalytics.get_loan_type_analysis(
+                company_id=int(company_id) if company_id else None
+            )
+
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanAnalytics',
+                record_id='loan_type_analysis'
+            )
+
+            return Response(analysis_data)
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['get'])
+    def overdue_payments(self, request):
+        """Get loans with overdue payments"""
+        try:
+            days_overdue = int(request.query_params.get('days_overdue', 30))
+
+            overdue_data = LoanAnalytics.identify_overdue_payments(
+                days_overdue=days_overdue
+            )
+
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanAnalytics',
+                record_id='overdue_payments'
+            )
+
+            return Response({
+                'days_overdue_threshold': days_overdue,
+                'overdue_count': len(overdue_data),
+                'overdue_loans': overdue_data
+            })
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['get'])
+    def monthly_collections(self, request):
+        """Get monthly collection summary"""
+        try:
+            months = int(request.query_params.get('months', 12))
+            company_id = request.query_params.get('company_id')
+
+            # Build queryset
+            queryset = LoanRepayment.objects.all()
+            if company_id:
+                queryset = queryset.filter(loan__loan_type__company_id=company_id)
+
+            # Get monthly collections for the specified period
+            end_date = date.today()
+            start_date = end_date - timedelta(days=months * 30)
+
+            monthly_data = queryset.filter(
+                repayment_date__gte=start_date,
+                repayment_date__lte=end_date
+            ).extra(
+                select={'month': "DATE_FORMAT(repayment_date, '%%Y-%%m')"}
+            ).values('month').annotate(
+                total_collections=Sum('amount_paid'),
+                repayment_count=Count('id'),
+                avg_repayment=Avg('amount_paid')
+            ).order_by('month')
+
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanAnalytics',
+                record_id='monthly_collections'
+            )
+
+            return Response({
+                'period_months': months,
+                'collections_data': list(monthly_data)
+            })
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['get'])
+    def employee_loan_summary(self, request):
+        """Get loan summary for a specific employee"""
+        try:
+            employee_id = request.query_params.get('employee_id')
+            if not employee_id:
+                return Response(
+                    {"error": "employee_id parameter is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            employee_loans = EmployeeLoan.objects.filter(
+                employee__employee_id=employee_id
+            ).select_related('loan_type')
+
+            if not employee_loans.exists():
+                return Response({
+                    'employee_id': employee_id,
+                    'total_loans': 0,
+                    'loans': []
+                })
+
+            # Calculate summary
+            total_loans = employee_loans.count()
+            total_borrowed = employee_loans.aggregate(Sum('loan_amount'))['loan_amount__sum'] or Decimal('0')
+            total_outstanding = employee_loans.aggregate(Sum('remaining_balance'))['remaining_balance__sum'] or Decimal(
+                '0')
+            total_paid = employee_loans.aggregate(Sum('total_paid'))['total_paid__sum'] or Decimal('0')
+
+            # Get loan details
+            loan_details = []
+            for loan in employee_loans:
+                loan_details.append({
+                    'id': loan.id,
+                    'loan_type': loan.loan_type.loan_name,
+                    'loan_amount': loan.loan_amount,
+                    'remaining_balance': loan.remaining_balance,
+                    'total_paid': loan.total_paid,
+                    'status': loan.status,
+                    'loan_date': loan.loan_date,
+                    'installment_amount': loan.installment_amount,
+                    'repayments_made': loan.repayments.count(),
+                    'total_installments': loan.total_installments
+                })
+
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanAnalytics',
+                record_id=f'employee_summary_{employee_id}'
+            )
+
+            return Response({
+                'employee_id': employee_id,
+                'total_loans': total_loans,
+                'total_borrowed': total_borrowed,
+                'total_outstanding': total_outstanding,
+                'total_paid': total_paid,
+                'active_loans': employee_loans.filter(status='ACTIVE').count(),
+                'completed_loans': employee_loans.filter(status='COMPLETED').count(),
+                'loans': loan_details
+            })
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+class LoanCalculatorViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for loan calculations and utilities.
+    """
+    permission_classes = [IsAuthenticated]
+
+    @action(detail=False, methods=['post'])
+    def calculate_installment(self, request):
+        """Calculate loan installment amount"""
+        try:
+            loan_amount = Decimal(str(request.data.get('loan_amount', 0)))
+            interest_rate = Decimal(str(request.data.get('interest_rate', 0)))
+            total_installments = int(request.data.get('total_installments', 1))
+            calculation_method = request.data.get('calculation_method', 'simple')
+
+            if loan_amount <= 0 or total_installments <= 0:
+                return Response(
+                    {"error": "Invalid loan amount or installments"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            installment_amount = LoanCalculator.calculate_installment_amount(
+                loan_amount, interest_rate, total_installments, calculation_method
+            )
+
+            total_interest = (installment_amount * total_installments) - loan_amount
+            total_payable = loan_amount + total_interest
+
+            # Log the action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanCalculator',
+                record_id='calculate_installment'
+            )
+
+            return Response({
+                'loan_amount': loan_amount,
+                'interest_rate': interest_rate,
+                'total_installments': total_installments,
+                'calculation_method': calculation_method,
+                'installment_amount': installment_amount,
+                'total_interest': total_interest,
+                'total_payable': total_payable,
+                'effective_rate': (total_interest / loan_amount * 100) if loan_amount > 0 else 0
+            })
+        except (ValueError, TypeError) as e:
+            return Response(
+                {"error": f"Invalid input data: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['post'])
+    def generate_amortization_schedule(self, request):
+        """Generate complete amortization schedule"""
+        try:
+            loan_amount = Decimal(str(request.data.get('loan_amount', 0)))
+            interest_rate = Decimal(str(request.data.get('interest_rate', 0)))
+            total_installments = int(request.data.get('total_installments', 1))
+            start_date_str = request.data.get('start_date')
+            calculation_method = request.data.get('calculation_method', 'simple')
+
+            if not start_date_str:
+                start_date = date.today()
+            else:
+                start_date = date.fromisoformat(start_date_str)
+
+            if loan_amount <= 0 or total_installments <= 0:
+                return Response(
+                    {"error": "Invalid loan amount or installments"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            schedule = LoanCalculator.generate_amortization_schedule(
+                loan_amount, interest_rate, total_installments, start_date, calculation_method
+            )
+
+            # Calculate summary
+            total_interest = sum(item['interest_amount'] for item in schedule)
+            total_payable = loan_amount + total_interest
+
+            # Log the action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanCalculator',
+                record_id='generate_schedule'
+            )
+
+            return Response({
+                'loan_details': {
+                    'loan_amount': loan_amount,
+                    'interest_rate': interest_rate,
+                    'total_installments': total_installments,
+                    'start_date': start_date,
+                    'calculation_method': calculation_method
+                },
+                'summary': {
+                    'total_interest': total_interest,
+                    'total_payable': total_payable,
+                    'monthly_installment': schedule[0]['installment_amount'] if schedule else 0
+                },
+                'schedule': schedule
+            })
+        except (ValueError, TypeError) as e:
+            return Response(
+                {"error": f"Invalid input data: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=True, methods=['post'])
+    def calculate_early_settlement(self, request, pk=None):
+        """Calculate early settlement amount for a loan"""
+        try:
+            loan = EmployeeLoan.objects.get(pk=pk)
+            settlement_date_str = request.data.get('settlement_date')
+            penalty_rate = Decimal(str(request.data.get('penalty_rate', 0)))
+
+            if settlement_date_str:
+                settlement_date = date.fromisoformat(settlement_date_str)
+            else:
+                settlement_date = date.today()
+
+            settlement_details = LoanCalculator.calculate_early_settlement_amount(
+                loan, settlement_date, penalty_rate
+            )
+
+            # Log the action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanCalculator',
+                record_id=f'early_settlement_{pk}'
+            )
+
+            return Response(settlement_details)
+        except EmployeeLoan.DoesNotExist:
+            return Response(
+                {"error": "Loan not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        except (ValueError, TypeError) as e:
+            return Response(
+                {"error": f"Invalid input data: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['post'])
+    def check_eligibility(self, request):
+        """Check loan eligibility for an employee"""
+        try:
+            employee_id = request.data.get('employee_id')
+            loan_type_id = int(request.data.get('loan_type_id'))
+            requested_amount = Decimal(str(request.data.get('requested_amount', 0)))
+
+            if not employee_id or not loan_type_id or requested_amount <= 0:
+                return Response(
+                    {"error": "Employee ID, loan type ID, and requested amount are required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            eligibility_result = LoanEligibilityChecker.check_eligibility(
+                employee_id, loan_type_id, requested_amount
+            )
+
+            # Log the action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanEligibilityChecker',
+                record_id=f'eligibility_{employee_id}_{loan_type_id}'
+            )
+
+            return Response(eligibility_result)
+        except (ValueError, TypeError) as e:
+            return Response(
+                {"error": f"Invalid input data: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+class LoanReportingViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for loan reporting and exports.
+    """
+    permission_classes = [IsAuthenticated]
+
+    @action(detail=False, methods=['get'])
+    def detailed_loan_report(self, request):
+        """Generate detailed loan report"""
+        try:
+            # Filter parameters
+            company_id = request.query_params.get('company_id')
+            status_filter = request.query_params.get('status')
+            loan_type_id = request.query_params.get('loan_type_id')
+            date_from = request.query_params.get('date_from')
+            date_to = request.query_params.get('date_to')
+
+            # Build queryset
+            queryset = EmployeeLoan.objects.select_related(
+                'employee', 'loan_type', 'employee__employee_company'
+            ).prefetch_related('repayments')
+
+            if company_id:
+                queryset = queryset.filter(loan_type__company_id=company_id)
+
+            if status_filter:
+                queryset = queryset.filter(status=status_filter)
+
+            if loan_type_id:
+                queryset = queryset.filter(loan_type_id=loan_type_id)
+
+            if date_from:
+                queryset = queryset.filter(loan_date__gte=date.fromisoformat(date_from))
+
+            if date_to:
+                queryset = queryset.filter(loan_date__lte=date.fromisoformat(date_to))
+
+            # Generate report data
+            report_data = []
+            for loan in queryset:
+                repayments_made = loan.repayments.count()
+                last_payment_date = loan.repayments.order_by('-repayment_date').first()
+
+                report_data.append({
+                    'loan_id': loan.id,
+                    'employee_id': loan.employee.employee_id,
+                    'employee_name': f"{loan.employee.employee_first_name} {loan.employee.employee_last_name}",
+                    'company': loan.employee.employee_company.name if loan.employee.employee_company else 'N/A',
+                    'loan_type': loan.loan_type.loan_name,
+                    'loan_amount': loan.loan_amount,
+                    'interest_rate': loan.interest_rate,
+                    'loan_date': loan.loan_date,
+                    'repayment_start_date': loan.repayment_start_date,
+                    'total_installments': loan.total_installments,
+                    'installment_amount': loan.installment_amount,
+                    'total_paid': loan.total_paid,
+                    'remaining_balance': loan.remaining_balance,
+                    'status': loan.status,
+                    'repayments_made': repayments_made,
+                    'last_payment_date': last_payment_date.repayment_date if last_payment_date else None,
+                    'progress_percentage': (loan.total_paid / loan.loan_amount * 100) if loan.loan_amount > 0 else 0,
+                    'approved_by': loan.approved_by.employee_id if loan.approved_by else None,
+                    'approved_at': loan.approved_at
+                })
+
+            # Summary statistics
+            total_loans = len(report_data)
+            total_amount = sum(item['loan_amount'] for item in report_data)
+            total_outstanding = sum(item['remaining_balance'] for item in report_data)
+            total_collected = sum(item['total_paid'] for item in report_data)
+
+            # Log the action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanReporting',
+                record_id='detailed_report'
+            )
+
+            return Response({
+                'filters_applied': {
+                    'company_id': company_id,
+                    'status': status_filter,
+                    'loan_type_id': loan_type_id,
+                    'date_from': date_from,
+                    'date_to': date_to
+                },
+                'summary': {
+                    'total_loans': total_loans,
+                    'total_amount': total_amount,
+                    'total_outstanding': total_outstanding,
+                    'total_collected': total_collected,
+                    'collection_rate': (total_collected / total_amount * 100) if total_amount > 0 else 0
+                },
+                'loans': report_data
+            })
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['get'])
+    def repayment_schedule_report(self, request):
+        """Generate repayment schedule report for all active loans"""
+        try:
+            company_id = request.query_params.get('company_id')
+            months_ahead = int(request.query_params.get('months_ahead', 6))
+
+            # Get active loans
+            queryset = EmployeeLoan.objects.filter(status='ACTIVE', remaining_balance__gt=0)
+            if company_id:
+                queryset = queryset.filter(loan_type__company_id=company_id)
+
+            schedule_data = []
+
+            for loan in queryset:
+                # Generate remaining schedule for this loan
+                remaining_installments = loan.total_installments - loan.repayments.count()
+
+                if remaining_installments > 0:
+                    last_payment = loan.repayments.order_by('-repayment_date').first()
+                    if last_payment:
+                        next_due_date = last_payment.repayment_date + timedelta(days=30)
+                    else:
+                        next_due_date = loan.repayment_start_date
+
+                    # Generate schedule for specified months
+                    monthly_installment = loan.remaining_balance / remaining_installments
+                    current_balance = loan.remaining_balance
+
+                    for i in range(min(remaining_installments, months_ahead)):
+                        due_date = next_due_date + timedelta(days=30 * i)
+
+                        # Calculate interest and principal
+                        monthly_interest_rate = loan.interest_rate / 100 / 12
+                        interest_amount = current_balance * monthly_interest_rate
+                        principal_amount = monthly_installment - interest_amount
+
+                        if i == remaining_installments - 1:  # Last installment
+                            principal_amount = current_balance
+                            monthly_installment = principal_amount + interest_amount
+
+                        schedule_data.append({
+                            'loan_id': loan.id,
+                            'employee_id': loan.employee.employee_id,
+                            'employee_name': f"{loan.employee.employee_first_name} {loan.employee.employee_last_name}",
+                            'loan_type': loan.loan_type.loan_name,
+                            'due_date': due_date,
+                            'installment_number': loan.repayments.count() + i + 1,
+                            'installment_amount': round(monthly_installment, 2),
+                            'principal_amount': round(principal_amount, 2),
+                            'interest_amount': round(interest_amount, 2),
+                            'balance_before': round(current_balance, 2),
+                            'balance_after': round(current_balance - principal_amount, 2)
+                        })
+
+                        current_balance -= principal_amount
+
+            # Sort by due date
+            schedule_data.sort(key=lambda x: x['due_date'])
+
+            # Monthly summary
+            monthly_summary = {}
+            for item in schedule_data:
+                month_key = item['due_date'].strftime('%Y-%m')
+                if month_key not in monthly_summary:
+                    monthly_summary[month_key] = {
+                        'month': month_key,
+                        'total_collections': 0,
+                        'loan_count': 0,
+                        'total_principal': 0,
+                        'total_interest': 0
+                    }
+
+                monthly_summary[month_key]['total_collections'] += item['installment_amount']
+                monthly_summary[month_key]['loan_count'] += 1
+                monthly_summary[month_key]['total_principal'] += item['principal_amount']
+                monthly_summary[month_key]['total_interest'] += item['interest_amount']
+
+            # Log the action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanReporting',
+                record_id='schedule_report'
+            )
+
+            return Response({
+                'months_ahead': months_ahead,
+                'total_schedules': len(schedule_data),
+                'monthly_summary': list(monthly_summary.values()),
+                'schedule_details': schedule_data
+            })
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )

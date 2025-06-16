@@ -1634,7 +1634,7 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             'id', 'remaining_balance', 'approved_at', 'created_at', 'updated_at',
-            'employee_name', 'loan_type_name'
+            'employee_name', 'loan_type_name','installment_amount'
         ]
     
     def validate_loan_amount(self, value):

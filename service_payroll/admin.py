@@ -954,7 +954,330 @@ class BonusAdminSite(admin.AdminSite):
         return super().index(request, extra_context)
 
 
+@admin.register(LoanType)
+class LoanTypeAdmin(admin.ModelAdmin):
+    """Admin configuration for LoanType model"""
+
+    list_display = [
+        'loan_name', 'company', 'loan_code', 'max_loan_amount',
+        'interest_rate', 'max_repayment_period_months', 'repayment_type',
+        'is_active', 'active_loans_count', 'created_at'
+    ]
+    list_filter = [
+        'company', 'repayment_type', 'is_active', 'created_at'
+    ]
+    search_fields = [
+        'loan_name', 'loan_code', 'company__name', 'description'
+    ]
+    readonly_fields = ['created_at', 'updated_at']
+    fieldsets = (
+        ('Basic Information', {
+            'fields': ('company', 'loan_name', 'loan_code', 'description')
+        }),
+        ('Loan Configuration', {
+            'fields': (
+                'max_loan_amount', 'interest_rate',
+                'max_repayment_period_months', 'repayment_type'
+            )
+        }),
+        ('Status', {
+            'fields': ('is_active',)
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def active_loans_count(self, obj):
+        """Display count of active loans for this loan type"""
+        count = obj.employeeloan_set.filter(status__in=['PENDING', 'APPROVED', 'ACTIVE']).count()
+        if count > 0:
+            url = reverse('admin:payroll_employeeloan_changelist')
+            return format_html(
+                '<a href="{}?loan_type__id__exact={}">{}</a>',
+                url, obj.id, count
+            )
+        return count
+
+    active_loans_count.short_description = 'Active Loans'
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('company')
+
+
+@admin.register(EmployeeLoan)
+class EmployeeLoanAdmin(admin.ModelAdmin):
+    """Admin configuration for EmployeeLoan model"""
+
+    list_display = [
+        'employee', 'loan_type', 'loan_amount', 'remaining_balance',
+        'status', 'loan_date', 'progress_bar', 'total_repayments'
+    ]
+    list_filter = [
+        'status', 'loan_type', 'loan_date', 'employee__employee_company',
+        'approved_at', 'created_at'
+    ]
+    search_fields = [
+        'employee__employee_id', 'employee__employee_first_name',
+        'employee__employee_last_name', 'loan_type__loan_name'
+    ]
+    readonly_fields = [
+        'remaining_balance', 'created_at', 'updated_at',
+        'loan_progress', 'total_repayments_made'
+    ]
+    date_hierarchy = 'loan_date'
+
+    fieldsets = (
+        ('Loan Information', {
+            'fields': (
+                'employee', 'loan_type', 'loan_amount', 'interest_rate',
+                'loan_date', 'repayment_start_date'
+            )
+        }),
+        ('Repayment Details', {
+            'fields': (
+                'total_installments', 'installment_amount',
+                'total_paid', 'remaining_balance'
+            )
+        }),
+        ('Status and Approval', {
+            'fields': (
+                'status', 'approved_by', 'approved_at', 'remarks'
+            )
+        }),
+        ('Progress Information', {
+            'fields': ('loan_progress', 'total_repayments_made'),
+            'classes': ('collapse',)
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def progress_bar(self, obj):
+        """Display a progress bar for loan repayment"""
+        if obj.loan_amount > 0:
+            percentage = int((obj.total_paid / obj.loan_amount) * 100)
+            color = 'green' if percentage == 100 else 'blue' if percentage > 50 else 'orange'
+            return format_html(
+                '<div style="width: 100px; background-color: #f0f0f0;">'
+                '<div style="width: {}%; background-color: {}; height: 20px; text-align: center; color: white;">'
+                '{}%</div></div>',
+                percentage, color, percentage
+            )
+        return "N/A"
+
+    progress_bar.short_description = 'Progress'
+
+    def total_repayments(self, obj):
+        """Display total number of repayments"""
+        count = obj.repayments.count()
+        if count > 0:
+            url = reverse('admin:payroll_loanrepayment_changelist')
+            return format_html(
+                '<a href="{}?loan__id__exact={}">{}</a>',
+                url, obj.id, count
+            )
+        return count
+
+    total_repayments.short_description = 'Repayments'
+
+    def loan_progress(self, obj):
+        """Detailed loan progress information"""
+        if obj.loan_amount > 0:
+            percentage = (obj.total_paid / obj.loan_amount) * 100
+            return f"{percentage:.1f}% ({obj.total_paid} / {obj.loan_amount})"
+        return "N/A"
+
+    loan_progress.short_description = 'Loan Progress'
+
+    def total_repayments_made(self, obj):
+        """Total repayments made"""
+        return obj.repayments.count()
+
+    total_repayments_made.short_description = 'Total Repayments'
+
+    actions = ['approve_selected_loans', 'activate_selected_loans']
+
+    def approve_selected_loans(self, request, queryset):
+        """Bulk approve selected pending loans"""
+        pending_loans = queryset.filter(status='PENDING')
+        count = 0
+        for loan in pending_loans:
+            loan.status = 'APPROVED'
+            loan.approved_by = request.user.employee_profile if hasattr(request.user, 'employee_profile') else None
+            loan.save()
+            count += 1
+
+        self.message_user(request, f'{count} loans were approved.')
+
+    approve_selected_loans.short_description = 'Approve selected pending loans'
+
+    def activate_selected_loans(self, request, queryset):
+        """Bulk activate selected approved loans"""
+        approved_loans = queryset.filter(status='APPROVED')
+        count = 0
+        for loan in approved_loans:
+            loan.status = 'ACTIVE'
+            loan.save()
+            count += 1
+
+        self.message_user(request, f'{count} loans were activated.')
+
+    activate_selected_loans.short_description = 'Activate selected approved loans'
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related(
+            'employee', 'loan_type', 'approved_by'
+        ).prefetch_related('repayments')
+
+
+@admin.register(LoanRepayment)
+class LoanRepaymentAdmin(admin.ModelAdmin):
+    """Admin configuration for LoanRepayment model"""
+
+    list_display = [
+        'loan_display', 'employee_name', 'repayment_date',
+        'amount_paid', 'principal_amount', 'interest_amount',
+        'remaining_balance_after', 'pay_period'
+    ]
+    list_filter = [
+        'repayment_date', 'loan__status', 'loan__loan_type',
+        'pay_period', 'created_at'
+    ]
+    search_fields = [
+        'loan__employee__employee_id',
+        'loan__employee__employee_first_name',
+        'loan__employee__employee_last_name',
+        'loan__loan_type__loan_name'
+    ]
+    readonly_fields = [
+        'created_at', 'updated_at', 'remaining_balance_after',
+        'loan_status_display'
+    ]
+    date_hierarchy = 'repayment_date'
+
+    fieldsets = (
+        ('Repayment Information', {
+            'fields': (
+                'loan', 'pay_period', 'repayment_date'
+            )
+        }),
+        ('Payment Details', {
+            'fields': (
+                'amount_paid', 'principal_amount', 'interest_amount'
+            )
+        }),
+        ('Loan Information', {
+            'fields': (
+                'remaining_balance_after', 'loan_status_display'
+            ),
+            'classes': ('collapse',)
+        }),
+        ('Additional Information', {
+            'fields': ('remarks',)
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def loan_display(self, obj):
+        """Display loan information with link"""
+        url = reverse('admin:payroll_employeeloan_change', args=[obj.loan.id])
+        return format_html(
+            '<a href="{}">{} - {}</a>',
+            url, obj.loan.employee.employee_id, obj.loan.loan_type.loan_name
+        )
+
+    loan_display.short_description = 'Loan'
+
+    def employee_name(self, obj):
+        """Display employee name"""
+        return f"{obj.loan.employee.employee_first_name} {obj.loan.employee.employee_last_name}"
+
+    employee_name.short_description = 'Employee'
+
+    def remaining_balance_after(self, obj):
+        """Display loan remaining balance after this payment"""
+        return obj.loan.remaining_balance
+
+    remaining_balance_after.short_description = 'Remaining Balance'
+
+    def loan_status_display(self, obj):
+        """Display current loan status"""
+        status = obj.loan.status
+        color_map = {
+            'PENDING': 'orange',
+            'APPROVED': 'blue',
+            'ACTIVE': 'green',
+            'COMPLETED': 'grey',
+            'REJECTED': 'red',
+            'CANCELLED': 'red'
+        }
+        color = color_map.get(status, 'black')
+        return format_html(
+            '<span style="color: {}; font-weight: bold;">{}</span>',
+            color, status
+        )
+
+    loan_status_display.short_description = 'Loan Status'
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related(
+            'loan', 'loan__employee', 'loan__loan_type', 'pay_period'
+        )
+
+# Custom admin site configuration
+class LoanAdminSite(admin.AdminSite):
+    """Custom admin site for loan management"""
+    site_header = 'Loan Management System'
+    site_title = 'Loan Admin'
+    index_title = 'Loan Management Dashboard'
+
+    def index(self, request, extra_context=None):
+        """Custom admin index with loan statistics"""
+        extra_context = extra_context or {}
+
+        # Get loan statistics
+        total_loans = EmployeeLoan.objects.count()
+        active_loans = EmployeeLoan.objects.filter(status='ACTIVE').count()
+        pending_approvals = EmployeeLoan.objects.filter(status='PENDING').count()
+
+        total_loan_amount = EmployeeLoan.objects.aggregate(
+            total=Sum('loan_amount'))['total'] or 0
+        total_outstanding = EmployeeLoan.objects.aggregate(
+            total=Sum('remaining_balance'))['total'] or 0
+
+        # Recent activities
+        recent_loans = EmployeeLoan.objects.select_related(
+            'employee', 'loan_type'
+        ).order_by('-created_at')[:5]
+
+        recent_repayments = LoanRepayment.objects.select_related(
+            'loan', 'loan__employee'
+        ).order_by('-repayment_date')[:5]
+
+        extra_context.update({
+            'loan_stats': {
+                'total_loans': total_loans,
+                'active_loans': active_loans,
+                'pending_approvals': pending_approvals,
+                'total_loan_amount': total_loan_amount,
+                'total_outstanding': total_outstanding,
+            },
+            'recent_loans': recent_loans,
+            'recent_repayments': recent_repayments,
+        })
+
+        return super().index(request, extra_context)
+
+
 # Register models with custom admin site
 bonus_admin_site = BonusAdminSite(name='bonus_admin')
 bonus_admin_site.register(BonusType, BonusTypeAdmin)
 bonus_admin_site.register(BonusRecord, BonusRecordAdmin)
+loan_admin_site = LoanAdminSite(name='loan_admin')

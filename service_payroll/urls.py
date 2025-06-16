@@ -249,6 +249,67 @@ bonus_record_routes = [
     path('<int:pk>/delete/', BonusRecordViewSet.as_view({'delete': 'delete_bonus_record'}), name='bonus-record-delete'),
 ]
 
+# Loan Type routes
+loan_type_routes = [
+    path('fetch-all/', LoanTypeViewSet.as_view({'get': 'fetch_all'}), name='loan-type-fetch-all'),
+    path('<int:pk>/fetch-loan-type/', LoanTypeViewSet.as_view({'get': 'fetch_loan_type'}), name='loan-type-fetch'),
+    path('fetch-by-company/', LoanTypeViewSet.as_view({'get': 'fetch_by_company'}), name='loan-type-fetch-by-company'),
+    path('create/', LoanTypeViewSet.as_view({'post': 'create_loan_type'}), name='loan-type-create'),
+    path('<int:pk>/update/', LoanTypeViewSet.as_view({'put': 'update_loan_type'}), name='loan-type-update'),
+    path('<int:pk>/delete/', LoanTypeViewSet.as_view({'delete': 'delete_loan_type'}), name='loan-type-delete'),
+]
+
+# Employee Loan routes
+employee_loan_routes = [
+    path('fetch-all/', EmployeeLoanViewSet.as_view({'get': 'fetch_all'}), name='employee-loan-fetch-all'),
+    path('<int:pk>/fetch-loan/', EmployeeLoanViewSet.as_view({'get': 'fetch_loan'}), name='employee-loan-fetch'),
+    path('<int:pk>/fetch-loan-detail/', EmployeeLoanViewSet.as_view({'get': 'fetch_loan_detail'}), name='employee-loan-fetch-detail'),
+    path('fetch-by-employee/', EmployeeLoanViewSet.as_view({'get': 'fetch_by_employee'}), name='employee-loan-fetch-by-employee'),
+    path('fetch-by-status/', EmployeeLoanViewSet.as_view({'get': 'fetch_by_status'}), name='employee-loan-fetch-by-status'),
+    path('create/', EmployeeLoanViewSet.as_view({'post': 'create_loan'}), name='employee-loan-create'),
+    path('<int:pk>/update/', EmployeeLoanViewSet.as_view({'put': 'update_loan'}), name='employee-loan-update'),
+    path('<int:pk>/approve/', EmployeeLoanViewSet.as_view({'post': 'approve_loan'}), name='employee-loan-approve'),
+    path('<int:pk>/reject/', EmployeeLoanViewSet.as_view({'post': 'reject_loan'}), name='employee-loan-reject'),
+    path('<int:pk>/activate/', EmployeeLoanViewSet.as_view({'post': 'activate_loan'}), name='employee-loan-activate'),
+    path('<int:pk>/delete/', EmployeeLoanViewSet.as_view({'delete': 'delete_loan'}), name='employee-loan-delete'),
+    path('summary/', EmployeeLoanViewSet.as_view({'get': 'loan_summary'}), name='employee-loan-summary'),
+]
+
+# Loan Repayment routes
+loan_repayment_routes = [
+    path('fetch-all/', LoanRepaymentViewSet.as_view({'get': 'fetch_all'}), name='loan-repayment-fetch-all'),
+    path('<int:pk>/fetch-repayment/', LoanRepaymentViewSet.as_view({'get': 'fetch_repayment'}), name='loan-repayment-fetch'),
+    path('fetch-by-loan/', LoanRepaymentViewSet.as_view({'get': 'fetch_by_loan'}), name='loan-repayment-fetch-by-loan'),
+    path('create/', LoanRepaymentViewSet.as_view({'post': 'create_repayment'}), name='loan-repayment-create'),
+    path('<int:pk>/update/', LoanRepaymentViewSet.as_view({'put': 'update_repayment'}), name='loan-repayment-update'),
+    path('<int:pk>/delete/', LoanRepaymentViewSet.as_view({'delete': 'delete_repayment'}), name='loan-repayment-delete'),
+]
+
+# Loan Analytics routes
+loan_analytics_routes = [
+    path('portfolio-summary/', LoanAnalyticsViewSet.as_view({'get': 'portfolio_summary'}), name='loan-analytics-portfolio'),
+    path('disbursement-trend/', LoanAnalyticsViewSet.as_view({'get': 'disbursement_trend'}), name='loan-analytics-disbursement'),
+    path('repayment-performance/', LoanAnalyticsViewSet.as_view({'get': 'repayment_performance'}), name='loan-analytics-repayment'),
+    path('loan-type-analysis/', LoanAnalyticsViewSet.as_view({'get': 'loan_type_analysis'}), name='loan-analytics-types'),
+    path('overdue-payments/', LoanAnalyticsViewSet.as_view({'get': 'overdue_payments'}), name='loan-analytics-overdue'),
+    path('monthly-collections/', LoanAnalyticsViewSet.as_view({'get': 'monthly_collections'}), name='loan-analytics-collections'),
+    path('employee-summary/', LoanAnalyticsViewSet.as_view({'get': 'employee_loan_summary'}), name='loan-analytics-employee'),
+]
+
+# Loan Calculator routes
+loan_calculator_routes = [
+    path('calculate-installment/', LoanCalculatorViewSet.as_view({'post': 'calculate_installment'}), name='loan-calc-installment'),
+    path('generate-schedule/', LoanCalculatorViewSet.as_view({'post': 'generate_amortization_schedule'}), name='loan-calc-schedule'),
+    path('<int:pk>/early-settlement/', LoanCalculatorViewSet.as_view({'post': 'calculate_early_settlement'}), name='loan-calc-settlement'),
+    path('check-eligibility/', LoanCalculatorViewSet.as_view({'post': 'check_eligibility'}), name='loan-calc-eligibility'),
+]
+
+# Loan Reporting routes
+loan_reporting_routes = [
+    path('detailed-report/', LoanReportingViewSet.as_view({'get': 'detailed_loan_report'}), name='loan-report-detailed'),
+    path('schedule-report/', LoanReportingViewSet.as_view({'get': 'repayment_schedule_report'}), name='loan-report-schedule'),
+]
+
 # Main URL patterns
 urlpatterns = [
     path('payroll-settings/', include(payroll_settings_routes)),
@@ -269,4 +330,10 @@ urlpatterns = [
     path('overtime-records/', include(overtime_record_routes)),
     path('bonus-types/', include(bonus_type_routes)),
     path('bonus-records/', include(bonus_record_routes)),
+    path('loan-types/', include(loan_type_routes)),
+    path('employee-loans/', include(employee_loan_routes)),
+    path('loan-repayments/', include(loan_repayment_routes)),
+    path('analytics/', include(loan_analytics_routes)),
+    path('calculator/', include(loan_calculator_routes)),
+    path('reports/', include(loan_reporting_routes)),
 ]
