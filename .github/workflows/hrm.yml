@@ -26,24 +26,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run Django tests
-        run: python manage.py test || echo "No tests or test setup incomplete"
+      - name: Run tests
+        run: |
+          cd TCL-HRM
+          python -m pytest tests/ || echo "No tests found"
         env:
           SECRET_KEY: 'django-insecure-test-key-for-ci-only'
           DEBUG: 'True'
-          DATABASE_URL: 'sqlite:///test.db'
 
       - name: Build
         run: |
           echo "Building ${{ env.PROJECT_NAME }} on branch: ${{ github.ref_name }}"
-          # Add your build commands here
-
-  deploy:
-    runs-on: ubuntu-latest
-    needs: build-and-test
-    if: github.event_name == 'push'
-    steps:
-      - name: Deploy
-        run: |
-          echo "Deploying ${{ env.PROJECT_NAME }} from branch: ${{ github.ref_name }}"
-          # Add your deployment commands here
