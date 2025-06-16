@@ -22,20 +22,17 @@ jobs:
           python-version: '3.10'
 
       - name: Install dependencies
-        working-directory: TCL-HRM
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
       - name: Run migrations
-        working-directory: TCL-HRM
         run: python manage.py migrate
         env:
           SECRET_KEY: 'django-insecure-test-key-for-ci-only'
           DEBUG: 'True'
 
       - name: Run tests
-        working-directory: TCL-HRM
         run: python manage.py test || echo "No tests found"
         env:
           SECRET_KEY: 'django-insecure-test-key-for-ci-only'
