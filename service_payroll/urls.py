@@ -141,6 +141,66 @@ salary_structure_advanced_routes = [
     path('company-summary/', SalaryStructureAdvancedViewSet.as_view({'get': 'get_company_structures_summary'}), name='salary-structure-company-summary'),
 ]
 
+# Employee Salary Structure routes
+employee_salary_structure_routes = [
+    path('fetch-all/', EmployeeSalaryStructureViewSet.as_view({'get': 'fetch_all'}), name='employee-salary-structure-fetch-all'),
+    path('<int:pk>/fetch-assignment/', EmployeeSalaryStructureViewSet.as_view({'get': 'fetch_assignment'}), name='employee-salary-structure-fetch'),
+    path('fetch-by-employee/', EmployeeSalaryStructureViewSet.as_view({'get': 'fetch_by_employee'}), name='employee-salary-structure-by-employee'),
+    path('fetch-current-assignment/', EmployeeSalaryStructureViewSet.as_view({'get': 'fetch_current_assignment'}), name='employee-salary-structure-current'),
+    path('create/', EmployeeSalaryStructureViewSet.as_view({'post': 'create_assignment'}), name='employee-salary-structure-create'),
+    path('<int:pk>/update/', EmployeeSalaryStructureViewSet.as_view({'put': 'update_assignment'}), name='employee-salary-structure-update'),
+    path('<int:pk>/delete/', EmployeeSalaryStructureViewSet.as_view({'delete': 'delete_assignment'}), name='employee-salary-structure-delete'),
+    path('<int:pk>/deactivate/', EmployeeSalaryStructureViewSet.as_view({'post': 'deactivate_assignment'}), name='employee-salary-structure-deactivate'),
+    path('assignment-history/', EmployeeSalaryStructureViewSet.as_view({'get': 'get_assignment_history'}), name='employee-salary-structure-history'),
+    path('related-data/', EmployeeSalaryStructureViewSet.as_view({'get': 'get_related_data'}), name='employee-salary-structure-related-data'),
+]
+
+# Employee Allowance routes
+employee_allowance_routes = [
+    path('fetch-all/', EmployeeAllowanceViewSet.as_view({'get': 'fetch_all'}), name='employee-allowance-fetch-all'),
+    path('<int:pk>/fetch-allowance/', EmployeeAllowanceViewSet.as_view({'get': 'fetch_allowance'}), name='employee-allowance-fetch'),
+    path('fetch-by-employee/', EmployeeAllowanceViewSet.as_view({'get': 'fetch_by_employee'}), name='employee-allowance-by-employee'),
+    path('create/', EmployeeAllowanceViewSet.as_view({'post': 'create_allowance'}), name='employee-allowance-create'),
+    path('<int:pk>/update/', EmployeeAllowanceViewSet.as_view({'put': 'update_allowance'}), name='employee-allowance-update'),
+    path('<int:pk>/delete/', EmployeeAllowanceViewSet.as_view({'delete': 'delete_allowance'}), name='employee-allowance-delete'),
+    path('bulk-create/', EmployeeAllowanceViewSet.as_view({'post': 'bulk_create_allowances'}), name='employee-allowance-bulk-create'),
+    path('allowance-types/', EmployeeAllowanceViewSet.as_view({'get': 'get_allowance_types'}), name='employee-allowance-types'),
+]
+
+# Employee Deduction routes
+employee_deduction_routes = [
+    path('fetch-all/', EmployeeDeductionViewSet.as_view({'get': 'fetch_all'}), name='employee-deduction-fetch-all'),
+    path('<int:pk>/fetch-deduction/', EmployeeDeductionViewSet.as_view({'get': 'fetch_deduction'}), name='employee-deduction-fetch'),
+    path('fetch-by-employee/', EmployeeDeductionViewSet.as_view({'get': 'fetch_by_employee'}), name='employee-deduction-by-employee'),
+    path('create/', EmployeeDeductionViewSet.as_view({'post': 'create_deduction'}), name='employee-deduction-create'),
+    path('<int:pk>/update/', EmployeeDeductionViewSet.as_view({'put': 'update_deduction'}), name='employee-deduction-update'),
+    path('<int:pk>/delete/', EmployeeDeductionViewSet.as_view({'delete': 'delete_deduction'}), name='employee-deduction-delete'),
+    path('bulk-create/', EmployeeDeductionViewSet.as_view({'post': 'bulk_create_deductions'}), name='employee-deduction-bulk-create'),
+    path('deduction-types/', EmployeeDeductionViewSet.as_view({'get': 'get_deduction_types'}), name='employee-deduction-types'),
+]
+
+# Employee Salary Management routes (Advanced operations)
+employee_salary_management_routes = [
+    path('salary-breakdown/', EmployeeSalaryManagementViewSet.as_view({'get': 'get_employee_salary_breakdown'}), name='employee-salary-breakdown'),
+    path('employees-without-structure/', EmployeeSalaryManagementViewSet.as_view({'get': 'get_employees_without_salary_structure'}), name='employees-without-salary-structure'),
+    path('bulk-assign-structure/', EmployeeSalaryManagementViewSet.as_view({'post': 'assign_salary_structure_to_employees'}), name='bulk-assign-salary-structure'),
+]
+
+# Tax Bracket routes
+tax_bracket_routes = [
+    # Basic CRUD operations
+    path('fetch-all/', TaxBracketViewSet.as_view({'get': 'fetch_all'}), name='tax-bracket-fetch-all'),
+    path('<int:pk>/fetch-tax-bracket/', TaxBracketViewSet.as_view({'get': 'fetch_tax_bracket'}), name='tax-bracket-fetch'),
+    path('create/', TaxBracketViewSet.as_view({'post': 'create_tax_bracket'}), name='tax-bracket-create'),
+    path('<int:pk>/update/', TaxBracketViewSet.as_view({'put': 'update_tax_bracket'}), name='tax-bracket-update'),
+    path('<int:pk>/delete/', TaxBracketViewSet.as_view({'delete': 'delete_tax_bracket'}), name='tax-bracket-delete'),
+    
+    # Additional operations
+    path('<int:pk>/toggle-status/', TaxBracketViewSet.as_view({'patch': 'toggle_active_status'}), name='tax-bracket-toggle-status'),
+    path('company-tax-brackets/', TaxBracketViewSet.as_view({'get': 'fetch_company_tax_brackets'}), name='tax-bracket-by-company'),
+    path('bulk-create/', TaxBracketViewSet.as_view({'post': 'bulk_create_tax_brackets'}), name='tax-bracket-bulk-create'),
+]
+
 # Main URL patterns
 urlpatterns = [
     path('payroll-settings/', include(payroll_settings_routes)),
@@ -152,4 +212,10 @@ urlpatterns = [
     path('salary-structures-advanced/', include(salary_structure_advanced_routes)),
     path('salary-structure-allowances/', include(salary_structure_allowance_routes)),
     path('salary-structure-deductions/', include(salary_structure_deduction_routes)),
+    path('employee-salary-structures/', include(employee_salary_structure_routes)),
+    path('employee-allowances/', include(employee_allowance_routes)),
+    path('employee-deductions/', include(employee_deduction_routes)),
+    path('employee-salary-management/', include(employee_salary_management_routes)),
+    path('tax-brackets/', include(tax_bracket_routes)),
+
 ]

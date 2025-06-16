@@ -66,7 +66,8 @@ INSTALLED_APPS = [
     'service_leave_management',
     'service_payroll',
     'notification',
-    'manage_permissions'
+    'manage_permissions',
+    'service_inventory',
 ]
 
 MIDDLEWARE = [
@@ -81,7 +82,7 @@ MIDDLEWARE = [
     # CRUD Logging Middleware for employee app
     'employee.audit_utils.AuditLogMiddleware',
     # Permissions Middleware
-    'manage_permissions.check_permissions_middleware.CreteAndCheckPermissionsMiddleware',
+    # 'manage_permissions.check_permissions_middleware.CreteAndCheckPermissionsMiddleware',
     
 ]
 
