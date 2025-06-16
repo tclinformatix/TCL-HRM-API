@@ -9,7 +9,7 @@ on:
       - '*'
 
 env:
-  DJANGO_SETTINGS_MODULE: 'tcl-hrm-api.settings'  # Replace with your settings module
+  DJANGO_SETTINGS_MODULE: 'tcl_hrm_api.settings'  # Replace with your settings module
   DATABASE_URL: 'sqlite:///test.db'
 
 jobs:
