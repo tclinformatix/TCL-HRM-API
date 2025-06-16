@@ -97,8 +97,8 @@ def setup_company_attendance_schedule(attendance_settings):
             )
 
             end_of_the_day_attendance_schedule, created = CrontabSchedule.objects.get_or_create(
-                minute=earliest_shift.end_time.minute,
-                hour=earliest_shift.end_time.hour,
+                minute=59,#earliest_shift.end_time.minute
+                hour=23,#earliest_shift.end_time.hour,
                 day_of_week=day_number,
                 day_of_month='*',
                 month_of_year='*'
