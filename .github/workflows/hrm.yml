@@ -31,12 +31,15 @@ jobs:
         env:
           SECRET_KEY: 'django-insecure-test-key-for-ci-only'
           DEBUG: 'True'
+          DATABASE_URL: 'sqlite:///test.db'
 
       - name: Run tests
         run: python manage.py test || echo "No tests found"
         env:
           SECRET_KEY: 'django-insecure-test-key-for-ci-only'
           DEBUG: 'True'
+          DATABASE_URL: 'sqlite:///test.db'
+
 
       - name: Build
         run: |
