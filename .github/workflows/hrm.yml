@@ -8,9 +8,12 @@ on:
     branches:
       - '*'
 
+# Remove hardcoded env vars - use secrets and .env file instead
 env:
-  DJANGO_SETTINGS_MODULE: 'tcl_hrm_api.settings'  # Replace with your settings module
+  # Non-sensitive defaults that can be overridden
+  DEBUG: 'False'
   DATABASE_URL: 'sqlite:///test.db'
+  ALLOWED_HOSTS: 'localhost,127.0.0.1'
 
 jobs:
   test:
@@ -37,16 +40,35 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pip-
 
+      - name: Create .env file
+        run: |
+          echo "SECRET_KEY=${{ secrets.SECRET_KEY }}" >> .env
+          echo "DEBUG=False" >> .env
+          echo "DATABASE_URL=sqlite:///test.db" >> .env
+          echo "ALLOWED_HOSTS=localhost,127.0.0.1" >> .env
+          # Add any other environment variables from your .env file here
+          echo "SOME_API_URL=${{ secrets.SOME_API_URL }}" >> .env
+
+      - name: Load environment variables from .env
+        run: |
+          set -a  # Automatically export all variables
+          source .env
+          set +a
+
       - name: Install Dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install coverage
+          pip install coverage python-dotenv
 
       - name: Run Migrations
+        env:
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
         run: python manage.py migrate
 
       - name: Run Tests with Coverage
+        env:
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
         run: |
           coverage run --source='.' manage.py test
           coverage report
@@ -69,11 +91,18 @@ jobs:
         with:
           python-version: 3.11.9
 
+      - name: Create .env file
+        run: |
+          echo "SECRET_KEY=${{ secrets.SECRET_KEY }}" >> .env
+          echo "DEBUG=False" >> .env
+          echo "DATABASE_URL=sqlite:///test.db" >> .env
+          echo "ALLOWED_HOSTS=localhost,127.0.0.1" >> .env
+
       - name: Install Dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install safety bandit
+          pip install safety bandit python-dotenv
 
       - name: Run Safety (Dependency Security Check)
         run: safety check
