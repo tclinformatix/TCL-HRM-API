@@ -29,7 +29,7 @@ jobs:
       - name: Run tests
         run: |
           cd tests/
-          python -m pytest tests/ || echo "No tests found"
+          python manage.py test tests/ || echo "No tests found"
         env:
           SECRET_KEY: 'django-insecure-test-key-for-ci-only'
           DEBUG: 'True'
