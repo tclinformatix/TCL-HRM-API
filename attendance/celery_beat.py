@@ -143,10 +143,10 @@ def setup_late_check_for_shift(company, workshift, working_days):
                 PeriodicTask.objects.update_or_create(
                     name=late_task_name,
                     defaults={
-                        'task': 'attendance.tasks.check_late_arrivals',
+                        'task': 'attendance.tasks.process_company_attendance',
                         'crontab': late_schedule,
                         'args': json.dumps([str(company.id)]),
-                        'kwargs': json.dumps({'workshift_id': str(workshift.id)}),
+                        'kwargs': json.dumps({}),
                         'enabled': True,
                         'description': f'Check late arrivals for {company.name} - {workshift.name} on {day_name}'
                     }
