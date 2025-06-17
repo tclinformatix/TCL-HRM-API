@@ -2121,3 +2121,197 @@ class BulkLoanActionSerializer(serializers.Serializer):
             raise serializers.ValidationError(f"Invalid loan IDs: {list(invalid_ids)}")
         
         return value
+
+
+class SalaryAdvanceSerializer(serializers.ModelSerializer):
+    """Serializer for SalaryAdvance model with validation"""
+
+    employee_name = serializers.CharField(source='employee.employee_first_name', read_only=True)
+    employee_full_name = serializers.SerializerMethodField(read_only=True)
+    approved_by_name = serializers.CharField(source='approved_by.employee_first_name', read_only=True)
+    recovery_period_name = serializers.CharField(source='recovery_start_period.period_name', read_only=True)
+
+    class Meta:
+        model = SalaryAdvance
+        fields = [
+            'id', 'employee', 'employee_name', 'employee_full_name',
+            'advance_amount', 'advance_date', 'recovery_start_period', 'recovery_period_name',
+            'recovery_installments', 'installment_amount', 'total_recovered',
+            'remaining_balance', 'status', 'approved_by', 'approved_by_name',
+            'approved_at', 'reason', 'remarks', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
+
+    def get_employee_full_name(self, obj):
+        """Get employee's full name"""
+        if obj.employee:
+            names = [
+                obj.employee.employee_first_name,
+                obj.employee.employee_middle_name,
+                obj.employee.employee_last_name
+            ]
+            return ' '.join(filter(None, names))
+        return ''
+
+    def validate_advance_amount(self, value):
+        """Validate advance amount is positive"""
+        if value <= 0:
+            raise serializers.ValidationError("Advance amount must be greater than zero.")
+        return value
+
+    def validate_recovery_installments(self, value):
+        """Validate recovery installments is positive"""
+        if value <= 0:
+            raise serializers.ValidationError("Recovery installments must be greater than zero.")
+        return value
+
+    def validate_advance_date(self, value):
+        """Validate advance date is not in the future"""
+        if value > timezone.now().date():
+            raise serializers.ValidationError("Advance date cannot be in the future.")
+        return value
+
+    def validate_recovery_start_period(self, value):
+        """Validate recovery start period"""
+        if not value:
+            raise serializers.ValidationError("Recovery start period is required.")
+
+        # Check if the pay period is not closed/finalized
+        if value.status in ['CLOSED', 'FINALIZED']:
+            raise serializers.ValidationError("Cannot set recovery for a closed or finalized pay period.")
+
+        return value
+
+    def validate(self, data):
+        """Cross-field validation"""
+        advance_date = data.get('advance_date')
+        recovery_start_period = data.get('recovery_start_period')
+
+        if advance_date and recovery_start_period:
+            # Recovery should start from a period after advance date
+            if recovery_start_period.start_date <= advance_date:
+                raise serializers.ValidationError({
+                    'recovery_start_period': 'Recovery period should start after the advance date.'
+                })
+
+        return data
+
+
+class SalaryAdvanceListSerializer(serializers.ModelSerializer):
+    """Simplified serializer for list views"""
+
+    employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
+    employee_name = serializers.SerializerMethodField(read_only=True)
+    recovery_period_name = serializers.CharField(source='recovery_start_period.period_name', read_only=True)
+
+    class Meta:
+        model = SalaryAdvance
+        fields = [
+            'id', 'employee_id', 'employee_name', 'advance_amount',
+            'advance_date', 'recovery_period_name', 'recovery_installments',
+            'total_recovered', 'remaining_balance', 'status', 'created_at'
+        ]
+
+    def get_employee_name(self, obj):
+        """Get employee's full name"""
+        if obj.employee:
+            names = [
+                obj.employee.employee_first_name,
+                obj.employee.employee_middle_name,
+                obj.employee.employee_last_name
+            ]
+            return ' '.join(filter(None, names))
+        return ''
+
+
+class SalaryAdvanceApprovalSerializer(serializers.ModelSerializer):
+    """Serializer for salary advance approval operations"""
+
+    class Meta:
+        model = SalaryAdvance
+        fields = ['id', 'status', 'approved_by', 'approved_at', 'remarks']
+        read_only_fields = ['id', 'approved_at']
+
+    def validate_status(self, value):
+        """Validate status transitions"""
+        if self.instance:
+            current_status = self.instance.status
+
+            # Define valid status transitions
+            valid_transitions = {
+                'PENDING': ['APPROVED', 'REJECTED', 'CANCELLED'],
+                'APPROVED': ['PAID', 'CANCELLED'],
+                'PAID': ['RECOVERED'],
+                'REJECTED': [],
+                'RECOVERED': [],
+                'CANCELLED': []
+            }
+
+            if value not in valid_transitions.get(current_status, []):
+                raise serializers.ValidationError(
+                    f"Cannot change status from {current_status} to {value}."
+                )
+
+        return value
+
+    def validate(self, data):
+        """Cross-field validation for approval"""
+        status = data.get('status')
+        approved_by = data.get('approved_by')
+
+        if status == 'APPROVED' and not approved_by:
+            raise serializers.ValidationError({
+                'approved_by': 'Approver is required when approving an advance.'
+            })
+
+        return data
+
+    def update(self, instance, validated_data):
+        """Custom update to handle approval timestamp"""
+        if validated_data.get('status') == 'APPROVED' and instance.status != 'APPROVED':
+            validated_data['approved_at'] = timezone.now()
+
+        return super().update(instance, validated_data)
+
+
+class SalaryAdvanceRecoverySerializer(serializers.ModelSerializer):
+    """Serializer for salary advance recovery operations"""
+
+    recovery_amount = serializers.DecimalField(max_digits=15, decimal_places=2, write_only=True)
+
+    class Meta:
+        model = SalaryAdvance
+        fields = ['id', 'total_recovered', 'remaining_balance', 'status', 'recovery_amount', 'remarks']
+        read_only_fields = ['id', 'remaining_balance', 'status']
+
+    def validate_recovery_amount(self, value):
+        """Validate recovery amount"""
+        if value <= 0:
+            raise serializers.ValidationError("Recovery amount must be greater than zero.")
+
+        if self.instance:
+            if value > self.instance.remaining_balance:
+                raise serializers.ValidationError(
+                    f"Recovery amount ({value}) cannot exceed remaining balance ({self.instance.remaining_balance})."
+                )
+
+        return value
+
+    def update(self, instance, validated_data):
+        """Custom update to handle recovery"""
+        recovery_amount = validated_data.pop('recovery_amount', 0)
+
+        if recovery_amount > 0:
+            instance.total_recovered += recovery_amount
+            instance.remaining_balance = instance.advance_amount - instance.total_recovered
+
+            # Update status if fully recovered
+            if instance.remaining_balance <= 0:
+                instance.status = 'RECOVERED'
+
+        # Update other fields
+        for key, value in validated_data.items():
+            setattr(instance, key, value)
+
+        instance.save()
+        return instance

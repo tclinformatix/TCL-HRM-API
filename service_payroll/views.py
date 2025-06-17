@@ -7150,3 +7150,468 @@ class LoanReportingViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": str(e)},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+
+
+class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing salary advances with full CRUD operations and audit logging.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return SalaryAdvance.objects.select_related(
+            'employee', 'recovery_start_period', 'approved_by'
+        ).all()
+
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all salary advances with optional filtering"""
+        queryset = self.get_queryset()
+
+        # Apply filters
+        status_filter = request.query_params.get('status')
+        employee_id = request.query_params.get('employee_id')
+        start_date = request.query_params.get('start_date')
+        end_date = request.query_params.get('end_date')
+
+        if status_filter:
+            queryset = queryset.filter(status=status_filter)
+
+        if employee_id:
+            queryset = queryset.filter(employee__employee_id=employee_id)
+
+        if start_date:
+            queryset = queryset.filter(advance_date__gte=start_date)
+
+        if end_date:
+            queryset = queryset.filter(advance_date__lte=end_date)
+
+        # Order by most recent first
+        queryset = queryset.order_by('-advance_date', '-created_at')
+
+        serializer = SalaryAdvanceListSerializer(queryset, many=True)
+
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='SalaryAdvance',
+            record_id='all'
+        )
+
+        return Response(serializer.data)
+
+    @action(detail=True, methods=['get'])
+    def fetch_advance(self, request, pk=None):
+        """Fetch a single salary advance by ID"""
+        try:
+            advance = get_object_or_404(SalaryAdvance, pk=pk)
+            serializer = SalaryAdvanceSerializer(advance)
+
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryAdvance',
+                record_id=str(pk)
+            )
+
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=False, methods=['get'])
+    def fetch_by_employee(self, request):
+        """Fetch salary advances for a specific employee"""
+        employee_id = request.query_params.get('employee_id')
+        if not employee_id:
+            return Response(
+                {"error": "employee_id parameter is required"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            employee = get_object_or_404(EmployeeBasicInformation, employee_id=employee_id)
+            queryset = self.get_queryset().filter(employee=employee)
+            serializer = SalaryAdvanceListSerializer(queryset, many=True)
+
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryAdvance',
+                record_id=f'employee_{employee_id}'
+            )
+
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=False, methods=['post'])
+    def create_advance(self, request):
+        """Create a new salary advance"""
+        serializer = SalaryAdvanceSerializer(data=request.data)
+
+        if serializer.is_valid():
+            try:
+                with transaction.atomic():
+                    # Additional validation before creating
+                    employee = serializer.validated_data['employee']
+                    advance_amount = serializer.validated_data['advance_amount']
+
+                    # Check if employee has any pending advances
+                    pending_advances = SalaryAdvance.objects.filter(
+                        employee=employee,
+                        status__in=['PENDING', 'APPROVED', 'PAID']
+                    ).exists()
+
+                    if pending_advances:
+                        return Response(
+                            {
+                                "error": "Employee has pending salary advances. Complete existing advances before requesting new ones."},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+
+                    advance = serializer.save()
+
+                    # Log the create action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='SalaryAdvance',
+                        record_id=str(advance.id),
+                        changes=serializer.data
+                    )
+
+                    return Response(serializer.data, status=status.HTTP_201_CREATED)
+            except Exception as e:
+                return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=True, methods=['put'])
+    def update_advance(self, request, pk=None):
+        """Update a salary advance"""
+        try:
+            advance = get_object_or_404(SalaryAdvance, pk=pk)
+
+            # Check if advance can be updated
+            if advance.status in ['PAID', 'RECOVERED', 'REJECTED']:
+                return Response(
+                    {"error": f"Cannot update advance with status '{advance.status}'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Get old data for change tracking
+            old_data = SalaryAdvanceSerializer(advance).data
+
+            serializer = SalaryAdvanceSerializer(advance, data=request.data, partial=True)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='SalaryAdvance',
+                        record_id=str(pk),
+                        changes=changes
+                    )
+
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=True, methods=['delete'])
+    def delete_advance(self, request, pk=None):
+        """Delete a salary advance (only if pending)"""
+        try:
+            advance = get_object_or_404(SalaryAdvance, pk=pk)
+
+            # Only allow deletion of pending advances
+            if advance.status != 'PENDING':
+                return Response(
+                    {
+                        "error": f"Cannot delete advance with status '{advance.status}'. Only pending advances can be deleted."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Get data for logging before deleting
+            advance_data = SalaryAdvanceSerializer(advance).data
+
+            with transaction.atomic():
+                advance.delete()
+
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='SalaryAdvance',
+                    record_id=str(pk),
+                    changes=advance_data
+                )
+
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=True, methods=['post'])
+    def approve_advance(self, request, pk=None):
+        """Approve a salary advance"""
+        try:
+            advance = get_object_or_404(SalaryAdvance, pk=pk)
+
+            # Check if advance can be approved
+            if advance.status != 'PENDING':
+                return Response(
+                    {"error": f"Cannot approve advance with status '{advance.status}'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Prepare approval data
+            approval_data = request.data.copy()
+            approval_data['status'] = 'APPROVED'
+
+            old_data = SalaryAdvanceSerializer(advance).data
+
+            serializer = SalaryAdvanceApprovalSerializer(advance, data=approval_data, partial=True)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+
+                    new_data = SalaryAdvanceSerializer(advance).data
+                    changes = self._get_changes(old_data, new_data)
+
+                    # Log the approval action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='SalaryAdvance',
+                        record_id=str(pk),
+                        changes=changes
+                    )
+
+                    return Response(SalaryAdvanceSerializer(advance).data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=True, methods=['post'])
+    def reject_advance(self, request, pk=None):
+        """Reject a salary advance"""
+        try:
+            advance = get_object_or_404(SalaryAdvance, pk=pk)
+
+            # Check if advance can be rejected
+            if advance.status != 'PENDING':
+                return Response(
+                    {"error": f"Cannot reject advance with status '{advance.status}'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Prepare rejection data
+            rejection_data = request.data.copy()
+            rejection_data['status'] = 'REJECTED'
+
+            old_data = SalaryAdvanceSerializer(advance).data
+
+            serializer = SalaryAdvanceApprovalSerializer(advance, data=rejection_data, partial=True)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+
+                    new_data = SalaryAdvanceSerializer(advance).data
+                    changes = self._get_changes(old_data, new_data)
+
+                    # Log the rejection action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='SalaryAdvance',
+                        record_id=str(pk),
+                        changes=changes
+                    )
+
+                    return Response(SalaryAdvanceSerializer(advance).data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=True, methods=['post'])
+    def mark_paid(self, request, pk=None):
+        """Mark a salary advance as paid"""
+        try:
+            advance = get_object_or_404(SalaryAdvance, pk=pk)
+
+            # Check if advance can be marked as paid
+            if advance.status != 'APPROVED':
+                return Response(
+                    {
+                        "error": f"Cannot mark advance as paid with status '{advance.status}'. Only approved advances can be marked as paid."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            old_data = SalaryAdvanceSerializer(advance).data
+
+            with transaction.atomic():
+                advance.status = 'PAID'
+                advance.save()
+
+                new_data = SalaryAdvanceSerializer(advance).data
+                changes = self._get_changes(old_data, new_data)
+
+                # Log the status change
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='SalaryAdvance',
+                    record_id=str(pk),
+                    changes=changes
+                )
+
+                return Response(SalaryAdvanceSerializer(advance).data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=True, methods=['post'])
+    def record_recovery(self, request, pk=None):
+        """Record recovery of salary advance"""
+        try:
+            advance = get_object_or_404(SalaryAdvance, pk=pk)
+
+            # Check if advance can have recovery recorded
+            if advance.status not in ['PAID']:
+                return Response(
+                    {
+                        "error": f"Cannot record recovery for advance with status '{advance.status}'. Only paid advances can have recovery recorded."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            old_data = SalaryAdvanceSerializer(advance).data
+
+            serializer = SalaryAdvanceRecoverySerializer(advance, data=request.data, partial=True)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+
+                    new_data = SalaryAdvanceSerializer(advance).data
+                    changes = self._get_changes(old_data, new_data)
+
+                    # Log the recovery action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='SalaryAdvance',
+                        record_id=str(pk),
+                        changes=changes
+                    )
+
+                    return Response(SalaryAdvanceSerializer(advance).data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=False, methods=['get'])
+    def get_statistics(self, request):
+        """Get salary advance statistics"""
+        try:
+            # Get filter parameters
+            employee_id = request.query_params.get('employee_id')
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+
+            queryset = SalaryAdvance.objects.all()
+
+            if employee_id:
+                queryset = queryset.filter(employee__employee_id=employee_id)
+
+            if start_date:
+                queryset = queryset.filter(advance_date__gte=start_date)
+
+            if end_date:
+                queryset = queryset.filter(advance_date__lte=end_date)
+
+            # Calculate statistics
+            total_advances = queryset.count()
+            pending_advances = queryset.filter(status='PENDING').count()
+            approved_advances = queryset.filter(status='APPROVED').count()
+            paid_advances = queryset.filter(status='PAID').count()
+            recovered_advances = queryset.filter(status='RECOVERED').count()
+            rejected_advances = queryset.filter(status='REJECTED').count()
+
+            total_advance_amount = queryset.aggregate(
+                total=Sum('advance_amount')
+            )['total'] or 0
+
+            total_recovered_amount = queryset.aggregate(
+                total=Sum('total_recovered')
+            )['total'] or 0
+
+            total_outstanding = queryset.filter(
+                status__in=['PAID']
+            ).aggregate(
+                total=Sum('remaining_balance')
+            )['total'] or 0
+
+            statistics = {
+                'total_advances': total_advances,
+                'status_breakdown': {
+                    'pending': pending_advances,
+                    'approved': approved_advances,
+                    'paid': paid_advances,
+                    'recovered': recovered_advances,
+                    'rejected': rejected_advances,
+                },
+                'financial_summary': {
+                    'total_advance_amount': float(total_advance_amount),
+                    'total_recovered_amount': float(total_recovered_amount),
+                    'total_outstanding': float(total_outstanding),
+                }
+            }
+
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryAdvance',
+                record_id='statistics'
+            )
+
+            return Response(statistics)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @action(detail=False, methods=['get'])
+    def pending_recoveries(self, request):
+        """Get advances that have pending recoveries"""
+        try:
+            # Get advances that are paid but not fully recovered
+            queryset = SalaryAdvance.objects.filter(
+                status='PAID',
+                remaining_balance__gt=0
+            ).select_related('employee', 'recovery_start_period')
+
+            # Apply filters
+            employee_id = request.query_params.get('employee_id')
+            if employee_id:
+                queryset = queryset.filter(employee__employee_id=employee_id)
+
+            serializer = SalaryAdvanceListSerializer(queryset, many=True)
+
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryAdvance',
+                record_id='pending_recoveries'
+            )
+
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
