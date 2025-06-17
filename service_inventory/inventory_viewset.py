@@ -796,3 +796,4 @@ class ItemAssignmentViewSet(AuditLogMixin, viewsets.ViewSet):
                 {'error': 'An error occurred while fetching the assignment.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+
