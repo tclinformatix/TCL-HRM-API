@@ -363,9 +363,11 @@ class EmployeeLoanViewSetTestCase(BaseLoanAPITestCase):
         """Test approving a pending loan"""
         url = f'/api/service_payroll/employee-loans/{self.employee_loan.id}/approve/'
         response = self.client.post(url)
-
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['status'], 'APPROVED')
+
+        # Add this line:
+        self.employee_loan.refresh_from_db()
 
         # Verify in database
         self.employee_loan.refresh_from_db()
@@ -745,7 +747,6 @@ class LoanIntegrationTestCase(BaseLoanAPITestCase):
         }
 
         response = self.client.post(url, loan_data, format='json')
-        print("Response: ", response.data)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         loan_id = response.data['id']
 

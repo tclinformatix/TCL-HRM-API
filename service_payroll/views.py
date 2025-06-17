@@ -1,17 +1,16 @@
-from datetime import datetime,date, timedelta
-from django.db.models import Q,Max,Min, Sum, Count, Avg
+from datetime import datetime, timedelta
+
+from django.db import IntegrityError, transaction
+from django.db.models import Q, Max, Min, Sum, Count, Avg
+from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from django.shortcuts import get_object_or_404
-from django.db import IntegrityError, transaction
-from django.core.exceptions import ValidationError
+from rest_framework.response import Response
+
 from .audit_utils import AuditLogMixin
-from .models import *
 from .serializers import *
-from business_company.models import Company
-from .utils import SalaryStructureUtils,PayrollCalculationUtils,SalaryStructureValidator
+from .utils import SalaryStructureUtils, PayrollCalculationUtils, SalaryStructureValidator
 from .utils_loan import LoanEligibilityChecker, LoanCalculator, LoanAnalytics
 
 
@@ -6129,10 +6128,10 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Get old data for change tracking
             old_data = EmployeeLoanSerializer(loan).data
-            
+
             with transaction.atomic():
                 loan.status = 'APPROVED'
-                loan.approved_by_id = request.user.employee_profile.employee_id if hasattr(request.user, 'employee_profile') else None
+                loan.approved_by = request.user.employee_profile if hasattr(request.user,'employee_profile') and request.user.employee_profile else None
                 loan.approved_at = timezone.now()
                 loan.save()
                 
