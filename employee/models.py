@@ -368,10 +368,10 @@ class EmployeeWorkSchedule(models.Model):
     This model is for storing employee work schedule information
     """
     employee=models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE,related_name="employee_work_schedule")
-    workshift=models.ForeignKey(WorkShift,on_delete=models.CASCADE)
-    effective_from=models.DateField()
-    effective_to=models.DateField()
-    is_current=models.BooleanField()
+    workshift=models.ForeignKey(WorkShift,on_delete=models.CASCADE,blank=True,null=True)
+    effective_from=models.DateField(blank=True,null=True)
+    effective_to=models.DateField(blank=True,null=True)
+    is_current=models.BooleanField(default=False)
     created_at=models.DateTimeField(auto_now_add=True)
     updated_at=models.DateTimeField(auto_now=True)
 

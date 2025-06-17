@@ -95,6 +95,28 @@ def setup_company_attendance_schedule(attendance_settings):
                     'description': f'Process attendance for {company.name} on {day_name} (Based on earliest shift: {earliest_shift.name})'
                 }
             )
+
+            end_of_the_day_attendance_schedule, created = CrontabSchedule.objects.get_or_create(
+                minute=59,#earliest_shift.end_time.minute
+                hour=23,#earliest_shift.end_time.hour,
+                day_of_week=day_number,
+                day_of_month='*',
+                month_of_year='*'
+            )
+
+            end_of_the_day_task_attendance = f"end_of_the_day_attendance_{company.id}_{day_name}"
+
+            PeriodicTask.objects.update_or_create(
+                name=end_of_the_day_task_attendance,
+                defaults={
+                    'task': 'attendance.tasks.process_company_attendance',
+                    'crontab': end_of_the_day_attendance_schedule,
+                    'args': json.dumps([str(company.id)]),
+                    'kwargs': json.dumps({}),
+                    'enabled': True,
+                    'description': f'Process attendance for {company.name} on {day_name} (Based on earliest shift: {earliest_shift.name})'
+                }
+            )
             
             logger.info(f"Created/updated attendance task for {company.name} on {day_name}")
     
@@ -143,10 +165,10 @@ def setup_late_check_for_shift(company, workshift, working_days):
                 PeriodicTask.objects.update_or_create(
                     name=late_task_name,
                     defaults={
-                        'task': 'attendance.tasks.check_late_arrivals',
+                        'task': 'attendance.tasks.process_company_attendance',
                         'crontab': late_schedule,
                         'args': json.dumps([str(company.id)]),
-                        'kwargs': json.dumps({'workshift_id': str(workshift.id)}),
+                        'kwargs': json.dumps({}),
                         'enabled': True,
                         'description': f'Check late arrivals for {company.name} - {workshift.name} on {day_name}'
                     }
