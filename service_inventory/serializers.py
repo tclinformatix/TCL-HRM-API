@@ -2,6 +2,52 @@ from rest_framework import serializers
 from .models import Category, Item, ItemRequest,ItemAssignment
 from django.utils import timezone
 
+
+from rest_framework import serializers
+from .models import Store, Company, CompanyLocation
+
+# Basic Store Serializer
+class StoreSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Store
+        fields = ['id', 'name', 'company', 'location', 'is_active', 'created_at']
+        read_only_fields = ['id', 'created_at']
+
+    def validate_name(self, value):
+        """Validate store name"""
+        if len(value.strip()) < 2:
+            raise serializers.ValidationError("Store name must be at least 2 characters long")
+        return value.strip()
+
+    def validate(self, data):
+        """Custom validation for store creation/update"""
+        company = data.get('company')
+        location = data.get('location')
+        name = data.get('name')
+        
+        # Check if location belongs to the company
+        if company and location and location.company != company:
+            raise serializers.ValidationError({
+                'location': 'Selected location does not belong to the selected company'
+            })
+        
+        # Check for duplicate store names within same company and location
+        queryset = Store.objects.filter(
+            company=company,
+            location=location,
+            name__iexact=name
+        )
+        
+        # Exclude current instance during update
+        if self.instance:
+            queryset = queryset.exclude(pk=self.instance.pk)
+        
+        if queryset.exists():
+            raise serializers.ValidationError({
+                'name': 'A store with this name already exists in this location'
+            })
+        
+        return data
 class CategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = Category

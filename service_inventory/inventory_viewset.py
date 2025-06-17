@@ -12,9 +12,273 @@ from rest_framework.permissions import IsAuthenticated,AllowAny
 from .audit_utils import AuditLogMixin
 from . serializers import *
 from . models import *
-from business_company.models import Company
+from business_company.models import Company, CompanyLocation
 
-class CategoryViewset(AuditLogMixin,viewsets.ViewSet):
+
+
+class StoreViewset(AuditLogMixin, viewsets.ViewSet):
+    """
+    CRUD operations for Store
+    """
+    permission_classes = [AllowAny]
+
+    def get_queryset(self):
+        return Store.objects.select_related('company', 'location').filter(is_active=True)
+    
+    def get_serializer(self, *args, **kwargs):
+        """Get serializer instance"""
+        return StoreSerializer(*args, **kwargs)
+
+    @action(detail=False, methods=['get'], url_path='get-store')
+    def fetch_store(self, request, pk=None):
+        """Fetch stores based on company_id and location parameters"""
+        
+        # Get query parameters
+        company_id = request.query_params.get('company_id', None)
+        location_id = request.query_params.get('location', None)
+        
+        # Start with base queryset (active stores only)
+        queryset = self.get_queryset().filter(is_active=True)
+        
+        # Filter by company if provided
+        if company_id:
+            try:
+                queryset = queryset.filter(company_id=company_id)
+            except ValueError:
+                return Response(
+                    {'error': 'Invalid company_id format'}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+        
+        # Filter by location if provided
+        if location_id:
+            try:
+                queryset = queryset.filter(location_id=location_id)
+            except ValueError:
+                return Response(
+                    {'error': 'Invalid location format'}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+        
+        # If no filters provided, return error
+        if not company_id and not location_id:
+            return Response(
+                {'error': 'Please provide company_id or location parameter'}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Serialize and return data
+        serializer = self.get_serializer(queryset, many=True)
+        
+        return Response({
+            'count': queryset.count(),
+            'stores': serializer.data
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['post'], url_path='create-store')
+    def create_store(self, request):
+        """Create a new store using request body data"""
+        try:
+            # Check if request has data
+            if not request.data:
+                return Response({
+                    'error': 'No data provided in request body',
+                    'required_fields': ['name', 'company', 'location']
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+            # Get all data from request body
+            name = request.data.get('name')
+            company_id = request.data.get('company')
+            location_id = request.data.get('location')
+            
+            # Validate required fields
+            required_fields = {
+                'name': name,
+                'company': company_id,
+                'location': location_id
+            }
+            
+            missing_fields = [field for field, value in required_fields.items() if not value]
+            
+            if missing_fields:
+                return Response({
+                    'error': 'Missing required fields',
+                    'missing_fields': missing_fields,
+                    'required_fields': ['name', 'company', 'location'],
+                    'provided_data': request.data
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Create serializer with request data
+            serializer = self.get_serializer(data=request.data)
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    # Save the new store
+                    store = serializer.save()
+                    
+                return Response({
+                    'success': True,
+                    'message': 'Store created successfully',
+                    'store': self.get_serializer(store).data
+                }, status=status.HTTP_201_CREATED)
+            
+            return Response({
+                'success': False,
+                'error': 'Validation failed',
+                'errors': serializer.errors,
+                'provided_data': request.data
+            }, status=status.HTTP_400_BAD_REQUEST)
+            
+        except Exception as e:
+            return Response({
+                'success': False,
+                'error': f'Failed to create store: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @action(detail=True, methods=['patch', 'put'], url_path='update-store')
+    def update_store(self, request, pk=None):
+        """Update an existing store"""
+        try:
+            # Get the store object
+            try:
+                store = self.get_queryset().get(pk=pk)
+            except Store.DoesNotExist:
+                return Response({
+                    'success': False,
+                    'error': 'Store not found'
+                }, status=status.HTTP_404_NOT_FOUND)
+            
+            # Check if store is active (optional check)
+            if not store.is_active:
+                return Response({
+                    'success': False,
+                    'error': 'Cannot update inactive store',
+                    'message': 'Activate the store first before updating'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Determine if it's a partial update (PATCH) or full update (PUT)
+            partial = request.method == 'PATCH'
+            
+            # Create serializer with existing store and new data
+            serializer = self.get_serializer(store, data=request.data, partial=partial)
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    # Save the updated store
+                    updated_store = serializer.save()
+                    
+                return Response({
+                    'success': True,
+                    'message': 'Store updated successfully',
+                    'store': self.get_serializer(updated_store).data,
+                    'update_type': 'partial' if partial else 'full'
+                }, status=status.HTTP_200_OK)
+            
+            return Response({
+                'success': False,
+                'error': 'Validation failed',
+                'errors': serializer.errors
+            }, status=status.HTTP_400_BAD_REQUEST)
+            
+        except Exception as e:
+            return Response({
+                'success': False,
+                'error': f'Failed to update store: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @action(detail=False, methods=['get'], url_path='get-all-stores')
+    def fetch_all_stores(self, request):
+        """Fetch ALL stores (including inactive) - Admin only"""
+        try:
+            # Use all_queryset to get inactive stores too
+            queryset = self.get_all_queryset()
+            
+            # Optional filtering
+            include_inactive = request.query_params.get('include_inactive', 'true').lower() == 'true'
+            if not include_inactive:
+                queryset = queryset.filter(is_active=True)
+            
+            company_id = request.query_params.get('company_id')
+            location_id = request.query_params.get('location_id')
+            
+            if company_id:
+                queryset = queryset.filter(company_id=company_id)
+            if location_id:
+                queryset = queryset.filter(location_id=location_id)
+            
+            serializer = self.get_serializer(queryset, many=True)
+            return Response({
+                'count': queryset.count(),
+                'active_count': queryset.filter(is_active=True).count(),
+                'inactive_count': queryset.filter(is_active=False).count(),
+                'stores': serializer.data
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {'error': f'Failed to fetch all stores: {str(e)}'}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=True, methods=['delete'], url_path='delete-store')
+    def delete_store(self, request, pk=None):
+        """Delete a store (soft delete)"""
+        try:
+            # Get the store object from ALL stores (not just active)
+            try:
+                store = self.get_queryset().get(pk=pk)
+            except Store.DoesNotExist:
+                return Response({
+                    'success': False,
+                    'error': 'Store not found'
+                }, status=status.HTTP_404_NOT_FOUND)
+            
+            # Check if store is already inactive
+            if not store.is_active:
+                return Response({
+                    'success': False,
+                    'message': 'Store is already deleted'
+                }, status=status.HTTP_200_OK)
+            
+            # Check for associated items/categories
+            item_count = getattr(store, 'item', Store.objects.none()).filter(is_active=True).count()
+            category_count = getattr(store, 'categories', Store.objects.none()).count()
+            
+            # Prevent deletion if store has associated data
+            if (item_count > 0 or category_count > 0):
+                return Response({
+                    'success': False,
+                    'error': 'Cannot delete store with associated data',
+                    'details': {
+                        'active_items': item_count,
+                        'categories': category_count
+                    },
+                    'message': 'Please remove all associated items and categories before deleting the store'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            with transaction.atomic():
+                # Soft delete the store
+                store.is_active = False
+                store.save()
+             
+            return Response({
+                'success': True,
+                'message': 'Store deleted successfully',
+                'details': {
+                    'store_name': store.name,
+                    'note': 'Store is now hidden from regular listings'
+                }
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({
+                'success': False,
+                'error': f'Failed to delete store: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+
+class CategoryViewset(AuditLogMixin, viewsets.ViewSet):
     """
     CRUD operation for category
     """
@@ -23,17 +287,21 @@ class CategoryViewset(AuditLogMixin,viewsets.ViewSet):
     def get_queryset(self):
         return Category.objects.all()
     
+    def get_serializer(self, *args, **kwargs):
+        """Get serializer instance"""
+        return CategorySerializer(*args, **kwargs)
 
-    @action(detail=False,methods=['get'],url_path='get-all-category')
-    def fetch_all(self,request,pk=None):
+    @action(detail=False, methods=['get'], url_path='get-all-category')
+    def fetch_all(self, request, pk=None):
         """Fetch all categories"""
         queryset = self.get_queryset()
-        company_id=request.query_params.get('company_id',None)
-        if not company_id:
-            return Response({"error": "Company id is required"}, status=status.HTTP_400_BAD_REQUEST)
-        if company_id:
-            queryset=queryset.filter(company_id=company_id)
-        serializer=CategorySerializer(queryset,many=True)
+        
+        # Optional search by name
+        search = request.query_params.get('search', None)
+        if search:
+            queryset = queryset.filter(name__icontains=search)
+        
+        serializer = CategorySerializer(queryset, many=True)
         self.log_action(
             request=request,
             action='READ',
@@ -41,10 +309,13 @@ class CategoryViewset(AuditLogMixin,viewsets.ViewSet):
             record_id='all'
         )
         
-        return Response(serializer.data)
+        return Response({
+            'count': queryset.count(),
+            'categories': serializer.data
+        })
     
-    @action(detail=True,methods=['get'],url_path='get-category')
-    def fetch_category(self,request,pk=None):
+    @action(detail=True, methods=['get'], url_path='get-category')
+    def fetch_category(self, request, pk=None):
         """Fetch a single category"""
         try:
             category = get_object_or_404(Category, pk=pk)
@@ -64,19 +335,17 @@ class CategoryViewset(AuditLogMixin,viewsets.ViewSet):
 
     @action(detail=False, methods=['post'], url_path='create-category')
     def create_category(self, request, pk=None):
-        """create a category"""
-        data = request.data.copy()
+        """Create a category"""
         
-        # Get company_id from request data or query params
-        company_id = data.get('company_id') or request.query_params.get('company_id')
+        # Validate required fields
+        name = request.data.get('name')
+        if not name or not name.strip():
+            return Response({
+                "error": "Category name is required",
+                "required_fields": ["name"]
+            }, status=status.HTTP_400_BAD_REQUEST)
         
-        if not company_id:
-            return Response({"error": "Company id is required"}, status=status.HTTP_400_BAD_REQUEST)
-        
-        # Add company_id to the data
-        data['company'] = company_id
-        
-        serializer = CategorySerializer(data=data)
+        serializer = CategorySerializer(data=request.data)
         if serializer.is_valid():
             with transaction.atomic():
                 category = serializer.save()
@@ -89,12 +358,20 @@ class CategoryViewset(AuditLogMixin,viewsets.ViewSet):
                     changes=serializer.data
                 )
                 
-                return Response(serializer.data, status=status.HTTP_201_CREATED)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                return Response({
+                    'success': True,
+                    'message': 'Category created successfully',
+                    'category': serializer.data
+                }, status=status.HTTP_201_CREATED)
+        
+        return Response({
+            'success': False,
+            'error': 'Validation failed',
+            'errors': serializer.errors
+        }, status=status.HTTP_400_BAD_REQUEST)
     
-    @action(detail=True, methods=['patch'],url_path='update-category')
+    @action(detail=True, methods=['patch'], url_path='update-category')
     def update_category(self, request, pk=None):
-
         """Update an existing category"""
         try:
             category = get_object_or_404(Category, pk=pk)
@@ -102,13 +379,13 @@ class CategoryViewset(AuditLogMixin,viewsets.ViewSet):
             # Get old data for change tracking
             old_data = CategorySerializer(category).data
             
-            serializer = CategorySerializer(category, data=request.data)
+            serializer = CategorySerializer(category, data=request.data, partial=True)
             if serializer.is_valid():
                 with transaction.atomic():
-                    serializer.save()
+                    updated_category = serializer.save()
                     
                     # Get new data and compare for changes
-                    new_data = serializer.data
+                    new_data = CategorySerializer(updated_category).data
                     changes = self._get_changes(old_data, new_data)
                     
                     # Log the update action
@@ -120,20 +397,43 @@ class CategoryViewset(AuditLogMixin,viewsets.ViewSet):
                         changes=changes
                     )
                     
-                    return Response(serializer.data)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                    return Response({
+                        'success': True,
+                        'message': 'Category updated successfully',
+                        'category': new_data
+                    })
+            
+            return Response({
+                'success': False,
+                'error': 'Validation failed',
+                'errors': serializer.errors
+            }, status=status.HTTP_400_BAD_REQUEST)
+            
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         
-    @action(detail=True, methods=['delete'],url_path='delete-category')
+    @action(detail=True, methods=['delete'], url_path='delete-category')
     def delete_category(self, request, pk=None):
-
         """Delete a category"""
         try:
             category = get_object_or_404(Category, pk=pk)
             
+            # Check if category has associated items
+            item_count = category.items.filter(is_active=True).count() if hasattr(category, 'items') else 0
+            
+            if item_count > 0:
+                return Response({
+                    'success': False,
+                    'error': 'Cannot delete category with associated items',
+                    'details': {
+                        'active_items': item_count
+                    },
+                    'message': 'Please remove all items from this category before deleting'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
             # Get data for logging before deleting
             category_data = CategorySerializer(category).data
+            category_name = category.name
             
             with transaction.atomic():
                 category.delete()
@@ -147,41 +447,74 @@ class CategoryViewset(AuditLogMixin,viewsets.ViewSet):
                     changes=category_data
                 )
                 
-                return Response(status=status.HTTP_204_NO_CONTENT)
+                return Response({
+                    'success': True,
+                    'message': 'Category deleted successfully',
+                    'details': {
+                        'category_name': category_name
+                    }
+                }, status=status.HTTP_200_OK)
+                
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         
 
-class ItemViewset(AuditLogMixin,viewsets.ViewSet):
+class ItemViewset(AuditLogMixin, viewsets.ViewSet):
     """
     CRUD operation for Item model
     """
-    permission_classes=[AllowAny]
+    permission_classes = [AllowAny]
 
     def get_queryset(self):
-        return Item.objects.all()
+        return Item.objects.select_related('store', 'category').filter(is_active=True)
+    
+    def get_all_queryset(self):
+        """Get all items including inactive ones"""
+        return Item.objects.select_related('store', 'category').all()
+    
+    def get_serializer(self, *args, **kwargs):
+        """Get serializer instance"""
+        return ItemSerializer(*args, **kwargs)
     
     @action(detail=False, methods=['get'], url_path='get-all-items')
     def fetch_all_items(self, request, pk=None):
-        """Fetch all items of a category"""
-        category_id = request.query_params.get('category', None)
-
-        # Optional filtering
-        company_id = request.query_params.get('company_id', None)
+        """Fetch all items of a store and category"""
+        store_id = request.query_params.get('store_id', None)
+        category_id = request.query_params.get('category_id', None)
+        
+        # Validate required parameters
+        if not store_id:
+            return Response({
+                "error": "Store id is required"
+            }, status=status.HTTP_400_BAD_REQUEST)
         
         if not category_id:
-            return Response({"error": "Category id is required"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({
+                "error": "Category id is required"
+            }, status=status.HTTP_400_BAD_REQUEST)
         
         try:
+            # Verify store exists and is active
+            store = get_object_or_404(Store, pk=store_id, is_active=True)
+            
             # Verify category exists
             category = get_object_or_404(Category, pk=category_id)
             
-            # Get items for this category
-            queryset = Item.objects.filter(category_id=category_id)
+            # Get items for this store and category
+            queryset = self.get_queryset().filter(
+                store_id=store_id,
+                category_id=category_id
+            )
             
-            # Optional: Filter by company if company_id is provided
-            if company_id:
-                queryset = queryset.filter(company_id=company_id)
+            # Optional search filter
+            search = request.query_params.get('search', None)
+            if search:
+                queryset = queryset.filter(name__icontains=search)
+            
+            # Optional brand filter
+            brand = request.query_params.get('brand', None)
+            if brand:
+                queryset = queryset.filter(brand__icontains=brand)
             
             serializer = ItemSerializer(queryset, many=True)
             
@@ -190,74 +523,103 @@ class ItemViewset(AuditLogMixin,viewsets.ViewSet):
                 request=request,
                 action='READ',
                 model_name='Item',
-                record_id=f'category_{category_id}'
+                record_id=f'store_{store_id}_category_{category_id}'
             )
             
-            return Response(serializer.data)
+            return Response({
+                'store': {
+                    'id': store.id,
+                    'name': store.name,
+                    'location': store.location.name
+                },
+                'category': {
+                    'id': category.id,
+                    'name': category.name
+                },
+                'count': queryset.count(),
+                'items': serializer.data
+            })
             
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         
-    @action(detail=True, methods=['get'], url_path='get-item')
-    def fetch_item(self, request, pk=None):
-        """Fetch a single item"""
-        try:
-            item = get_object_or_404(Item, pk=pk)
-            serializer = ItemSerializer(item)
-            
-            # Log the read action
-            self.log_action(
-                request=request,
-                action='READ',
-                model_name='Item',
-                record_id=pk
-            )
-            
-            return Response(serializer.data)
-            
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
     @action(detail=False, methods=['post'], url_path='create-item')
     def create_item(self, request, pk=None):
-        """Create an item under a category"""
+        """Create an item under a store and category"""
         try:
-            # Get category from request data
-            category_id = request.data.get('category', None)
+            # Get store and category from request data
+            store_id = request.data.get('store_id') or request.data.get('store') or request.query_params.get('store_id')
+            category_id = request.data.get('category_id') or request.data.get('category') or request.query_params.get('category_id')
+            
+            # Validate required fields
+            if not store_id:
+                return Response({
+                    "error": "Store id is required"
+                }, status=status.HTTP_400_BAD_REQUEST)
             
             if not category_id:
-                return Response({"error": "Category id is required"}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({
+                    "error": "Category id is required"
+                }, status=status.HTTP_400_BAD_REQUEST)
             
+            # Verify store exists and is active
+            store = get_object_or_404(Store, pk=store_id, is_active=True)
             
-            # Verify category exists and belongs to the company
+            # Verify category exists
             category = get_object_or_404(Category, pk=category_id)
             
+            # Prepare data for serializer
+            item_data = request.data.copy()
+            item_data['store'] = store_id
+            item_data['category'] = category_id
+            
             # Create the item
-            serializer = ItemSerializer(data=request.data)
+            serializer = ItemSerializer(data=item_data)
             if serializer.is_valid():
-                item = serializer.save()
-                
-                # Log the create action
-                self.log_action(
-                    request=request,
-                    action='CREATE',
-                    model_name='Item',
-                    record_id=item.id
-                )
-                
-                return Response(serializer.data, status=status.HTTP_201_CREATED)
+                with transaction.atomic():
+                    item = serializer.save()
+                    
+                    # Log the create action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='Item',
+                        record_id=str(item.id),
+                        changes=serializer.data
+                    )
+                    
+                    return Response({
+                        'success': True,
+                        'message': 'Item created successfully',
+                        'item': serializer.data
+                    }, status=status.HTTP_201_CREATED)
             else:
-                return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                return Response({
+                    'success': False,
+                    'error': 'Validation failed',
+                    'errors': serializer.errors
+                }, status=status.HTTP_400_BAD_REQUEST)
                 
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-
-    @action(detail=True,methods=['patch'],url_path='update-item')
-    def update_item(self,request,pk=None):
+    @action(detail=True, methods=['patch'], url_path='update-item')
+    def update_item(self, request, pk=None):
         """Update an existing item"""
         try:
-            item = get_object_or_404(Item, pk=pk)
+            store_id = request.query_params.get('store_id', None)
+            
+            if not store_id:
+                return Response({
+                    "error": "Store id is required"
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Verify store exists and is active
+            store = get_object_or_404(Store, pk=store_id, is_active=True)
+            
+            # Get item for this store
+            item = get_object_or_404(Item, pk=pk, store_id=store_id)
             
             # Get old data for change tracking
             old_data = ItemSerializer(item).data
@@ -265,10 +627,10 @@ class ItemViewset(AuditLogMixin,viewsets.ViewSet):
             serializer = ItemSerializer(item, data=request.data, partial=True)
             if serializer.is_valid():
                 with transaction.atomic():
-                    serializer.save()
+                    updated_item = serializer.save()
                     
                     # Get new data and compare for changes
-                    new_data = serializer.data
+                    new_data = ItemSerializer(updated_item).data
                     changes = self._get_changes(old_data, new_data)
                     
                     # Log the update action
@@ -280,23 +642,68 @@ class ItemViewset(AuditLogMixin,viewsets.ViewSet):
                         changes=changes
                     )
                     
-                    return Response(serializer.data)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                    return Response({
+                        'success': True,
+                        'message': 'Item updated successfully',
+                        'item': new_data
+                    })
+            
+            return Response({
+                'success': False,
+                'error': 'Validation failed',
+                'errors': serializer.errors
+            }, status=status.HTTP_400_BAD_REQUEST)
+            
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         
-    @action(detail=True, methods=['delete'],url_path='delete-item')
+    @action(detail=True, methods=['delete'], url_path='delete-item')
     def delete_item(self, request, pk=None):
-
-        """Delete a category"""
+        """Delete an item (soft delete)"""
         try:
-            item = get_object_or_404(Item, pk=pk)
+            store_id = request.query_params.get('store_id', None)
+            
+            if not store_id:
+                return Response({
+                    "error": "Store id is required"
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Verify store exists and is active
+            store = get_object_or_404(Store, pk=store_id, is_active=True)
+            
+            # Get item for this store
+            item = get_object_or_404(Item, pk=pk, store_id=store_id)
+            
+            # Check if item is already inactive
+            if not item.is_active:
+                return Response({
+                    'success': False,
+                    'message': 'Item is already deleted'
+                }, status=status.HTTP_200_OK)
+            
+            # Check if item has pending assignments/requests
+            pending_requests = item.item_requests.filter(status='pending').count() if hasattr(item, 'item_requests') else 0
+            active_assignments = item.assignments.filter(status='assigned').count() if hasattr(item, 'assignments') else 0
+            
+            if pending_requests > 0 or active_assignments > 0:
+                return Response({
+                    'success': False,
+                    'error': 'Cannot delete item with pending requests or active assignments',
+                    'details': {
+                        'pending_requests': pending_requests,
+                        'active_assignments': active_assignments
+                    },
+                    'message': 'Please handle all pending requests and assignments before deleting'
+                }, status=status.HTTP_400_BAD_REQUEST)
             
             # Get data for logging before deleting
             item_data = ItemSerializer(item).data
+            item_name = item.name
             
             with transaction.atomic():
-                item.delete()
+                # Soft delete the item
+                item.is_active = False
+                item.save()
                 
                 # Log the delete action
                 self.log_action(
@@ -307,7 +714,57 @@ class ItemViewset(AuditLogMixin,viewsets.ViewSet):
                     changes=item_data
                 )
                 
-                return Response(status=status.HTTP_204_NO_CONTENT)
+                return Response({
+                    'success': True,
+                    'message': 'Item deleted successfully',
+                    'details': {
+                        'item_name': item_name
+                    }
+                }, status=status.HTTP_200_OK)
+                
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=False, methods=['get'], url_path='get-by-store')
+    def fetch_by_store(self, request):
+        """Fetch all items for a specific store"""
+        store_id = request.query_params.get('store_id', None)
+        
+        if not store_id:
+            return Response({
+                "error": "Store id is required"
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            # Verify store exists and is active
+            store = get_object_or_404(Store, pk=store_id, is_active=True)
+            
+            # Get all items for this store
+            queryset = self.get_queryset().filter(store_id=store_id)
+            
+            # Optional category filter
+            category_id = request.query_params.get('category_id')
+            if category_id:
+                queryset = queryset.filter(category_id=category_id)
+            
+            # Optional search
+            search = request.query_params.get('search')
+            if search:
+                queryset = queryset.filter(name__icontains=search)
+            
+            serializer = ItemSerializer(queryset, many=True)
+            
+            return Response({
+                'store': {
+                    'id': store.id,
+                    'name': store.name,
+                    'location': store.location.name,
+                    'company': store.company.name
+                },
+                'count': queryset.count(),
+                'items': serializer.data
+            })
+            
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         
@@ -319,7 +776,11 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
     permission_classes = [AllowAny]
 
     def get_queryset(self):
-        return ItemRequest.objects.all()
+        return ItemRequest.objects.select_related('employee', 'location', 'item', 'item__store').all()
+
+    def get_serializer(self, *args, **kwargs):
+        """Get serializer instance"""
+        return ItemRequestSerializer(*args, **kwargs)
 
     @action(detail=False, methods=['get'], url_path='get-all-requests')
     def fetch_all(self, request, pk=None):
@@ -330,11 +791,15 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         if employee_id:
             queryset = queryset.filter(employee_id=employee_id)
         
+        location_id = request.query_params.get('location_id', None)
+        if location_id:
+            queryset = queryset.filter(location_id=location_id)
+        
         status_filter = request.query_params.get('status', None)
         if status_filter:
             queryset = queryset.filter(status=status_filter)
         
-        serializer = ItemRequestSerializer(queryset, many=True)
+        serializer = self.get_serializer(queryset, many=True)
         
         self.log_action(
             request=request,
@@ -343,18 +808,21 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             record_id='all'
         )
         
-        return Response(serializer.data)
+        return Response({
+            'count': queryset.count(),
+            'requests': serializer.data
+        })
 
     @action(detail=True, methods=['get'], url_path='get-request')
     def fetch_request(self, request, pk=None):
         """Fetch a single item request"""
         try:
             item_request = get_object_or_404(ItemRequest, pk=pk)
-            serializer = ItemRequestSerializer(item_request)
+            serializer = self.get_serializer(item_request)
             
             self.log_action(
                 request=request,
-                action='read',
+                action='READ',
                 model_name='ItemRequest',
                 record_id=pk
             )
@@ -367,20 +835,61 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
     def create_request(self, request, pk=None):
         """Create a new item request"""
         try:
-            serializer = ItemRequestSerializer(data=request.data)
+            # Validate required fields
+            employee_id = request.data.get('employee')
+            item_id = request.data.get('item')
+            location_id=request.data.get('location')
+            
+            if not employee_id:
+                return Response({
+                    "error": "Employee is required"
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            if not item_id:
+                return Response({
+                    "error": "Item is required"
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+            if not location_id:
+                return Response({
+                    "error":"Location is required"
+                })
+            
+            # Validate employee exists
+            employee = get_object_or_404(EmployeeBasicInformation, pk=employee_id)
+            
+            # Validate item exists and is active
+            item = get_object_or_404(Item, pk=item_id, is_active=True)
+            
+            # Validate location if provided
+            location_id = request.data.get('location')
+            if location_id:
+                location = get_object_or_404(CompanyLocation, pk=location_id)
+            
+            serializer = self.get_serializer(data=request.data)
             if serializer.is_valid():
-                item_request = serializer.save()
-                
-                self.log_action(
-                    request=request,
-                    action='CREATE',
-                    model_name='ItemRequest',
-                    record_id=item_request.id
-                )
-                
-                return Response(serializer.data, status=status.HTTP_201_CREATED)
+                with transaction.atomic():
+                    item_request = serializer.save()
+                    
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='ItemRequest',
+                        record_id=str(item_request.id),
+                        changes=serializer.data
+                    )
+                    
+                    return Response({
+                        'success': True,
+                        'message': 'Item request created successfully',
+                        'request': serializer.data
+                    }, status=status.HTTP_201_CREATED)
             else:
-                return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                return Response({
+                    'success': False,
+                    'error': 'Validation failed',
+                    'errors': serializer.errors
+                }, status=status.HTTP_400_BAD_REQUEST)
                 
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -407,7 +916,7 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             with transaction.atomic():
                 # Update request
                 item_request.status = 'approved'
-                item_request.quantity = str(approved_quantity)
+                item_request.quantity = approved_quantity
                 item_request.save(update_fields=['status', 'quantity'])
                 
                 # Update item quantity
@@ -422,18 +931,30 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                     quantity_assigned=approved_quantity,
                     status='assigned'
                 )
+                
+                # Log the approval action
+                self.log_action(
+                    request=request,
+                    action='APPROVE',
+                    model_name='ItemRequest',
+                    record_id=pk,
+                    changes={
+                        'approved_quantity': approved_quantity
+                    }
+                )
             
             # Return response
             return Response({
-                'request': ItemRequestSerializer(item_request).data,
+                'success': True,
+                'message': f'{approved_quantity} items assigned to {item_request.employee.employee_full_name()}',
+                'request': self.get_serializer(item_request).data,
                 'assignment': {
                     'assignment_id': assignment.id,
                     'employee_id': assignment.employee.employee_id,
                     'employee_name': assignment.employee.employee_full_name(),
                     'quantity_assigned': assignment.quantity_assigned,
                     'status': assignment.status
-                },
-                'message': f'{approved_quantity} items assigned to {item_request.employee.employee_full_name()}'
+                }
             })
             
         except Exception as e:
@@ -469,16 +990,28 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Add back quantity to available stock
                 item.quantity_available += approved_quantity
                 item.save(update_fields=['quantity_available'])
+                
+                # Log the reversal action
+                self.log_action(
+                    request=request,
+                    action='REVERSE',
+                    model_name='ItemRequest',
+                    record_id=pk,
+                    changes={
+                        'reversed_quantity': approved_quantity
+                    }
+                )
             
             # Return response
             return Response({
-                'request': ItemRequestSerializer(item_request).data,
+                'success': True,
+                'message': f'Approval reversed. {approved_quantity} items returned to inventory',
+                'request': self.get_serializer(item_request).data,
                 'reverse_info': {
                     'reversed_quantity': approved_quantity,
                     'new_available': item.quantity_available,
                     'assignments_deleted': assignment_count
-                },
-                'message': f'Approval reversed. {approved_quantity} items returned to inventory'
+                }
             })
             
         except Exception as e:
@@ -504,7 +1037,7 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 item_request.status = 'rejected'
                 item_request.save()
                 
-                # Log the action with reason if provided
+                # Log the action with reason
                 self.log_action(
                     request=request,
                     action='REJECT',
@@ -516,14 +1049,14 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                     }
                 )
             
-            serializer = ItemRequestSerializer(item_request)
             return Response({
-                'request': serializer.data,
+                'success': True,
+                'message': 'Request rejected successfully',
+                'request': self.get_serializer(item_request).data,
                 'rejection_info': {
                     'rejected_quantity': item_request.quantity,
                     'reason': rejection_reason if rejection_reason else 'No reason provided'
-                },
-                'message': 'Request rejected successfully'
+                }
             })
             
         except Exception as e:
@@ -539,23 +1072,44 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({"error": "Only pending requests can be updated"}, 
                               status=status.HTTP_400_BAD_REQUEST)
             
-            serializer = ItemRequestSerializer(item_request, data=request.data, partial=True)
+            # Get old data for change tracking
+            old_data = self.get_serializer(item_request).data
+            
+            serializer = self.get_serializer(item_request, data=request.data, partial=True)
             if serializer.is_valid():
-                serializer.save()
-                
-                self.log_action(
-                    request=request,
-                    action='UPDATE',
-                    model_name='ItemRequest',
-                    record_id=pk
-                )
-                
-                return Response(serializer.data)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                with transaction.atomic():
+                    updated_request = serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = self.get_serializer(updated_request).data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='ItemRequest',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response({
+                        'success': True,
+                        'message': 'Item request updated successfully',
+                        'request': new_data
+                    })
+            
+            return Response({
+                'success': False,
+                'error': 'Validation failed',
+                'errors': serializer.errors
+            }, status=status.HTTP_400_BAD_REQUEST)
+            
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         
-
+    @action(detail=False,methods=['post'],url_path='return-item')
+    def returned_item(self,request,pk=None):
+        pass
 from django.db.models import Q
 
 import logging
