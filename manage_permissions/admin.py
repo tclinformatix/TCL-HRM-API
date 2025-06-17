@@ -23,7 +23,8 @@ class FeatureAdmin(admin.ModelAdmin):
             'fields': ('name', 'description')
         }),
         ('Hierarchy', {
-            'fields': ('parent_feature',)
+            'fields': ('parent_feature',),
+            'description': 'Select parent feature for hierarchical organization. When users get permissions on child features, they automatically get view access to parent features.'
         }),
         ('Status', {
             'fields': ('is_active',)
@@ -33,7 +34,7 @@ class FeatureAdmin(admin.ModelAdmin):
     def get_children_count(self, obj):
         count = Feature.objects.filter(parent_feature=obj).count()
         if count > 0:
-            url = reverse('admin:permissions_feature_changelist')
+            url = reverse('admin:manage_permissions_feature_changelist')
             return format_html(
                 '<a href="{}?parent_feature__id__exact={}">{} children</a>',
                 url, obj.id, count
@@ -44,7 +45,7 @@ class FeatureAdmin(admin.ModelAdmin):
     def get_permissions_count(self, obj):
         count = obj.permissions.count()
         if count > 0:
-            url = reverse('admin:permissions_permission_changelist')
+            url = reverse('admin:manage_permissions_permission_changelist')
             return format_html(
                 '<a href="{}?feature__id__exact={}">{} permissions</a>',
                 url, obj.id, count
@@ -70,7 +71,7 @@ class ActionAdmin(admin.ModelAdmin):
     def get_permissions_count(self, obj):
         count = obj.permissions.count()
         if count > 0:
-            url = reverse('admin:permissions_permission_changelist')
+            url = reverse('admin:manage_permissions_permission_changelist')
             return format_html(
                 '<a href="{}?actions__id__exact={}">{} permissions</a>',
                 url, obj.id, count
@@ -80,11 +81,11 @@ class ActionAdmin(admin.ModelAdmin):
 
 @admin.register(Permission)
 class PermissionAdmin(admin.ModelAdmin):
-    list_display = ['pk', 'get_permission_name', 'feature', 'get_actions_display', 'is_active', 'created_at']
-    list_filter = ['is_active', 'feature', 'actions', 'created_at']
-    search_fields = ['permission_name', 'feature__name', 'description']
+    list_display = ['pk', 'get_permission_name', 'feature', 'get_actions_display', 'get_companies_display', 'get_auto_generated_status', 'is_active', 'created_at']
+    list_filter = ['is_active', 'feature', 'actions', 'company', 'created_at']
+    search_fields = ['permission_name', 'feature__name', 'description', 'company__name']
     autocomplete_fields = ['feature']
-    filter_horizontal = ['actions']
+    filter_horizontal = ['actions', 'company']
     ordering = ['feature__name', 'permission_name']
     list_editable = ['is_active']
     
@@ -93,7 +94,12 @@ class PermissionAdmin(admin.ModelAdmin):
             'fields': ('permission_name', 'description')
         }),
         ('Permission Definition', {
-            'fields': ('feature', 'actions')
+            'fields': ('feature', 'actions'),
+            'description': 'Define what feature and actions this permission covers.'
+        }),
+        ('Company Scope', {
+            'fields': ('company',),
+            'description': 'Select which companies this permission applies to. Leave empty for global permissions.'
         }),
         ('Status', {
             'fields': ('is_active',)
@@ -101,7 +107,10 @@ class PermissionAdmin(admin.ModelAdmin):
     )
     
     def get_permission_name(self, obj):
-        return obj.permission_name or f"Permission {obj.pk}"
+        name = obj.permission_name or f"Permission {obj.pk}"
+        if obj.permission_name and obj.permission_name.startswith('[Auto]'):
+            return format_html('<span style="color: #888; font-style: italic;">{}</span>', name)
+        return name
     get_permission_name.short_description = 'Permission Name'
     
     def get_actions_display(self, obj):
@@ -115,8 +124,25 @@ class PermissionAdmin(admin.ModelAdmin):
             return "Error loading actions"
     get_actions_display.short_description = 'Actions'
     
+    def get_companies_display(self, obj):
+        try:
+            companies = obj.company.all()[:2]  # Show first 2 companies
+            company_names = [company.name for company in companies]
+            if obj.company.count() > 2:
+                company_names.append(f"... (+{obj.company.count() - 2} more)")
+            return ", ".join(company_names) if company_names else "Global"
+        except:
+            return "Error loading companies"
+    get_companies_display.short_description = 'Companies'
+    
+    def get_auto_generated_status(self, obj):
+        if obj.permission_name and obj.permission_name.startswith('[Auto]'):
+            return format_html('<span style="color: #ff9800;">Auto-Generated</span>')
+        return format_html('<span style="color: #4caf50;">Manual</span>')
+    get_auto_generated_status.short_description = 'Type'
+    
     def get_queryset(self, request):
-        return super().get_queryset(request).select_related('feature').prefetch_related('actions')
+        return super().get_queryset(request).select_related('feature').prefetch_related('actions', 'company')
 
 @admin.register(Role)
 class RoleAdmin(admin.ModelAdmin):
@@ -131,7 +157,8 @@ class RoleAdmin(admin.ModelAdmin):
             'fields': ('name', 'description')
         }),
         ('Settings', {
-            'fields': ('is_active', 'is_system_role')
+            'fields': ('is_active', 'is_system_role'),
+            'description': 'System roles cannot be deleted and have special protection.'
         }),
     )
     
@@ -139,14 +166,19 @@ class RoleAdmin(admin.ModelAdmin):
         try:
             # Count permissions through RolePermission
             total_permissions = 0
+            auto_generated = 0
             for role_perm in obj.role_permissions.all():
                 total_permissions += role_perm.permission.count()
+                auto_generated += role_perm.permission.filter(permission_name__startswith='[Auto]').count()
             
             if total_permissions > 0:
-                url = reverse('admin:permissions_rolepermission_changelist')
+                url = reverse('admin:manage_permissions_rolepermission_changelist')
+                display_text = f"{total_permissions} permissions"
+                if auto_generated > 0:
+                    display_text += f" ({auto_generated} auto)"
                 return format_html(
-                    '<a href="{}?role__id__exact={}">{} permissions</a>',
-                    url, obj.id, total_permissions
+                    '<a href="{}?role__id__exact={}">{}</a>',
+                    url, obj.id, display_text
                 )
             return "0"
         except:
@@ -159,7 +191,7 @@ class RoleAdmin(admin.ModelAdmin):
             count = UserRole.objects.filter(role=obj, is_active=True).count()
             
             if count > 0:
-                url = reverse('admin:permissions_userrole_changelist')
+                url = reverse('admin:manage_permissions_userrole_changelist')
                 return format_html(
                     '<a href="{}?role__id__exact={}">{} users</a>',
                     url, obj.id, count
@@ -180,9 +212,9 @@ class RoleAdmin(admin.ModelAdmin):
 
 @admin.register(RolePermission)
 class RolePermissionAdmin(admin.ModelAdmin):
-    list_display = ['pk', 'role', 'get_permissions_count', 'granted_by', 'created_at']
+    list_display = ['pk', 'role', 'get_permissions_summary', 'get_auto_generated_count', 'granted_by', 'created_at']
     list_filter = ['role', 'created_at', 'granted_by']
-    search_fields = ['role__name']
+    search_fields = ['role__name', 'permission__permission_name', 'permission__feature__name']
     autocomplete_fields = ['role', 'granted_by']
     filter_horizontal = ['permission']
     ordering = ['role__name']
@@ -193,7 +225,8 @@ class RolePermissionAdmin(admin.ModelAdmin):
             'fields': ('role',)
         }),
         ('Permissions', {
-            'fields': ('permission',)
+            'fields': ('permission',),
+            'description': 'When assigning permissions to child features, parent view permissions will be automatically created.'
         }),
         ('Audit Information', {
             'fields': ('granted_by', 'created_at', 'updated_at'),
@@ -201,13 +234,30 @@ class RolePermissionAdmin(admin.ModelAdmin):
         }),
     )
     
-    def get_permissions_count(self, obj):
+    def get_permissions_summary(self, obj):
         try:
-            count = obj.permission.count()
-            return f"{count} permissions"
+            total_count = obj.permission.count()
+            manual_count = obj.permission.exclude(permission_name__startswith='[Auto]').count()
+            auto_count = obj.permission.filter(permission_name__startswith='[Auto]').count()
+            
+            summary = f"{total_count} total"
+            if auto_count > 0:
+                summary += f" ({manual_count} manual, {auto_count} auto)"
+            
+            return summary
         except:
             return "Error"
-    get_permissions_count.short_description = 'Permissions Count'
+    get_permissions_summary.short_description = 'Permissions Summary'
+    
+    def get_auto_generated_count(self, obj):
+        try:
+            auto_count = obj.permission.filter(permission_name__startswith='[Auto]').count()
+            if auto_count > 0:
+                return format_html('<span style="color: #ff9800;">{} auto-generated</span>', auto_count)
+            return "0"
+        except:
+            return "Error"
+    get_auto_generated_count.short_description = 'Auto-Generated'
     
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('role', 'granted_by').prefetch_related('permission')
@@ -219,9 +269,9 @@ class RolePermissionAdmin(admin.ModelAdmin):
 
 @admin.register(UserRole)
 class UserRoleAdmin(admin.ModelAdmin):
-    list_display = ['pk', 'user', 'get_roles_count', 'is_active', 'effective_from', 'effective_to', 'assigned_by']
+    list_display = ['pk', 'user', 'get_roles_summary', 'is_active', 'effective_from', 'effective_to', 'assigned_by']
     list_filter = ['is_active', 'effective_from', 'assigned_by']
-    search_fields = ['user__username', 'user__email']
+    search_fields = ['user__username', 'user__email', 'role__name']
     autocomplete_fields = ['user', 'assigned_by']
     filter_horizontal = ['role']
     ordering = ['user__username']
@@ -233,7 +283,8 @@ class UserRoleAdmin(admin.ModelAdmin):
             'fields': ('user',)
         }),
         ('Roles', {
-            'fields': ('role',)
+            'fields': ('role',),
+            'description': 'Assigning roles will automatically create parent view permissions for any child feature permissions.'
         }),
         ('Effective Period', {
             'fields': ('effective_from', 'effective_to')
@@ -248,7 +299,7 @@ class UserRoleAdmin(admin.ModelAdmin):
         }),
     )
     
-    def get_roles_count(self, obj):
+    def get_roles_summary(self, obj):
         try:
             count = obj.role.count()
             roles_list = ", ".join([role.name for role in obj.role.all()[:2]])
@@ -257,7 +308,7 @@ class UserRoleAdmin(admin.ModelAdmin):
             return f"{count} roles: {roles_list}" if roles_list else f"{count} roles"
         except:
             return "Error loading roles"
-    get_roles_count.short_description = 'Assigned Roles'
+    get_roles_summary.short_description = 'Assigned Roles'
     
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('user', 'assigned_by').prefetch_related('role')
@@ -269,9 +320,9 @@ class UserRoleAdmin(admin.ModelAdmin):
 
 @admin.register(UserPermission)
 class UserPermissionAdmin(admin.ModelAdmin):
-    list_display = ['pk', 'user', 'get_permissions_count', 'permission_type', 'is_active', 'effective_from', 'effective_to', 'assigned_by']
+    list_display = ['pk', 'user', 'get_permissions_summary', 'permission_type', 'get_auto_generated_count', 'is_active', 'effective_from', 'effective_to', 'assigned_by']
     list_filter = ['permission_type', 'is_active', 'effective_from', 'assigned_by']
-    search_fields = ['user__username', 'user__email', 'reason']
+    search_fields = ['user__username', 'user__email', 'reason', 'permission__permission_name', 'permission__feature__name']
     autocomplete_fields = ['user', 'assigned_by']
     filter_horizontal = ['permission']
     ordering = ['user__username']
@@ -283,7 +334,8 @@ class UserPermissionAdmin(admin.ModelAdmin):
             'fields': ('user', 'permission_type')
         }),
         ('Permissions', {
-            'fields': ('permission',)
+            'fields': ('permission',),
+            'description': 'Direct permission assignments. Assigning permissions to child features will automatically create parent view permissions.'
         }),
         ('Effective Period', {
             'fields': ('effective_from', 'effective_to')
@@ -301,21 +353,41 @@ class UserPermissionAdmin(admin.ModelAdmin):
         }),
     )
     
-    def get_permissions_count(self, obj):
+    def get_permissions_summary(self, obj):
         try:
-            count = obj.permission.count()
+            total_count = obj.permission.count()
+            manual_count = obj.permission.exclude(permission_name__startswith='[Auto]').count()
+            auto_count = obj.permission.filter(permission_name__startswith='[Auto]').count()
+            
             permissions_list = []
             for perm in obj.permission.all()[:2]:
                 perm_name = perm.permission_name or f"{perm.feature.name}-Permission"
+                if perm.permission_name and perm.permission_name.startswith('[Auto]'):
+                    perm_name = f"[Auto] {perm.feature.name}"
                 permissions_list.append(perm_name)
             
             permissions_display = ", ".join(permissions_list)
             if obj.permission.count() > 2:
                 permissions_display += f" ... (+{obj.permission.count() - 2} more)"
-            return f"{count} permissions: {permissions_display}" if permissions_display else f"{count} permissions"
+            
+            summary = f"{total_count} permissions: {permissions_display}" if permissions_display else f"{total_count} permissions"
+            if auto_count > 0:
+                summary += f" ({auto_count} auto)"
+            
+            return summary
         except:
             return "Error loading permissions"
-    get_permissions_count.short_description = 'Direct Permissions'
+    get_permissions_summary.short_description = 'Direct Permissions'
+    
+    def get_auto_generated_count(self, obj):
+        try:
+            auto_count = obj.permission.filter(permission_name__startswith='[Auto]').count()
+            if auto_count > 0:
+                return format_html('<span style="color: #ff9800;">{} auto-generated</span>', auto_count)
+            return "0"
+        except:
+            return "Error"
+    get_auto_generated_count.short_description = 'Auto-Generated'
     
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('user', 'assigned_by').prefetch_related('permission__feature')
@@ -328,4 +400,7 @@ class UserPermissionAdmin(admin.ModelAdmin):
 # Custom Admin Site Configuration
 admin.site.site_header = "HRM Permissions Administration"
 admin.site.site_title = "HRM Permissions Admin"
-admin.site.index_title = "Permissions Management"
+admin.site.index_title = "Permissions Management - With Hierarchical Support"
+
+# Add help text for hierarchical permissions
+admin.site.site_url = None  # Remove "View site" link if not needed
