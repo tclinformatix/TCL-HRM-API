@@ -515,7 +515,7 @@ class SalaryStructureAdvancedViewSetTestCase(BasePayrollTestCase):
     
     def test_copy_structure_utils_directly(self):
         """Test the utils copy function directly"""
-        from service_payroll.utils import SalaryStructureUtils
+        from service_payroll.utils_salary_structure import SalaryStructureUtils
         
         # Test the utility function directly
         try:

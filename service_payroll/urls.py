@@ -337,6 +337,56 @@ salary_advance_routes = [
          name='salary-advance-pending-recoveries'),
 ]
 
+# PayrollRun routes
+payroll_run_routes = [
+    # Basic CRUD operations
+    path('fetch-all/', PayrollRunViewSet.as_view({'get': 'fetch_all'}), name='payroll-run-fetch-all'),
+    path('<int:pk>/fetch-payroll-run/', PayrollRunViewSet.as_view({'get': 'fetch_payroll_run'}),
+         name='payroll-run-fetch'),
+    path('create/', PayrollRunViewSet.as_view({'post': 'create_payroll_run'}), name='payroll-run-create'),
+    path('<int:pk>/update/', PayrollRunViewSet.as_view({'put': 'update_payroll_run'}), name='payroll-run-update'),
+    path('<int:pk>/delete/', PayrollRunViewSet.as_view({'delete': 'delete_payroll_run'}), name='payroll-run-delete'),
+
+    # Payroll processing operations
+    path('<int:pk>/calculate/', PayrollRunViewSet.as_view({'post': 'calculate_payroll'}), name='payroll-run-calculate'),
+    path('<int:pk>/approve/', PayrollRunViewSet.as_view({'post': 'approve_payroll'}), name='payroll-run-approve'),
+    path('<int:pk>/finalize/', PayrollRunViewSet.as_view({'post': 'finalize_payroll'}), name='payroll-run-finalize'),
+    path('<int:pk>/mark-paid/', PayrollRunViewSet.as_view({'post': 'mark_as_paid'}), name='payroll-run-mark-paid'),
+
+    # Summary and reporting
+    path('<int:pk>/summary/', PayrollRunViewSet.as_view({'get': 'get_payroll_summary'}), name='payroll-run-summary'),
+
+    # Bulk operations
+    path('bulk-action/', PayrollRunViewSet.as_view({'post': 'bulk_action'}), name='payroll-run-bulk-action'),
+]
+
+# PayrollRecord routes
+payroll_record_routes = [
+    # Basic CRUD operations
+    path('fetch-all/', PayrollRecordViewSet.as_view({'get': 'fetch_all'}), name='payroll-record-fetch-all'),
+    path('<int:pk>/fetch-payroll-record/', PayrollRecordViewSet.as_view({'get': 'fetch_payroll_record'}),
+         name='payroll-record-fetch'),
+    path('<int:pk>/update/', PayrollRecordViewSet.as_view({'put': 'update_payroll_record'}),
+         name='payroll-record-update'),
+]
+
+# PaymentMethod routes
+payment_method_routes = [
+    # Basic CRUD operations
+    path('fetch-all/', PaymentMethodViewSet.as_view({'get': 'fetch_all'}), name='payment-method-fetch-all'),
+    path('<int:pk>/fetch-payment-method/', PaymentMethodViewSet.as_view({'get': 'fetch_payment_method'}),
+         name='payment-method-fetch'),
+    path('create/', PaymentMethodViewSet.as_view({'post': 'create_payment_method'}), name='payment-method-create'),
+    path('<int:pk>/update/', PaymentMethodViewSet.as_view({'put': 'update_payment_method'}),
+         name='payment-method-update'),
+    path('<int:pk>/delete/', PaymentMethodViewSet.as_view({'delete': 'delete_payment_method'}),
+         name='payment-method-delete'),
+
+    # Special operations
+    path('<int:pk>/set-primary/', PaymentMethodViewSet.as_view({'post': 'set_as_primary'}),
+         name='payment-method-set-primary'),
+]
+
 # Main URL patterns
 urlpatterns = [
     path('payroll-settings/', include(payroll_settings_routes)),
@@ -364,5 +414,14 @@ urlpatterns = [
     path('calculator/', include(loan_calculator_routes)),
     path('reports/', include(loan_reporting_routes)),
     path('salary-advances/', include(salary_advance_routes)),
+
+    # Payroll Run URLs
+    path('payroll-runs/', include(payroll_run_routes)),
+
+    # Payroll Record URLs
+    path('payroll-records/', include(payroll_record_routes)),
+
+    # Payment Method URLs
+    path('payment-methods/', include(payment_method_routes)),
     
 ]

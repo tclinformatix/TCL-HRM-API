@@ -2315,3 +2315,369 @@ class SalaryAdvanceRecoverySerializer(serializers.ModelSerializer):
 
         instance.save()
         return instance
+
+
+class PayrollRunSerializer(serializers.ModelSerializer):
+    """Serializer for PayrollRun model"""
+
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
+    approved_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PayrollRun
+        fields = [
+            'id', 'company', 'company_name', 'pay_period', 'pay_period_name',
+            'run_name', 'total_employees', 'total_gross_pay', 'total_deductions',
+            'total_net_pay', 'status', 'calculation_started_at',
+            'calculation_completed_at', 'approved_at', 'finalized_at',
+            'approved_by', 'approved_by_name', 'notes', 'created_at', 'updated_at'
+        ]
+        read_only_fields = [
+            'id', 'total_employees', 'total_gross_pay', 'total_deductions',
+            'total_net_pay', 'calculation_started_at', 'calculation_completed_at',
+            'approved_at', 'finalized_at', 'created_at', 'updated_at'
+        ]
+
+    def get_approved_by_name(self, obj):
+        if obj.approved_by:
+            return f"{obj.approved_by.employee_first_name} {obj.approved_by.employee_last_name}"
+        return None
+
+    def validate(self, data):
+        company = data.get('company')
+        pay_period = data.get('pay_period')
+
+        # Validate unique constraint
+        if self.instance is None:  # Creating new record
+            if PayrollRun.objects.filter(company=company, pay_period=pay_period).exists():
+                raise serializers.ValidationError(
+                    "A payroll run already exists for this company and pay period."
+                )
+
+        # Validate pay period status
+        if pay_period and pay_period.status not in ['OPEN', 'PROCESSING']:
+            raise serializers.ValidationError(
+                "Cannot create payroll run for closed or finalized pay period."
+            )
+
+        return data
+
+
+class PayrollLineItemSerializer(serializers.ModelSerializer):
+    """Serializer for PayrollLineItem model"""
+
+    allowance_type_name = serializers.CharField(source='allowance_type.allowance_name', read_only=True)
+    deduction_type_name = serializers.CharField(source='deduction_type.deduction_name', read_only=True)
+
+    class Meta:
+        model = PayrollLineItem
+        fields = [
+            'id', 'payroll_record', 'line_item_type', 'description', 'amount',
+            'allowance_type', 'allowance_type_name', 'deduction_type',
+            'deduction_type_name', 'overtime_record', 'bonus_record',
+            'loan', 'advance', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def validate(self, data):
+        line_item_type = data.get('line_item_type')
+
+        # Validate related objects based on line item type
+        if line_item_type == 'ALLOWANCE' and not data.get('allowance_type'):
+            raise serializers.ValidationError(
+                "allowance_type is required for ALLOWANCE line items."
+            )
+
+        if line_item_type == 'DEDUCTION' and not data.get('deduction_type'):
+            raise serializers.ValidationError(
+                "deduction_type is required for DEDUCTION line items."
+            )
+
+        if line_item_type == 'OVERTIME' and not data.get('overtime_record'):
+            raise serializers.ValidationError(
+                "overtime_record is required for OVERTIME line items."
+            )
+
+        if line_item_type == 'BONUS' and not data.get('bonus_record'):
+            raise serializers.ValidationError(
+                "bonus_record is required for BONUS line items."
+            )
+
+        if line_item_type == 'LOAN' and not data.get('loan'):
+            raise serializers.ValidationError(
+                "loan is required for LOAN line items."
+            )
+
+        if line_item_type == 'ADVANCE' and not data.get('advance'):
+            raise serializers.ValidationError(
+                "advance is required for ADVANCE line items."
+            )
+
+        return data
+
+
+class PayrollRecordSerializer(serializers.ModelSerializer):
+    """Serializer for PayrollRecord model"""
+
+    employee_name = serializers.SerializerMethodField()
+    employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
+    line_items = PayrollLineItemSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = PayrollRecord
+        fields = [
+            'id', 'payroll_run', 'employee', 'employee_name', 'employee_id_display',
+            'base_salary', 'total_allowances', 'total_overtime', 'total_bonuses',
+            'gross_salary', 'total_deductions', 'tax_deductions', 'loan_deductions',
+            'advance_deductions', 'net_salary', 'total_working_days', 'days_worked',
+            'days_absent', 'days_on_leave', 'overtime_hours', 'is_paid',
+            'payment_date', 'remarks', 'line_items', 'created_at', 'updated_at'
+        ]
+        read_only_fields = [
+            'id', 'gross_salary', 'net_salary', 'created_at', 'updated_at'
+        ]
+
+    def get_employee_name(self, obj):
+        return f"{obj.employee.employee_first_name} {obj.employee.employee_last_name}"
+
+    def validate(self, data):
+        payroll_run = data.get('payroll_run', getattr(self.instance, 'payroll_run', None))
+        employee = data.get('employee', getattr(self.instance, 'employee', None))
+
+        # Validate unique constraint
+        if self.instance is None and payroll_run and employee:
+            if PayrollRecord.objects.filter(payroll_run=payroll_run, employee=employee).exists():
+                raise serializers.ValidationError(
+                    "A payroll record already exists for this employee in this payroll run."
+                )
+
+        # Validate payroll run status
+        if payroll_run and payroll_run.status in ['FINALIZED', 'PAID', 'CANCELLED']:
+            raise serializers.ValidationError(
+                "Cannot modify payroll records for finalized, paid, or cancelled payroll runs."
+            )
+
+        # Validate working days
+        total_working_days = data.get('total_working_days', 0)
+        days_worked = data.get('days_worked', 0)
+        days_absent = data.get('days_absent', 0)
+        days_on_leave = data.get('days_on_leave', 0)
+
+        if days_worked + days_absent + days_on_leave > total_working_days:
+            raise serializers.ValidationError(
+                "Sum of days worked, absent, and on leave cannot exceed total working days."
+            )
+
+        return data
+
+
+class PayrollRecordDetailSerializer(PayrollRecordSerializer):
+    """Detailed serializer for PayrollRecord with all related data"""
+
+    payroll_run_details = PayrollRunSerializer(source='payroll_run', read_only=True)
+    employee_details = serializers.SerializerMethodField()
+
+    class Meta(PayrollRecordSerializer.Meta):
+        fields = PayrollRecordSerializer.Meta.fields + ['payroll_run_details', 'employee_details']
+
+    def get_employee_details(self, obj):
+        return {
+            'employee_id': obj.employee.employee_id,
+            'full_name': f"{obj.employee.employee_first_name} {obj.employee.employee_last_name}",
+            'company': obj.employee.employee_company.name if obj.employee.employee_company else None,
+            'department': obj.employee.employee_department.name if obj.employee.employee_department else None,
+            'designation': obj.employee.employee_designation.title if obj.employee.employee_designation else None,
+        }
+
+
+class PaymentMethodSerializer(serializers.ModelSerializer):
+    """Serializer for PaymentMethod model"""
+
+    employee_name = serializers.SerializerMethodField()
+    employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
+    method_type_display = serializers.CharField(source='get_method_type_display', read_only=True)
+
+    class Meta:
+        model = PaymentMethod
+        fields = [
+            'id', 'employee', 'employee_name', 'employee_id_display',
+            'method_type', 'method_type_display', 'credentials',
+            'is_primary', 'is_active', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def get_employee_name(self, obj):
+        return f"{obj.employee.employee_first_name} {obj.employee.employee_last_name}"
+
+    def validate(self, data):
+        employee = data.get('employee', getattr(self.instance, 'employee', None))
+        is_primary = data.get('is_primary', False)
+        method_type = data.get('method_type')
+        credentials = data.get('credentials', {})
+
+        # Validate primary payment method uniqueness
+        if is_primary and employee:
+            existing_primary = PaymentMethod.objects.filter(
+                employee=employee, is_primary=True
+            ).exclude(pk=getattr(self.instance, 'pk', None))
+
+            if existing_primary.exists():
+                raise serializers.ValidationError(
+                    "Employee already has a primary payment method. Please set it to non-primary first."
+                )
+
+        # Validate credentials based on method type
+        required_fields = {
+            'BANK': ['bank_name', 'branch_name', 'account_number', 'routing_number', 'swift_code'],
+            'MOBILE': ['mobile_number', 'mobile_money_provider'],
+            'CHEQUE': ['cheque_number', 'bank_name'],
+            'E_WALLET': ['wallet_id', 'provider_name'],
+        }
+
+        if method_type in required_fields:
+            missing_fields = [field for field in required_fields[method_type] if not credentials.get(field)]
+            if missing_fields:
+                raise serializers.ValidationError(
+                    f"For {method_type} payment method, the following fields are required: {', '.join(missing_fields)}"
+                )
+
+        return data
+
+
+class PayrollRunListSerializer(serializers.ModelSerializer):
+    """Simple serializer for listing payroll runs"""
+
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+
+    class Meta:
+        model = PayrollRun
+        fields = [
+            'id', 'company', 'company_name', 'pay_period', 'pay_period_name',
+            'run_name', 'status', 'status_display', 'total_employees',
+            'total_net_pay', 'created_at'
+        ]
+
+
+class PayrollCalculationSerializer(serializers.Serializer):
+    """Serializer for payroll calculation requests"""
+
+    company_id = serializers.IntegerField()
+    pay_period_id = serializers.IntegerField()
+    employee_ids = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text="Optional list of employee IDs to calculate. If not provided, all active employees will be calculated."
+    )
+    include_overtime = serializers.BooleanField(default=True)
+    include_bonuses = serializers.BooleanField(default=True)
+    include_loans = serializers.BooleanField(default=True)
+    include_advances = serializers.BooleanField(default=True)
+
+    def validate_company_id(self, value):
+        try:
+            Company.objects.get(pk=value)
+        except Company.DoesNotExist:
+            raise serializers.ValidationError("Invalid company ID.")
+        return value
+
+    def validate_pay_period_id(self, value):
+        try:
+            PayPeriod.objects.get(pk=value)
+        except PayPeriod.DoesNotExist:
+            raise serializers.ValidationError("Invalid pay period ID.")
+        return value
+
+
+class PayrollSummarySerializer(serializers.Serializer):
+    """Serializer for payroll summary data"""
+
+    total_employees = serializers.IntegerField()
+    total_gross_pay = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_deductions = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_net_pay = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_allowances = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_overtime = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_bonuses = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_loan_deductions = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_advance_deductions = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_tax_deductions = serializers.DecimalField(max_digits=18, decimal_places=2)
+
+
+class PayrollApprovalSerializer(serializers.Serializer):
+    """Serializer for payroll approval requests"""
+
+    approved_by = serializers.CharField()
+    approval_notes = serializers.CharField(required=False, allow_blank=True)
+
+    def validate_approved_by(self, value):
+        try:
+            EmployeeBasicInformation.objects.get(employee_id=value)
+        except EmployeeBasicInformation.DoesNotExist:
+            raise serializers.ValidationError("Invalid employee ID for approver.")
+        return value
+
+
+class PayrollStatusUpdateSerializer(serializers.ModelSerializer):
+    """Serializer for updating payroll run status"""
+
+    class Meta:
+        model = PayrollRun
+        fields = ['status', 'notes']
+
+    def validate_status(self, value):
+        if self.instance:
+            current_status = self.instance.status
+
+            # Define valid status transitions
+            valid_transitions = {
+                'DRAFT': ['PROCESSING', 'CANCELLED'],
+                'PROCESSING': ['CALCULATED', 'CANCELLED'],
+                'CALCULATED': ['APPROVED', 'DRAFT', 'CANCELLED'],
+                'APPROVED': ['FINALIZED', 'CALCULATED', 'CANCELLED'],
+                'FINALIZED': ['PAID', 'CANCELLED'],
+                'PAID': [],  # Cannot change from paid
+                'CANCELLED': ['DRAFT']  # Can restart from cancelled
+            }
+
+            if value not in valid_transitions.get(current_status, []):
+                raise serializers.ValidationError(
+                    f"Cannot change status from {current_status} to {value}"
+                )
+
+        return value
+
+
+class BulkPayrollActionSerializer(serializers.Serializer):
+    """Serializer for bulk payroll actions"""
+
+    payroll_run_ids = serializers.ListField(child=serializers.IntegerField())
+    action = serializers.ChoiceField(choices=[
+        ('APPROVE', 'Approve'),
+        ('FINALIZE', 'Finalize'),
+        ('CANCEL', 'Cancel'),
+        ('RECALCULATE', 'Recalculate')
+    ])
+    notes = serializers.CharField(required=False, allow_blank=True)
+    approved_by = serializers.CharField(required=False)
+
+    def validate_approved_by(self, value):
+        if value:
+            try:
+                EmployeeBasicInformation.objects.get(employee_id=value)
+            except EmployeeBasicInformation.DoesNotExist:
+                raise serializers.ValidationError("Invalid employee ID for approver.")
+        return value
+
+    def validate(self, data):
+        action = data.get('action')
+        approved_by = data.get('approved_by')
+
+        if action == 'APPROVE' and not approved_by:
+            raise serializers.ValidationError(
+                "approved_by is required for APPROVE action."
+            )
+
+        return data
