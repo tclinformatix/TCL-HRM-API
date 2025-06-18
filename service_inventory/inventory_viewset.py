@@ -13,6 +13,10 @@ from .audit_utils import AuditLogMixin
 from . serializers import *
 from . models import *
 from business_company.models import Company, CompanyLocation
+import qrcode
+import io
+import base64
+from django.http import HttpResponse
 
 
 
@@ -768,7 +772,232 @@ class ItemViewset(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         
+    @action(detail=True, methods=['get'], url_path='generate-qr')
+    def generate_qr_code(self, request, pk=None):
+        """Generate QR code for an item"""
+        try:
+            store_id = request.query_params.get('store_id', None)
+            
+            if not store_id:
+                return Response({
+                    "error": "Store id is required"
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Verify store exists and is active
+            store = get_object_or_404(Store, pk=store_id, is_active=True)
+            
+            # Get item for this store
+            item = get_object_or_404(Item, pk=pk, store_id=store_id, is_active=True)
+            
+            # Create QR code data (item ID for scanning)
+            qr_data = f"ITEM:{item.id}"
+            
+            # Generate QR code
+            qr = qrcode.QRCode(
+                version=1,
+                error_correction=qrcode.constants.ERROR_CORRECT_L,
+                box_size=10,
+                border=4,
+            )
+            qr.add_data(qr_data)
+            qr.make(fit=True)
+            
+            # Create QR code image
+            qr_image = qr.make_image(fill_color="black", back_color="white")
+            
+            # Convert to base64 for API response
+            buffer = io.BytesIO()
+            qr_image.save(buffer, format='PNG')
+            qr_code_base64 = base64.b64encode(buffer.getvalue()).decode()
+            
+            # Log the action
+            self.log_action(
+                request=request,
+                action='QR_GENERATE',
+                model_name='Item',
+                record_id=pk
+            )
+            
+            return Response({
+                'success': True,
+                'item': {
+                    'id': item.id,
+                    'name': item.name,
+                    'serial_number': item.serial_number,
+                    'store': store.name
+                },
+                'qr_code': qr_code_base64,
+                'qr_data': qr_data,
+                'message': 'QR code generated successfully'
+            })
+            
+        except Exception as e:
+            return Response({
+                'error': f'Failed to generate QR code: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @action(detail=False, methods=['get'], url_path='scan-qr')
+    def scan_qr_code(self, request):
+        """Get item information from QR scan"""
+        try:
+            # Get item ID from QR scan
+            qr_data = request.query_params.get('qr_data', None)
+            item_id = request.query_params.get('item_id', None)
+            
+            if qr_data:
+                # Extract item ID from QR data (format: "ITEM:123")
+                if qr_data.startswith('ITEM:'):
+                    item_id = qr_data.replace('ITEM:', '')
+                else:
+                    return Response({
+                        'error': 'Invalid QR code format'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+            
+            if not item_id:
+                return Response({
+                    'error': 'Item ID or QR data is required'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Get item
+            item = get_object_or_404(Item, pk=item_id, is_active=True)
+            
+            # Get current assignment (if any)
+            current_assignment = item.assignments.filter(status='assigned').first()
+            assigned_to = None
+            
+            if current_assignment:
+                assigned_to = {
+                    'employee_id': current_assignment.employee.employee_id,
+                    'employee_name': current_assignment.employee.employee_full_name(),
+                    'quantity_assigned': current_assignment.quantity_assigned,
+                    'assigned_date': current_assignment.assigned_date,
+                    'department': current_assignment.employee.employee_department.name if current_assignment.employee.employee_department else None
+                }
+            
+            # Prepare response data (non-sensitive information only)
+            item_info = {
+                'item_details': {
+                    'id': item.id,
+                    'name': item.name,
+                    'description': item.description,
+                    'brand': item.brand,
+                    'model': item.model,
+                    'serial_number': item.serial_number,
+                    'category': item.category.name,
+                    'quantity_available': item.quantity_available,
+                    'total_quantity': item.total_quantity
+                },
+                'store_details': {
+                    'store_name': item.store.name,
+                    'location': item.store.location.name,
+                    'company': item.store.company.name
+                },
+                'assignment_details': assigned_to,
+                'status': {
+                    'is_available': item.quantity_available > 0,
+                    'is_assigned': current_assignment is not None,
+                    'last_updated': item.created_at
+                }
+            }
+            
+            # Log the scan action
+            self.log_action(
+                request=request,
+                action='QR_SCAN',
+                model_name='Item',
+                record_id=item_id
+            )
+            
+            return Response({
+                'success': True,
+                'scanned_item': item_info,
+                'message': 'Item information retrieved successfully'
+            })
+            
+        except Exception as e:
+            return Response({
+                'error': f'Failed to scan QR code: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @action(detail=False, methods=['get'], url_path='item-info')
+    def get_item_info(self, request):
+        """Get item information by item ID (alternative to QR scan)"""
+        try:
+            item_id = request.query_params.get('item_id', None)
+            
+            if not item_id:
+                return Response({
+                    'error': 'Item ID is required'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Get item
+            item = get_object_or_404(Item, pk=item_id, is_active=True)
+            
+            # Get current assignments
+            current_assignments = item.assignments.filter(status='assigned')
+            assigned_employees = []
+            
+            for assignment in current_assignments:
+                assigned_employees.append({
+                    'employee_id': assignment.employee.employee_id,
+                    'employee_name': assignment.employee.employee_full_name(),
+                    'quantity_assigned': assignment.quantity_assigned,
+                    'assigned_date': assignment.assigned_date,
+                    'department': assignment.employee.employee_department.name if assignment.employee.employee_department else None
+                })
+            
+            # Prepare detailed response
+            item_info = {
+                'item_details': {
+                    'id': item.id,
+                    'name': item.name,
+                    'description': item.description,
+                    'brand': item.brand,
+                    'model': item.model,
+                    'serial_number': item.serial_number,
+                    'category': {
+                        'id': item.category.id,
+                        'name': item.category.name,
+                        'description': item.category.description
+                    },
+                    'quantity_available': item.quantity_available,
+                    'total_quantity': item.total_quantity,
+                    'created_at': item.created_at
+                },
+                'store_details': {
+                    'id': item.store.id,
+                    'store_name': item.store.name,
+                    'location': {
+                        'id': item.store.location.id,
+                        'name': item.store.location.name
+                    },
+                    'company': {
+                        'id': item.store.company.id,
+                        'name': item.store.company.name
+                    }
+                },
+                'assignment_details': {
+                    'total_assigned': sum(assignment.quantity_assigned for assignment in current_assignments),
+                    'assigned_employees': assigned_employees,
+                    'is_fully_assigned': item.quantity_available == 0
+                },
+                'status': {
+                    'is_available': item.quantity_available > 0,
+                    'has_assignments': len(assigned_employees) > 0,
+                    'assignment_count': len(assigned_employees)
+                }
+            }
+            
+            return Response({
+                'success': True,
+                'item_info': item_info,
+                'message': 'Item information retrieved successfully'
+            })
+            
+        except Exception as e:
+            return Response({
+                'error': f'Failed to get item information: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     CRUD operations for item requests
@@ -1107,8 +1336,6 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         
-    @action(detail=False,methods=['post'],url_path='return-item')
-    def returned_item(self,request,pk=None):
         pass
 from django.db.models import Q
 
@@ -1120,57 +1347,37 @@ logger = logging.getLogger(__name__)
 class ItemAssignmentViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing item assignments with comprehensive filtering options.
-    
-    Provides endpoints for retrieving item assignments with support for:
-    - Employee-based filtering
-    - Company-based filtering  
-    - Status-based filtering
-    - Combined filtering options
     """
     
     permission_classes = [AllowAny]  
     
     def get_queryset(self):
-        """
-        Get base queryset for ItemAssignment with optimized database queries.
-        
-        Returns:
-            QuerySet: Optimized queryset with related objects prefetched
-        """
+        """Get base queryset for ItemAssignment with optimized database queries."""
         return ItemAssignment.objects.select_related(
             'employee', 
             'item',
             'item_request'
         ).order_by('-assigned_date', 'id')
     
+    def get_serializer(self, *args, **kwargs):
+        """Get serializer instance"""
+        return ItemAssignmentSerializer(*args, **kwargs)
+    
     @action(detail=False, methods=['get'], url_path='get-all-assignments')
     def fetch_all(self, request, pk=None):
-        """
-        Fetch all item assignments with comprehensive filtering options.
-        
-        Query Parameters:
-        - employee_id (int): Filter by specific employee ID
-        - company_id (int): Filter by specific company ID
-        - status (str): Filter by assignment status
-        - search (str): Search in employee name or item name
-        - ordering (str): Order results by field (default: -assigned_date)
-        
-        Returns:
-            Response: JSON response with filtered assignment data
-        """
+        """Fetch all item assignments with comprehensive filtering options."""
         try:
             queryset = self.get_queryset()
             
-            # Company-wise filtering (through employee relationship)
+            # Company-wise filtering
             company_id = request.query_params.get('company_id', None)
             if company_id:
                 try:
                     company_id = int(company_id)
-                    # Assuming company is accessed through employee
-                    queryset = queryset.filter(employee__company_id=company_id)
+                    queryset = queryset.filter(employee__employee_company_id=company_id)
                 except (ValueError, TypeError):
                     return Response(
-                        {'error': 'Invalid company_id format. Must be an integer.'},
+                        {'error': 'Invalid company_id format'},
                         status=status.HTTP_400_BAD_REQUEST
                     )
             
@@ -1182,16 +1389,15 @@ class ItemAssignmentViewSet(AuditLogMixin, viewsets.ViewSet):
                     queryset = queryset.filter(employee_id=employee_id)
                 except (ValueError, TypeError):
                     return Response(
-                        {'error': 'Invalid employee_id format. Must be an integer.'},
+                        {'error': 'Invalid employee_id format'},
                         status=status.HTTP_400_BAD_REQUEST
                     )
             
             # Status filtering
             status_filter = request.query_params.get('status', None)
             if status_filter:
-                # Validate status against model choices if defined
-                valid_statuses = [choice[0] for choice in ItemAssignment.STATUS_CHOICES] if hasattr(ItemAssignment, 'STATUS_CHOICES') else None
-                if valid_statuses and status_filter not in valid_statuses:
+                valid_statuses = [choice[0] for choice in ItemAssignment.STATUS_CHOICES]
+                if status_filter not in valid_statuses:
                     return Response(
                         {'error': f'Invalid status. Valid options: {", ".join(valid_statuses)}'},
                         status=status.HTTP_400_BAD_REQUEST
@@ -1201,23 +1407,13 @@ class ItemAssignmentViewSet(AuditLogMixin, viewsets.ViewSet):
             # Search functionality
             search_query = request.query_params.get('search', None)
             if search_query:
+                from django.db.models import Q
                 queryset = queryset.filter(
-                    Q(employee__first_name__icontains=search_query) |
-                    Q(employee__last_name__icontains=search_query) |
+                    Q(employee__employee_first_name__icontains=search_query) |
+                    Q(employee__employee_last_name__icontains=search_query) |
                     Q(item__name__icontains=search_query) |
                     Q(notes__icontains=search_query)
                 )
-            
-            # Custom ordering
-            ordering = request.query_params.get('ordering', '-assigned_date')
-            valid_ordering_fields = [
-                'assigned_date', '-assigned_date',
-                'employee__first_name', '-employee__first_name',
-                'status', '-status',
-                'quantity_assigned', '-quantity_assigned'
-            ]
-            if ordering in valid_ordering_fields:
-                queryset = queryset.order_by(ordering)
             
             # Date range filtering
             date_from = request.query_params.get('date_from', None)
@@ -1229,125 +1425,147 @@ class ItemAssignmentViewSet(AuditLogMixin, viewsets.ViewSet):
                 queryset = queryset.filter(assigned_date__lte=date_to)
             
             # Serialize the data
-            serializer = ItemAssignmentSerializer(queryset, many=True)
-            
-            # Log the action with correct model name
-            self.log_action(
-                request=request,
-                action='READ',
-                model_name='ItemAssignment',
-                record_id='filtered_list'
-            )
-            
-            # Return response with metadata
-            return Response({
-                'count': queryset.count(),
-                'results': serializer.data,
-                'filters_applied': {
-                    'company_id': company_id,
-                    'employee_id': employee_id,
-                    'status': status_filter,
-                    'search': search_query,
-                    'ordering': ordering
-                }
-            }, status=status.HTTP_200_OK)
-            
-        except Exception as e:
-            logger.error(f"Error in fetch_all: {str(e)}", exc_info=True)
-            
-            # Log the error action
-            self.log_action(
-                request=request,
-                action='ERROR',
-                model_name='ItemAssignment',
-                record_id='fetch_all_error'
-            )
-            
-            return Response(
-                {'error': 'An error occurred while fetching assignments.'},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-        
-    @action(detail=False, methods=['get'], url_path='get-assignment/(?P<assignment_id>[^/.]+)')
-    def fetch_single(self, request, assignment_id=None):
-        """
-        Fetch a single item assignment by ID.
-        
-        Args:
-            assignment_id (int): The ID of the assignment to fetch
-            
-        Query Parameters:
-        - include_details (bool): Include related item and employee details
-        
-        Returns:
-            Response: JSON response with assignment data or error message
-        """
-        try:
-            if not assignment_id:
-                return Response(
-                    {'error': 'Assignment ID is required.'},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            try:
-                assignment_id = int(assignment_id)
-            except (ValueError, TypeError):
-                return Response(
-                    {'error': 'Invalid assignment ID format. Must be an integer.'},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Get the assignment with related data
-            queryset = self.get_queryset()
-            
-            # Optional: Add company-based filtering for security
-            # Uncomment if you want to restrict access based on user's company
-            # if hasattr(request.user, 'employee') and hasattr(request.user.employee, 'company'):
-            #     queryset = queryset.filter(employee__company=request.user.employee.company)
-            
-            try:
-                assignment = queryset.get(id=assignment_id)
-            except ItemAssignment.DoesNotExist:
-                return Response(
-                    {'error': f'Assignment with ID {assignment_id} not found.'},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            
-            # Serialize the assignment
-            include_details = request.query_params.get('include_details', 'true').lower() == 'true'
-            
-            if include_details:
-                serializer = ItemAssignmentSerializer(assignment)
-            else:
-                # You can create a minimal serializer if needed
-                serializer = ItemAssignmentSerializer(assignment)
+            serializer = self.get_serializer(queryset, many=True)
             
             # Log the action
             self.log_action(
                 request=request,
                 action='READ',
                 model_name='ItemAssignment',
-                record_id=str(assignment_id)
+                record_id='all'
             )
             
             return Response({
-                'assignment': serializer.data,
-                'message': 'Assignment retrieved successfully.'
+                'count': queryset.count(),
+                'assignments': serializer.data
             }, status=status.HTTP_200_OK)
             
         except Exception as e:
-            logger.error(f"Error in fetch_single: {str(e)}", exc_info=True)
-            
-            # Log the error action
-            self.log_action(
-                request=request,
-                action='ERROR',
-                model_name='ItemAssignment',
-                record_id=f'fetch_single_error_{assignment_id}'
-            )
-            
             return Response(
-                {'error': 'An error occurred while fetching the assignment.'},
+                {'error': 'An error occurred while fetching assignments'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+        
+    @action(detail=True, methods=['get'], url_path='get-assignment')
+    def fetch_single(self, request, pk=None):
+        """Fetch a single item assignment by ID."""
+        try:
+            assignment = get_object_or_404(ItemAssignment, pk=pk)
+            serializer = self.get_serializer(assignment)
+            
+            # Log the action
+            self.log_action(
+                request=request,
+                action='read',
+                model_name='ItemAssignment',
+                record_id=pk
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {'error': 'Assignment not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
 
+    @action(detail=True, methods=['patch'], url_path='return-items')
+    def return_items(self, request, pk=None):
+        """Return assigned items and update available quantity"""
+        try:
+            assignment = get_object_or_404(ItemAssignment, pk=pk)
+            
+            # Check if assignment can be returned
+            if assignment.status != 'assigned':
+                return Response({
+                    'error': f'Cannot return items. Current status: {assignment.status}'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Get return details
+            quantity_to_return = int(request.data.get('quantity_to_return', assignment.quantity_assigned - assignment.quantity_returned))
+            condition = request.data.get('condition', 'good')
+            reason = request.data.get('reason', '')
+            
+            # Validate quantity
+            quantity_outstanding = assignment.quantity_assigned - assignment.quantity_returned
+            if quantity_to_return <= 0:
+                return Response({
+                    'error': 'Return quantity must be greater than 0'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            if quantity_to_return > quantity_outstanding:
+                return Response({
+                    'error': f'Cannot return {quantity_to_return} items. Only {quantity_outstanding} items are outstanding'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Validate condition
+            valid_conditions = [choice[0] for choice in ItemAssignment.RETURN_CONDITION_CHOICES]
+            if condition not in valid_conditions:
+                return Response({
+                    'error': f'Invalid condition. Valid options: {", ".join(valid_conditions)}'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Process return
+            with transaction.atomic():
+                # Update assignment
+                assignment.quantity_returned += quantity_to_return
+                assignment.return_condition = condition
+                assignment.return_reason = reason
+                
+                # Set status and return date if fully returned
+                if assignment.quantity_returned >= assignment.quantity_assigned:
+                    assignment.status = 'returned'
+                    if not assignment.return_date:
+                        from django.utils import timezone
+                        assignment.return_date = timezone.now()
+                
+                assignment.save()
+                
+                # Add back to available quantity only if condition is good
+                quantity_added_back = 0
+                if condition == 'good':
+                    assignment.item.quantity_available += quantity_to_return
+                    assignment.item.save(update_fields=['quantity_available'])
+                    quantity_added_back = quantity_to_return
+                
+                # Log the action
+                self.log_action(
+                    request=request,
+                    action='RETURN',
+                    model_name='ItemAssignment',
+                    record_id=pk,
+                    changes={
+                        'quantity_returned': quantity_to_return,
+                        'condition': condition,
+                        'reason': reason,
+                        'quantity_added_back': quantity_added_back
+                    }
+                )
+            
+            return Response({
+                'success': True,
+                'message': f'{quantity_to_return} items returned successfully',
+                'assignment': {
+                    'id': assignment.id,
+                    'status': assignment.status,
+                    'quantity_assigned': assignment.quantity_assigned,
+                    'quantity_returned': assignment.quantity_returned,
+                    'quantity_outstanding': assignment.quantity_assigned - assignment.quantity_returned,
+                    'return_condition': assignment.return_condition,
+                    'return_date': assignment.return_date
+                },
+                'item_inventory': {
+                    'item_name': assignment.item.name,
+                    'new_available_quantity': assignment.item.quantity_available,
+                    'quantity_added_back': quantity_added_back
+                }
+            })
+            
+        except ValueError:
+            return Response({
+                'error': 'Invalid quantity format'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({
+                'error': f'Failed to return items: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

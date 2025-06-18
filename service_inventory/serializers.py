@@ -100,25 +100,24 @@ class ItemRequestSerializer(serializers.ModelSerializer):
 
 
 class ItemAssignmentSerializer(serializers.ModelSerializer):
-    # Read-only related fields for employee
+    # Employee fields
     employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
     employee_department = serializers.CharField(source='employee.employee_department.name', read_only=True)
-    employee_designation = serializers.CharField(source='employee.employee_designation.title', read_only=True)
     employee_status = serializers.CharField(source='employee.employee_status', read_only=True)
     
-    # Read-only related fields for item
+    # Item fields
     item_name = serializers.CharField(source='item.name', read_only=True)
     item_category = serializers.CharField(source='item.category.name', read_only=True)
     item_brand = serializers.CharField(source='item.brand', read_only=True)
-    item_model = serializers.CharField(source='item.model', read_only=True)
     
-    # Read-only related fields for request
+    # Request fields
     request_priority = serializers.CharField(source='item_request.priority', read_only=True)
     request_date = serializers.DateField(source='item_request.requested_date', read_only=True)
-    request_status = serializers.CharField(source='item_request.status', read_only=True)
     
-    # Computed fields
+    # Computed return fields
+    quantity_outstanding = serializers.SerializerMethodField()
+    is_fully_returned = serializers.SerializerMethodField()
     days_assigned = serializers.SerializerMethodField()
     
     class Meta:
@@ -129,20 +128,23 @@ class ItemAssignmentSerializer(serializers.ModelSerializer):
             'employee_id',
             'employee_name',
             'employee_department',
-            'employee_designation',
             'employee_status',
             'item',
             'item_name',
             'item_category',
             'item_brand',
-            'item_model',
             'item_request',
             'request_priority',
             'request_date',
-            'request_status',
             'quantity_assigned',
+            'quantity_returned',
+            'quantity_outstanding',
             'assigned_date',
+            'return_date',
             'status',
+            'return_condition',
+            'return_reason',
+            'is_fully_returned',
             'notes',
             'days_assigned'
         ]
@@ -152,17 +154,24 @@ class ItemAssignmentSerializer(serializers.ModelSerializer):
             'employee_id',
             'employee_name',
             'employee_department',
-            'employee_designation',
             'employee_status',
             'item_name',
             'item_category',
             'item_brand',
-            'item_model',
             'request_priority',
             'request_date',
-            'request_status',
+            'quantity_outstanding',
+            'is_fully_returned',
             'days_assigned'
         ]
+
+    def get_quantity_outstanding(self, obj):
+        """Get quantity still with employee"""
+        return obj.quantity_assigned - obj.quantity_returned
+
+    def get_is_fully_returned(self, obj):
+        """Check if all items have been returned"""
+        return obj.quantity_returned >= obj.quantity_assigned
 
     def get_days_assigned(self, obj):
         """Calculate number of days since assignment"""
@@ -174,6 +183,14 @@ class ItemAssignmentSerializer(serializers.ModelSerializer):
         """Validate quantity is positive"""
         if value <= 0:
             raise serializers.ValidationError("Quantity assigned must be greater than 0")
+        return value
+
+    def validate_quantity_returned(self, value):
+        """Validate returned quantity doesn't exceed assigned"""
+        if self.instance and value > self.instance.quantity_assigned:
+            raise serializers.ValidationError(
+                f"Returned quantity ({value}) cannot exceed assigned quantity ({self.instance.quantity_assigned})"
+            )
         return value
 
     def validate_employee(self, value):
@@ -189,9 +206,10 @@ class ItemAssignmentSerializer(serializers.ModelSerializer):
             old_status = self.instance.status
             new_status = attrs.get('status', old_status)
             
-            # Define valid status transitions
+            # Valid status transitions
             valid_transitions = {
-                'assigned': ['lost', 'damaged'],
+                'assigned': ['returned', 'lost', 'damaged'],
+                'returned': [],  # Cannot change from returned
                 'lost': ['damaged'],
                 'damaged': ['lost']
             }
@@ -201,14 +219,19 @@ class ItemAssignmentSerializer(serializers.ModelSerializer):
                     'status': f'Invalid status transition from {old_status} to {new_status}'
                 })
 
-        # Validate employee and item belong to same company
-        employee = attrs.get('employee') or (self.instance.employee if self.instance else None)
-        item = attrs.get('item') or (self.instance.item if self.instance else None)
+        # Validate return fields consistency
+        status = attrs.get('status') or (self.instance.status if self.instance else None)
+        return_condition = attrs.get('return_condition')
+        quantity_returned = attrs.get('quantity_returned', 0)
         
-        if employee and item:
-            if hasattr(item, 'company') and employee.employee_company != item.company:
-                raise serializers.ValidationError({
-                    'item': 'Item and employee must belong to the same company'
-                })
+        if status == 'returned' and not return_condition:
+            raise serializers.ValidationError({
+                'return_condition': 'Return condition is required when status is returned'
+            })
+        
+        if quantity_returned > 0 and not return_condition:
+            raise serializers.ValidationError({
+                'return_condition': 'Return condition is required when items are returned'
+            })
 
         return attrs
