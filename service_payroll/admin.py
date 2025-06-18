@@ -4,8 +4,721 @@ from django.urls import reverse
 from django.utils.html import format_html
 from django.utils import timezone
 from django.db.models import Q,Count,Sum
+from django.db import  transaction
 from .models import *
 from .utils_tax import TaxCalculationService
+from audit.models import CRUDLog
+from django.contrib.auth import get_user_model
+from django.contrib.admin import SimpleListFilter
+
+User = get_user_model()
+
+
+class AuditLogAdminMixin:
+    """Mixin to add audit logging to Django admin"""
+
+    def log_action(self, request, obj, action, changes=None):
+        """Log CRUD actions in admin"""
+        try:
+            CRUDLog.objects.create(
+                user=request.user,
+                action=action,
+                model_name=obj._meta.model.__name__,
+                record_id=str(obj.pk),
+                ip_address=self.get_client_ip(request),
+                user_agent=request.META.get('HTTP_USER_AGENT', ''),
+                changes=changes
+            )
+        except Exception as e:
+            # Log the error but don't break the admin operation
+            print(f"Failed to log action: {e}")
+
+    def get_client_ip(self, request):
+        """Get client IP address from request"""
+        x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
+        if x_forwarded_for:
+            ip = x_forwarded_for.split(',')[0]
+        else:
+            ip = request.META.get('REMOTE_ADDR')
+        return ip
+
+    def get_changes(self, old_data, new_data):
+        """Compare old and new data to track changes"""
+        changes = {}
+        for field, new_value in new_data.items():
+            old_value = old_data.get(field)
+            if old_value != new_value:
+                changes[field] = {
+                    'old': old_value,
+                    'new': new_value
+                }
+        return changes
+
+    def save_model(self, request, obj, form, change):
+        """Override save_model to log actions"""
+        old_data = {}
+        if change and obj.pk:
+            # Get old data for comparison
+            try:
+                old_obj = obj.__class__.objects.get(pk=obj.pk)
+                old_data = {field.name: getattr(old_obj, field.name) for field in obj._meta.fields}
+            except obj.__class__.DoesNotExist:
+                pass
+
+        with transaction.atomic():
+            super().save_model(request, obj, form, change)
+
+            if change:
+                # Log UPDATE action
+                new_data = {field.name: getattr(obj, field.name) for field in obj._meta.fields}
+                changes = self.get_changes(old_data, new_data)
+                if changes:
+                    self.log_action(request, obj, 'UPDATE', changes)
+            else:
+                # Log CREATE action
+                obj_data = {field.name: getattr(obj, field.name) for field in obj._meta.fields}
+                self.log_action(request, obj, 'CREATE', obj_data)
+
+    def delete_model(self, request, obj):
+        """Override delete_model to log actions"""
+        obj_data = {field.name: getattr(obj, field.name) for field in obj._meta.fields}
+
+        with transaction.atomic():
+            self.log_action(request, obj, 'DELETE', obj_data)
+            super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        """Override delete_queryset to log bulk delete actions"""
+        with transaction.atomic():
+            for obj in queryset:
+                obj_data = {field.name: getattr(obj, field.name) for field in obj._meta.fields}
+                self.log_action(request, obj, 'DELETE', obj_data)
+            super().delete_queryset(request, queryset)
+
+class CompanyFilter(SimpleListFilter):
+    """Filter for company-related models"""
+    title = 'Company'
+    parameter_name = 'company'
+
+    def lookups(self, request, model_admin):
+        from business_company.models import Company
+        companies = Company.objects.all()
+        return [(company.id, company.name) for company in companies]
+
+    def queryset(self, request, queryset):
+        if self.value():
+            return queryset.filter(company_id=self.value())
+        return queryset
+
+
+class ActiveFilter(SimpleListFilter):
+    """Filter for active/inactive records"""
+    title = 'Status'
+    parameter_name = 'is_active'
+
+    def lookups(self, request, model_admin):
+        return [
+            ('1', 'Active'),
+            ('0', 'Inactive'),
+        ]
+
+    def queryset(self, request, queryset):
+        if self.value() == '1':
+            return queryset.filter(is_active=True)
+        elif self.value() == '0':
+            return queryset.filter(is_active=False)
+        return queryset
+
+
+@admin.register(AllowanceType)
+class AllowanceTypeAdmin(admin.ModelAdmin):
+    list_display = [
+        'allowance_name', 'allowance_code', 'company', 'calculation_type',
+        'default_amount', 'is_taxable', 'is_mandatory', 'is_active', 'created_at'
+    ]
+    list_filter = [CompanyFilter, 'calculation_type', 'is_taxable', 'is_mandatory', ActiveFilter, 'created_at']
+    search_fields = ['allowance_name', 'allowance_code', 'company__name']
+    readonly_fields = ['created_at', 'updated_at']
+    list_editable = ['is_active', 'is_mandatory']
+    list_per_page = 50
+
+    fieldsets = (
+        ('Basic Information', {
+            'fields': ('company', 'allowance_name', 'allowance_code')
+        }),
+        ('Calculation Details', {
+            'fields': ('calculation_type', 'default_amount')
+        }),
+        ('Settings', {
+            'fields': ('is_taxable', 'is_mandatory', 'is_active')
+        }),
+        ('Description', {
+            'fields': ('description',),
+            'classes': ('collapse',)
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+
+@admin.register(DeductionType)
+class DeductionTypeAdmin(admin.ModelAdmin):
+    list_display = [
+        'deduction_name', 'deduction_code', 'company', 'category',
+        'calculation_type', 'default_amount', 'is_mandatory', 'is_active', 'created_at'
+    ]
+    list_filter = [CompanyFilter, 'category', 'calculation_type', 'is_mandatory', ActiveFilter, 'created_at']
+    search_fields = ['deduction_name', 'deduction_code', 'company__name']
+    readonly_fields = ['created_at', 'updated_at']
+    list_editable = ['is_active', 'is_mandatory']
+    list_per_page = 50
+
+    fieldsets = (
+        ('Basic Information', {
+            'fields': ('company', 'deduction_name', 'deduction_code', 'category')
+        }),
+        ('Calculation Details', {
+            'fields': ('calculation_type', 'default_amount', 'max_deduction_amount')
+        }),
+        ('Settings', {
+            'fields': ('is_mandatory', 'is_active')
+        }),
+        ('Description', {
+            'fields': ('description',),
+            'classes': ('collapse',)
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('company')
+
+
+class SalaryStructureAllowanceInline(admin.TabularInline):
+    model = SalaryStructureAllowance
+    extra = 0
+    fields = ['allowance_type', 'amount', 'is_percentage']
+    autocomplete_fields = ['allowance_type']
+
+
+class SalaryStructureDeductionInline(admin.TabularInline):
+    model = SalaryStructureDeduction
+    extra = 0
+    fields = ['deduction_type', 'amount', 'is_percentage']
+    autocomplete_fields = ['deduction_type']
+
+
+@admin.register(SalaryStructure)
+class SalaryStructureAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+    list_display = [
+        'structure_name', 'company', 'salary_grade', 'base_salary',
+        'get_allowance_count', 'get_deduction_count', 'is_active', 'created_at'
+    ]
+    list_filter = [CompanyFilter, 'salary_grade', ActiveFilter, 'created_at']
+    search_fields = ['structure_name', 'company__name', 'salary_grade__grade_name']
+    readonly_fields = ['created_at', 'updated_at']
+    list_editable = ['is_active']
+    list_per_page = 50
+    inlines = [SalaryStructureAllowanceInline, SalaryStructureDeductionInline]
+
+    fieldsets = (
+        ('Basic Information', {
+            'fields': ('company', 'structure_name', 'salary_grade')
+        }),
+        ('Salary Details', {
+            'fields': ('base_salary',)
+        }),
+        ('Settings', {
+            'fields': ('is_active',)
+        }),
+        ('Description', {
+            'fields': ('description',),
+            'classes': ('collapse',)
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def get_allowance_count(self, obj):
+        return obj.allowances.count()
+
+    get_allowance_count.short_description = 'Allowances'
+
+    def get_deduction_count(self, obj):
+        return obj.deductions.count()
+
+    get_deduction_count.short_description = 'Deductions'
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('company', 'salary_grade').prefetch_related('allowances',
+                                                                                                        'deductions')
+
+
+@admin.register(SalaryStructureAllowance)
+class SalaryStructureAllowanceAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+    list_display = ['salary_structure', 'allowance_type', 'amount', 'is_percentage']
+    list_filter = ['is_percentage', 'salary_structure__company']
+    search_fields = ['salary_structure__structure_name', 'allowance_type__allowance_name']
+    autocomplete_fields = ['salary_structure', 'allowance_type']
+    list_per_page = 50
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('salary_structure', 'allowance_type')
+
+
+@admin.register(SalaryStructureDeduction)
+class SalaryStructureDeductionAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+    list_display = ['salary_structure', 'deduction_type', 'amount', 'is_percentage']
+    list_filter = ['is_percentage', 'salary_structure__company']
+    search_fields = ['salary_structure__structure_name', 'deduction_type__deduction_name']
+    autocomplete_fields = ['salary_structure', 'deduction_type']
+    list_per_page = 50
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('salary_structure', 'deduction_type')
+
+
+@admin.register(EmployeeSalaryStructure)
+class EmployeeSalaryStructureAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+    list_display = [
+        'employee', 'salary_structure', 'effective_from', 'effective_to',
+        'actual_base_salary', 'is_active', 'created_at'
+    ]
+    list_filter = ['is_active', 'effective_from', 'salary_structure__company', 'created_at']
+    search_fields = ['employee__employee_id', 'employee__first_name', 'employee__last_name',
+                     'salary_structure__structure_name']
+    readonly_fields = ['created_at', 'updated_at', 'actual_base_salary']
+    date_hierarchy = 'effective_from'
+    list_per_page = 50
+
+    fieldsets = (
+        ('Assignment Details', {
+            'fields': ('employee', 'salary_structure')
+        }),
+        ('Effective Period', {
+            'fields': ('effective_from', 'effective_to')
+        }),
+        ('Custom Salary', {
+            'fields': ('custom_base_salary',),
+            'description': 'Leave blank to use salary structure default'
+        }),
+        ('Settings', {
+            'fields': ('is_active',)
+        }),
+        ('Notes', {
+            'fields': ('remarks',),
+            'classes': ('collapse',)
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('employee', 'salary_structure')
+
+
+@admin.register(EmployeeAllowance)
+class EmployeeAllowanceAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+    list_display = [
+        'employee', 'get_allowance_name', 'amount', 'effective_from',
+        'effective_to', 'is_active', 'created_at'
+    ]
+    list_filter = ['is_active', 'effective_from', 'allowance_type__allowance_type__company', 'created_at']
+    search_fields = ['employee__employee_id', 'employee__first_name', 'employee__last_name',
+                     'allowance_type__allowance_type__allowance_name']
+    readonly_fields = ['created_at', 'updated_at']
+    date_hierarchy = 'effective_from'
+    list_per_page = 50
+
+    fieldsets = (
+        ('Allowance Details', {
+            'fields': ('employee', 'allowance_type', 'amount')
+        }),
+        ('Effective Period', {
+            'fields': ('effective_from', 'effective_to')
+        }),
+        ('Settings', {
+            'fields': ('is_active',)
+        }),
+        ('Notes', {
+            'fields': ('remarks',),
+            'classes': ('collapse',)
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def get_allowance_name(self, obj):
+        return obj.allowance_type.allowance_type.allowance_name
+
+    get_allowance_name.short_description = 'Allowance Type'
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('employee', 'allowance_type__allowance_type')
+
+
+@admin.register(EmployeeDeduction)
+class EmployeeDeductionAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+    list_display = [
+        'employee', 'get_deduction_name', 'amount', 'effective_from',
+        'effective_to', 'is_active', 'created_at'
+    ]
+    list_filter = ['is_active', 'effective_from', 'deduction_type__deduction_type__company', 'created_at']
+    search_fields = ['employee__employee_id', 'employee__first_name', 'employee__last_name',
+                     'deduction_type__deduction_type__deduction_name']
+    readonly_fields = ['created_at', 'updated_at']
+    date_hierarchy = 'effective_from'
+    list_per_page = 50
+
+    fieldsets = (
+        ('Deduction Details', {
+            'fields': ('employee', 'deduction_type', 'amount')
+        }),
+        ('Effective Period', {
+            'fields': ('effective_from', 'effective_to')
+        }),
+        ('Settings', {
+            'fields': ('is_active',)
+        }),
+        ('Notes', {
+            'fields': ('remarks',),
+            'classes': ('collapse',)
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def get_deduction_name(self, obj):
+        return obj.deduction_type.deduction_type.deduction_name
+
+    get_deduction_name.short_description = 'Deduction Type'
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('employee', 'deduction_type__deduction_type')
+
+
+class PayrollRecordInline(admin.TabularInline):
+    model = PayrollRecord
+    extra = 0
+    readonly_fields = ['gross_salary', 'net_salary']
+    fields = [
+        'employee', 'base_salary', 'total_allowances', 'total_deductions',
+        'gross_salary', 'net_salary', 'is_paid'
+    ]
+
+
+@admin.register(PayrollRun)
+class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+    list_display = [
+        'run_name', 'company', 'pay_period', 'total_employees',
+        'total_gross_pay', 'total_net_pay', 'status', 'created_at'
+    ]
+    list_filter = [CompanyFilter, 'status', 'pay_period', 'created_at']
+    search_fields = ['run_name', 'company__name', 'pay_period__period_name']
+    readonly_fields = [
+        'total_employees', 'total_gross_pay', 'total_deductions', 'total_net_pay',
+        'calculation_started_at', 'calculation_completed_at', 'approved_at',
+        'finalized_at', 'created_at', 'updated_at'
+    ]
+    list_per_page = 50
+    inlines = [PayrollRecordInline]
+
+    fieldsets = (
+        ('Basic Information', {
+            'fields': ('company', 'pay_period', 'run_name')
+        }),
+        ('Summary', {
+            'fields': ('total_employees', 'total_gross_pay', 'total_deductions', 'total_net_pay'),
+            'classes': ('collapse',)
+        }),
+        ('Status & Approval', {
+            'fields': ('status', 'approved_by')
+        }),
+        ('Processing Timestamps', {
+            'fields': (
+                'calculation_started_at', 'calculation_completed_at',
+                'approved_at', 'finalized_at'
+            ),
+            'classes': ('collapse',)
+        }),
+        ('Notes', {
+            'fields': ('notes',),
+            'classes': ('collapse',)
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('company', 'pay_period', 'approved_by')
+
+
+class PayrollLineItemInline(admin.TabularInline):
+    model = PayrollLineItem
+    extra = 0
+    fields = ['line_item_type', 'description', 'amount']
+    readonly_fields = ['created_at', 'updated_at']
+
+
+@admin.register(PayrollRecord)
+class PayrollRecordAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+    list_display = [
+        'employee', 'payroll_run', 'base_salary', 'total_allowances',
+        'total_deductions', 'net_salary', 'is_paid', 'payment_date'
+    ]
+    list_filter = [
+        'is_paid', 'payroll_run__company', 'payroll_run__status',
+        'payment_date', 'payroll_run__created_at'
+    ]
+    search_fields = [
+        'employee__employee_id', 'employee__first_name', 'employee__last_name',
+        'payroll_run__run_name'
+    ]
+    readonly_fields = ['gross_salary', 'net_salary', 'created_at', 'updated_at']
+    date_hierarchy = 'payment_date'
+    list_per_page = 50
+    inlines = [PayrollLineItemInline]
+
+    fieldsets = (
+        ('Basic Information', {
+            'fields': ('payroll_run', 'employee')
+        }),
+        ('Salary Components', {
+            'fields': (
+                'base_salary', 'total_allowances', 'total_overtime',
+                'total_bonuses', 'gross_salary'
+            )
+        }),
+        ('Deductions', {
+            'fields': (
+                'total_deductions', 'tax_deductions', 'loan_deductions',
+                'advance_deductions', 'net_salary'
+            )
+        }),
+        ('Working Days', {
+            'fields': (
+                'total_working_days', 'days_worked', 'days_absent',
+                'days_on_leave', 'overtime_hours'
+            ),
+            'classes': ('collapse',)
+        }),
+        ('Payment Information', {
+            'fields': ('is_paid', 'payment_date')
+        }),
+        ('Notes', {
+            'fields': ('remarks',),
+            'classes': ('collapse',)
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('payroll_run', 'employee')
+
+
+@admin.register(PayrollLineItem)
+class PayrollLineItemAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+    list_display = [
+        'payroll_record', 'line_item_type', 'description',
+        'amount', 'get_employee', 'created_at'
+    ]
+    list_filter = ['line_item_type', 'payroll_record__payroll_run__company', 'created_at']
+    search_fields = [
+        'description', 'payroll_record__employee__employee_id',
+        'payroll_record__employee__first_name', 'payroll_record__employee__last_name'
+    ]
+    readonly_fields = ['created_at', 'updated_at']
+    list_per_page = 50
+
+    fieldsets = (
+        ('Basic Information', {
+            'fields': ('payroll_record', 'line_item_type', 'description', 'amount')
+        }),
+        ('Related Records', {
+            'fields': (
+                'allowance_type', 'deduction_type', 'overtime_record',
+                'bonus_record', 'loan', 'advance'
+            ),
+            'classes': ('collapse',)
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def get_employee(self, obj):
+        return obj.payroll_record.employee
+
+    get_employee.short_description = 'Employee'
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('payroll_record__employee')
+
+
+@admin.register(PaymentMethod)
+class PaymentMethodAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+    list_display = ['employee', 'method_type', 'is_primary', 'is_active', 'created_at']
+    list_filter = ['method_type', 'is_primary', 'is_active', 'created_at']
+    search_fields = ['employee__employee_id', 'employee__first_name', 'employee__last_name']
+    readonly_fields = ['created_at', 'updated_at']
+    list_editable = ['is_active']
+    list_per_page = 50
+
+    fieldsets = (
+        ('Basic Information', {
+            'fields': ('employee', 'method_type')
+        }),
+        ('Credentials', {
+            'fields': ('credentials',),
+            'description': 'Store method-specific information as JSON'
+        }),
+        ('Settings', {
+            'fields': ('is_primary', 'is_active')
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('employee')
+
+
+@admin.register(OvertimeType)
+class OvertimeTypeAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+    list_display = [
+        'overtime_name', 'overtime_code', 'company', 'calculation_type',
+        'rate_multiplier', 'is_active', 'created_at'
+    ]
+    list_filter = [CompanyFilter, 'calculation_type', ActiveFilter, 'created_at']
+    search_fields = ['overtime_name', 'overtime_code', 'company__name']
+    readonly_fields = ['created_at', 'updated_at']
+    list_editable = ['is_active']
+    list_per_page = 50
+
+    fieldsets = (
+        ('Basic Information', {
+            'fields': ('company', 'overtime_name', 'overtime_code')
+        }),
+        ('Calculation Details', {
+            'fields': ('calculation_type', 'rate_multiplier')
+        }),
+        ('Settings', {
+            'fields': ('is_active',)
+        }),
+        ('Description', {
+            'fields': ('description',),
+            'classes': ('collapse',)
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('company')
+
+
+@admin.register(OvertimeRecord)
+class OvertimeRecordAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+    list_display = [
+        'employee', 'overtime_type', 'overtime_date', 'hours_worked',
+        'hourly_rate', 'total_amount', 'status', 'approved_by'
+    ]
+    list_filter = ['status', 'overtime_type__company', 'overtime_date', 'created_at']
+    search_fields = [
+        'employee__employee_id', 'employee__first_name', 'employee__last_name',
+        'overtime_type__overtime_name'
+    ]
+    readonly_fields = ['total_amount', 'created_at', 'updated_at']
+    date_hierarchy = 'overtime_date'
+    list_per_page = 50
+
+    fieldsets = (
+        ('Basic Information', {
+            'fields': ('employee', 'overtime_type', 'pay_period', 'overtime_date')
+        }),
+        ('Work Details', {
+            'fields': ('hours_worked', 'hourly_rate', 'total_amount')
+        }),
+        ('Approval', {
+            'fields': ('status', 'approved_by', 'approved_at')
+        }),
+        ('Notes', {
+            'fields': ('remarks',),
+            'classes': ('collapse',)
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('employee', 'overtime_type', 'pay_period', 'approved_by')
+
+
+@admin.register(SalaryAdvance)
+class SalaryAdvanceAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+    list_display = [
+        'employee', 'advance_amount', 'advance_date', 'recovery_installments',
+        'installment_amount', 'total_recovered', 'remaining_balance', 'status'
+    ]
+    list_filter = ['status', 'advance_date', 'recovery_start_period', 'created_at']
+    search_fields = [
+        'employee__employee_id', 'employee__first_name', 'employee__last_name'
+    ]
+    readonly_fields = ['installment_amount', 'remaining_balance', 'created_at', 'updated_at']
+    date_hierarchy = 'advance_date'
+    list_per_page = 50
+
+    fieldsets = (
+        ('Basic Information', {
+            'fields': ('employee', 'advance_amount', 'advance_date')
+        }),
+        ('Recovery Details', {
+            'fields': (
+                'recovery_start_period', 'recovery_installments',
+                'installment_amount', 'total_recovered', 'remaining_balance'
+            )
+        }),
+        ('Approval', {
+            'fields': ('status', 'approved_by', 'approved_at')
+        }),
+        ('Notes', {
+            'fields': ('reason', 'remarks'),
+            'classes': ('collapse',)
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('employee', 'recovery_start_period', 'approved_by')
+
 
 @admin.register(PayrollSettings)
 class PayrollSettingsAdmin(admin.ModelAdmin):
@@ -302,7 +1015,7 @@ class SalaryGradeAdmin(admin.ModelAdmin):
     
     readonly_fields = ['created_at', 'updated_at', 'salary_range_display']
     
-    ordering = ['company', 'min_salary', 'grade_name']
+    ordering = ['-max_salary']
     
     fieldsets = (
         ('Basic Information', {

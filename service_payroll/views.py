@@ -1,3 +1,5 @@
+import  traceback
+
 from datetime import datetime, timedelta
 
 from django.db import IntegrityError, transaction
@@ -7889,9 +7891,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         """Calculate payroll for a single employee"""
         try:
             # Get employee's salary structure
-            salary_structure = SalaryStructure.objects.filter(
+            salary_structure = EmployeeSalaryStructure.objects.filter(
                 company=payroll_run.company,
-                employees=employee,
+                employee=employee,
                 is_active=True
             ).first()
 
@@ -8074,6 +8076,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             return payroll_record
 
         except Exception as e:
+            print(traceback.print_exc())
             print(f"Error calculating payroll for employee {employee.employee_id}: {str(e)}")
             return None
 

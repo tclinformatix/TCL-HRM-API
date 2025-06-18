@@ -131,7 +131,7 @@ class SalaryGrade(models.Model):
         verbose_name = "Salary Grade"
         verbose_name_plural = "Salary Grades"
         unique_together = ('company', 'grade_code')
-        ordering = ['min_salary']
+        ordering = ['-max_salary']
     
     def clean(self):
         if self.max_salary < self.min_salary:
