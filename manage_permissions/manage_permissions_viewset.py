@@ -997,7 +997,7 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
         """Gets all effective permissions for a user (from roles and direct assignments)."""
         try:
             from authentication.models import HRMUser
-            user = HRMUser.objects.get(pk=user_id)
+            user = HRMUser.objects.get(employee_profile__employee_id=user_id)
             
             permissions = self._get_all_user_permissions_with_hierarchy(user)
             
