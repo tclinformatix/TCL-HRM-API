@@ -7,13 +7,13 @@ from django.db import transaction
 from django.utils import timezone
 
 from employee.models import EmployeeBasicInformation
-from .models import (
+from service_payroll.models import (
     PayrollRun, PayrollRecord, PayrollLineItem, PaymentMethod,
     PayPeriod, SalaryStructure, EmployeeAllowance, EmployeeDeduction,
     EmployeeLoan, OvertimeRecord, BonusRecord
 )
-from .utils_payroll import AdvancedPayrollCalculationUtils, PayrollIntegrationUtils
-from .utils_salary_structure import PayrollCalculationUtils
+from service_payroll.utils.utils_payroll import AdvancedPayrollCalculationUtils, PayrollIntegrationUtils
+from service_payroll.utils.utils_salary_structure import PayrollCalculationUtils
 
 
 class PayrollWorkflowManager:

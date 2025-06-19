@@ -1,4 +1,3 @@
-from django.test import TestCase
 from django.contrib.auth import get_user_model
 from rest_framework.test import APITestCase
 from rest_framework import status
@@ -515,7 +514,7 @@ class SalaryStructureAdvancedViewSetTestCase(BasePayrollTestCase):
     
     def test_copy_structure_utils_directly(self):
         """Test the utils copy function directly"""
-        from service_payroll.utils_salary_structure import SalaryStructureUtils
+        from service_payroll.utils.utils_salary_structure import SalaryStructureUtils
         
         # Test the utility function directly
         try:

@@ -1,7 +1,7 @@
 from decimal import Decimal, ROUND_HALF_UP
 from django.utils import timezone
 from django.db.models import Q
-from .models import TaxBracket
+from service_payroll.models import TaxBracket
 from business_company.models import Company
 
 

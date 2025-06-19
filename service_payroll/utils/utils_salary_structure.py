@@ -2,7 +2,7 @@ from django.db import transaction
 from django.core.exceptions import ValidationError
 from decimal import Decimal
 from typing import Dict, List, Optional
-from .models import (
+from service_payroll.models import (
     SalaryStructure, 
     SalaryStructureAllowance, 
     SalaryStructureDeduction,

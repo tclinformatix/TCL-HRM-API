@@ -6,7 +6,7 @@ from rest_framework.response import Response
 from django.utils import timezone
 from decimal import Decimal
 from datetime import date, timedelta
-from .models import BonusType, BonusRecord
+from service_payroll.models import BonusType, BonusRecord
 
 
 class StandardResultsSetPagination(PageNumberPagination):

@@ -7,7 +7,7 @@ from django.db.models import Sum, Avg, Count
 from django.utils import timezone
 
 from employee.models import EmployeeBasicInformation
-from .models import (
+from service_payroll.models import (
     PayrollRun, PayrollRecord, PayrollLineItem, PaymentMethod,
     EmployeeLoan, SalaryAdvance
 )

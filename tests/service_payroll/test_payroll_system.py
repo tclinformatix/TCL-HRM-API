@@ -1,4 +1,3 @@
-from decimal import Decimal
 from datetime import date
 from decimal import Decimal
 
@@ -15,10 +14,10 @@ from service_payroll.models import (
     AllowanceType, DeductionType, EmployeeLoan, SalaryAdvance, OvertimeRecord, BonusRecord, BonusType, LoanType,
     TaxBracket, PayrollSettings, EmployeeSalaryStructure
 )
-from service_payroll.payroll_operations_manager import PayrollOperationsManager
-from service_payroll.payroll_reporting_analytics import PayrollReportingManager, PayrollAnalyticsManager
-from service_payroll.payroll_workflow_manager import PayrollWorkflowManager, PayrollValidationManager
-from service_payroll.utils_payroll import AdvancedPayrollCalculationUtils
+from service_payroll.manager_classes.payroll_operations_manager import PayrollOperationsManager
+from service_payroll.manager_classes.payroll_reporting_analytics import PayrollReportingManager, PayrollAnalyticsManager
+from service_payroll.manager_classes.payroll_workflow_manager import PayrollWorkflowManager, PayrollValidationManager
+from service_payroll.utils.utils_payroll import AdvancedPayrollCalculationUtils
 
 User = get_user_model()
 

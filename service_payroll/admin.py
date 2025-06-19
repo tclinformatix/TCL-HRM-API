@@ -2,11 +2,10 @@ from django import forms
 from django.contrib import admin
 from django.urls import reverse
 from django.utils.html import format_html
-from django.utils import timezone
 from django.db.models import Q,Count,Sum
 from django.db import  transaction
 from .models import *
-from .utils_tax import TaxCalculationService
+from service_payroll.utils.utils_tax import TaxCalculationService
 from audit.models import CRUDLog
 from django.contrib.auth import get_user_model
 from django.contrib.admin import SimpleListFilter
@@ -195,9 +194,6 @@ class DeductionTypeAdmin(admin.ModelAdmin):
         })
     )
 
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related('company')
-
 
 class SalaryStructureAllowanceInline(admin.TabularInline):
     model = SalaryStructureAllowance
@@ -256,9 +252,6 @@ class SalaryStructureAdmin(AuditLogAdminMixin, admin.ModelAdmin):
 
     get_deduction_count.short_description = 'Deductions'
 
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related('company', 'salary_grade').prefetch_related('allowances',
-                                                                                                        'deductions')
 
 
 @admin.register(SalaryStructureAllowance)
@@ -322,10 +315,6 @@ class EmployeeSalaryStructureAdmin(AuditLogAdminMixin, admin.ModelAdmin):
         })
     )
 
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related('employee', 'salary_structure')
-
-
 @admin.register(EmployeeAllowance)
 class EmployeeAllowanceAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
@@ -364,10 +353,6 @@ class EmployeeAllowanceAdmin(AuditLogAdminMixin, admin.ModelAdmin):
 
     get_allowance_name.short_description = 'Allowance Type'
 
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related('employee', 'allowance_type__allowance_type')
-
-
 @admin.register(EmployeeDeduction)
 class EmployeeDeductionAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
@@ -405,9 +390,6 @@ class EmployeeDeductionAdmin(AuditLogAdminMixin, admin.ModelAdmin):
         return obj.deduction_type.deduction_type.deduction_name
 
     get_deduction_name.short_description = 'Deduction Type'
-
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related('employee', 'deduction_type__deduction_type')
 
 
 class PayrollRecordInline(admin.TabularInline):
@@ -463,10 +445,6 @@ class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
             'classes': ('collapse',)
         })
     )
-
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related('company', 'pay_period', 'approved_by')
-
 
 class PayrollLineItemInline(admin.TabularInline):
     model = PayrollLineItem
@@ -530,10 +508,6 @@ class PayrollRecordAdmin(AuditLogAdminMixin, admin.ModelAdmin):
         })
     )
 
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related('payroll_run', 'employee')
-
-
 @admin.register(PayrollLineItem)
 class PayrollLineItemAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
@@ -570,10 +544,6 @@ class PayrollLineItemAdmin(AuditLogAdminMixin, admin.ModelAdmin):
 
     get_employee.short_description = 'Employee'
 
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related('payroll_record__employee')
-
-
 @admin.register(PaymentMethod)
 class PaymentMethodAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = ['employee', 'method_type', 'is_primary', 'is_active', 'created_at']
@@ -599,10 +569,6 @@ class PaymentMethodAdmin(AuditLogAdminMixin, admin.ModelAdmin):
             'classes': ('collapse',)
         })
     )
-
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related('employee')
-
 
 @admin.register(OvertimeType)
 class OvertimeTypeAdmin(AuditLogAdminMixin, admin.ModelAdmin):
@@ -635,10 +601,6 @@ class OvertimeTypeAdmin(AuditLogAdminMixin, admin.ModelAdmin):
             'classes': ('collapse',)
         })
     )
-
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related('company')
-
 
 @admin.register(OvertimeRecord)
 class OvertimeRecordAdmin(AuditLogAdminMixin, admin.ModelAdmin):
@@ -674,9 +636,6 @@ class OvertimeRecordAdmin(AuditLogAdminMixin, admin.ModelAdmin):
             'classes': ('collapse',)
         })
     )
-
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related('employee', 'overtime_type', 'pay_period', 'approved_by')
 
 
 @admin.register(SalaryAdvance)
@@ -715,10 +674,6 @@ class SalaryAdvanceAdmin(AuditLogAdminMixin, admin.ModelAdmin):
             'classes': ('collapse',)
         })
     )
-
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related('employee', 'recovery_start_period', 'approved_by')
-
 
 @admin.register(PayrollSettings)
 class PayrollSettingsAdmin(admin.ModelAdmin):
@@ -803,10 +758,7 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         """Check if user can delete payroll settings"""
         return request.user.is_superuser or request.user.has_perm('payroll.delete_payrollsettings')
-    
-    def get_queryset(self, request):
-        """Optimize queryset with select_related"""
-        return super().get_queryset(request).select_related('company')
+
 @admin.register(PayPeriod)
 class PayPeriodAdmin(admin.ModelAdmin):
     list_display = [
@@ -901,10 +853,6 @@ class PayPeriodAdmin(admin.ModelAdmin):
             return f"{(obj.end_date - obj.start_date).days + 1} days"
         return "N/A"
     days_count_display.short_description = 'Period Length'
-    
-    def get_queryset(self, request):
-        """Optimize queryset with select_related"""
-        return super().get_queryset(request).select_related('company')
     
     def has_add_permission(self, request):
         """Check if user can add pay periods"""
@@ -1065,10 +1013,6 @@ class SalaryGradeAdmin(admin.ModelAdmin):
             )
     status_badge.short_description = 'Status'
     status_badge.admin_order_field = 'is_active'
-    
-    def get_queryset(self, request):
-        """Optimize queryset with select_related"""
-        return super().get_queryset(request).select_related('company')
     
     def has_add_permission(self, request):
         """Check if user can add salary grades"""

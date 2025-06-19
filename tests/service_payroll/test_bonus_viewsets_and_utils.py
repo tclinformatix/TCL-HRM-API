@@ -1,18 +1,16 @@
-from django.test import TestCase, TransactionTestCase
+from django.test import TransactionTestCase
 from django.contrib.auth import get_user_model
 from rest_framework.test import APITestCase, APIClient
 from rest_framework import status
-from django.utils import timezone
-from django.urls import reverse
 from decimal import Decimal
 from datetime import date, timedelta
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 from audit.models import CRUDLog
 from business_company.models import Company, CompanyLocation, CompanyDepartment, Designation
 from employee.models import EmployeeBasicInformation
 from service_payroll.models import BonusType, BonusRecord, PayPeriod
-from service_payroll.utils_bonus import BonusTypeFilter, BonusRecordFilter
-from service_payroll.utils_bonus import BonusReportGenerator, BonusBulkOperations, BonusValidationUtils
+from service_payroll.utils.utils_bonus import BonusTypeFilter, BonusRecordFilter
+from service_payroll.utils.utils_bonus import BonusReportGenerator, BonusBulkOperations, BonusValidationUtils
 
 User = get_user_model()
 

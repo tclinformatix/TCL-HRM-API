@@ -1,22 +1,16 @@
 from decimal import Decimal
-from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List
 from django.db import transaction
 from django.utils import timezone
-from django.core.exceptions import ValidationError
-from django.db.models import Q, Sum, Count, F
 
-from .models import (
+from service_payroll.models import (
     PayrollRun, PayrollRecord, PayrollLineItem, PaymentMethod,
-    PayPeriod, SalaryStructure, EmployeeAllowance, EmployeeDeduction,
-    EmployeeLoan, SalaryAdvance, OvertimeRecord, BonusRecord,
-    AllowanceType, DeductionType, BonusType, LoanType, TaxBracket
+    SalaryStructure, EmployeeLoan, SalaryAdvance, OvertimeRecord, BonusRecord
 )
 from employee.models import EmployeeBasicInformation
-from business_company.models import Company
 from .payroll_workflow_manager import PayrollWorkflowManager, PayrollValidationManager
 from .payroll_reporting_analytics import PayrollReportingManager, PayrollAnalyticsManager
-from .utils_payroll import AdvancedPayrollCalculationUtils, PayrollIntegrationUtils
+from service_payroll.utils.utils_payroll import AdvancedPayrollCalculationUtils, PayrollIntegrationUtils
 
 
 class PayrollOperationsManager:
