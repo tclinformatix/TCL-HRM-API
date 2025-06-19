@@ -9,11 +9,13 @@ from .models import (
     EmployeeMedicalHistory,
     EmployeePoliceCaseInformation,
     EmployeeBankInformation,
-    EmployeeWorkSchedule
+    EmployeeWorkSchedule,EmployeeResignation,CompanyTermination,TerminationApproval,TerminationSignatoryLayer
 )
 from attendance.models import WorkShift
 from datetime import timezone
 import os
+from datetime import date, timedelta
+from decimal import Decimal
 
 class EmployeeBasicInformationSerializer(serializers.ModelSerializer):
     employee_full_name = serializers.SerializerMethodField()
@@ -474,5 +476,371 @@ class EmployeeWorkScheduleSerializer(serializers.ModelSerializer):
         
         if effective_from and effective_to:
             data['is_current'] = effective_from <= today <= effective_to
+        
+        return data
+    
+
+class EmployeeResignationSerializer(serializers.ModelSerializer):
+    """
+    Serializer for Employee Resignation model
+    """
+    employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
+    employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    resignation_reason_display = serializers.CharField(source='get_resignation_reason_display', read_only=True)
+    notice_period_type_display = serializers.CharField(source='get_notice_period_type_display', read_only=True)
+    
+    class Meta:
+        model = EmployeeResignation
+        fields = [
+            'id', 'employee', 'employee_name', 'employee_id_display',
+            'resignation_reason', 'resignation_reason_display', 'reason_details',
+            'status', 'status_display', 'submission_date',
+            'notice_period_type', 'notice_period_type_display',
+            'standard_notice_period_days', 'actual_notice_period_days',
+            'notice_period_start_date', 'last_working_day',
+            'payment_in_lieu_amount', 'resignation_letter',
+            'employee_comments', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['created_at', 'updated_at', 'last_working_day']
+    
+    def validate_submission_date(self, value):
+        """Validate submission date is not in the future"""
+        if value > date.today():
+            raise serializers.ValidationError("Submission date cannot be in the future.")
+        return value
+    
+    def validate_notice_period_start_date(self, value):
+        """Validate notice period start date"""
+        if value and value < date.today():
+            raise serializers.ValidationError("Notice period start date cannot be in the past.")
+        return value
+    
+    def validate_actual_notice_period_days(self, value):
+        """Validate actual notice period days"""
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Notice period days cannot be negative.")
+        if value is not None and value > 365:
+            raise serializers.ValidationError("Notice period cannot exceed 365 days.")
+        return value
+    
+    def validate_payment_in_lieu_amount(self, value):
+        """Validate payment in lieu amount"""
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Payment amount cannot be negative.")
+        if value is not None and value > Decimal('999999.99'):
+            raise serializers.ValidationError("Payment amount is too large.")
+        return value
+    
+    def validate(self, data):
+        """Cross-field validation"""
+        notice_period_type = data.get('notice_period_type')
+        payment_in_lieu_amount = data.get('payment_in_lieu_amount')
+        
+        # Payment in lieu amount required for payment_in_lieu type
+        if notice_period_type == 'payment_in_lieu' and not payment_in_lieu_amount:
+            raise serializers.ValidationError({
+                'payment_in_lieu_amount': 'Payment amount is required for payment in lieu notice type.'
+            })
+        
+        # Payment in lieu amount should not be set for other types
+        if notice_period_type != 'payment_in_lieu' and payment_in_lieu_amount:
+            raise serializers.ValidationError({
+                'payment_in_lieu_amount': 'Payment amount should only be set for payment in lieu notice type.'
+            })
+        
+        # Status validation
+        status = data.get('status', 'initiated')
+        if self.instance and self.instance.status == 'completed':
+            raise serializers.ValidationError("Cannot modify completed resignation.")
+        
+        return data
+
+
+class CompanyTerminationSerializer(serializers.ModelSerializer):
+    """
+    Serializer for Company Termination model
+    """
+    employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
+    employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    termination_type_display = serializers.CharField(source='get_termination_type_display', read_only=True)
+    termination_reason_display = serializers.CharField(source='get_termination_reason_display', read_only=True)
+    initiated_by_display = serializers.CharField(source='get_initiated_by_display', read_only=True)
+    notice_period_type_display = serializers.CharField(source='get_notice_period_type_display', read_only=True)
+    
+    class Meta:
+        model = CompanyTermination
+        fields = [
+            'id', 'employee', 'employee_name', 'employee_id_display',
+            'termination_type', 'termination_type_display',
+            'termination_reason', 'termination_reason_display', 'reason_details',
+            'initiated_by', 'initiated_by_display', 'initiated_by_user',
+            'status', 'status_display', 'initiation_date',
+            'notice_period_type', 'notice_period_type_display',
+            'standard_notice_period_days', 'actual_notice_period_days',
+            'notice_period_start_date', 'last_working_day', 'effective_date',
+            'payment_in_lieu_amount', 'termination_letter', 'supporting_documents',
+            'settlement_amount', 'employee_agreement', 'employee_agreement_date',
+            'employee_comments', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['created_at', 'updated_at', 'last_working_day', 'effective_date']
+    
+    def validate_initiation_date(self, value):
+        """Validate initiation date"""
+        if value > date.today():
+            raise serializers.ValidationError("Initiation date cannot be in the future.")
+        return value
+    
+    def validate_notice_period_start_date(self, value):
+        """Validate notice period start date"""
+        if value and value < date.today():
+            raise serializers.ValidationError("Notice period start date cannot be in the past.")
+        return value
+    
+    def validate_actual_notice_period_days(self, value):
+        """Validate actual notice period days"""
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Notice period days cannot be negative.")
+        if value is not None and value > 365:
+            raise serializers.ValidationError("Notice period cannot exceed 365 days.")
+        return value
+    
+    def validate_payment_in_lieu_amount(self, value):
+        """Validate payment in lieu amount"""
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Payment amount cannot be negative.")
+        if value is not None and value > Decimal('999999.99'):
+            raise serializers.ValidationError("Payment amount is too large.")
+        return value
+    
+    def validate_settlement_amount(self, value):
+        """Validate settlement amount"""
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Settlement amount cannot be negative.")
+        if value is not None and value > Decimal('9999999.99'):
+            raise serializers.ValidationError("Settlement amount is too large.")
+        return value
+    
+    def validate_employee_agreement_date(self, value):
+        """Validate employee agreement date"""
+        if value and value > timezone.now():
+            raise serializers.ValidationError("Employee agreement date cannot be in the future.")
+        return value
+    
+    def validate(self, data):
+        """Cross-field validation"""
+        termination_type = data.get('termination_type')
+        settlement_amount = data.get('settlement_amount')
+        employee_agreement = data.get('employee_agreement')
+        notice_period_type = data.get('notice_period_type')
+        payment_in_lieu_amount = data.get('payment_in_lieu_amount')
+        
+        # Settlement amount validation for mutual agreements
+        mutual_agreement_types = ['mutual_agreement', 'early_retirement', 'voluntary_redundancy']
+        if termination_type in mutual_agreement_types and settlement_amount is None:
+            raise serializers.ValidationError({
+                'settlement_amount': 'Settlement amount is required for mutual agreement types.'
+            })
+        
+        # Employee agreement required for mutual agreements
+        if termination_type in mutual_agreement_types and not employee_agreement:
+            raise serializers.ValidationError({
+                'employee_agreement': 'Employee agreement is required for mutual agreement types.'
+            })
+        
+        # Payment in lieu validation
+        if notice_period_type == 'payment_in_lieu' and not payment_in_lieu_amount:
+            raise serializers.ValidationError({
+                'payment_in_lieu_amount': 'Payment amount is required for payment in lieu notice type.'
+            })
+        
+        # Status validation
+        status = data.get('status', 'initiated')
+        if self.instance and self.instance.status == 'completed':
+            raise serializers.ValidationError("Cannot modify completed termination.")
+        
+        return data
+
+
+class TerminationApprovalSerializer(serializers.ModelSerializer):
+    """
+    Serializer for Termination Approval model
+    """
+    approval_type_display = serializers.CharField(source='get_approval_type_display', read_only=True)
+    approval_status_display = serializers.CharField(source='get_approval_status_display', read_only=True)
+    approved_by_name = serializers.SerializerMethodField()
+    employee_name = serializers.SerializerMethodField()
+    employee_id = serializers.SerializerMethodField()
+    termination_type = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = TerminationApproval
+        fields = [
+            'id', 'employee_resignation', 'company_termination',
+            'approval_type', 'approval_type_display',
+            'approval_status', 'approval_status_display',
+            'approved_by', 'approved_by_name', 'approval_date',
+            'comments', 'is_required', 'sequence_order',
+            'employee_name', 'employee_id', 'termination_type',
+            'created_at', 'updated_at'
+        ]
+        read_only_fields = ['created_at', 'updated_at']
+    
+    def get_approved_by_name(self, obj):
+        """Get approved by user's full name"""
+        if obj.approved_by:
+            # Assuming User model has first_name and last_name
+            return f"{obj.approved_by.first_name} {obj.approved_by.last_name}".strip()
+        return None
+    
+    def get_employee_name(self, obj):
+        """Get employee name from related termination"""
+        if obj.employee_resignation:
+            return obj.employee_resignation.employee.employee_full_name()
+        elif obj.company_termination:
+            return obj.company_termination.employee.employee_full_name()
+        return None
+    
+    def get_employee_id(self, obj):
+        """Get employee ID from related termination"""
+        if obj.employee_resignation:
+            return obj.employee_resignation.employee.employee_id
+        elif obj.company_termination:
+            return obj.company_termination.employee.employee_id
+        return None
+    
+    def get_termination_type(self, obj):
+        """Get termination type"""
+        if obj.employee_resignation:
+            return 'Employee Resignation'
+        elif obj.company_termination:
+            return obj.company_termination.get_termination_type_display()
+        return None
+    
+    def validate_approval_date(self, value):
+        """Validate approval date"""
+        if value and value > timezone.now():
+            raise serializers.ValidationError("Approval date cannot be in the future.")
+        return value
+    
+    def validate_sequence_order(self, value):
+        """Validate sequence order"""
+        if value < 1:
+            raise serializers.ValidationError("Sequence order must be at least 1.")
+        if value > 10:
+            raise serializers.ValidationError("Sequence order cannot exceed 10.")
+        return value
+    
+    def validate(self, data):
+        """Cross-field validation"""
+        employee_resignation = data.get('employee_resignation')
+        company_termination = data.get('company_termination')
+        approval_status = data.get('approval_status')
+        approved_by = data.get('approved_by')
+        approval_date = data.get('approval_date')
+        
+        # Must have either employee_resignation or company_termination, but not both
+        if not employee_resignation and not company_termination:
+            raise serializers.ValidationError("Either employee_resignation or company_termination must be specified.")
+        
+        if employee_resignation and company_termination:
+            raise serializers.ValidationError("Cannot specify both employee_resignation and company_termination.")
+        
+        # Approval status validation
+        if approval_status in ['approved', 'rejected']:
+            if not approved_by:
+                raise serializers.ValidationError({
+                    'approved_by': 'Approved by is required when status is approved or rejected.'
+                })
+            if not approval_date:
+                data['approval_date'] = timezone.now()
+        
+        # Cannot change status from approved/rejected back to pending
+        if self.instance and self.instance.approval_status in ['approved', 'rejected']:
+            if approval_status == 'pending':
+                raise serializers.ValidationError("Cannot change status back to pending once approved or rejected.")
+        
+        return data
+
+
+class TerminationSignatoryLayerSerializer(serializers.ModelSerializer):
+    """
+    Serializer for Termination Signatory Layer model
+    """
+    signatory_name = serializers.CharField(source='signatory.employee_full_name', read_only=True)
+    signatory_employee_id = serializers.CharField(source='signatory.employee_id', read_only=True)
+    department_name = serializers.CharField(source='signatory_department.name', read_only=True)
+    approved_by_name = serializers.SerializerMethodField()
+    approval_status_display = serializers.CharField(source='get_approval_status_display', read_only=True)
+    
+    class Meta:
+        model = TerminationSignatoryLayer
+        fields = [
+            'id', 'signatory_layer', 'signatory_department', 'department_name',
+            'signatory', 'signatory_name', 'signatory_employee_id',
+            'is_dept_head', 'is_hr', 'is_management',
+            'approval_status', 'approval_status_display',
+            'approved_by', 'approved_by_name', 'approval_date',
+            'comments', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['created_at', 'updated_at']
+    
+    def get_approved_by_name(self, obj):
+        """Get approved by user's full name"""
+        if obj.approved_by:
+            # Assuming User model has first_name and last_name
+            return f"{obj.approved_by.first_name} {obj.approved_by.last_name}".strip()
+        return None
+    
+    def validate_signatory_layer(self, value):
+        """Validate signatory layer"""
+        if value < 1:
+            raise serializers.ValidationError("Signatory layer must be at least 1.")
+        if value > 5:
+            raise serializers.ValidationError("Signatory layer cannot exceed 5.")
+        return value
+    
+    def validate_approval_date(self, value):
+        """Validate approval date"""
+        if value and value > timezone.now():
+            raise serializers.ValidationError("Approval date cannot be in the future.")
+        return value
+    
+    def validate(self, data):
+        """Cross-field validation"""
+        is_dept_head = data.get('is_dept_head', False)
+        is_hr = data.get('is_hr', False)
+        is_management = data.get('is_management', False)
+        signatory = data.get('signatory')
+        signatory_department = data.get('signatory_department')
+        approval_status = data.get('approval_status')
+        approved_by = data.get('approved_by')
+        
+        # At least one role must be specified
+        if not any([is_dept_head, is_hr, is_management]):
+            raise serializers.ValidationError("At least one role (dept_head, hr, or management) must be specified.")
+        
+        # Signatory is required
+        if not signatory:
+            raise serializers.ValidationError({
+                'signatory': 'Signatory is required.'
+            })
+        
+        # Department required for dept_head
+        if is_dept_head and not signatory_department:
+            raise serializers.ValidationError({
+                'signatory_department': 'Department is required for department head signatories.'
+            })
+        
+        # Approval validation
+        if approval_status in ['approved', 'rejected'] and not approved_by:
+            raise serializers.ValidationError({
+                'approved_by': 'Approved by is required when status is approved or rejected.'
+            })
+        
+        # Auto-set approval date if status is approved/rejected and date not provided
+        if approval_status in ['approved', 'rejected'] and not data.get('approval_date'):
+            data['approval_date'] = timezone.now()
         
         return data
