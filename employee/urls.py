@@ -13,7 +13,7 @@ from .views import (
 )
 from .views_external_operations import ExternalOperationsViewSet
 from .employee_work_schedule_views import EmployeeWorkScheduleViewSet
-
+from .employee_resignation_viewset import EmployeeResignationViewset
 # Create the URL patterns for each viewset
 
 # Employee Basic Information routes
@@ -106,6 +106,7 @@ employee_work_schedule_routes = [
     path('<str:employee_code>/current/', EmployeeWorkScheduleViewSet.as_view({'get': 'get_current_schedule'}), name='employee-current-schedule'),
     path('all-employees-schedules/', EmployeeWorkScheduleViewSet.as_view({'get': 'get_all_employees_schedules'}), name='company-all-schedules'),
 ]
+
 
 
 external_scripts_routes = [
