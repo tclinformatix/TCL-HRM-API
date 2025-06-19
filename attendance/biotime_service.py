@@ -239,6 +239,22 @@ class BiotimeService:
                         })
                         error_count += 1
                         continue
+
+                    existing_record = AttendanceRecord.objects.filter(
+                        employee=employee,
+                        date=attendance_date,
+                        is_locked=True
+                    ).first()
+
+                    if existing_record:
+                        self.logger.warning(f"Attendance Date: {attendance_date} is locked. Cannot change now")
+                        errors.append({
+                            'employee_id': emp_code,
+                            'error': f'Attendance Date: {attendance_date} is locked. Cannot change now'
+                        })
+                        print(f'Attendance Date: {attendance_date} is locked. Cannot change now')
+                        error_count += 1
+                        continue
                     
                     # Filter by company if specified
                     if company_id and str(employee.employee_company.pk) != str(company_id):
