@@ -27,7 +27,7 @@ class AuditLogMixin:
     
     def log_action(self, action, instance=None, changes=None):
         """Create an audit log entry"""
-        model_name = instance.__class__.__name__ if instance else self.queryset.model.__name__
+        model_name = instance.__class__.__name__ if instance else 'Permission'
         record_id = str(instance.pk) if instance else None
         
         ip_address = self.request.META.get('REMOTE_ADDR')
@@ -1000,11 +1000,10 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
             user = HRMUser.objects.get(employee_profile__employee_id=user_id)
             
             permissions = self._get_all_user_permissions_with_hierarchy(user)
-            
             self.log_action('read', changes={
                 'user_id': user_id,
                 'total_permissions': len(permissions),
-                'operation': 'get_all_permissions_hierarchical'
+                'operation': 'get_all_user_permissions_hierarchical'
             })
             
             return Response({
