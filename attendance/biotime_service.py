@@ -451,8 +451,8 @@ class BiotimeService:
                             elif len(punches_datetime) <= 1:
                                 checkout_status = 'Missing - assumed shift end'
                             else:
-                                checkout_status = check_out_time
-                            notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)} (IN: {check_in_time}, OUT: {checkout_status}). "
+                                checkout_status = check_out_time.strftime('%I:%M:%S %p')
+                            notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)} (IN: {check_in_time.strftime('%I:%M:%S %p')}, OUT: {checkout_status}).\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime]}"
                             print(notes)
 
                     # Handle half-day detection
