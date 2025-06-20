@@ -621,47 +621,27 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             approval = get_object_or_404(LeaveRequestApproval, pk=pk)
             
+            # Check if user can approve at this time
+            if not approval._can_user_act_now():
+                return Response(
+                    {"error": "It's not your turn to approve yet. Wait for previous layers to approve."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
             # Get old data for change tracking
             old_data = LeaveRequestApprovalSerializer(approval).data
             
-            # Add comments if provided
             comments = request.data.get('comments', 'Approved')
             
             with transaction.atomic():
-                # Update approval status
                 approval.status = 'Approved'
                 approval.comments = comments
-                approval.save()
-                
-                # Check if all approvals are completed
-                all_approvals = LeaveRequestApproval.objects.filter(leave_request=approval.leave_request)
-                all_approved = all(a.status == 'Approved' for a in all_approvals)
-                
-                # If all are approved, update the leave request status
-                if all_approved:
-                    leave_request = approval.leave_request
-                    original_status = leave_request.status
-                    leave_request.status = 'Approved'
-                    leave_request.save()
-                    
-                    # Update leave balance ONLY if status changed from non-approved to approved
-                    if original_status != 'Approved':
-                        try:
-                            balance = EmployeeLeaveBalance.objects.get(
-                                employee=leave_request.employee,
-                                leave_policy=leave_request.leave_policy,
-                                year=timezone.now().year
-                            )
-                            balance.total_used_days += leave_request.leave_days
-                            balance.save()
-                        except EmployeeLeaveBalance.DoesNotExist:
-                            pass  # Handle as needed
+                approval.save()  # This will trigger the sequential logic
                 
                 # Get updated data
                 new_data = LeaveRequestApprovalSerializer(approval).data
                 changes = self._get_changes(old_data, new_data)
                 
-                # Log the update action
                 self.log_action(
                     request=request,
                     action='UPDATE',
@@ -720,8 +700,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     def pending_approvals(self, request):
         """Get pending approvals for the current user"""
         current_user = request.user
-        
-        # Get the employee profile for the current user
+
         try:
             employee = current_user.employee_profile
             if not employee:
@@ -730,25 +709,83 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             # Find all signatory layers where this employee is the approver
             signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatory=employee)
             
-            # Find all pending approval requests for these layers
+            # Find pending approvals for these layers
             pending_approvals = LeaveRequestApproval.objects.filter(
                 signatory__in=signatory_layers,
                 status='Pending'
             )
             
-            serializer = LeaveRequestApprovalSerializer(pending_approvals, many=True)
+            # Filter based on user role
+            valid_approvals = []
+            for approval in pending_approvals:
+                all_layers = CompanyLeaveSignatoryLayer.objects.filter(
+                    company_leave_policy=approval.leave_request.leave_policy
+                ).order_by('signatory_layer')
+                
+                highest_layer = all_layers.last()
+                is_highest_layer = (approval.signatory == highest_layer)
+                
+                if is_highest_layer:
+                    # Highest layer can see ALL pending approvals with full status
+                    approval_data = LeaveRequestApprovalSerializer(approval).data
+                    # Add extra info for highest layer
+                    approval_data['all_layer_statuses'] = self._get_all_layer_statuses(approval.leave_request)
+                    approval_data['can_override'] = True
+                    valid_approvals.append(approval_data)
+                else:
+                    # Lower layers can only see if it's their turn
+                    if self._is_employees_turn_in_sequence(approval, employee):
+                        approval_data = LeaveRequestApprovalSerializer(approval).data
+                        approval_data['can_override'] = False
+                        valid_approvals.append(approval_data)
             
-            # Log the read action
-            self.log_action(
-                request=request,
-                action='READ',
-                model_name='LeaveRequestApproval',
-                record_id='pending'
-            )
-            
-            return Response(serializer.data)
+            return Response(valid_approvals)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def _get_all_layer_statuses(self, leave_request):
+        """Get status of all layers for highest layer view"""
+        all_approvals = LeaveRequestApproval.objects.filter(
+            leave_request=leave_request
+        ).order_by('signatory__signatory_layer')
+        
+        return [
+            {
+                'layer': approval.signatory.signatory_layer,
+                'signatory_name': approval.signatory.signatory.employee_first_name + ' ' + 
+                                approval.signatory.signatory.employee_last_name if approval.signatory.signatory else None,
+                'department': approval.signatory.signatory_department.name if approval.signatory.signatory_department else None,
+                'status': approval.status,
+                'comments': approval.comments
+            }
+            for approval in all_approvals
+        ]
+
+    def _is_employees_turn_in_sequence(self, approval, employee):
+        """Check if it's this employee's turn to approve in the sequence"""
+        all_layers = CompanyLeaveSignatoryLayer.objects.filter(
+            company_leave_policy=approval.leave_request.leave_policy
+        ).order_by('signatory_layer')
+        
+        employee_layer_num = approval.signatory.signatory_layer
+        
+        # Check if all previous layers have been approved
+        previous_layers = all_layers.filter(
+            signatory_layer__lt=employee_layer_num
+        )
+        
+        for prev_layer in previous_layers:
+            try:
+                prev_approval = LeaveRequestApproval.objects.get(
+                    leave_request=approval.leave_request,
+                    signatory=prev_layer
+                )
+                if prev_approval.status != 'Approved':
+                    return False
+            except LeaveRequestApproval.DoesNotExist:
+                return False
+        
+        return True
 
 class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
