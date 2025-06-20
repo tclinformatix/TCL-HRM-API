@@ -29,6 +29,9 @@ class AuditLogMixin:
             # Get user agent
             user_agent = request.META.get('HTTP_USER_AGENT', '')
             
+            if changes:
+                changes = self._convert_decimals_to_strings(changes)
+            
             # Create audit log entry
             CRUDLog.objects.create(
                 user=user,
@@ -44,6 +47,20 @@ class AuditLogMixin:
             # Log the error but don't fail the main operation
             print(f"Failed to create audit log: {str(e)}")
 
+    def _convert_decimals_to_strings(self, data):
+        """Convert Decimal values to strings for JSON serialization"""
+        if isinstance(data, dict):
+            return {key: self._convert_decimals_to_strings(value) for key, value in data.items()}
+        elif isinstance(data, list):
+            return [self._convert_decimals_to_strings(item) for item in data]
+        elif hasattr(data, '_meta') and hasattr(data._meta, 'get_field'):
+            # Handle Decimal fields in Django model instances
+            return str(data)
+        else:
+            from decimal import Decimal
+            if isinstance(data, Decimal):
+                return str(data)
+            return data
     
     def _get_changes(self, old_data, new_data):
         """

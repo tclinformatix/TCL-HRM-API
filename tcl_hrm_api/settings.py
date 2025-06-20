@@ -39,6 +39,10 @@ elif project_environment == 'production':
     DEBUG = False
     ALLOWED_HOSTS = []
 
+elif project_environment == 'test':
+    DEBUG = True
+    ALLOWED_HOSTS = ['*']
+
 
 # Application definition
 
@@ -92,6 +96,15 @@ ROOT_URLCONF = 'tcl_hrm_api.urls'
 
 # Update CORS settings
 if project_environment == 'development':
+    CORS_ALLOWED_ORIGINS = [
+        "http://localhost:2186",
+        "http://localhost:3000",  # React frontend domain
+        "http://192.168.68.109:3000",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:8000",
+        "http://localhost:5173",
+    ]
+elif project_environment=='test':
     CORS_ALLOWED_ORIGINS = [
         "http://localhost:2186",
         "http://localhost:3000",  # React frontend domain
@@ -180,6 +193,17 @@ elif project_environment == 'production':
             'PORT': os.environ.get('PROD_DATABASE_PORT'),
         }
     }
+elif project_environment == 'test':
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': os.environ.get('TEST_DATABASE_NAME'),
+            'USER': os.environ.get('TEST_DATABASE_USER'),
+            'PASSWORD': os.environ.get('TEST_DATABASE_PASSWORD'),
+            'HOST': os.environ.get('TEST_DATABASE_HOST'),
+            'PORT': os.environ.get('TEST_DATABASE_PORT'),
+        }
+    }
 
 AUTH_USER_MODEL = 'authentication.HRMUser'
 
@@ -213,7 +237,7 @@ REST_FRAMEWORK = {
 
 # Simple JWT settings
 
-if project_environment=='development':
+if project_environment=='development' or 'test':
     SIMPLE_JWT = {
         'ACCESS_TOKEN_LIFETIME': timedelta(days=60),
         'REFRESH_TOKEN_LIFETIME': timedelta(days=90),
@@ -272,7 +296,7 @@ elif project_environment=='production':
     }
 
 
-if project_environment=='development':
+if project_environment=='development' or 'test':
     CSRF_TRUSTED_ORIGINS = [
         'http://localhost:3000',
         'http://192.168.68.109:3000',
@@ -301,7 +325,7 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
-if project_environment == 'development':
+if project_environment == 'development' or 'test':
     STATIC_URL = 'static/'
     STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
     STATICFILES_DIRS = [
