@@ -4,8 +4,10 @@ from .models import (
     UserRole, UserPermission
 )
 from authentication.models import HRMUser
+from business_company.models import Company
 from django.db.models import Q
 from django.utils import timezone
+from business_company.serializers import CompanySerializer
 
 
 class FeatureSerializer(serializers.ModelSerializer):
@@ -13,18 +15,31 @@ class FeatureSerializer(serializers.ModelSerializer):
     
     parent_feature_name = serializers.CharField(source='parent_feature.name', read_only=True)
     children_count = serializers.SerializerMethodField()
+    parent_hierarchy = serializers.SerializerMethodField()
     
     class Meta:
         model = Feature
         fields = [
             'id', 'name', 'description', 'parent_feature', 'parent_feature_name',
-            'is_active', 'children_count', 'created_at', 'updated_at'
+            'is_active', 'children_count', 'parent_hierarchy', 'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
     
     def get_children_count(self, obj):
         """Get count of child features."""
         return Feature.objects.filter(parent_feature=obj).count()
+    
+    def get_parent_hierarchy(self, obj):
+        """Get full parent hierarchy for this feature."""
+        hierarchy = []
+        current_feature = obj
+        while current_feature.parent_feature:
+            current_feature = current_feature.parent_feature
+            hierarchy.append({
+                'id': current_feature.id,
+                'name': current_feature.name
+            })
+        return list(reversed(hierarchy))  # Return from root to immediate parent
     
     def validate(self, data):
         """Custom validation for feature."""
@@ -59,19 +74,22 @@ class ActionSerializer(serializers.ModelSerializer):
         fields = ['id', 'name', 'display_name', 'is_active', 'created_at', 'updated_at']
         read_only_fields = ['id', 'created_at', 'updated_at']
 
-
 class PermissionSerializer(serializers.ModelSerializer):
     """Serializer for Permission model."""
     
     feature_name = serializers.CharField(source='feature.name', read_only=True)
     actions_detail = ActionSerializer(source='actions', many=True, read_only=True)
     actions_names = serializers.SerializerMethodField()
+    company_detail = CompanySerializer(source='company', many=True, read_only=True)
+    company_names = serializers.SerializerMethodField()
+    is_auto_generated = serializers.SerializerMethodField()
     
     class Meta:
         model = Permission
         fields = [
             'id', 'feature', 'feature_name', 'actions', 'actions_detail', 
-            'actions_names', 'permission_name', 'description', 'is_active',
+            'actions_names', 'company', 'company_detail', 'company_names',
+            'permission_name', 'description', 'is_active', 'is_auto_generated',
             'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
@@ -79,6 +97,14 @@ class PermissionSerializer(serializers.ModelSerializer):
     def get_actions_names(self, obj):
         """Get list of action names."""
         return [action.get_name_display() for action in obj.actions.all()]
+    
+    def get_company_names(self, obj):
+        """Get list of company names."""
+        return [company.name for company in obj.company.all()]
+    
+    def get_is_auto_generated(self, obj):
+        """Check if this permission was auto-generated for parent feature access."""
+        return obj.permission_name and obj.permission_name.startswith('[Auto]')
     
     def validate(self, data):
         """Custom validation for permission."""
@@ -129,19 +155,26 @@ class RolePermissionSerializer(serializers.ModelSerializer):
     permissions_detail = PermissionSerializer(source='permission', many=True, read_only=True)
     granted_by_username = serializers.CharField(source='granted_by.username', read_only=True)
     permissions_count = serializers.SerializerMethodField()
+    auto_generated_count = serializers.SerializerMethodField()
     
     class Meta:
         model = RolePermission
         fields = [
             'id', 'role', 'role_name', 'permission', 'permissions_detail',
-            'permissions_count', 'granted_by', 'granted_by_username',
-            'created_at', 'updated_at'
+            'permissions_count', 'auto_generated_count', 'granted_by', 
+            'granted_by_username', 'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
     
     def get_permissions_count(self, obj):
         """Get count of permissions in this role permission."""
         return obj.permission.count()
+    
+    def get_auto_generated_count(self, obj):
+        """Get count of auto-generated permissions."""
+        return obj.permission.filter(
+            permission_name__startswith='[Auto]'
+        ).count()
 
 
 class UserRoleSerializer(serializers.ModelSerializer):
@@ -205,6 +238,7 @@ class UserPermissionSerializer(serializers.ModelSerializer):
     assigned_by_username = serializers.CharField(source='assigned_by.username', read_only=True)
     is_currently_active = serializers.SerializerMethodField()
     permission_type_display = serializers.CharField(source='get_permission_type_display', read_only=True)
+    auto_generated_count = serializers.SerializerMethodField()
     
     class Meta:
         model = UserPermission
@@ -212,7 +246,8 @@ class UserPermissionSerializer(serializers.ModelSerializer):
             'id', 'user', 'username', 'user_email', 'permission', 'permissions_detail',
             'permissions_summary', 'permission_type', 'permission_type_display',
             'assigned_by', 'assigned_by_username', 'effective_from', 'effective_to',
-            'is_active', 'is_currently_active', 'reason', 'created_at', 'updated_at'
+            'is_active', 'is_currently_active', 'auto_generated_count', 'reason', 
+            'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
     
@@ -221,12 +256,21 @@ class UserPermissionSerializer(serializers.ModelSerializer):
         permissions_data = []
         for permission in obj.permission.all():
             actions = [action.get_name_display() for action in permission.actions.all()]
+            companies = [company.name for company in permission.company.all()]
             permissions_data.append({
                 'feature': permission.feature.name,
                 'actions': actions,
-                'permission_name': permission.permission_name
+                'companies': companies,
+                'permission_name': permission.permission_name,
+                'is_auto_generated': permission.permission_name and permission.permission_name.startswith('[Auto]')
             })
         return permissions_data
+    
+    def get_auto_generated_count(self, obj):
+        """Get count of auto-generated permissions."""
+        return obj.permission.filter(
+            permission_name__startswith='[Auto]'
+        ).count()
     
     def get_is_currently_active(self, obj):
         """Check if the user permission is currently active (considering dates)."""
@@ -262,4 +306,3 @@ class UserSerializer(serializers.ModelSerializer):
         model = HRMUser
         fields = ['id', 'username', 'email', 'is_active', 'date_joined']
         read_only_fields = ['id', 'date_joined']
-

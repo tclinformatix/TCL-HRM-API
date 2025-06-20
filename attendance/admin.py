@@ -17,7 +17,8 @@ class WorkShiftAdmin(admin.ModelAdmin):
         'break_duration_minutes',
         'grace_period_minutes', 
         'flexible_hours', 
-        'is_night_shift'
+        'is_night_shift',
+        'repeat_late_schedule'
     ]
 
 @admin.register(AttendanceRecord)

@@ -84,6 +84,8 @@ class WorkShift(models.Model):
         validators=[MinValueValidator(0), MaxValueValidator(120)])
     
     is_night_shift=models.BooleanField(default=False)
+    repeat_late_schedule = models.IntegerField(default=0)
+    
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

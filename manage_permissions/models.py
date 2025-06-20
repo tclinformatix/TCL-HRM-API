@@ -1,6 +1,7 @@
 from django.db import models
 from django.core.exceptions import ValidationError
 from authentication.models import HRMUser
+from business_company.models import Company
 
 # Create your models here.
 
@@ -61,6 +62,7 @@ class Permission(models.Model):
     """
     Represents specific permissions (feature + actions combination)
     """
+    company = models.ManyToManyField(Company,related_name='permissions')
     feature = models.ForeignKey(Feature, on_delete=models.CASCADE, null=False, blank=False, 
                                related_name='permissions')
     actions = models.ManyToManyField(Action, related_name='permissions')
