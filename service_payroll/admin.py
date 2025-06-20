@@ -195,20 +195,6 @@ class DeductionTypeAdmin(admin.ModelAdmin):
     )
 
 
-class SalaryStructureAllowanceInline(admin.TabularInline):
-    model = SalaryStructureAllowance
-    extra = 0
-    fields = ['allowance_type', 'amount', 'is_percentage']
-    autocomplete_fields = ['allowance_type']
-
-
-class SalaryStructureDeductionInline(admin.TabularInline):
-    model = SalaryStructureDeduction
-    extra = 0
-    fields = ['deduction_type', 'amount', 'is_percentage']
-    autocomplete_fields = ['deduction_type']
-
-
 @admin.register(SalaryStructure)
 class SalaryStructureAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
@@ -220,7 +206,7 @@ class SalaryStructureAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     readonly_fields = ['created_at', 'updated_at']
     list_editable = ['is_active']
     list_per_page = 50
-    inlines = [SalaryStructureAllowanceInline, SalaryStructureDeductionInline]
+    filter_horizontal = ['allowances', 'deductions']  # Use filter_horizontal for many-to-many fields
 
     fieldsets = (
         ('Basic Information', {
@@ -228,6 +214,10 @@ class SalaryStructureAdmin(AuditLogAdminMixin, admin.ModelAdmin):
         }),
         ('Salary Details', {
             'fields': ('base_salary',)
+        }),
+        ('Allowances & Deductions', {
+            'fields': ('allowances', 'deductions'),
+            'classes': ('wide',)
         }),
         ('Settings', {
             'fields': ('is_active',)
@@ -252,30 +242,13 @@ class SalaryStructureAdmin(AuditLogAdminMixin, admin.ModelAdmin):
 
     get_deduction_count.short_description = 'Deductions'
 
-
-
-@admin.register(SalaryStructureAllowance)
-class SalaryStructureAllowanceAdmin(AuditLogAdminMixin, admin.ModelAdmin):
-    list_display = ['salary_structure', 'allowance_type', 'amount', 'is_percentage']
-    list_filter = ['is_percentage', 'salary_structure__company']
-    search_fields = ['salary_structure__structure_name', 'allowance_type__allowance_name']
-    autocomplete_fields = ['salary_structure', 'allowance_type']
-    list_per_page = 50
-
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related('salary_structure', 'allowance_type')
-
-
-@admin.register(SalaryStructureDeduction)
-class SalaryStructureDeductionAdmin(AuditLogAdminMixin, admin.ModelAdmin):
-    list_display = ['salary_structure', 'deduction_type', 'amount', 'is_percentage']
-    list_filter = ['is_percentage', 'salary_structure__company']
-    search_fields = ['salary_structure__structure_name', 'deduction_type__deduction_name']
-    autocomplete_fields = ['salary_structure', 'deduction_type']
-    list_per_page = 50
-
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related('salary_structure', 'deduction_type')
+    def formfield_for_manytomany(self, db_field, request, **kwargs):
+        """Filter allowances and deductions by company"""
+        if db_field.name == "allowances":
+            kwargs["queryset"] = AllowanceType.objects.filter(is_active=True).select_related('company')
+        elif db_field.name == "deductions":
+            kwargs["queryset"] = DeductionType.objects.filter(is_active=True).select_related('company')
+        return super().formfield_for_manytomany(db_field, request, **kwargs)
 
 
 @admin.register(EmployeeSalaryStructure)
@@ -285,7 +258,7 @@ class EmployeeSalaryStructureAdmin(AuditLogAdminMixin, admin.ModelAdmin):
         'actual_base_salary', 'is_active', 'created_at'
     ]
     list_filter = ['is_active', 'effective_from', 'salary_structure__company', 'created_at']
-    search_fields = ['employee__employee_id', 'employee__first_name', 'employee__last_name',
+    search_fields = ['employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name',
                      'salary_structure__structure_name']
     readonly_fields = ['created_at', 'updated_at', 'actual_base_salary']
     date_hierarchy = 'effective_from'
@@ -321,9 +294,9 @@ class EmployeeAllowanceAdmin(AuditLogAdminMixin, admin.ModelAdmin):
         'employee', 'get_allowance_name', 'amount', 'effective_from',
         'effective_to', 'is_active', 'created_at'
     ]
-    list_filter = ['is_active', 'effective_from', 'allowance_type__allowance_type__company', 'created_at']
-    search_fields = ['employee__employee_id', 'employee__first_name', 'employee__last_name',
-                     'allowance_type__allowance_type__allowance_name']
+    list_filter = ['is_active', 'effective_from', 'allowance_type__company', 'created_at']
+    search_fields = ['employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name',
+                     'allowance_type__allowance_name']
     readonly_fields = ['created_at', 'updated_at']
     date_hierarchy = 'effective_from'
     list_per_page = 50
@@ -349,7 +322,7 @@ class EmployeeAllowanceAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     )
 
     def get_allowance_name(self, obj):
-        return obj.allowance_type.allowance_type.allowance_name
+        return obj.allowance_type.allowance_name
 
     get_allowance_name.short_description = 'Allowance Type'
 
@@ -359,9 +332,9 @@ class EmployeeDeductionAdmin(AuditLogAdminMixin, admin.ModelAdmin):
         'employee', 'get_deduction_name', 'amount', 'effective_from',
         'effective_to', 'is_active', 'created_at'
     ]
-    list_filter = ['is_active', 'effective_from', 'deduction_type__deduction_type__company', 'created_at']
-    search_fields = ['employee__employee_id', 'employee__first_name', 'employee__last_name',
-                     'deduction_type__deduction_type__deduction_name']
+    list_filter = ['is_active', 'effective_from', 'deduction_type__company', 'created_at']
+    search_fields = ['employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name',
+                     'deduction_type__deduction_name']
     readonly_fields = ['created_at', 'updated_at']
     date_hierarchy = 'effective_from'
     list_per_page = 50
@@ -387,7 +360,7 @@ class EmployeeDeductionAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     )
 
     def get_deduction_name(self, obj):
-        return obj.deduction_type.deduction_type.deduction_name
+        return obj.deduction_type.deduction_name
 
     get_deduction_name.short_description = 'Deduction Type'
 
@@ -464,7 +437,7 @@ class PayrollRecordAdmin(AuditLogAdminMixin, admin.ModelAdmin):
         'payment_date', 'payroll_run__created_at'
     ]
     search_fields = [
-        'employee__employee_id', 'employee__first_name', 'employee__last_name',
+        'employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name',
         'payroll_run__run_name'
     ]
     readonly_fields = ['gross_salary', 'net_salary', 'created_at', 'updated_at']
@@ -517,7 +490,7 @@ class PayrollLineItemAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_filter = ['line_item_type', 'payroll_record__payroll_run__company', 'created_at']
     search_fields = [
         'description', 'payroll_record__employee__employee_id',
-        'payroll_record__employee__first_name', 'payroll_record__employee__last_name'
+        'payroll_record__employee__employee_first_name', 'payroll_record__employee__employee_last_name'
     ]
     readonly_fields = ['created_at', 'updated_at']
     list_per_page = 50
@@ -548,7 +521,7 @@ class PayrollLineItemAdmin(AuditLogAdminMixin, admin.ModelAdmin):
 class PaymentMethodAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = ['employee', 'method_type', 'is_primary', 'is_active', 'created_at']
     list_filter = ['method_type', 'is_primary', 'is_active', 'created_at']
-    search_fields = ['employee__employee_id', 'employee__first_name', 'employee__last_name']
+    search_fields = ['employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name']
     readonly_fields = ['created_at', 'updated_at']
     list_editable = ['is_active']
     list_per_page = 50
@@ -610,7 +583,7 @@ class OvertimeRecordAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     ]
     list_filter = ['status', 'overtime_type__company', 'overtime_date', 'created_at']
     search_fields = [
-        'employee__employee_id', 'employee__first_name', 'employee__last_name',
+        'employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name',
         'overtime_type__overtime_name'
     ]
     readonly_fields = ['total_amount', 'created_at', 'updated_at']
@@ -646,7 +619,7 @@ class SalaryAdvanceAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     ]
     list_filter = ['status', 'advance_date', 'recovery_start_period', 'created_at']
     search_fields = [
-        'employee__employee_id', 'employee__first_name', 'employee__last_name'
+        'employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name'
     ]
     readonly_fields = ['installment_amount', 'remaining_balance', 'created_at', 'updated_at']
     date_hierarchy = 'advance_date'
@@ -1571,46 +1544,6 @@ class BonusRecordAdmin(admin.ModelAdmin):
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 
-# Custom admin site configuration for better organization
-class BonusAdminSite(admin.AdminSite):
-    """Custom admin site for bonus management"""
-    site_header = "Bonus Management System"
-    site_title = "Bonus Admin"
-    index_title = "Bonus Management"
-    
-    def index(self, request, extra_context=None):
-        """Custom admin index with bonus statistics"""
-        extra_context = extra_context or {}
-        
-        # Get bonus statistics
-        total_bonus_types = BonusType.objects.count()
-        active_bonus_types = BonusType.objects.filter(is_active=True).count()
-        
-        total_bonus_records = BonusRecord.objects.count()
-        pending_approvals = BonusRecord.objects.filter(status='PENDING').count()
-        approved_bonuses = BonusRecord.objects.filter(status='APPROVED').count()
-        paid_bonuses = BonusRecord.objects.filter(status='PAID').count()
-        
-        # Calculate total bonus amounts
-        total_bonus_amount = BonusRecord.objects.filter(
-            status__in=['APPROVED', 'PAID']
-        ).aggregate(total=Sum('bonus_amount'))['total'] or 0
-        
-        extra_context.update({
-            'bonus_stats': {
-                'total_bonus_types': total_bonus_types,
-                'active_bonus_types': active_bonus_types,
-                'total_bonus_records': total_bonus_records,
-                'pending_approvals': pending_approvals,
-                'approved_bonuses': approved_bonuses,
-                'paid_bonuses': paid_bonuses,
-                'total_bonus_amount': total_bonus_amount,
-            }
-        })
-        
-        return super().index(request, extra_context)
-
-
 @admin.register(LoanType)
 class LoanTypeAdmin(admin.ModelAdmin):
     """Admin configuration for LoanType model"""
@@ -1887,54 +1820,3 @@ class LoanRepaymentAdmin(admin.ModelAdmin):
         return super().get_queryset(request).select_related(
             'loan', 'loan__employee', 'loan__loan_type', 'pay_period'
         )
-
-# Custom admin site configuration
-class LoanAdminSite(admin.AdminSite):
-    """Custom admin site for loan management"""
-    site_header = 'Loan Management System'
-    site_title = 'Loan Admin'
-    index_title = 'Loan Management Dashboard'
-
-    def index(self, request, extra_context=None):
-        """Custom admin index with loan statistics"""
-        extra_context = extra_context or {}
-
-        # Get loan statistics
-        total_loans = EmployeeLoan.objects.count()
-        active_loans = EmployeeLoan.objects.filter(status='ACTIVE').count()
-        pending_approvals = EmployeeLoan.objects.filter(status='PENDING').count()
-
-        total_loan_amount = EmployeeLoan.objects.aggregate(
-            total=Sum('loan_amount'))['total'] or 0
-        total_outstanding = EmployeeLoan.objects.aggregate(
-            total=Sum('remaining_balance'))['total'] or 0
-
-        # Recent activities
-        recent_loans = EmployeeLoan.objects.select_related(
-            'employee', 'loan_type'
-        ).order_by('-created_at')[:5]
-
-        recent_repayments = LoanRepayment.objects.select_related(
-            'loan', 'loan__employee'
-        ).order_by('-repayment_date')[:5]
-
-        extra_context.update({
-            'loan_stats': {
-                'total_loans': total_loans,
-                'active_loans': active_loans,
-                'pending_approvals': pending_approvals,
-                'total_loan_amount': total_loan_amount,
-                'total_outstanding': total_outstanding,
-            },
-            'recent_loans': recent_loans,
-            'recent_repayments': recent_repayments,
-        })
-
-        return super().index(request, extra_context)
-
-
-# Register models with custom admin site
-bonus_admin_site = BonusAdminSite(name='bonus_admin')
-bonus_admin_site.register(BonusType, BonusTypeAdmin)
-bonus_admin_site.register(BonusRecord, BonusRecordAdmin)
-loan_admin_site = LoanAdminSite(name='loan_admin')

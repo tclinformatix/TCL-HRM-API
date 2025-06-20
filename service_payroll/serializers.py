@@ -599,18 +599,19 @@ class SalaryStructureSerializer(serializers.ModelSerializer):
         model = SalaryStructure
         fields = [
             'id', 'company', 'company_name', 'structure_name', 'salary_grade', 
-            'salary_grade_name', 'base_salary', 'is_active', 'description', 
-            'allowances_count', 'deductions_count', 'created_at', 'updated_at'
+            'salary_grade_name', 'base_salary', 'allowances', 'deductions',
+            'is_active', 'description', 'allowances_count', 'deductions_count', 
+            'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
     
     def get_allowances_count(self, obj):
         """Get count of allowances in this structure"""
-        return obj.salarystructureallowance_set.count()
+        return obj.allowances.count()
     
     def get_deductions_count(self, obj):
         """Get count of deductions in this structure"""
-        return obj.salarystructurededuction_set.count()
+        return obj.deductions.count()
     
     def validate_company(self, value):
         """Validate that the company exists and is active"""
@@ -629,6 +630,31 @@ class SalaryStructureSerializer(serializers.ModelSerializer):
         if value <= 0:
             raise serializers.ValidationError("Base salary must be greater than zero.")
         return value
+    
+    def validate_allowances(self, value):
+        """Validate allowances belong to the same company"""
+        if value:
+            company = self.initial_data.get('company') or (self.instance.company if self.instance else None)
+            if company:
+                for allowance in value:
+                    if allowance.company_id != company:
+                        raise serializers.ValidationError(
+                            f"Allowance '{allowance.allowance_name}' must belong to the same company."
+                        )
+        return value
+    
+    def validate_deductions(self, value):
+        """Validate deductions belong to the same company"""
+        if value:
+            company = self.initial_data.get('company') or (self.instance.company if self.instance else None)
+            if company:
+                for deduction in value:
+                    if deduction.company_id != company:
+                        raise serializers.ValidationError(
+                            f"Deduction '{deduction.deduction_name}' must belong to the same company."
+                        )
+        return value
+
 
 
 class SalaryStructureDetailSerializer(SalaryStructureSerializer):
@@ -642,126 +668,13 @@ class SalaryStructureDetailSerializer(SalaryStructureSerializer):
     
     def get_allowances(self, obj):
         """Get all allowances for this structure"""
-        allowances = obj.salarystructureallowance_set.select_related('allowance_type').all()
-        return SalaryStructureAllowanceSerializer(allowances, many=True).data
+        allowances = obj.allowances.all()
+        return AllowanceTypeBasicSerializer(allowances, many=True).data
     
     def get_deductions(self, obj):
         """Get all deductions for this structure"""
-        deductions = obj.salarystructurededuction_set.select_related('deduction_type').all()
-        return SalaryStructureDeductionSerializer(deductions, many=True).data
-
-
-class SalaryStructureAllowanceSerializer(serializers.ModelSerializer):
-    """Serializer for SalaryStructureAllowance model"""
-    
-    # Read-only fields for display
-    salary_structure_name = serializers.CharField(source='salary_structure.structure_name', read_only=True)
-    allowance_type_name = serializers.CharField(source='allowance_type.allowance_name', read_only=True)
-    allowance_type_code = serializers.CharField(source='allowance_type.allowance_code', read_only=True)
-    company_id = serializers.IntegerField(source='salary_structure.company.id', read_only=True)
-    
-    class Meta:
-        model = SalaryStructureAllowance
-        fields = [
-            'id', 'salary_structure', 'salary_structure_name', 'allowance_type', 
-            'allowance_type_name', 'allowance_type_code', 'amount', 'is_percentage',
-            'company_id'
-        ]
-        read_only_fields = ['id']
-    
-    def validate_amount(self, value):
-        """Validate allowance amount"""
-        if value < 0:
-            raise serializers.ValidationError("Allowance amount cannot be negative.")
-        return value
-    
-    def validate_is_percentage(self, value):
-        """Validate percentage field"""
-        if value and hasattr(self, 'initial_data'):
-            amount = self.initial_data.get('amount', 0)
-            if float(amount) > 100:
-                raise serializers.ValidationError("Percentage cannot be greater than 100%.")
-        return value
-    
-    def validate(self, attrs):
-        """Cross-field validation"""
-        salary_structure = attrs.get('salary_structure')
-        allowance_type = attrs.get('allowance_type')
-        
-        # Check if this combination already exists (for new records)
-        if not self.instance:
-            if SalaryStructureAllowance.objects.filter(
-                salary_structure=salary_structure, 
-                allowance_type=allowance_type
-            ).exists():
-                raise serializers.ValidationError({
-                    'non_field_errors': ['This allowance type is already added to this salary structure.']
-                })
-        
-        # Validate that allowance belongs to the same company
-        if allowance_type.company != salary_structure.company:
-            raise serializers.ValidationError({
-                'allowance_type': ['Allowance type must belong to the same company as the salary structure.']
-            })
-        
-        return attrs
-
-
-class SalaryStructureDeductionSerializer(serializers.ModelSerializer):
-    """Serializer for SalaryStructureDeduction model"""
-    
-    # Read-only fields for display
-    salary_structure_name = serializers.CharField(source='salary_structure.structure_name', read_only=True)
-    deduction_type_name = serializers.CharField(source='deduction_type.deduction_name', read_only=True)
-    deduction_type_code = serializers.CharField(source='deduction_type.deduction_code', read_only=True)
-    company_id = serializers.IntegerField(source='salary_structure.company.id', read_only=True)
-    
-    class Meta:
-        model = SalaryStructureDeduction
-        fields = [
-            'id', 'salary_structure', 'salary_structure_name', 'deduction_type', 
-            'deduction_type_name', 'deduction_type_code', 'amount', 'is_percentage',
-            'company_id'
-        ]
-        read_only_fields = ['id']
-    
-    def validate_amount(self, value):
-        """Validate deduction amount"""
-        if value < 0:
-            raise serializers.ValidationError("Deduction amount cannot be negative.")
-        return value
-    
-    def validate_is_percentage(self, value):
-        """Validate percentage field"""
-        if value and hasattr(self, 'initial_data'):
-            amount = self.initial_data.get('amount', 0)
-            if float(amount) > 100:
-                raise serializers.ValidationError("Percentage cannot be greater than 100%.")
-        return value
-    
-    def validate(self, attrs):
-        """Cross-field validation"""
-        salary_structure = attrs.get('salary_structure')
-        deduction_type = attrs.get('deduction_type')
-        
-        # Check if this combination already exists (for new records)
-        if not self.instance:
-            if SalaryStructureDeduction.objects.filter(
-                salary_structure=salary_structure, 
-                deduction_type=deduction_type
-            ).exists():
-                raise serializers.ValidationError({
-                    'non_field_errors': ['This deduction type is already added to this salary structure.']
-                })
-        
-        # Validate that deduction belongs to the same company
-        if deduction_type.company != salary_structure.company:
-            raise serializers.ValidationError({
-                'deduction_type': ['Deduction type must belong to the same company as the salary structure.']
-            })
-        
-        return attrs
-
+        deductions = obj.deductions.all()
+        return DeductionTypeBasicSerializer(deductions, many=True).data
 
 # Additional serializers for related models (for dropdown/selection purposes)
 class SalaryGradeListSerializer(serializers.ModelSerializer):
@@ -827,6 +740,34 @@ class DeductionTypeBasicSerializer(serializers.ModelSerializer):
             'category', 'calculation_type', 'default_amount', 'is_active'
         ]
 
+class SalaryStructureAllowanceDeductionSerializer(serializers.ModelSerializer):
+    """Serializer for managing allowances and deductions in salary structure"""
+    
+    allowance_details = AllowanceTypeBasicSerializer(source='allowances', many=True, read_only=True)
+    deduction_details = DeductionTypeBasicSerializer(source='deductions', many=True, read_only=True)
+    
+    class Meta:
+        model = SalaryStructure
+        fields = ['id', 'allowances', 'deductions', 'allowance_details', 'deduction_details']
+    
+    def update(self, instance, validated_data):
+        """Custom update to handle many-to-many relationships"""
+        allowances = validated_data.pop('allowances', None)
+        deductions = validated_data.pop('deductions', None)
+        
+        # Update other fields
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+        
+        # Update many-to-many relationships
+        if allowances is not None:
+            instance.allowances.set(allowances)
+        
+        if deductions is not None:
+            instance.deductions.set(deductions)
+        
+        return instance
 
 class EmployeeSalaryStructureSerializer(serializers.ModelSerializer):
     """Serializer for employee salary structure assignments"""
