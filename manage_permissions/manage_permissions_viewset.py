@@ -733,7 +733,7 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
         
         try:
             from authentication.models import HRMUser
-            user = HRMUser.objects.get(pk=user_id)
+            user = HRMUser.objects.get(employee_profile__employee_id=user_id)
             roles = Role.objects.filter(pk__in=role_ids)
             
             with transaction.atomic():
