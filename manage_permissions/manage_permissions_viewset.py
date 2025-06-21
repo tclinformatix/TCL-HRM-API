@@ -28,17 +28,14 @@ class AuditLogMixin:
     def log_action(self, action, instance=None, changes=None):
         """Create an audit log entry"""
         
-        # Determine model name and record ID
         if instance:
-            model_name = instance._meta.model_name  # More reliable than __class__.__name__
+            model_name = instance._meta.model_name 
             record_id = str(instance.pk)
         else:
-            # For operations without specific instances (like list views)
             model_name = getattr(self, 'model', None)
             if model_name:
                 model_name = model_name._meta.model_name
             else:
-                # Fallback: try to determine from viewset class name
                 viewset_name = self.__class__.__name__
                 if 'ViewSet' in viewset_name:
                     model_name = viewset_name.replace('ViewSet', '').lower()
