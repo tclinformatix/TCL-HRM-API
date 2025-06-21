@@ -90,6 +90,25 @@ class HierarchicalPermissionMixin:
             parents.append(current_feature)
         return parents
     
+    def get_all_child_features(self, feature):
+        """
+        Get all child features using iterative approach (better performance for large hierarchies).
+        """
+        child_features = []
+        features_to_process = [feature]
+        
+        while features_to_process:
+            current_feature = features_to_process.pop(0)
+            
+            # Get direct children of current feature
+            children = Feature.objects.filter(parent_feature=current_feature)
+            
+            for child in children:
+                child_features.append(child)
+                features_to_process.append(child)  # Add to queue for processing
+        
+        return child_features
+    
     def create_parent_view_permissions(self, feature, companies, granted_by=None):
         """Create view permissions for all parent features"""
         parent_features = self.get_parent_features(feature)
@@ -110,14 +129,10 @@ class HierarchicalPermissionMixin:
             ).first()
             
             if not existing_permission:
-                # Create auto-generated view permission for parent
-                permission_name = f"[Auto] View {parent_feature.name}"
                 
                 with transaction.atomic():
-                    permission = Permission.objects.create(
+                    permission,created = Permission.objects.get_or_create(
                         feature=parent_feature,
-                        permission_name=permission_name,
-                        description=f"Auto-generated view permission for parent feature {parent_feature.name}",
                         is_active=True
                     )
                     permission.actions.add(view_action)
@@ -688,7 +703,7 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
     
     @action(detail=False, methods=['POST'], url_path='remove', url_name='remove')
     def remove_permissions_from_role(self, request):
-        """Removes permissions from a role."""
+        """Removes permissions from a role. If permission contains parent feature, removes all child feature permissions too."""
         role_id = request.data.get('role_id')
         permission_ids = request.data.get('permission_ids', [])
         
@@ -699,19 +714,62 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
         
         try:
             role_permission = RolePermission.objects.get(role_id=role_id)
-            permissions = Permission.objects.filter(pk__in=permission_ids)
+            permissions_to_remove = Permission.objects.filter(pk__in=permission_ids)
             
             with transaction.atomic():
-                role_permission.permission.remove(*permissions)
+                # Keep track of all permissions to remove (original + children)
+                all_permissions_to_remove = set(permissions_to_remove)
+                child_permissions_removed = []
+                
+                # For each permission being removed, check if its feature has child features
+                for permission in permissions_to_remove:
+                    parent_feature = permission.feature
+                    
+                    # Check if this feature has child features
+                    child_features = self.get_all_child_features(parent_feature)
+                    
+                    if child_features:
+                        # Get all child feature IDs
+                        child_feature_ids = [child.id for child in child_features]
+                        
+                        # Find all permissions for child features that are assigned to this role
+                        child_permissions = role_permission.permission.filter(
+                            feature_id__in=child_feature_ids
+                        )
+                        
+                        # Add child permissions to removal set
+                        for child_perm in child_permissions:
+                            if child_perm not in all_permissions_to_remove:
+                                all_permissions_to_remove.add(child_perm)
+                                child_permissions_removed.append({
+                                    'permission_id': child_perm.id,
+                                    'permission_name': child_perm.permission_name or f"{child_perm.feature.name}",
+                                    'feature_name': child_perm.feature.name,
+                                    'parent_feature': parent_feature.name,
+                                    'actions': [action.get_name_display() for action in child_perm.actions.all()]
+                                })
+                
+                # Convert set back to list for removal
+                all_permissions_list = list(all_permissions_to_remove)
+                
+                # Remove all permissions (original + children)
+                role_permission.permission.remove(*all_permissions_list)
                 
                 self.log_action('UPDATE', role_permission, {
                     'role_id': role_id,
                     'permission_ids': permission_ids,
-                    'operation': 'remove_permissions'
+                    'total_permissions_removed': len(all_permissions_list),
+                    'child_permissions_removed': len(child_permissions_removed),
+                    'child_permissions_detail': child_permissions_removed,
+                    'operation': 'remove_permissions_with_children'
                 })
             
             return Response({
-                'message': 'Permissions removed successfully'
+                'message': 'Permissions removed successfully',
+                'total_permissions_removed': len(all_permissions_list),
+                'original_permissions_removed': len(permissions_to_remove),
+                'child_permissions_removed': len(child_permissions_removed),
+                'child_permissions_detail': child_permissions_removed
             }, status=status.HTTP_200_OK)
             
         except RolePermission.DoesNotExist:
@@ -926,18 +984,21 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
         
         try:
             from authentication.models import HRMUser
-            user = HRMUser.objects.get(pk=user_id)
+            user = HRMUser.objects.get(employee_profile__employee_id=user_id)
             permissions = Permission.objects.filter(pk__in=permission_ids)
             
             with transaction.atomic():
-                # Create user permission
-                user_permission = UserPermission.objects.create(
+                # Try to get existing user permission with same type, or create new one
+                user_permission, created = UserPermission.objects.get_or_create(
                     user=user,
                     permission_type=permission_type,
-                    assigned_by=request.user,
-                    effective_from=effective_from or timezone.now(),
-                    effective_to=effective_to,
-                    reason=reason
+                    is_active=True,
+                    defaults={
+                        'assigned_by': request.user,
+                        'effective_from': effective_from or timezone.now(),
+                        'effective_to': effective_to,
+                        'reason': reason
+                    }
                 )
                 
                 # Add permissions
@@ -957,7 +1018,7 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                             )
                             auto_assigned_permissions.extend(parent_perms)
                 
-                self.log_action('CREATE', user_permission, {
+                self.log_action('CREATE' if created else 'UPDATE', user_permission, {
                     'user_id': user_id,
                     'permission_ids': permission_ids,
                     'permission_type': permission_type,
@@ -969,7 +1030,99 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                 'message': 'Direct permission assigned successfully',
                 'user_permission': UserPermissionSerializer(user_permission).data,
                 'auto_assigned_parent_permissions': len(auto_assigned_permissions)
-            }, status=status.HTTP_201_CREATED)
+            }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+            
+        except HRMUser.DoesNotExist:
+            return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        
+    @action(detail=False, methods=['POST'], url_path='remove', url_name='remove')
+    def remove_permissions_from_user(self, request):
+        """Removes permissions from a user. If permission contains parent feature, removes all child feature permissions too."""
+        user_id = request.data.get('user_id')
+        permission_ids = request.data.get('permission_ids', [])
+        
+        if not user_id or not permission_ids:
+            return Response({
+                'error': 'user_id and permission_ids are required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            from authentication.models import HRMUser
+            user = HRMUser.objects.get(employee_profile__employee_id=user_id)
+            
+            # Get all user permission records for this user
+            user_permissions = UserPermission.objects.filter(user=user, is_active=True)
+            
+            if not user_permissions.exists():
+                return Response({'error': 'No active permissions found for user'}, status=status.HTTP_404_NOT_FOUND)
+            
+            permissions_to_remove = Permission.objects.filter(pk__in=permission_ids)
+            
+            with transaction.atomic():
+                # Keep track of all permissions to remove (original + children)
+                all_permissions_to_remove = set(permissions_to_remove)
+                child_permissions_removed = []
+                
+                # For each permission being removed, check if its feature has child features
+                for permission in permissions_to_remove:
+                    parent_feature = permission.feature
+                    
+                    # Check if this feature has child features
+                    child_features = self.get_all_child_features(parent_feature)
+                    
+                    if child_features:
+                        # Get all child feature IDs
+                        child_feature_ids = [child.id for child in child_features]
+                        
+                        # Find all permissions for child features that are assigned to this user
+                        for user_permission in user_permissions:
+                            child_permissions = user_permission.permission.filter(
+                                feature_id__in=child_feature_ids
+                            )
+                            
+                            # Add child permissions to removal set
+                            for child_perm in child_permissions:
+                                if child_perm not in all_permissions_to_remove:
+                                    all_permissions_to_remove.add(child_perm)
+                                    child_permissions_removed.append({
+                                        'permission_id': child_perm.id,
+                                        'permission_name': child_perm.permission_name or f"{child_perm.feature.name}",
+                                        'feature_name': child_perm.feature.name,
+                                        'parent_feature': parent_feature.name,
+                                        'actions': [action.get_name_display() for action in child_perm.actions.all()]
+                                    })
+                
+                # Convert set back to list for removal
+                all_permissions_list = list(all_permissions_to_remove)
+                
+                # Remove permissions from all relevant UserPermission records
+                removed_count = 0
+                for user_permission in user_permissions:
+                    # Check which permissions this user_permission record has
+                    permissions_in_record = user_permission.permission.filter(id__in=[p.id for p in all_permissions_list])
+                    if permissions_in_record.exists():
+                        user_permission.permission.remove(*permissions_in_record)
+                        removed_count += permissions_in_record.count()
+                
+                # Log the action for the first user_permission record (or create a general log)
+                self.log_action('UPDATE', user_permissions.first(), {
+                    'user_id': user_id,
+                    'permission_ids': permission_ids,
+                    'total_permissions_removed': len(all_permissions_list),
+                    'child_permissions_removed': len(child_permissions_removed),
+                    'child_permissions_detail': child_permissions_removed,
+                    'operation': 'remove_permissions_with_children'
+                })
+            
+            return Response({
+                'message': 'Permissions removed successfully',
+                'total_permissions_removed': len(all_permissions_list),
+                'original_permissions_removed': len(permissions_to_remove),
+                'child_permissions_removed': len(child_permissions_removed),
+                'child_permissions_detail': child_permissions_removed
+            }, status=status.HTTP_200_OK)
             
         except HRMUser.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
