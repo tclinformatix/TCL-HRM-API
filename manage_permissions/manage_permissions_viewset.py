@@ -878,11 +878,11 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
             user_role = UserRole.objects.get(pk=pk)
             
             with transaction.atomic():
-                user_role.delete()
                 self.log_action('DELETE',user_role,{
                     'operation': 'delete',
                     'deleted_at': timezone.now().isoformat()
                 })
+                user_role.delete()
             
             return Response({
                 'message': 'User role deleted successfully'

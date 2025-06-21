@@ -122,7 +122,8 @@ class RolePermission(models.Model):
         ordering = ['role__name', 'permission__feature__name']
 
     def __str__(self):
-        return f"{self.role.name} → {self.permission.permission_name}"
+        permission_names = ", ".join([perm.permission_name or f"{perm.feature.name}" for perm in self.permission.all()])
+        return f"{self.role.name} → {permission_names}"
 
 class UserRole(models.Model):
     """
@@ -145,7 +146,8 @@ class UserRole(models.Model):
         ordering = ['user__username', 'role__name']
 
     def __str__(self):
-        return f"{self.user.username} → {self.role.name}"
+        role_names = ", ".join([role.name for role in self.role.all()])
+        return f"{self.user.username} → {role_names}"
 
     def clean(self):
         if self.effective_to and self.effective_to < self.effective_from:
@@ -179,7 +181,8 @@ class UserPermission(models.Model):
         ordering = ['user__username', 'permission__feature__name']
 
     def __str__(self):
-        return f"{self.user.username} → {self.permission.permission_name} ({self.permission_type})"
+        permission_names = ", ".join([perm.permission_name or f"{perm.feature.name}" for perm in self.permission.all()])
+        return f"{self.user.username} → {permission_names} ({self.permission_type})"
 
     def clean(self):
         if self.effective_to and self.effective_to < self.effective_from:
