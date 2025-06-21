@@ -4,10 +4,12 @@ from business_company.models import CompanyDepartment,CompanyLocation
 from rest_framework import viewsets,status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated,AllowAny
-from audit_utils import AuditLogMixin
+from .audit_utils import AuditLogMixin
 from rest_framework.response import Response
 from django.db.models import Q
-
+from django.shortcuts import get_object_or_404
+from django.db import transaction
+from django.utils import timezone
 class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
 
     """
@@ -33,11 +35,11 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                 
                 # Log the action for audit trail
                 self.log_action(
-                    action='CREATE',
-                    model_name='EmployeeResignation',
-                    object_id=resignation.id,
-                    object_repr=str(resignation),
-                    changes=request.data
+                    request,
+                    'CREATE',
+                    'EmployeeResignation',
+                    resignation.id,
+                    request.data
                 )
                 
                 return Response({
@@ -95,15 +97,12 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                 
                 # Log the action for audit trail
                 self.log_action(
-                    action='UPDATE',
-                    model_name='EmployeeResignation',
-                    object_id=updated_resignation.id,
-                    object_repr=str(updated_resignation),
-                    changes={
-                        'before': original_data,
-                        'after': request.data
-                    }
-                )
+                        request,
+                        'UPDATE',
+                        'EmployeeResignation',
+                        resignation.id,
+                        request.data
+                    )
                 
                 return Response({
                     'success': True,
@@ -217,13 +216,14 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
             serializer = EmployeeResignationSerializer(resignation)
             
             # Log the action for audit trail
+            # Log the action for audit trail
             self.log_action(
-                action='VIEW',
-                model_name='EmployeeResignation',
-                object_id=resignation.id,
-                object_repr=str(resignation),
-                changes={'action': 'Individual resignation request viewed'}
-            )
+                    request,
+                    'VIEW',
+                    'EmployeeResignation',
+                    resignation.id,
+                    request.data
+                )
             
             return Response({
                 'success': True,
@@ -238,39 +238,171 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
-    @action(detail=False, methods=['get'], url_path='fetch-all-resignation-requests')
-    def fetch_all_resignation_requests(self, request):
-        """Fetches all resignation requests with filtering and pagination"""
+
+class CompanyTerminationViewset(AuditLogMixin,viewsets.ViewSet):
+    """Company Termination Viewset"""
+    permission_classes=[AllowAny]
+    def get_queryset(self):
+        return CompanyTermination.objects.all()
+    
+    def get_serializer(self, *args, **kwargs):
+        return CompanyTerminationSerializer(*args,**kwargs)
+    
+    @action(detail=False,methods=['post'],url_path='create-company-resignation-request')
+    def create_company_resignation_request(self,request):
+        """Creates a new company resignation request"""
         try:
-            # Get base queryset
-            queryset = EmployeeResignation.objects.select_related('employee').all()
+            serializer=CompanyTerminationSerializer(data=request.data)
+
+            if serializer.is_valid():
+                resignation=serializer.save()
+
+                self.log_action(
+                    request,
+                    'CREATE',
+                    'CompanyTermination',
+                    resignation.id,
+                    request.data
+                )
+
+                return Response({
+                    'success':True,
+                    'message':'Company termination request created successfully',
+                    'data':CompanyTerminationSerializer(resignation).data
+                },status=status.HTTP_201_CREATED)
+            else:
+                return Response({
+                    'success': False,
+                    'message': 'Validation failed',
+                    'errors': serializer.errors
+                }, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    @action(detail=True, methods=['patch'], url_path='update-company-resignation-request')
+    def update_company_resignation_request(self, request, pk=None):
+        """
+        Updates an existing company termination request.
+        """
+        try:
+            termination = CompanyTermination.objects.get(pk=pk)
+        except CompanyTermination.DoesNotExist:
+            return Response({
+                'success': False,
+                'message': 'Company termination request not found.'
+            }, status=status.HTTP_404_NOT_FOUND)
+
+        # Preserve old data for audit logging
+        old_data = self.get_serializer(termination).data
+
+        serializer = CompanyTerminationSerializer(termination, data=request.data, partial=True)
+        if serializer.is_valid():
+            updated_termination = serializer.save()
+
+            # Compare changes
+            changes = self._get_changes(old_data, serializer.data)
+
+            # Audit log
+            self.log_action(
+                request,
+                'UPDATE',
+                'CompanyTermination',
+                updated_termination.id,
+                changes
+            )
+
+            return Response({
+                'success': True,
+                'message': 'Company termination request updated successfully.',
+                'data': CompanyTerminationSerializer(updated_termination).data
+            }, status=status.HTTP_200_OK)
+
+        else:
+            return Response({
+                'success': False,
+                'message': 'Validation failed.',
+                'errors': serializer.errors
+            }, status=status.HTTP_400_BAD_REQUEST)  
+        
+    @action(detail=True, methods=['get'], url_path='fetch-individual-resignation-request')
+    def fetch_individual_company_resignation_request(self, request, pk=None):
+        """Fetches a single resignation request by ID"""
+        try:
+            # Get the resignation instance
+            try:
+                resignation = CompanyTermination.objects.select_related('employee').get(pk=pk)
+            except CompanyTermination.DoesNotExist:
+                return Response({
+                    'success': False,
+                    'message': 'Resignation request not found'
+                }, status=status.HTTP_404_NOT_FOUND)
             
-            # Apply filters based on query parameters
+            # Serialize the resignation data
+            serializer = CompanyTerminationSerializer(resignation)
+            
+            # Log the action for audit trail
+            self.log_action(
+                    request,
+                    'VIEW',
+                    'CompanyTermination',
+                    resignation.id,
+                    request.data
+                )
+            
+            return Response({
+                'success': True,
+                'message': 'Company Resignation request retrieved successfully',
+                'data': serializer.data
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    @action(detail=False, methods=['get'], url_path='fetch-all-company-resignation-requests')
+    def fetch_all_company_resignation_requests(self, request):
+        """
+        Fetches all company termination requests with filtering and pagination.
+        """
+        try:
+
+            queryset = CompanyTermination.objects.select_related('employee').all()
+
+
+            # Filter by status
             status_filter = request.query_params.get('status')
             if status_filter:
                 queryset = queryset.filter(status=status_filter)
-            
+
+            # Filter by employee ID
             employee_id = request.query_params.get('employee_id')
             if employee_id:
                 queryset = queryset.filter(employee__employee_id=employee_id)
-            
-            resignation_reason = request.query_params.get('resignation_reason')
-            if resignation_reason:
-                queryset = queryset.filter(resignation_reason=resignation_reason)
-            
+
+            # Filter by termination_reason
+            termination_reason = request.query_params.get('termination_reason')
+            if termination_reason:
+                queryset = queryset.filter(termination_reason=termination_reason)
+
+            # Filter by notice_period_type
             notice_period_type = request.query_params.get('notice_period_type')
             if notice_period_type:
                 queryset = queryset.filter(notice_period_type=notice_period_type)
-            
-            # Date range filters
+
+            # Date range filter: use initiation_date (CompanyTermination does NOT have submission_date)
             from_date = request.query_params.get('from_date')
             to_date = request.query_params.get('to_date')
             if from_date:
-                queryset = queryset.filter(submission_date__gte=from_date)
+                queryset = queryset.filter(initiation_date__gte=from_date)
             if to_date:
-                queryset = queryset.filter(submission_date__lte=to_date)
-            
-            # Search by employee name
+                queryset = queryset.filter(initiation_date__lte=to_date)
+
+            # Search: by employee name or employee ID
             search = request.query_params.get('search')
             if search:
                 queryset = queryset.filter(
@@ -278,79 +410,741 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                     Q(employee__employee_last_name__icontains=search) |
                     Q(employee__employee_id__icontains=search)
                 )
-            
-            # Ordering
+
+            # Ordering: default to '-created_at'
             ordering = request.query_params.get('ordering', '-created_at')
             queryset = queryset.order_by(ordering)
-            
-            # Use main serializer for all requests
-            serializer = EmployeeResignationSerializer(queryset, many=True)
-            
-            # Simple pagination
+
+            serializer_class = CompanyTerminationSerializer
+
+            # Pagination
             page_size = int(request.query_params.get('page_size', 50))
             page = int(request.query_params.get('page', 1))
-            
+
+            total_count = queryset.count()
             if page_size > 0:
                 start = (page - 1) * page_size
                 end = start + page_size
                 paginated_queryset = queryset[start:end]
-                
-                serializer = EmployeeResignationSerializer(paginated_queryset, many=True)
-                
-                total_count = queryset.count()
-                has_next = end < total_count
-                has_previous = page > 1
-                
-                # Log the action for audit trail
-                self.log_action(
-                    action='LIST',
-                    model_name='EmployeeResignation',
-                    object_id=None,
-                    object_repr='Multiple resignations',
-                    changes={
-                        'filters': request.query_params.dict(),
-                        'page': page,
-                        'page_size': page_size,
-                        'total_count': total_count
-                    }
-                )
-                
-                return Response({
-                    'success': True,
-                    'message': 'Resignation requests retrieved successfully',
-                    'data': serializer.data,
-                    'pagination': {
-                        'current_page': page,
-                        'page_size': page_size,
-                        'total_count': total_count,
-                        'total_pages': (total_count + page_size - 1) // page_size,
-                        'has_next': has_next,
-                        'has_previous': has_previous
-                    }
-                }, status=status.HTTP_200_OK)
-            
             else:
-                # No pagination
-                self.log_action(
-                    action='LIST',
-                    model_name='EmployeeResignation',
-                    object_id=None,
-                    object_repr='All resignations',
-                    changes={
-                        'filters': request.query_params.dict(),
-                        'total_count': queryset.count()
-                    }
-                )
-                
-                return Response({
-                    'success': True,
-                    'message': 'Resignation requests retrieved successfully',
-                    'data': serializer.data,
-                    'total_count': queryset.count()
-                }, status=status.HTTP_200_OK)
+                paginated_queryset = queryset
+
+            serializer = serializer_class(paginated_queryset, many=True)
+
+            # Pagination flags
+            has_next = (page * page_size) < total_count
+            has_previous = page > 1
+
+            self.log_action(
+                request,
+                'LIST',
+                'CompanyTermination',
+                None,
+                {
+                    'filters': request.query_params.dict(),
+                    'page': page,
+                    'page_size': page_size,
+                    'total_count': total_count
+                }
+            )
+
+            return Response({
+                'success': True,
+                'message': 'Company termination requests retrieved successfully.',
+                'data': serializer.data,
+                'pagination': {
+                    'current_page': page,
+                    'page_size': page_size,
+                    'total_count': total_count,
+                    'total_pages': (total_count + page_size - 1) // page_size,
+                    'has_next': has_next,
+                    'has_previous': has_previous
+                }
+            }, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+
+class TerminationSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for HR/Admin to manage termination signatory layers.
+    """
+    permission_classes = [AllowAny]
+    
+    def get_queryset(self):
+        return TerminationSignatoryLayer.objects.select_related('signatory', 'signatory_department').all()
+    
+    @action(detail=False, methods=['get'], url_path='fetch-all-signatory-layer')
+    def fetch_all(self, request):
+        """Fetch all termination signatory layers with filtering"""
+        try:
+            queryset = self.get_queryset()
+            
+            # Apply filters based on query parameters
+            signatory_layer = request.query_params.get('signatory_layer')
+            if signatory_layer:
+                queryset = queryset.filter(signatory_layer=signatory_layer)
+            
+            signatory_department_id = request.query_params.get('signatory_department_id')
+            if signatory_department_id:
+                queryset = queryset.filter(signatory_department_id=signatory_department_id)
+            
+            signatory_id = request.query_params.get('signatory_id')
+            if signatory_id:
+                queryset = queryset.filter(signatory__employee_id=signatory_id)
+            
+            approval_status = request.query_params.get('approval_status')
+            if approval_status:
+                queryset = queryset.filter(approval_status=approval_status)
+            
+            # Role filters
+            is_dept_head = request.query_params.get('is_dept_head')
+            if is_dept_head and is_dept_head.lower() == 'true':
+                queryset = queryset.filter(is_dept_head=True)
+            
+            is_hr = request.query_params.get('is_hr')
+            if is_hr and is_hr.lower() == 'true':
+                queryset = queryset.filter(is_hr=True)
+            
+            is_management = request.query_params.get('is_management')
+            if is_management and is_management.lower() == 'true':
+                queryset = queryset.filter(is_management=True)
+            
+            # Ordering
+            ordering = request.query_params.get('ordering', 'signatory_layer')
+            queryset = queryset.order_by(ordering)
+            
+            serializer = TerminationSignatoryLayerSerializer(queryset, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='TerminationSignatoryLayer',
+                record_id='all',
+                changes={'filters': request.query_params.dict()}
+            )
+            
+            return Response({
+                'success': True,
+                'message': 'Termination signatory layers retrieved successfully',
+                'data': serializer.data,
+                'total_count': queryset.count()
+            }, status=status.HTTP_200_OK)
             
         except Exception as e:
             return Response({
                 'success': False,
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=True, methods=['get'], url_path='fetch-individual-layer')
+    def fetch_layer(self, request, pk=None):
+        """Fetch a single termination signatory layer"""
+        try:
+            layer = get_object_or_404(TerminationSignatoryLayer, pk=pk)
+            serializer = TerminationSignatoryLayerSerializer(layer)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='TerminationSignatoryLayer',
+                record_id=pk
+            )
+            
+            return Response({
+                'success': True,
+                'message': 'Termination signatory layer retrieved successfully',
+                'data': serializer.data
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'Termination signatory layer not found: {str(e)}'
+            }, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['post'], url_path='create-layer')
+    def create_layer(self, request):
+        """Create a new termination signatory layer"""
+        try:
+            serializer = TerminationSignatoryLayerSerializer(data=request.data)
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    layer = serializer.save()
+                    
+                    # Log the create action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='TerminationSignatoryLayer',
+                        record_id=str(layer.id),
+                        changes=serializer.data
+                    )
+                    
+                    return Response({
+                        'success': True,
+                        'message': 'Termination signatory layer created successfully',
+                        'data': serializer.data
+                    }, status=status.HTTP_201_CREATED)
+            
+            return Response({
+                'success': False,
+                'message': 'Validation failed',
+                'errors': serializer.errors
+            }, status=status.HTTP_400_BAD_REQUEST)
+            
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=True, methods=['patch'], url_path='update-layer')
+    def update_layer(self, request, pk=None):
+        """Partially update an existing termination signatory layer"""
+        try:
+            layer = get_object_or_404(TerminationSignatoryLayer, pk=pk)
+            
+            # Get old data for change tracking
+            old_data = TerminationSignatoryLayerSerializer(layer).data
+            
+            serializer = TerminationSignatoryLayerSerializer(layer, data=request.data, partial=True)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    updated_layer = serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = TerminationSignatoryLayerSerializer(updated_layer).data
+                    changes = {
+                        'before': old_data,
+                        'after': request.data
+                    }
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='PATCH',
+                        model_name='TerminationSignatoryLayer',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response({
+                        'success': True,
+                        'message': 'Termination signatory layer updated successfully',
+                        'data': serializer.data
+                    }, status=status.HTTP_200_OK)
+            
+            return Response({
+                'success': False,
+                'message': 'Validation failed',
+                'errors': serializer.errors
+            }, status=status.HTTP_400_BAD_REQUEST)
+            
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'Termination signatory layer not found: {str(e)}'
+            }, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['delete'], url_path='delete-layer')
+    def delete_layer(self, request, pk=None):
+        """Delete a termination signatory layer"""
+        try:
+            layer = get_object_or_404(TerminationSignatoryLayer, pk=pk)
+            
+            # Get data for logging before deleting
+            layer_data = TerminationSignatoryLayerSerializer(layer).data
+            
+            with transaction.atomic():
+                layer.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='TerminationSignatoryLayer',
+                    record_id=pk,
+                    changes=layer_data
+                )
+                
+                return Response({
+                    'success': True,
+                    'message': 'Termination signatory layer deleted successfully'
+                }, status=status.HTTP_204_NO_CONTENT)
+                
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'Termination signatory layer not found: {str(e)}'
+            }, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'], url_path='layers-by-department')
+    def get_layers_by_department(self, request):
+        """Get signatory layers filtered by department"""
+        try:
+            department_id = request.query_params.get('department_id')
+            if not department_id:
+                return Response({
+                    'success': False,
+                    'message': 'Department ID is required'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            queryset = self.get_queryset().filter(signatory_department_id=department_id)
+            serializer = TerminationSignatoryLayerSerializer(queryset, many=True)
+            
+            return Response({
+                'success': True,
+                'message': 'Department signatory layers retrieved successfully',
+                'data': serializer.data
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing termination approvals
+    """
+    permission_classes = [AllowAny]
+    
+    def get_queryset(self):
+        return TerminationApproval.objects.select_related(
+            'employee_resignation__employee',
+            'company_termination__employee',
+            'approved_by'
+        ).all()
+    
+    @action(detail=False, methods=['post'], url_path='create-approval-workflow')
+    def create_approval_workflow(self, request):
+        """Create approval workflow for termination"""
+        try:
+            employee_resignation_id = request.data.get('employee_resignation_id')
+            company_termination_id = request.data.get('company_termination_id')
+            
+            if not employee_resignation_id and not company_termination_id:
+                return Response({
+                    'success': False,
+                    'message': 'Either employee_resignation_id or company_termination_id is required'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            if employee_resignation_id and company_termination_id:
+                return Response({
+                    'success': False,
+                    'message': 'Cannot specify both employee_resignation_id and company_termination_id'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            with transaction.atomic():
+                approvals_created = []
+                
+                if employee_resignation_id:
+                    # Handle employee resignation workflow
+                    try:
+                        resignation = EmployeeResignation.objects.select_related('employee').get(id=employee_resignation_id)
+                    except EmployeeResignation.DoesNotExist:
+                        return Response({
+                            'success': False,
+                            'message': 'Employee resignation not found'
+                        }, status=status.HTTP_404_NOT_FOUND)
+                    
+                    # Get configured signatory layers for workflow creation
+                    employee = resignation.employee
+                    signatory_layers = self._get_approval_layers(employee, 'resignation')
+                    
+                    if not signatory_layers:
+                        return Response({
+                            'success': False,
+                            'message': 'No signatory layers configured for this employee resignation'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+                    
+                    # Create approvals based on signatory layers
+                    for layer in signatory_layers:
+                        approval_type = self._get_approval_type_from_layer(layer)
+                        approval = TerminationApproval.objects.create(
+                            employee_resignation=resignation,
+                            approval_type=approval_type,
+                            sequence_order=layer.signatory_layer
+                        )
+                        approvals_created.append(approval)
+                
+                elif company_termination_id:
+                    # Handle company termination workflow
+                    try:
+                        termination = CompanyTermination.objects.get(id=company_termination_id)
+                    except CompanyTermination.DoesNotExist:
+                        return Response({
+                            'success': False,
+                            'message': 'Company termination not found'
+                        }, status=status.HTTP_404_NOT_FOUND)
+                    
+                    # Get configured signatory layers for company termination
+                    signatory_layers = self._get_approval_layers(termination.employee, 'company_termination')
+                    
+                    if not signatory_layers:
+                        return Response({
+                            'success': False,
+                            'message': 'No signatory layers configured for company termination'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+                    
+                    # Create approvals based on signatory layers
+                    for layer in signatory_layers:
+                        approval_type = self._get_approval_type_from_layer(layer)
+                        approval = TerminationApproval.objects.create(
+                            company_termination=termination,
+                            approval_type=approval_type,
+                            sequence_order=layer.signatory_layer
+                        )
+                        approvals_created.append(approval)
+                
+                # Serialize created approvals
+                serializer = TerminationApprovalSerializer(approvals_created, many=True)
+                
+                # Log the action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='TerminationApproval',
+                    record_id='workflow',
+                    changes={'approvals_created': len(approvals_created)}
+                )
+                
+                return Response({
+                    'success': True,
+                    'message': 'Approval workflow created successfully',
+                    'data': serializer.data
+                }, status=status.HTTP_201_CREATED)
+                
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=True, methods=['patch'], url_path='approve-termination-request')
+    def approve_termination_request(self, request, pk=None):
+        """Approve a termination approval"""
+        try:
+            approval = get_object_or_404(TerminationApproval, pk=pk)
+            comments = request.data.get('comments', '')
+            
+            if approval.approval_status != 'pending':
+                return Response({
+                    'success': False,
+                    'message': f'Cannot approve approval that is already {approval.approval_status}'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Check sequence order - can only approve in order
+            previous_approvals = TerminationApproval.objects.filter(
+                Q(employee_resignation=approval.employee_resignation) |
+                Q(company_termination=approval.company_termination),
+                sequence_order__lt=approval.sequence_order
+            ).exclude(id=approval.id)
+            
+            if previous_approvals.filter(approval_status='pending').exists():
+                return Response({
+                    'success': False,
+                    'message': 'Previous approvals must be completed first'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            with transaction.atomic():
+                # Update approval
+                approval.approval_status = 'approved'
+                approval.comments = comments
+                approval.approved_by = request.user if request.user.is_authenticated else None
+                approval.approval_date = timezone.now()
+                approval.save()
+                
+                # Check if all approvals are completed
+                termination_instance = approval.employee_resignation or approval.company_termination
+                all_approvals = TerminationApproval.objects.filter(
+                    Q(employee_resignation=approval.employee_resignation) |
+                    Q(company_termination=approval.company_termination)
+                )
+                
+                if not all_approvals.filter(approval_status='pending').exists():
+                    # All approvals completed
+                    if all_approvals.filter(approval_status='approved').count() == all_approvals.count():
+                        # All approved
+                        termination_instance.status = 'approved'
+                    else:
+                        # At least one rejected
+                        termination_instance.status = 'rejected'
+                    termination_instance.save()
+                
+                # Log the action
+                self.log_action(
+                    request=request,
+                    action='APPROVE',
+                    model_name='TerminationApproval',
+                    record_id=pk,
+                    changes={'comments': comments}
+                )
+                
+                serializer = TerminationApprovalSerializer(approval)
+                return Response({
+                    'success': True,
+                    'message': 'Approval approved successfully',
+                    'data': serializer.data
+                }, status=status.HTTP_200_OK)
+                
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=True, methods=['patch'], url_path='reject-termination-request')
+    def reject_termination_request(self, request, pk=None):
+        """Reject a termination approval"""
+        try:
+            approval = get_object_or_404(TerminationApproval, pk=pk)
+            comments = request.data.get('comments', '')
+            
+            if approval.approval_status != 'pending':
+                return Response({
+                    'success': False,
+                    'message': f'Cannot reject approval that is already {approval.approval_status}'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            with transaction.atomic():
+                # Update approval
+                approval.approval_status = 'rejected'
+                approval.comments = comments
+                approval.approved_by = request.user
+                approval.approval_date = timezone.now()
+                approval.save()
+                
+                # Reject all subsequent approvals
+                subsequent_approvals = TerminationApproval.objects.filter(
+                    Q(employee_resignation=approval.employee_resignation) |
+                    Q(company_termination=approval.company_termination),
+                    sequence_order__gt=approval.sequence_order,
+                    approval_status='pending'
+                )
+                subsequent_approvals.update(approval_status='rejected')
+                
+                # Update termination status to rejected
+                termination_instance = approval.employee_resignation or approval.company_termination
+                termination_instance.status = 'rejected'
+                termination_instance.save()
+                
+                # Log the action
+                self.log_action(
+                    request=request,
+                    action='REJECT',
+                    model_name='TerminationApproval',
+                    record_id=pk,
+                    changes={'comments': comments}
+                )
+                
+                serializer = TerminationApprovalSerializer(approval)
+                return Response({
+                    'success': True,
+                    'message': 'Approval rejected successfully',
+                    'data': serializer.data
+                }, status=status.HTTP_200_OK)
+                
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=True, methods=['patch'], url_path='reverse-termination-request')
+    def reverse_termination_request(self, request, pk=None):
+        """Reverse a termination approval (back to pending)"""
+        try:
+            approval = get_object_or_404(TerminationApproval, pk=pk)
+            comments = request.data.get('comments', '')
+            
+            if approval.approval_status == 'pending':
+                return Response({
+                    'success': False,
+                    'message': 'Approval is already pending'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Check if subsequent approvals are still pending/approved
+            subsequent_approvals = TerminationApproval.objects.filter(
+                Q(employee_resignation=approval.employee_resignation) |
+                Q(company_termination=approval.company_termination),
+                sequence_order__gt=approval.sequence_order
+            ).exclude(approval_status='pending')
+            
+            with transaction.atomic():
+                # Reverse this approval
+                approval.approval_status = 'pending'
+                approval.comments = comments
+                approval.approved_by = None
+                approval.approval_date = None
+                approval.save()
+                
+                # Reset subsequent approvals to pending if they were auto-rejected
+                if subsequent_approvals.exists():
+                    subsequent_approvals.update(
+                        approval_status='pending',
+                        approved_by=None,
+                        approval_date=None
+                    )
+                
+                # Update termination status back to pending_approval
+                termination_instance = approval.employee_resignation or approval.company_termination
+                termination_instance.status = 'pending_approval'
+                termination_instance.save()
+                
+                # Log the action
+                self.log_action(
+                    request=request,
+                    action='REVERSE',
+                    model_name='TerminationApproval',
+                    record_id=pk,
+                    changes={'comments': comments}
+                )
+                
+                serializer = TerminationApprovalSerializer(approval)
+                return Response({
+                    'success': True,
+                    'message': 'Approval reversed successfully',
+                    'data': serializer.data
+                }, status=status.HTTP_200_OK)
+                
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=False, methods=['get'], url_path='fetch-all-approvals')
+    def fetch_all_approvals(self, request):
+        """Fetch all termination approvals with filtering"""
+        try:
+            queryset = self.get_queryset()
+            
+            # Apply filters
+            approval_status = request.query_params.get('approval_status')
+            if approval_status:
+                queryset = queryset.filter(approval_status=approval_status)
+            
+            approval_type = request.query_params.get('approval_type')
+            if approval_type:
+                queryset = queryset.filter(approval_type=approval_type)
+            
+            employee_id = request.query_params.get('employee_id')
+            if employee_id:
+                queryset = queryset.filter(
+                    Q(employee_resignation__employee__employee_id=employee_id) |
+                    Q(company_termination__employee__employee_id=employee_id)
+                )
+            
+            # Ordering
+            ordering = request.query_params.get('ordering', '-created_at')
+            queryset = queryset.order_by(ordering)
+            
+            serializer = TerminationApprovalSerializer(queryset, many=True)
+            
+            return Response({
+                'success': True,
+                'message': 'Termination approvals retrieved successfully',
+                'data': serializer.data,
+                'total_count': queryset.count()
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=True, methods=['get'], url_path='fetch-individual-approval')
+    def fetch_individual_approval(self, request, pk=None):
+        """Fetch a single termination approval"""
+        try:
+            approval = get_object_or_404(TerminationApproval, pk=pk)
+            serializer = TerminationApprovalSerializer(approval)
+            
+            return Response({
+                'success': True,
+                'message': 'Termination approval retrieved successfully',
+                'data': serializer.data
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'Termination approval not found: {str(e)}'
+            }, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'], url_path='pending-approvals')
+    def get_pending_approvals(self, request):
+        """Get pending approvals for current user"""
+        try:
+            # This would need to be customized based on your user role logic
+            queryset = self.get_queryset().filter(approval_status='pending')
+            
+            # Filter based on user role (you'll need to implement role checking)
+            # For now, returning all pending approvals
+            
+            serializer = TerminationApprovalSerializer(queryset, many=True)
+            
+            return Response({
+                'success': True,
+                'message': 'Pending approvals retrieved successfully',
+                'data': serializer.data
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    def _get_approval_layers(self, employee, termination_type):
+        """Get signatory layers for approval workflow"""
+        # Check if employee is dept_head
+        is_dept_head = self._check_if_dept_head(employee)
+        
+        if termination_type == 'resignation':
+            if is_dept_head:
+                # Dept head resignation: skip dept_head layer, get hr and management
+                layers = TerminationSignatoryLayer.objects.filter(
+                    Q(is_hr=True) | Q(is_management=True)
+                ).order_by('signatory_layer')
+            else:
+                # Regular employee: get all layers (dept_head, hr, management)
+                layers = TerminationSignatoryLayer.objects.filter(
+                    Q(is_dept_head=True) | Q(is_hr=True) | Q(is_management=True)
+                ).order_by('signatory_layer')
+        else:
+            # Company termination: typically hr and management
+            layers = TerminationSignatoryLayer.objects.filter(
+                Q(is_hr=True) | Q(is_management=True)
+            ).order_by('signatory_layer')
+        
+        return layers
+    
+    def _get_approval_type_from_layer(self, layer):
+        """Convert signatory layer to approval type"""
+        if layer.is_dept_head:
+            return 'department_head'
+        elif layer.is_hr:
+            return 'hr'
+        elif layer.is_management:
+            return 'management'
+        else:
+            return 'hr'  # default fallback
+    
+    def _check_if_dept_head(self, employee):
+        """Check if employee is a department head"""
+        # Check if employee exists in TerminationSignatoryLayer as dept_head
+        return TerminationSignatoryLayer.objects.filter(
+            signatory=employee,
+            is_dept_head=True
+        ).exists()

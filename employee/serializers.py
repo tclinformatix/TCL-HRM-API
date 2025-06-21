@@ -771,8 +771,6 @@ class TerminationSignatoryLayerSerializer(serializers.ModelSerializer):
     signatory_name = serializers.CharField(source='signatory.employee_full_name', read_only=True)
     signatory_employee_id = serializers.CharField(source='signatory.employee_id', read_only=True)
     department_name = serializers.CharField(source='signatory_department.name', read_only=True)
-    approved_by_name = serializers.SerializerMethodField()
-    approval_status_display = serializers.CharField(source='get_approval_status_display', read_only=True)
     
     class Meta:
         model = TerminationSignatoryLayer
@@ -780,18 +778,10 @@ class TerminationSignatoryLayerSerializer(serializers.ModelSerializer):
             'id', 'signatory_layer', 'signatory_department', 'department_name',
             'signatory', 'signatory_name', 'signatory_employee_id',
             'is_dept_head', 'is_hr', 'is_management',
-            'approval_status', 'approval_status_display',
-            'approved_by', 'approved_by_name', 'approval_date',
             'comments', 'created_at', 'updated_at'
         ]
         read_only_fields = ['created_at', 'updated_at']
     
-    def get_approved_by_name(self, obj):
-        """Get approved by user's full name"""
-        if obj.approved_by:
-            # Assuming User model has first_name and last_name
-            return f"{obj.approved_by.first_name} {obj.approved_by.last_name}".strip()
-        return None
     
     def validate_signatory_layer(self, value):
         """Validate signatory layer"""
@@ -800,12 +790,7 @@ class TerminationSignatoryLayerSerializer(serializers.ModelSerializer):
         if value > 5:
             raise serializers.ValidationError("Signatory layer cannot exceed 5.")
         return value
-    
-    def validate_approval_date(self, value):
-        """Validate approval date"""
-        if value and value > timezone.now():
-            raise serializers.ValidationError("Approval date cannot be in the future.")
-        return value
+
     
     def validate(self, data):
         """Cross-field validation"""
@@ -814,8 +799,6 @@ class TerminationSignatoryLayerSerializer(serializers.ModelSerializer):
         is_management = data.get('is_management', False)
         signatory = data.get('signatory')
         signatory_department = data.get('signatory_department')
-        approval_status = data.get('approval_status')
-        approved_by = data.get('approved_by')
         
         # At least one role must be specified
         if not any([is_dept_head, is_hr, is_management]):
@@ -833,14 +816,5 @@ class TerminationSignatoryLayerSerializer(serializers.ModelSerializer):
                 'signatory_department': 'Department is required for department head signatories.'
             })
         
-        # Approval validation
-        if approval_status in ['approved', 'rejected'] and not approved_by:
-            raise serializers.ValidationError({
-                'approved_by': 'Approved by is required when status is approved or rejected.'
-            })
-        
-        # Auto-set approval date if status is approved/rejected and date not provided
-        if approval_status in ['approved', 'rejected'] and not data.get('approval_date'):
-            data['approval_date'] = timezone.now()
         
         return data

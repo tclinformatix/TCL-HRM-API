@@ -691,31 +691,13 @@ class TerminationSignatoryLayer(models.Model):
         help_text="True if this signatory is from management"
     )
     
-    # Approval details
-    approval_status = models.CharField(
-        max_length=15,
-        choices=[
-            ('pending', 'Pending'),
-            ('approved', 'Approved'),
-            ('rejected', 'Rejected')
-        ],
-        default='pending'
-    )
-    
-    approved_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, 
-        on_delete=models.SET_NULL, 
-        null=True, 
-        blank=True
-    )
-    approval_date = models.DateTimeField(null=True, blank=True)
     comments = models.TextField(null=True, blank=True)
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
-        return f"Signatory Layer {self.signatory_layer} - {self.signatory.employee_id if self.signatory else 'No Signatory'} ({self.approval_status})"
+        return f"Signatory Layer {self.signatory_layer} - {self.signatory.employee_id if self.signatory else 'No Signatory'}"
     
     class Meta:
         verbose_name = "Termination Signatory Layer"

@@ -423,11 +423,11 @@ class TerminationApprovalAdmin(admin.ModelAdmin):
 class TerminationSignatoryLayerAdmin(admin.ModelAdmin):
     list_display = (
         'signatory_layer', 'signatory', 'signatory_department',
-        'get_roles', 'approval_status', 'approved_by', 'approval_date'
+        'get_roles'
     )
     list_filter = (
         'signatory_layer', 'is_dept_head', 'is_hr', 'is_management',
-        'approval_status', 'approval_date', 'created_at'
+         'created_at'
     )
     search_fields = (
         'signatory__employee_id', 'signatory__employee_first_name', 
@@ -441,9 +441,6 @@ class TerminationSignatoryLayerAdmin(admin.ModelAdmin):
         }),
         ('Roles', {
             'fields': ('is_dept_head', 'is_hr', 'is_management')
-        }),
-        ('Approval Details', {
-            'fields': ('approval_status', 'approved_by', 'approval_date', 'comments')
         }),
         ('System Information', {
             'fields': ('created_at', 'updated_at'),
@@ -464,5 +461,5 @@ class TerminationSignatoryLayerAdmin(admin.ModelAdmin):
     
     def get_queryset(self, request):
         return super().get_queryset(request).select_related(
-            'signatory', 'signatory_department', 'approved_by'
+            'signatory', 'signatory_department'
         )
