@@ -27,7 +27,7 @@ class AuditLogMixin:
     
     def log_action(self, action, instance=None, changes=None):
         """Create an audit log entry"""
-        
+
         if instance:
             model_name = instance._meta.model_name 
             record_id = str(instance.pk)
@@ -765,6 +765,7 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
                 )
                 
                 # Add roles
+                user_role.role.clear()
                 user_role.role.add(*roles)
                 
                 # Handle hierarchical permissions from roles
