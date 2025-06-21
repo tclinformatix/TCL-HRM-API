@@ -757,16 +757,17 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
             
             with transaction.atomic():
                 # Create user role assignment
-                user_role = UserRole.objects.create(
-                    user=user,
-                    assigned_by=request.user,
-                    effective_from=effective_from or timezone.now(),
-                    effective_to=effective_to
+                user_role,created = UserRole.objects.get_or_create(
+                    user=user
                 )
+                user_role.assigned_by = request.user
+                user_role.effective_from = effective_from or timezone.now()
+                user_role.effective_to = effective_to
                 
                 # Add roles
                 user_role.role.clear()
                 user_role.role.add(*roles)
+                user_role.save()
                 
                 # Handle hierarchical permissions from roles
                 auto_assigned_permissions = []
@@ -866,6 +867,26 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
             return Response({
                 'message': 'User role deactivated successfully'
             }, status=status.HTTP_200_OK)
+            
+        except UserRole.DoesNotExist:
+            return Response({'error': 'User role not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+    @action(detail=True, methods=['POST'], url_path='delete-user-role', url_name='delete-user-role')
+    def delete_user_role(self, request, pk=None):
+        """Delete a user role assignment."""
+        try:
+            user_role = UserRole.objects.get(pk=pk)
+            
+            with transaction.atomic():
+                user_role.delete()
+                self.log_action('DELETE',user_role,{
+                    'operation': 'delete',
+                    'deleted_at': timezone.now().isoformat()
+                })
+            
+            return Response({
+                'message': 'User role deleted successfully'
+            }, status=status.HTTP_204_NO_CONTENT)
             
         except UserRole.DoesNotExist:
             return Response({'error': 'User role not found'}, status=status.HTTP_404_NOT_FOUND)
