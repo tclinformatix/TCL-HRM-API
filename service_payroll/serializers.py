@@ -304,11 +304,6 @@ class PayPeriodStatusUpdateSerializer(serializers.ModelSerializer):
         
         return data
 
-from rest_framework import serializers
-from django.core.exceptions import ValidationError
-from .models import SalaryGrade
-from business_company.models import Company
-
 class SalaryGradeSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)
     company_short_name = serializers.CharField(source='company.short_name', read_only=True)

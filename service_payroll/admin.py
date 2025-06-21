@@ -195,20 +195,6 @@ class DeductionTypeAdmin(admin.ModelAdmin):
     )
 
 
-class SalaryStructureAllowanceInline(admin.TabularInline):
-    model = SalaryStructureAllowance
-    extra = 0
-    fields = ['allowance_type', 'amount', 'is_percentage']
-    autocomplete_fields = ['allowance_type']
-
-
-class SalaryStructureDeductionInline(admin.TabularInline):
-    model = SalaryStructureDeduction
-    extra = 0
-    fields = ['deduction_type', 'amount', 'is_percentage']
-    autocomplete_fields = ['deduction_type']
-
-
 @admin.register(SalaryStructure)
 class SalaryStructureAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
@@ -220,7 +206,6 @@ class SalaryStructureAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     readonly_fields = ['created_at', 'updated_at']
     list_editable = ['is_active']
     list_per_page = 50
-    inlines = [SalaryStructureAllowanceInline, SalaryStructureDeductionInline]
 
     fieldsets = (
         ('Basic Information', {
@@ -251,31 +236,6 @@ class SalaryStructureAdmin(AuditLogAdminMixin, admin.ModelAdmin):
         return obj.deductions.count()
 
     get_deduction_count.short_description = 'Deductions'
-
-
-
-@admin.register(SalaryStructureAllowance)
-class SalaryStructureAllowanceAdmin(AuditLogAdminMixin, admin.ModelAdmin):
-    list_display = ['salary_structure', 'allowance_type', 'amount', 'is_percentage']
-    list_filter = ['is_percentage', 'salary_structure__company']
-    search_fields = ['salary_structure__structure_name', 'allowance_type__allowance_name']
-    autocomplete_fields = ['salary_structure', 'allowance_type']
-    list_per_page = 50
-
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related('salary_structure', 'allowance_type')
-
-
-@admin.register(SalaryStructureDeduction)
-class SalaryStructureDeductionAdmin(AuditLogAdminMixin, admin.ModelAdmin):
-    list_display = ['salary_structure', 'deduction_type', 'amount', 'is_percentage']
-    list_filter = ['is_percentage', 'salary_structure__company']
-    search_fields = ['salary_structure__structure_name', 'deduction_type__deduction_name']
-    autocomplete_fields = ['salary_structure', 'deduction_type']
-    list_per_page = 50
-
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related('salary_structure', 'deduction_type')
 
 
 @admin.register(EmployeeSalaryStructure)

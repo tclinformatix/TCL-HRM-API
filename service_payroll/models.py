@@ -248,40 +248,6 @@ class SalaryStructure(models.Model):
     
     def __str__(self):
         return f"{self.company.name} - {self.structure_name}"
-
-class SalaryStructureAllowance(models.Model):
-    """Allowances included in a salary structure"""
-    salary_structure = models.ForeignKey(SalaryStructure, on_delete=models.CASCADE)
-    allowance_type = models.ForeignKey(AllowanceType, on_delete=models.CASCADE)
-    
-    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
-    is_percentage = models.BooleanField(default=False, help_text="Whether amount is a percentage of base salary")
-    
-    class Meta:
-        verbose_name = "Salary Structure Allowance"
-        verbose_name_plural = "Salary Structure Allowances"
-        unique_together = ('salary_structure', 'allowance_type')
-    
-    def __str__(self):
-        return f"{self.salary_structure.structure_name} - {self.allowance_type.allowance_name}"
-
-
-class SalaryStructureDeduction(models.Model):
-    """Deductions included in a salary structure"""
-    salary_structure = models.ForeignKey(SalaryStructure, on_delete=models.CASCADE)
-    deduction_type = models.ForeignKey(DeductionType, on_delete=models.CASCADE)
-    
-    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
-    is_percentage = models.BooleanField(default=False, help_text="Whether amount is a percentage of gross salary")
-    
-    class Meta:
-        verbose_name = "Salary Structure Deduction"
-        verbose_name_plural = "Salary Structure Deductions"
-        unique_together = ('salary_structure', 'deduction_type')
-    
-    def __str__(self):
-        return f"{self.salary_structure.structure_name} - {self.deduction_type.deduction_name}"
-
 class EmployeeSalaryStructure(models.Model):
     """Assigns salary structure to an employee with effective dates"""
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='salary_assignments')
@@ -320,7 +286,7 @@ class EmployeeSalaryStructure(models.Model):
 class EmployeeAllowance(models.Model):
     """Individual allowances assigned to employees"""
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='allowances')
-    allowance_type = models.ForeignKey(SalaryStructureAllowance, on_delete=models.CASCADE)
+    allowance_type = models.ForeignKey(AllowanceType, on_delete=models.CASCADE)
     
     amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
     
@@ -348,7 +314,7 @@ class EmployeeAllowance(models.Model):
 class EmployeeDeduction(models.Model):
     """Individual deductions assigned to employees"""
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='deductions')
-    deduction_type = models.ForeignKey(SalaryStructureDeduction, on_delete=models.CASCADE)
+    deduction_type = models.ForeignKey(DeductionType, on_delete=models.CASCADE)
     
     amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
     
