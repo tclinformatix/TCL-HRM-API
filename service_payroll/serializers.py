@@ -934,7 +934,7 @@ class SalaryGradeListSerializer(serializers.ModelSerializer):
     """Simple salary grade serializer for lists"""
     class Meta:
         model = SalaryGrade
-        fields = ['id', 'grade_name', 'grade_code', 'min_salary', 'max_salary']
+        fields = ['company','id', 'grade_name', 'grade_code', 'min_salary', 'max_salary','is_active']
 
 
 class SalaryStructureListSerializer(serializers.ModelSerializer):
