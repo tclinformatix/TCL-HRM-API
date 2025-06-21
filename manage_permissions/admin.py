@@ -287,7 +287,7 @@ class UserRoleAdmin(admin.ModelAdmin):
             'description': 'Assigning roles will automatically create parent view permissions for any child feature permissions.'
         }),
         ('Effective Period', {
-            'fields': ('effective_from', 'effective_to')
+            'fields': ('effective_to',)
         }),
         ('Status & Tracking', {
             'fields': ('is_active', 'assigned_by'),

@@ -27,8 +27,29 @@ class AuditLogMixin:
     
     def log_action(self, action, instance=None, changes=None):
         """Create an audit log entry"""
-        model_name = instance.__class__.__name__ if instance else 'Permission'
-        record_id = str(instance.pk) if instance else None
+        
+        # Determine model name and record ID
+        if instance:
+            model_name = instance._meta.model_name  # More reliable than __class__.__name__
+            record_id = str(instance.pk)
+        else:
+            # For operations without specific instances (like list views)
+            model_name = getattr(self, 'model', None)
+            if model_name:
+                model_name = model_name._meta.model_name
+            else:
+                # Fallback: try to determine from viewset class name
+                viewset_name = self.__class__.__name__
+                if 'ViewSet' in viewset_name:
+                    model_name = viewset_name.replace('ViewSet', '').lower()
+                else:
+                    model_name = 'unknown'
+            record_id = None
+        
+        print(f"Action: {action}")
+        print(f"Instance: {instance}")
+        print(f"Model name: {model_name}")
+        print(f"Record ID: {record_id}")
         
         ip_address = self.request.META.get('REMOTE_ADDR')
         user_agent = self.request.META.get('HTTP_USER_AGENT', '')
@@ -41,10 +62,11 @@ class AuditLogMixin:
                 record_id=record_id,
                 ip_address=ip_address,
                 user_agent=user_agent,
-                changes=changes
+                changes=changes or {}  # Ensure changes is never None
             )
-        except:
-            print("could not save in CRUDLog as user is superuser or not an HRMUser")
+            print(f"Audit log created successfully for {action} on {model_name}")
+        except Exception as e:
+            print(f"Could not save in CRUDLog: {str(e)}")
             
     def get_changes_dict(self, old_instance, new_data):
         """Get dictionary of changes between old and new data"""
@@ -713,7 +735,7 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_user_roles(self, request):
         """Retrieves all user roles."""
-        user_roles = UserRole.objects.filter(is_active=True).order_by('user__username')
+        user_roles = UserRole.objects.filter().order_by('user__username')
         serializer = UserRoleSerializer(user_roles, many=True)
         self.log_action('read', changes={'count': user_roles.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -803,6 +825,30 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
         })
         return Response(serializer.data, status=status.HTTP_200_OK)
     
+    @action(detail=True, methods=['POST'], url_path='activate', url_name='activate')
+    def activate_user_role(self, request, pk=None):
+        """Activates a user role assignment."""
+        try:
+            user_role = UserRole.objects.get(pk=pk)
+            
+            with transaction.atomic():
+                user_role.is_active = True
+                user_role.effective_from = timezone.now().isoformat()
+                user_role.effective_to = None
+                user_role.save()
+                
+                self.log_action('UPDATE', user_role, {
+                    'operation': 'activate',
+                    'activated_at': timezone.now().isoformat()
+                })
+            
+            return Response({
+                'message': 'User role deactivated successfully'
+            }, status=status.HTTP_200_OK)
+            
+        except UserRole.DoesNotExist:
+            return Response({'error': 'User role not found'}, status=status.HTTP_404_NOT_FOUND)
+    
     @action(detail=True, methods=['POST'], url_path='deactivate', url_name='deactivate')
     def deactivate_user_role(self, request, pk=None):
         """Deactivates a user role assignment."""
@@ -811,12 +857,12 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
             
             with transaction.atomic():
                 user_role.is_active = False
-                user_role.effective_to = timezone.now()
+                user_role.effective_to = timezone.now().isoformat()
                 user_role.save()
                 
-                self.log_action('UPDATE', user_role, {
+                self.log_action('UPDATE',user_role,{
                     'operation': 'deactivate',
-                    'deactivated_at': timezone.now()
+                    'deactivated_at': timezone.now().isoformat()
                 })
             
             return Response({
