@@ -438,7 +438,7 @@ class BiotimeService:
                         
                         if check_in_time:
                             # Determine if we have a valid checkout
-                            if (len(punches_datetime) > 1 and punches_datetime[0] != punches_datetime[-1] and (punches_datetime[-1] - punches_datetime[0]).total_seconds() >= 300): #mus tbe 5min gap
+                            if (len(punches_datetime) > 1 and punches_datetime[0] != punches_datetime[-1] and (punches_datetime[-1] - punches_datetime[0]).total_seconds() >= 300): #must be 5min gap
                                 check_out_time = punches_datetime[-1]
                             else:
                                 check_out_time = self.determine_missing_checkout_time(
