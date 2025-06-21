@@ -9,7 +9,7 @@ from .views import (
     EmployeeContactInformationViewSet,
     EmployeeMedicalHistoryViewSet,
     EmployeePoliceCaseInformationViewSet,
-    EmployeeBankInformationViewSet
+    EmployeeBankInformationViewSet,
 )
 from .views_external_operations import ExternalOperationsViewSet
 from .employee_work_schedule_views import EmployeeWorkScheduleViewSet
@@ -107,6 +107,7 @@ employee_work_schedule_routes = [
     path('all-employees-schedules/', EmployeeWorkScheduleViewSet.as_view({'get': 'get_all_employees_schedules'}), name='company-all-schedules'),
 ]
 
+
 external_scripts_routes = [
     path('write-basic-info-in-employee-info/', ExternalOperationsViewSet.as_view({'post': 'write_basic_info_in_Employee_info'}), name='write-basic-info-in-employee-info'),
 ]
@@ -124,5 +125,5 @@ urlpatterns = [
     path('employee-medical-history/', include(employee_medical_history_routes)),
     path('employee-police-case-info/', include(employee_police_case_info_routes)),
     path('employee-bank-info/', include(employee_bank_info_routes)),
-    path('employee-work-schedule/', include(employee_work_schedule_routes)),
+    path('employee-work-schedule/', include(employee_work_schedule_routes))
 ]

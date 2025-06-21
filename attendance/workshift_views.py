@@ -9,6 +9,9 @@ import uuid
 from .models import WorkShift, Company, CompanyDepartment, CompanyLocation
 from .serializers import WorkShiftSerializer
 from audit.models import CRUDLog
+from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
+from employee.serializers import EmployeeBasicInformationSerializer,EmployeeWorkScheduleSerializer
+import datetime
 
 class WorkShiftViewSet(viewsets.GenericViewSet):
     """
@@ -385,5 +388,123 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
                 'grace_period_minutes': workshift.grace_period_minutes,
                 'detail': f"Grace period updated to {minutes} minutes."
             })
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        
+    @action(detail=False,methods=['GET'],url_name='fetch-employees-workschedule',url_path='fetch-employees-workschedule')
+    def fetch_employees_workschedule(self,request):
+        try:
+
+            company_id = request.query_params.get('company_id')
+            location_id = request.query_params.get('location_id')
+            department_id = request.query_params.get('department_id')
+            errors = []
+            response = []
+
+            if not company_id:
+                return Response({'error':'Atleast Compant ID is required'},status=status.HTTP_400_BAD_REQUEST)
+            
+            try:
+                company = Company.objects.get(id=company_id)
+            except Company.DoesNotExist:
+                return Response({'error':f'Company with this ID, {company_id} does not exists'},status=status.HTTP_404_NOT_FOUND)
+            employees = EmployeeBasicInformation.objects.filter(employee_company=company)
+            if location_id:
+                try:
+                    location = CompanyLocation.objects.get(id=location_id,company=company)
+                except CompanyLocation.DoesNotExist:
+                    return Response(
+                        {"detail": f"Location with ID {location_id} not found for this company."},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+                employees = employees.filter(employee_working_location=location)
+            if department_id:
+                try:
+                    department = CompanyDepartment.objects.get(id=department_id,company=company)
+                except CompanyDepartment.DoesNotExist:
+                    return Response(
+                        {"detail": f"Department with ID {department_id} not found for this company."},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+                
+                employees = employees.filter(employee_department=department)
+            for emp in employees:
+                try:
+                    workschedule = EmployeeWorkSchedule.objects.get(employee=emp)
+                except EmployeeWorkSchedule.DoesNotExist:
+                    errors.append({'error':f'No workschedule found for employee_id: {emp.employee_id}'})
+                    workschedule = None
+                work_serailizer = EmployeeWorkScheduleSerializer(workschedule).data
+                employee_serializer = EmployeeBasicInformationSerializer(emp).data
+                response.append({
+                    'employee':employee_serializer,
+                    'work_schedule':work_serailizer
+                })
+
+            return Response({'data':response},status=status.HTTP_200_OK)
+        
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        
+    @action(detail=False,methods=['PUT'],url_name='bult-employee-workshift',url_path='bulk-employee-workshift')
+    def bulk_employee_workshift(self,request):
+        try:
+            workshift_id = request.data.get('workshift_id')
+            employee_list = request.data.getlist('employee_id_list')
+            effective_from = request.data.get('effective_from')
+            effective_to = request.data.get('effective_to')
+            is_current = request.data.get('is_current',False)
+
+            error_count = []
+            employee_workschedule_response = []
+
+            if is_current == "true":
+                is_current = True
+            else:
+                is_current = False
+
+            if not employee_list:
+                return Response({'error':'Atleast one employee needs to be selected'},status=status.HTTP_400_BAD_REQUEST)
+            
+            if not workshift_id:
+                return Response({'error':'Workshift ID is required'},status=status.HTTP_400_BAD_REQUEST)
+            
+            if not effective_from:
+                return Response({'error':'Effective from date is required'},status=status.HTTP_400_BAD_REQUEST)
+            
+            if not effective_to:
+                return Response({'error':'Effective To date is required'},status=status.HTTP_400_BAD_REQUEST)
+            
+            effective_from = datetime.datetime.strptime(effective_from, '%Y-%m-%d').date()
+            effective_to = datetime.datetime.strptime(effective_to, '%Y-%m-%d').date()
+            try:
+                workshift = WorkShift.objects.get(id=workshift_id)
+            except WorkShift.DoesNotExist:
+                return Response({'error':f'workshift with this ID, {workshift_id}, does not exists'},status=status.HTTP_400_BAD_REQUEST)
+
+
+            for x in employee_list:
+                employee = EmployeeBasicInformation.objects.get(employee_id=x)
+                try:
+                    employee_workschedule,created = EmployeeWorkSchedule.objects.get_or_create(employee = employee)
+                    employee_workschedule.workshift = workshift
+                    employee_workschedule.effective_from = effective_from
+                    employee_workschedule.effective_to = effective_to
+                    employee_workschedule.is_current = is_current
+                    employee_workschedule.save()
+                    serializer = EmployeeWorkScheduleSerializer(employee_workschedule).data
+                    employee_workschedule_response.append(serializer)
+                except:
+                    error ={
+                        'employee_id':employee.employee_id,
+                        'error':'Could not register workshift for this employee'
+                    }
+                    error_count.append(error)
+
+            return Response({
+                'employees_work_schedule_update':employee_workschedule_response,
+                'errors':error_count
+            })
+
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)

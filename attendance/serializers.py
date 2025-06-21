@@ -72,6 +72,7 @@ class WorkShiftSerializer(serializers.ModelSerializer):
             'flexible_hours',
             'grace_period_minutes',
             'is_night_shift',
+            'repeat_late_schedule',
             'created_at',
             'updated_at'
         ]

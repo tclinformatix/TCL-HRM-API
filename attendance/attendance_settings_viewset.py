@@ -296,4 +296,3 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
                 {"detail": str(e), "traceback": error_details},
                 status=status.HTTP_400_BAD_REQUEST
             )
-  

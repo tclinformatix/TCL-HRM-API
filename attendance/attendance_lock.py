@@ -6,7 +6,7 @@ class AttendanceLock:
     """Simple service to handle attendance locking using existing fields"""
     
     @staticmethod
-    def check_and_lock_attendance():
+    def check_and_lock_attendance(company_id:str=None):
         """
         Check all companies and lock previous month's attendance if needed
         This locks the PREVIOUS month when the lock day arrives
@@ -15,16 +15,31 @@ class AttendanceLock:
         locked_count = 0
         
         # Get companies with auto-lock enabled for today's date
-        companies = Company.objects.all()
         auto_lock_enabled_companies = []
-        for i in companies:
+        if company_id:
             try:
-                attendance_settings = AttendanceSettings.objects.filter(company=i).first()
-                if attendance_settings and attendance_settings.auto_lock_enabled:
-                    if attendance_settings.lock_day_of_month == today.day:
-                        auto_lock_enabled_companies.append(i)
-            except AttendanceSettings.DoesNotExist:
-                print(f"No attendance settings found for company {i.name}, skipping auto-lock check.")
+                company = Company.objects.get(pk=company_id)
+                try:
+                    attendance_settings = AttendanceSettings.objects.filter(company=company).first()
+                    if attendance_settings and attendance_settings.auto_lock_enabled:
+                        if attendance_settings.lock_day_of_month == today.day:
+                            auto_lock_enabled_companies.append(company)
+                except AttendanceSettings.DoesNotExist:
+                    print(f"No attendance settings found for company {company.name}, skipping auto-lock check.")
+
+            except Company.DoesNotExist:
+                print(f"Company with this ID: {company_id}, was not found")
+                return locked_count
+        else:
+            companies = Company.objects.all()
+            for i in companies:
+                try:
+                    attendance_settings = AttendanceSettings.objects.filter(company=i).first()
+                    if attendance_settings and attendance_settings.auto_lock_enabled:
+                        if attendance_settings.lock_day_of_month == today.day:
+                            auto_lock_enabled_companies.append(i)
+                except AttendanceSettings.DoesNotExist:
+                    print(f"No attendance settings found for company {i.name}, skipping auto-lock check.")
 
         for company in auto_lock_enabled_companies:
             # Calculate previous month to lock

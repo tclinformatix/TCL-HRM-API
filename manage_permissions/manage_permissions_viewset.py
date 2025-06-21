@@ -1,5 +1,5 @@
 from django.shortcuts import get_object_or_404
-from rest_framework import viewsets, status,permissions
+from rest_framework import viewsets, status, permissions
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -18,6 +18,7 @@ from .serializers import (
     RoleSerializer, RolePermissionSerializer, UserRoleSerializer,
     UserPermissionSerializer
 )
+from business_company.models import Company
 from audit.models import CRUDLog
 
 
@@ -26,7 +27,7 @@ class AuditLogMixin:
     
     def log_action(self, action, instance=None, changes=None):
         """Create an audit log entry"""
-        model_name = instance.__class__.__name__ if instance else self.queryset.model.__name__
+        model_name = instance.__class__.__name__ if instance else 'Permission'
         record_id = str(instance.pk) if instance else None
         
         ip_address = self.request.META.get('REMOTE_ADDR')
@@ -58,6 +59,120 @@ class AuditLogMixin:
         return changes
 
 
+class HierarchicalPermissionMixin:
+    """Mixin to handle hierarchical permission logic"""
+    
+    def get_parent_features(self, feature):
+        """Get all parent features of a given feature"""
+        parents = []
+        current_feature = feature
+        while current_feature.parent_feature:
+            current_feature = current_feature.parent_feature
+            parents.append(current_feature)
+        return parents
+    
+    def create_parent_view_permissions(self, feature, companies, granted_by=None):
+        """Create view permissions for all parent features"""
+        parent_features = self.get_parent_features(feature)
+        created_permissions = []
+        
+        if not parent_features:
+            return created_permissions
+        
+        # Get or create the 'view' action
+        view_action, _ = Action.objects.get_or_create(name='view')
+        
+        for parent_feature in parent_features:
+            # Check if a view permission already exists for this parent feature
+            existing_permission = Permission.objects.filter(
+                feature=parent_feature,
+                actions=view_action,
+                permission_name__startswith='[Auto]'
+            ).first()
+            
+            if not existing_permission:
+                # Create auto-generated view permission for parent
+                permission_name = f"[Auto] View {parent_feature.name}"
+                
+                with transaction.atomic():
+                    permission = Permission.objects.create(
+                        feature=parent_feature,
+                        permission_name=permission_name,
+                        description=f"Auto-generated view permission for parent feature {parent_feature.name}",
+                        is_active=True
+                    )
+                    permission.actions.add(view_action)
+                    permission.company.set(companies)
+                    created_permissions.append(permission)
+            else:
+                # Update existing permission with new companies if needed
+                existing_permission.company.add(*companies)
+                created_permissions.append(existing_permission)
+        
+        return created_permissions
+    
+    def assign_parent_permissions_to_user(self, user, feature, companies, assigned_by=None, effective_from=None, effective_to=None):
+        """Assign parent view permissions directly to user"""
+        parent_permissions = self.create_parent_view_permissions(feature, companies, assigned_by)
+        
+        if not parent_permissions:
+            return []
+        
+        assigned_permissions = []
+        
+        for permission in parent_permissions:
+            # Check if user already has this permission
+            existing_user_permission = UserPermission.objects.filter(
+                user=user,
+                permission=permission,
+                is_active=True
+            ).first()
+            
+            if not existing_user_permission:
+                with transaction.atomic():
+                    user_permission = UserPermission.objects.create(
+                        user=user,
+                        permission_type='GRANT',
+                        assigned_by=assigned_by,
+                        effective_from=effective_from or timezone.now(),
+                        effective_to=effective_to,
+                        reason=f"Auto-assigned parent view permission for {feature.name}",
+                        is_active=True
+                    )
+                    user_permission.permission.add(permission)
+                    assigned_permissions.append(user_permission)
+            else:
+                # Add permission to existing user permission if not already there
+                if not existing_user_permission.permission.filter(id=permission.id).exists():
+                    existing_user_permission.permission.add(permission)
+                assigned_permissions.append(existing_user_permission)
+        
+        return assigned_permissions
+    
+    def assign_parent_permissions_to_role(self, role, feature, companies, granted_by=None):
+        """Assign parent view permissions to role"""
+        parent_permissions = self.create_parent_view_permissions(feature, companies, granted_by)
+        
+        if not parent_permissions:
+            return []
+        
+        assigned_permissions = []
+        
+        # Get or create role permission for this role
+        role_permission, created = RolePermission.objects.get_or_create(
+            role=role,
+            defaults={'granted_by': granted_by}
+        )
+        
+        for permission in parent_permissions:
+            # Add permission to role if not already there
+            if not role_permission.permission.filter(id=permission.id).exists():
+                role_permission.permission.add(permission)
+            assigned_permissions.append(permission)
+        
+        return assigned_permissions
+
+
 class FeatureViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for Feature model providing CRUD operations.
@@ -66,6 +181,46 @@ class FeatureViewSet(AuditLogMixin, viewsets.ViewSet):
     
     queryset = Feature.objects.all()
     permission_classes = [permissions.AllowAny]
+
+    @staticmethod
+    def create_feature_bulk(name, label, parent=None):
+        feature, created = Feature.objects.get_or_create(
+            name=name,
+            defaults={'description': label, 'parent_feature': parent}
+        )
+        if not created:
+            # Update description or parent if needed
+            if feature.description != label or feature.parent_feature != parent:
+                feature.description = label
+                feature.parent_feature = parent
+                feature.save()
+        return feature
+
+    @staticmethod
+    def recurse_features(feature_data, parent=None):
+        """
+        feature_data can be either:
+        - dict where keys are feature names and value is dict with label & children
+        - or a list of dicts with 'key' and 'label' and optional children
+        """
+        if isinstance(feature_data, dict):
+            # Top-level or nested dict
+            for name, val in feature_data.items():
+                label = val.get('label')
+                feature = FeatureViewSet.create_feature_bulk(name, label, parent)
+                children = val.get('children', [])
+                if children:
+                    FeatureViewSet.recurse_features(children, parent=feature)
+
+        elif isinstance(feature_data, list):
+            # List of dicts with key and label
+            for item in feature_data:
+                name = item.get('key')
+                label = item.get('label')
+                feature = FeatureViewSet.create_feature_bulk(name, label, parent)
+                children = item.get('children', [])
+                if children:
+                    FeatureViewSet.recurse_features(children, parent=feature)
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_features(self, request):
@@ -99,6 +254,15 @@ class FeatureViewSet(AuditLogMixin, viewsets.ViewSet):
             except IntegrityError:
                 return Response({'error': 'Feature name must be unique'}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=False,methods=['POST'],url_name='bulk-create',url_path='bulk-create')
+    def bulk_create(self,request):
+        feature_data = request.data
+        if feature_data:
+            FeatureViewSet.recurse_features(feature_data)
+        else:
+            return Response({'error':'Cannot register feature'},status=status.HTTP_400_BAD_REQUEST)
+        return Response({'success':True,'msg':'Features registered successfully'},status=status.HTTP_201_CREATED)
     
     @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
     def update_feature(self, request, pk=None):
@@ -255,9 +419,11 @@ class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
             try:
                 with transaction.atomic():
                     instance = serializer.save()
-                    # Handle many-to-many relationship for actions
+                    # Handle many-to-many relationships
                     if 'actions' in request.data:
                         instance.actions.set(request.data['actions'])
+                    if 'company' in request.data:
+                        instance.company.set(request.data['company'])
                     self.log_action('CREATE', instance, serializer.data)
                 return Response(PermissionSerializer(instance).data, status=status.HTTP_201_CREATED)
             except IntegrityError as e:
@@ -274,9 +440,11 @@ class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                 with transaction.atomic():
                     changes = self.get_changes_dict(permission, serializer.validated_data)
                     instance = serializer.save()
-                    # Handle many-to-many relationship for actions
+                    # Handle many-to-many relationships
                     if 'actions' in request.data:
                         instance.actions.set(request.data['actions'])
+                    if 'company' in request.data:
+                        instance.company.set(request.data['company'])
                     self.log_action('UPDATE', instance, changes)
                 return Response(PermissionSerializer(instance).data, status=status.HTTP_200_OK)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -299,15 +467,34 @@ class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['GET'], url_path='by-feature/(?P<feature_id>[^/.]+)', url_name='by-feature')
     def fetch_by_feature(self, request, feature_id=None):
         """Retrieves all permissions for a specific feature."""
-        feature = Feature.objects.get(id=feature_id)
-        permissions = Permission.objects.filter(feature_id=feature, is_active=True)
-        serializer = PermissionSerializer(permissions, many=True)
-        self.log_action('READ', changes={
-            'feature_id': feature_id,
-            'count': permissions.count(),
-            'operation': 'fetch_by_feature'
-        })
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        try:
+            feature = Feature.objects.get(id=feature_id)
+            permissions = Permission.objects.filter(feature=feature, is_active=True)
+            serializer = PermissionSerializer(permissions, many=True)
+            self.log_action('read', changes={
+                'feature_id': feature_id,
+                'count': permissions.count(),
+                'operation': 'fetch_by_feature'
+            })
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Feature.DoesNotExist:
+            return Response({'error': 'Feature not found'}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['GET'], url_path='by-company/(?P<company_id>[^/.]+)', url_name='by-company')
+    def fetch_by_company(self, request, company_id=None):
+        """Retrieves all permissions for a specific company."""
+        try:
+            company = Company.objects.get(id=company_id)
+            permissions = Permission.objects.filter(company=company, is_active=True)
+            serializer = PermissionSerializer(permissions, many=True)
+            self.log_action('read', changes={
+                'company_id': company_id,
+                'count': permissions.count(),
+                'operation': 'fetch_by_company'
+            })
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Company.DoesNotExist:
+            return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
 
 
 class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -408,7 +595,7 @@ class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
 
 
-class RolePermissionViewSet(AuditLogMixin, viewsets.ViewSet):
+class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewSet):
     """
     ViewSet for RolePermission model providing CRUD operations.
     Links roles with their permissions.
@@ -427,7 +614,7 @@ class RolePermissionViewSet(AuditLogMixin, viewsets.ViewSet):
     
     @action(detail=False, methods=['POST'], url_path='assign', url_name='assign')
     def assign_permissions_to_role(self, request):
-        """Assigns permissions to a role."""
+        """Assigns permissions to a role with hierarchical logic."""
         role_id = request.data.get('role_id')
         permission_ids = request.data.get('permission_ids', [])
         
@@ -447,18 +634,32 @@ class RolePermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     defaults={'granted_by': request.user}
                 )
                 
-                # Add permissions
+                # Add main permissions
                 role_permission.permission.add(*permissions)
+                
+                # Handle hierarchical permissions
+                auto_assigned_permissions = []
+                for permission in permissions:
+                    # Get companies from the main permission
+                    companies = list(permission.company.all())
+                    if companies:
+                        # Create and assign parent view permissions
+                        parent_permissions = self.assign_parent_permissions_to_role(
+                            role, permission.feature, companies, request.user
+                        )
+                        auto_assigned_permissions.extend(parent_permissions)
                 
                 self.log_action('CREATE' if created else 'UPDATE', role_permission, {
                     'role_id': role_id,
                     'permission_ids': permission_ids,
-                    'operation': 'assign_permissions'
+                    'auto_assigned_permissions': len(auto_assigned_permissions),
+                    'operation': 'assign_permissions_with_hierarchy'
                 })
             
             return Response({
                 'message': 'Permissions assigned successfully',
-                'role_permission': RolePermissionSerializer(role_permission).data
+                'role_permission': RolePermissionSerializer(role_permission).data,
+                'auto_assigned_parent_permissions': len(auto_assigned_permissions)
             }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
             
         except Role.DoesNotExist:
@@ -500,7 +701,7 @@ class RolePermissionViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
-class UserRoleViewSet(AuditLogMixin, viewsets.ViewSet):
+class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewSet):
     """
     ViewSet for UserRole model providing CRUD operations.
     Assigns roles to users.
@@ -519,7 +720,7 @@ class UserRoleViewSet(AuditLogMixin, viewsets.ViewSet):
     
     @action(detail=False, methods=['POST'], url_path='assign', url_name='assign')
     def assign_roles_to_user(self, request):
-        """Assigns roles to a user."""
+        """Assigns roles to a user with hierarchical permission logic."""
         user_id = request.data.get('user_id')
         role_ids = request.data.get('role_ids', [])
         effective_from = request.data.get('effective_from')
@@ -547,15 +748,34 @@ class UserRoleViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Add roles
                 user_role.role.add(*roles)
                 
+                # Handle hierarchical permissions from roles
+                auto_assigned_permissions = []
+                for role in roles:
+                    # Get all permissions for this role
+                    role_permissions = RolePermission.objects.filter(role=role)
+                    for rp in role_permissions:
+                        for permission in rp.permission.all():
+                            # Get companies from the permission
+                            companies = list(permission.company.all())
+                            if companies:
+                                # Assign parent view permissions directly to user
+                                parent_perms = self.assign_parent_permissions_to_user(
+                                    user, permission.feature, companies, 
+                                    request.user, effective_from, effective_to
+                                )
+                                auto_assigned_permissions.extend(parent_perms)
+                
                 self.log_action('CREATE', user_role, {
                     'user_id': user_id,
                     'role_ids': role_ids,
-                    'operation': 'assign_roles'
+                    'auto_assigned_permissions': len(auto_assigned_permissions),
+                    'operation': 'assign_roles_with_hierarchy'
                 })
             
             return Response({
                 'message': 'Roles assigned successfully',
-                'user_role': UserRoleSerializer(user_role).data
+                'user_role': UserRoleSerializer(user_role).data,
+                'auto_assigned_parent_permissions': len(auto_assigned_permissions)
             }, status=status.HTTP_201_CREATED)
             
         except HRMUser.DoesNotExist:
@@ -607,7 +827,7 @@ class UserRoleViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({'error': 'User role not found'}, status=status.HTTP_404_NOT_FOUND)
 
 
-class UserPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
+class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewSet):
     """
     ViewSet for UserPermission model providing CRUD operations.
     Direct permission assignments to users (overrides role permissions).
@@ -626,7 +846,7 @@ class UserPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
     
     @action(detail=False, methods=['POST'], url_path='assign', url_name='assign')
     def assign_direct_permission(self, request):
-        """Assigns direct permission to a user."""
+        """Assigns direct permission to a user with hierarchical logic."""
         user_id = request.data.get('user_id')
         permission_ids = request.data.get('permission_ids', [])
         permission_type = request.data.get('permission_type', 'GRANT')
@@ -658,16 +878,32 @@ class UserPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Add permissions
                 user_permission.permission.add(*permissions)
                 
+                # Handle hierarchical permissions (only for GRANT type)
+                auto_assigned_permissions = []
+                if permission_type == 'GRANT':
+                    for permission in permissions:
+                        # Get companies from the permission
+                        companies = list(permission.company.all())
+                        if companies:
+                            # Assign parent view permissions
+                            parent_perms = self.assign_parent_permissions_to_user(
+                                user, permission.feature, companies, 
+                                request.user, effective_from, effective_to
+                            )
+                            auto_assigned_permissions.extend(parent_perms)
+                
                 self.log_action('CREATE', user_permission, {
                     'user_id': user_id,
                     'permission_ids': permission_ids,
                     'permission_type': permission_type,
-                    'operation': 'assign_direct_permission'
+                    'auto_assigned_permissions': len(auto_assigned_permissions),
+                    'operation': 'assign_direct_permission_with_hierarchy'
                 })
             
             return Response({
                 'message': 'Direct permission assigned successfully',
-                'user_permission': UserPermissionSerializer(user_permission).data
+                'user_permission': UserPermissionSerializer(user_permission).data,
+                'auto_assigned_parent_permissions': len(auto_assigned_permissions)
             }, status=status.HTTP_201_CREATED)
             
         except HRMUser.DoesNotExist:
@@ -699,7 +935,7 @@ class UserPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
 class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for checking user permissions.
-    Provides comprehensive permission checking functionality.
+    Provides comprehensive permission checking functionality with hierarchical support.
     """
     
     permission_classes = [permissions.AllowAny]
@@ -707,16 +943,18 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['POST'], url_path='check-permission', url_name='check-permission')
     def check_user_permission(self, request):
         """
-        Checks if a user has a specific permission.
+        Checks if a user has a specific permission with hierarchical support.
         Expected payload: {
             "user_id": "uuid",
             "feature_name": "feature_name",
-            "action_name": "action_name"
+            "action_name": "action_name",
+            "company_id": "uuid" (optional)
         }
         """
         user_id = request.data.get('user_id')
         feature_name = request.data.get('feature_name')
         action_name = request.data.get('action_name')
+        company_id = request.data.get('company_id')
         
         if not all([user_id, feature_name, action_name]):
             return Response({
@@ -727,20 +965,24 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
             from authentication.models import HRMUser
             user = HRMUser.objects.get(pk=user_id)
             
-            has_permission, details = self._check_user_permission(user, feature_name, action_name)
+            has_permission, details = self._check_user_permission_with_hierarchy(
+                user, feature_name, action_name, company_id
+            )
             
             self.log_action('read', changes={
                 'user_id': user_id,
                 'feature_name': feature_name,
                 'action_name': action_name,
+                'company_id': company_id,
                 'has_permission': has_permission,
-                'operation': 'check_permission'
+                'operation': 'check_permission_hierarchical'
             })
             
             return Response({
                 'user': user.username,
                 'feature': feature_name,
                 'action': action_name,
+                'company_id': company_id,
                 'has_permission': has_permission,
                 'details': details
             }, status=status.HTTP_200_OK)
@@ -755,14 +997,13 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
         """Gets all effective permissions for a user (from roles and direct assignments)."""
         try:
             from authentication.models import HRMUser
-            user = HRMUser.objects.get(pk=user_id)
+            user = HRMUser.objects.get(employee_profile__employee_id=user_id)
             
-            permissions = self._get_all_user_permissions(user)
-            
+            permissions = self._get_all_user_permissions_with_hierarchy(user)
             self.log_action('read', changes={
                 'user_id': user_id,
                 'total_permissions': len(permissions),
-                'operation': 'get_all_permissions'
+                'operation': 'get_all_user_permissions_hierarchical'
             })
             
             return Response({
@@ -777,11 +1018,11 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['POST'], url_path='bulk-check', url_name='bulk-check')
     def bulk_permission_check(self, request):
         """
-        Checks multiple permissions for a user at once.
+        Checks multiple permissions for a user at once with hierarchical support.
         Expected payload: {
             "user_id": "uuid",
             "checks": [
-                {"feature_name": "feature1", "action_name": "view"},
+                {"feature_name": "feature1", "action_name": "view", "company_id": "uuid"},
                 {"feature_name": "feature2", "action_name": "create"}
             ]
         }
@@ -802,12 +1043,16 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
             for check in checks:
                 feature_name = check.get('feature_name')
                 action_name = check.get('action_name')
+                company_id = check.get('company_id')
                 
                 if feature_name and action_name:
-                    has_permission, details = self._check_user_permission(user, feature_name, action_name)
+                    has_permission, details = self._check_user_permission_with_hierarchy(
+                        user, feature_name, action_name, company_id
+                    )
                     results.append({
                         'feature': feature_name,
                         'action': action_name,
+                        'company_id': company_id,
                         'has_permission': has_permission,
                         'details': details
                     })
@@ -815,7 +1060,7 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
             self.log_action('read', changes={
                 'user_id': user_id,
                 'checks_count': len(checks),
-                'operation': 'bulk_check'
+                'operation': 'bulk_check_hierarchical'
             })
             
             return Response({
@@ -826,9 +1071,14 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
         except HRMUser.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
     
-    def _check_user_permission(self, user, feature_name, action_name):
-        """Internal method to check if user has specific permission."""
+    def _check_user_permission_with_hierarchy(self, user, feature_name, action_name, company_id=None):
+        """Internal method to check if user has specific permission with hierarchical support."""
         current_time = timezone.now()
+        
+        # Build company filter
+        company_filter = Q()
+        if company_id:
+            company_filter = Q(permission__company__id=company_id)
         
         # Check direct user permissions first (they override role permissions)
         direct_permissions = UserPermission.objects.filter(
@@ -839,7 +1089,7 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
             permission__actions__name=action_name
         ).filter(
             Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
-        )
+        ).filter(company_filter)
         
         # Check for DENY permissions (they take precedence)
         deny_permission = direct_permissions.filter(permission_type='DENY').first()
@@ -873,6 +1123,10 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
                 role_permissions = RolePermission.objects.filter(role=role)
                 for rp in role_permissions:
                     for permission in rp.permission.all():
+                        # Check company match if specified
+                        if company_id and not permission.company.filter(id=company_id).exists():
+                            continue
+                            
                         if (permission.feature.name == feature_name and 
                             permission.actions.filter(name=action_name).exists()):
                             return True, {
@@ -881,13 +1135,75 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
                                 'permission_name': permission.permission_name
                             }
         
+        # Check hierarchical permissions (if looking for 'view' action on child features)
+        if action_name == 'view':
+            # Find if this feature is a child and user has permissions on it
+            try:
+                feature = Feature.objects.get(name=feature_name)
+                if feature.parent_feature:
+                    # Check if user has any permission on this child feature
+                    child_permissions = self._get_user_feature_permissions(user, feature_name, company_id)
+                    if child_permissions:
+                        return True, {
+                            'source': 'hierarchical',
+                            'reason': f'User has permissions on child feature {feature_name}, auto-granted view on parent'
+                        }
+            except Feature.DoesNotExist:
+                pass
+        
         return False, {
             'source': 'none',
             'reason': 'No matching permissions found'
         }
     
-    def _get_all_user_permissions(self, user):
-        """Internal method to get all effective permissions for a user."""
+    def _get_user_feature_permissions(self, user, feature_name, company_id=None):
+        """Get all permissions user has on a specific feature"""
+        current_time = timezone.now()
+        permissions = []
+        
+        # Build company filter
+        company_filter = Q()
+        if company_id:
+            company_filter = Q(permission__company__id=company_id)
+        
+        # Direct permissions
+        direct_permissions = UserPermission.objects.filter(
+            user=user,
+            is_active=True,
+            effective_from__lte=current_time,
+            permission__feature__name=feature_name,
+            permission_type='GRANT'
+        ).filter(
+            Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+        ).filter(company_filter)
+        
+        for up in direct_permissions:
+            permissions.extend(up.permission.all())
+        
+        # Role permissions
+        user_roles = UserRole.objects.filter(
+            user=user,
+            is_active=True,
+            effective_from__lte=current_time
+        ).filter(
+            Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+        )
+        
+        for user_role in user_roles:
+            for role in user_role.role.all():
+                role_permissions = RolePermission.objects.filter(role=role)
+                for rp in role_permissions:
+                    for permission in rp.permission.all():
+                        if permission.feature.name == feature_name:
+                            # Check company match if specified
+                            if company_id and not permission.company.filter(id=company_id).exists():
+                                continue
+                            permissions.append(permission)
+        
+        return permissions
+    
+    def _get_all_user_permissions_with_hierarchy(self, user):
+        """Internal method to get all effective permissions for a user with hierarchy info."""
         current_time = timezone.now()
         permissions = []
         
@@ -903,13 +1219,17 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
         for up in direct_permissions:
             for permission in up.permission.all():
                 for action in permission.actions.all():
-                    permissions.append({
-                        'feature': permission.feature.name,
-                        'action': action.name,
-                        'permission_type': up.permission_type,
-                        'source': 'direct',
-                        'source_detail': f"Direct assignment - {up.reason}" if up.reason else "Direct assignment"
-                    })
+                    for company in permission.company.all():
+                        permissions.append({
+                            'feature': permission.feature.name,
+                            'action': action.name,
+                            'company': company.name,
+                            'company_id': company.id,
+                            'permission_type': up.permission_type,
+                            'source': 'direct',
+                            'source_detail': f"Direct assignment - {up.reason}" if up.reason else "Direct assignment",
+                            'is_auto_generated': permission.permission_name and permission.permission_name.startswith('[Auto]')
+                        })
         
         # Get role-based permissions
         user_roles = UserRole.objects.filter(
@@ -926,12 +1246,16 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
                 for rp in role_permissions:
                     for permission in rp.permission.all():
                         for action in permission.actions.all():
-                            permissions.append({
-                                'feature': permission.feature.name,
-                                'action': action.name,
-                                'permission_type': 'GRANT',
-                                'source': 'role',
-                                'source_detail': f"Role: {role.name}"
-                            })
+                            for company in permission.company.all():
+                                permissions.append({
+                                    'feature': permission.feature.name,
+                                    'action': action.name,
+                                    'company': company.name,
+                                    'company_id': company.id,
+                                    'permission_type': 'GRANT',
+                                    'source': 'role',
+                                    'source_detail': f"Role: {role.name}",
+                                    'is_auto_generated': permission.permission_name and permission.permission_name.startswith('[Auto]')
+                                })
         
         return permissions

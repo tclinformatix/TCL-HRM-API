@@ -208,6 +208,8 @@ class BiotimeService:
         attendance_date = datetime.datetime.strptime(date, '%Y-%m-%d').date()
         current_date = datetime.datetime.now().date()
         current_time = timezone.now()
+        # Check if the date is a holiday
+        is_holiday = Holiday.is_date_off(self.company, attendance_date)
         
         # Group records by employee
         employee_punches = {}
@@ -217,6 +219,8 @@ class BiotimeService:
                 if emp_code not in employee_punches:
                     employee_punches[emp_code] = []
                 employee_punches[emp_code].append(record)
+
+        all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
         
         # Process each employee's punches
         with transaction.atomic():
@@ -224,6 +228,7 @@ class BiotimeService:
                 try:
                     try:
                         employee = self._find_employee_by_numeric_id(emp_code)
+                        all_company_employees.exclude(employee_id=employee.employee_id)
                         if not employee:
                             raise EmployeeBasicInformation.DoesNotExist()
                     except EmployeeBasicInformation.DoesNotExist:
@@ -232,6 +237,22 @@ class BiotimeService:
                             'employee_id': emp_code,
                             'error': 'Employee not found in database'
                         })
+                        error_count += 1
+                        continue
+
+                    existing_record = AttendanceRecord.objects.filter(
+                        employee=employee,
+                        date=attendance_date,
+                        is_locked=True
+                    ).first()
+
+                    if existing_record:
+                        self.logger.warning(f"Attendance Date: {attendance_date} is locked. Cannot change now")
+                        errors.append({
+                            'employee_id': emp_code,
+                            'error': f'Attendance Date: {attendance_date} is locked. Cannot change now'
+                        })
+                        print(f'Attendance Date: {attendance_date} is locked. Cannot change now')
                         error_count += 1
                         continue
                     
@@ -259,8 +280,8 @@ class BiotimeService:
                         grace_period_minutes = work_shift.grace_period_minutes
                         break_duration_minutes = work_shift.break_duration_minutes
                     else:
-                        # Default work shift (8AM - 6PM)
-                        shift_start_time = datetime.time(8, 0)
+                        # Default work shift (10AM - 6PM)
+                        shift_start_time = datetime.time(10, 0)
                         shift_end_time = datetime.time(18, 0)
                         is_night_shift = False
                         grace_period_minutes = 15  # Default grace period
@@ -277,8 +298,6 @@ class BiotimeService:
                     # Calculate grace time
                     grace_time = shift_start_datetime + datetime.timedelta(minutes=grace_period_minutes)
                     
-                    # Check if the date is a holiday
-                    is_holiday = Holiday.is_date_off(self.company, attendance_date)
                     
                     if strict_attendance:
                         # STRICT ATTENDANCE MODE - Handle multiple check-ins/outs with sessions
@@ -448,8 +467,8 @@ class BiotimeService:
                             elif len(punches_datetime) <= 1:
                                 checkout_status = 'Missing - assumed shift end'
                             else:
-                                checkout_status = check_out_time
-                            notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)} (IN: {check_in_time}, OUT: {checkout_status}). "
+                                checkout_status = check_out_time.strftime('%I:%M:%S %p')
+                            notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)} (IN: {check_in_time.strftime('%I:%M:%S %p')}, OUT: {checkout_status}).\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime]}"
                             print(notes)
 
                     # Handle half-day detection
@@ -493,6 +512,43 @@ class BiotimeService:
                         'error': str(e)
                     })
                     error_count += 1
+
+            #marking others as absent for the company employees if not holiday
+            if not is_holiday:
+                print("length of rest all employees")
+                print(len(all_company_employees))
+                print(all_company_employees)
+                for employee in all_company_employees:
+                    work_schedule = EmployeeWorkSchedule.objects.filter(
+                        employee=employee,
+                        effective_from__lte=attendance_date,
+                        effective_to__gte=attendance_date,
+                        is_current=True
+                    ).first()
+                    if not work_schedule:
+                        continue
+
+                    attendance_exists = AttendanceRecord.objects.filter(
+                        employee=employee,
+                        date=attendance_date
+                    ).exists()
+                    if not attendance_exists:
+                        # Create absent record
+                        AttendanceRecord.objects.create(
+                            employee=employee,
+                            date=attendance_date,
+                            check_in_time=None,
+                            check_out_time=None,
+                            status='absent',
+                            check_in_method='',
+                            check_out_method='',
+                            check_in_location='N/A',
+                            check_out_location='N/A',
+                            workhours=0,
+                            overtime_hours=0,
+                            is_regularized=False,
+                            notes='Auto-marked absent - No punch records found'
+                        )
         
         return {
             'processed_count': processed_count,

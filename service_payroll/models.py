@@ -229,11 +229,8 @@ class SalaryStructure(models.Model):
     salary_grade = models.ForeignKey(SalaryGrade, on_delete=models.SET_NULL, null=True, blank=True)
     base_salary = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
     
-    # Default allowances for this structure
-    allowances = models.ManyToManyField(AllowanceType, through='SalaryStructureAllowance', blank=True)
-    
-    # Default deductions for this structure
-    deductions = models.ManyToManyField(DeductionType, through='SalaryStructureDeduction', blank=True)
+    allowances = models.ManyToManyField(AllowanceType, blank=True)
+    deductions = models.ManyToManyField(DeductionType, blank=True)
     
     is_active = models.BooleanField(default=True)
     description = models.TextField(blank=True)
@@ -248,6 +245,7 @@ class SalaryStructure(models.Model):
     
     def __str__(self):
         return f"{self.company.name} - {self.structure_name}"
+
 class EmployeeSalaryStructure(models.Model):
     """Assigns salary structure to an employee with effective dates"""
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='salary_assignments')

@@ -4,8 +4,6 @@ from decimal import Decimal
 from typing import Dict, List, Optional
 from service_payroll.models import (
     SalaryStructure, 
-    SalaryStructureAllowance, 
-    SalaryStructureDeduction,
     AllowanceType,
     DeductionType
 )
@@ -36,7 +34,6 @@ class SalaryStructureUtils:
         Returns:
             New SalaryStructure instance
         """
-        from .models import SalaryStructure, SalaryStructureAllowance, SalaryStructureDeduction
 
         # Create new salary structure
         new_structure = SalaryStructure.objects.create(
@@ -50,23 +47,25 @@ class SalaryStructureUtils:
         
         # Copy allowances if requested
         if copy_allowances:
-            for allowance in source_structure.salarystructureallowance_set.all():
-                SalaryStructureAllowance.objects.create(
-                    salary_structure=new_structure,
-                    allowance_type=allowance.allowance_type,
-                    amount=allowance.amount,
-                    is_percentage=allowance.is_percentage
-                )
+            # for allowance in source_structure.salarystructureallowance_set.all():
+            #     SalaryStructureAllowance.objects.create(
+            #         salary_structure=new_structure,
+            #         allowance_type=allowance.allowance_type,
+            #         amount=allowance.amount,
+            #         is_percentage=allowance.is_percentage
+            #     )
+            pass
         
         # Copy deductions if requested
         if copy_deductions:
-            for deduction in source_structure.salarystructurededuction_set.all():
-                SalaryStructureDeduction.objects.create(
-                    salary_structure=new_structure,
-                    deduction_type=deduction.deduction_type,
-                    amount=deduction.amount,
-                    is_percentage=deduction.is_percentage
-                )
+            # for deduction in source_structure.salarystructurededuction_set.all():
+            #     SalaryStructureDeduction.objects.create(
+            #         salary_structure=new_structure,
+            #         deduction_type=deduction.deduction_type,
+            #         amount=deduction.amount,
+            #         is_percentage=deduction.is_percentage
+            #     )
+            pass
         
         return new_structure
     
@@ -170,69 +169,69 @@ class SalaryStructureUtils:
         
         return errors
     
-    @staticmethod
-    @transaction.atomic
-    def bulk_update_allowances(
-        structure: SalaryStructure, 
-        allowances_data: List[Dict]
-    ) -> List[SalaryStructureAllowance]:
-        """
-        Bulk update allowances for a salary structure
+    # @staticmethod
+    # @transaction.atomic
+    # def bulk_update_allowances(
+    #     structure: SalaryStructure, 
+    #     allowances_data: List[Dict]
+    # ) -> List[SalaryStructureAllowance]:
+    #     """
+    #     Bulk update allowances for a salary structure
         
-        Args:
-            structure: SalaryStructure instance
-            allowances_data: List of allowance dictionaries
+    #     Args:
+    #         structure: SalaryStructure instance
+    #         allowances_data: List of allowance dictionaries
             
-        Returns:
-            List of created/updated allowances
-        """
-        # Remove existing allowances
-        structure.salarystructureallowance_set.all().delete()
+    #     Returns:
+    #         List of created/updated allowances
+    #     """
+    #     # Remove existing allowances
+    #     structure.salarystructureallowance_set.all().delete()
         
-        # Create new allowances
-        allowances = []
-        for data in allowances_data:
-            allowance = SalaryStructureAllowance.objects.create(
-                salary_structure=structure,
-                allowance_type_id=data['allowance_type_id'],
-                amount=data['amount'],
-                is_percentage=data.get('is_percentage', False)
-            )
-            allowances.append(allowance)
+    #     # Create new allowances
+    #     allowances = []
+    #     for data in allowances_data:
+    #         allowance = SalaryStructureAllowance.objects.create(
+    #             salary_structure=structure,
+    #             allowance_type_id=data['allowance_type_id'],
+    #             amount=data['amount'],
+    #             is_percentage=data.get('is_percentage', False)
+    #         )
+    #         allowances.append(allowance)
         
-        return allowances
+    #     return allowances
     
-    @staticmethod
-    @transaction.atomic
-    def bulk_update_deductions(
-        structure: SalaryStructure, 
-        deductions_data: List[Dict]
-    ) -> List[SalaryStructureDeduction]:
-        """
-        Bulk update deductions for a salary structure
+    # @staticmethod
+    # @transaction.atomic
+    # def bulk_update_deductions(
+    #     structure: SalaryStructure, 
+    #     deductions_data: List[Dict]
+    # ) -> List[SalaryStructureDeduction]:
+    #     """
+    #     Bulk update deductions for a salary structure
         
-        Args:
-            structure: SalaryStructure instance
-            deductions_data: List of deduction dictionaries
+    #     Args:
+    #         structure: SalaryStructure instance
+    #         deductions_data: List of deduction dictionaries
             
-        Returns:
-            List of created/updated deductions
-        """
-        # Remove existing deductions
-        structure.salarystructurededuction_set.all().delete()
+    #     Returns:
+    #         List of created/updated deductions
+    #     """
+    #     # Remove existing deductions
+    #     structure.salarystructurededuction_set.all().delete()
         
-        # Create new deductions
-        deductions = []
-        for data in deductions_data:
-            deduction = SalaryStructureDeduction.objects.create(
-                salary_structure=structure,
-                deduction_type_id=data['deduction_type_id'],
-                amount=data['amount'],
-                is_percentage=data.get('is_percentage', False)
-            )
-            deductions.append(deduction)
+    #     # Create new deductions
+    #     deductions = []
+    #     for data in deductions_data:
+    #         deduction = SalaryStructureDeduction.objects.create(
+    #             salary_structure=structure,
+    #             deduction_type_id=data['deduction_type_id'],
+    #             amount=data['amount'],
+    #             is_percentage=data.get('is_percentage', False)
+    #         )
+    #         deductions.append(deduction)
         
-        return deductions
+    #     return deductions
 
 
 class PayrollCalculationUtils:
@@ -240,7 +239,7 @@ class PayrollCalculationUtils:
     
     @staticmethod
     def calculate_allowance_amount(
-        allowance: SalaryStructureAllowance, 
+        allowance: AllowanceType, 
         base_salary: Decimal
     ) -> Decimal:
         """
@@ -259,7 +258,7 @@ class PayrollCalculationUtils:
     
     @staticmethod
     def calculate_deduction_amount(
-        deduction: SalaryStructureDeduction, 
+        deduction: DeductionType, 
         gross_salary: Decimal
     ) -> Decimal:
         """
