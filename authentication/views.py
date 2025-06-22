@@ -537,6 +537,8 @@ class LoginView(views.APIView):
             
             # Generate tokens
             refresh = RefreshToken.for_user(user)
+
+            
             
             return Response({
                 'refresh': str(refresh),

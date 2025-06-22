@@ -1163,7 +1163,7 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         Checks if a user has a specific permission with hierarchical support.
         Expected payload: {
-            "user_id": "uuid",
+            "user_id": "employee_id",
             "feature_name": "feature_name",
             "action_name": "action_name",
             "company_id": "uuid" (optional)
@@ -1181,7 +1181,7 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
         
         try:
             from authentication.models import HRMUser
-            user = HRMUser.objects.get(pk=user_id)
+            user = HRMUser.objects.get(employee_profile_employee_id=user_id)
             
             has_permission, details = self._check_user_permission_with_hierarchy(
                 user, feature_name, action_name, company_id
