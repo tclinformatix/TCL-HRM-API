@@ -1181,7 +1181,33 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
         
         try:
             from authentication.models import HRMUser
-            user = HRMUser.objects.get(employee_profile_employee_id=user_id)
+            try:
+                user = HRMUser.objects.get(employee_profile_employee_id=user_id)
+            except:
+                user = HRMUser.objects.get(username = user_id)
+
+            if user.is_superuser:
+
+                self.log_action('read', changes={
+                'super_user':True,
+                'user_id': user_id,
+                'feature_name': feature_name,
+                'action_name': action_name,
+                'company_id': company_id,
+                'has_permission': True,
+                'operation': 'check_permission_hierarchical'
+                })
+                
+                return Response({
+                    'super_user':True,
+                    'user': user.username,
+                    'feature': feature_name,
+                    'action': action_name,
+                    'company_id': company_id,
+                    'has_permission': True,
+                    'details': details
+                }, status=status.HTTP_200_OK)
+
             
             has_permission, details = self._check_user_permission_with_hierarchy(
                 user, feature_name, action_name, company_id
