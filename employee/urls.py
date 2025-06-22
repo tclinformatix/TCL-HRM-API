@@ -112,7 +112,8 @@ employee_resignation_routes = [
     path('create/', EmployeeResignationViewset.as_view({'post': 'create_resignation_request'}), name='employee-resignation-create'),
     path('<int:pk>/update/', EmployeeResignationViewset.as_view({'patch': 'update_resignation_request'}), name='employee-resignation-update'),
     path('<int:pk>/delete/', EmployeeResignationViewset.as_view({'delete': 'delete_resignation_request'}), name='employee-resignation-delete'),
-    path('<int:pk>/detail/', EmployeeResignationViewset.as_view({'get': 'fetch_individual_resignation_request'}), name='employee-resignation-detail')
+    path('<int:pk>/detail/', EmployeeResignationViewset.as_view({'get': 'fetch_individual_resignation_request'}), name='employee-resignation-detail'),
+    path('all-resignation-requests/', EmployeeResignationViewset.as_view({'get': 'fetch_all_resignation_requests'}), name='employee-resignation-list'),  # Add this line
 ]
 
 comapny_resignation_routes=[
@@ -120,6 +121,7 @@ comapny_resignation_routes=[
     path('<int:pk>/update/', CompanyTerminationViewset.as_view({'patch': 'update_company_resignation_request'}), name='company-resignation-update'),
     path('<int:pk>/detail/', CompanyTerminationViewset.as_view({'get': 'fetch_individual_company_resignation_request'}), name='employee-resignation-detail'),
     path('all-company-resignations/', CompanyTerminationViewset.as_view({'get': 'fetch_all_company_resignation_requests'}), name='company-all-resignations'),
+    path('<int:pk>/delete/', CompanyTerminationViewset.as_view({'delete': 'delete_company_resignation_request'}), name='company-resignation-delete'),
 ]
 
 termination_signatory_routes=[

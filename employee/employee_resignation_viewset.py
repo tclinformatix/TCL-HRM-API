@@ -155,12 +155,15 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                 
                 # Log the action for audit trail
                 self.log_action(
-                    action='CANCEL',
-                    model_name='EmployeeResignation',
-                    object_id=resignation_id,
-                    object_repr=resignation_repr,
-                    changes={'status': 'cancelled', 'reason': 'User requested cancellation'}
-                )
+                        request,
+                        'DELETE',
+                        'EmployeeResignation',
+                        resignation.id,
+                        request.data,
+
+                    )
+                   
+                
                 
                 return Response({
                     'success': True,
@@ -171,12 +174,12 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
             elif resignation.status in ['rejected', 'cancelled']:
                 # Log the action before deletion
                 self.log_action(
-                    action='DELETE',
-                    model_name='EmployeeResignation',
-                    object_id=resignation_id,
-                    object_repr=resignation_repr,
-                    changes=resignation_data
-                )
+                        request,
+                        'DELETE',
+                        'EmployeeResignation',
+                        resignation.id,
+                        request.data
+                    )
                 
                 # Hard delete the record
                 resignation.delete()
@@ -237,7 +240,53 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-
+    @action(detail=False, methods=['get'], url_path='fetch-all-resignation-requests')
+    def fetch_all_resignation_requests(self, request):
+        """Fetches all resignation requests with filtering and pagination"""
+        try:
+            # Get base queryset
+            queryset = EmployeeResignation.objects.select_related('employee').all()
+            
+            # Apply filters based on query parameters
+            status_filter = request.query_params.get('status')
+            if status_filter:
+                queryset = queryset.filter(status=status_filter)
+            
+            employee_id = request.query_params.get('employee_id')
+            if employee_id:
+                queryset = queryset.filter(employee__employee_id=employee_id)
+            
+            resignation_reason = request.query_params.get('resignation_reason')
+            if resignation_reason:
+                queryset = queryset.filter(resignation_reason=resignation_reason)
+            
+            # Ordering
+            ordering = request.query_params.get('ordering', '-created_at')
+            queryset = queryset.order_by(ordering)
+            
+            serializer = EmployeeResignationSerializer(queryset, many=True)
+            
+            # Log the action for audit trail
+            self.log_action(
+                request,
+                'LIST',
+                'EmployeeResignation',
+                None,
+                {'total_count': queryset.count()}
+            )
+            
+            return Response({
+                'success': True,
+                'message': 'Resignation requests retrieved successfully',
+                'data': serializer.data,
+                'total_count': queryset.count()
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 class CompanyTerminationViewset(AuditLogMixin,viewsets.ViewSet):
     """Company Termination Viewset"""
@@ -460,6 +509,53 @@ class CompanyTerminationViewset(AuditLogMixin,viewsets.ViewSet):
                     'has_next': has_next,
                     'has_previous': has_previous
                 }
+            }, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    @action(detail=True, methods=['delete'], url_path='delete-company-resignation-request')
+    def delete_company_resignation_request(self, request, pk=None):
+        """
+        Deletes an existing company termination request.
+        """
+        try:
+            # Get the termination instance
+            try:
+                termination = CompanyTermination.objects.get(pk=pk)
+            except CompanyTermination.DoesNotExist:
+                return Response({
+                    'success': False,
+                    'message': 'Company termination request not found.'
+                }, status=status.HTTP_404_NOT_FOUND)
+
+            # Store data for audit logging before deletion
+            termination_data = {
+                'id': termination.id,
+                'employee_id': termination.employee.employee_id if termination.employee else None,
+                'status': termination.status,
+                'termination_reason': termination.termination_reason,
+                'initiation_date': str(termination.initiation_date) if termination.initiation_date else None,
+            }
+
+            # Delete the termination request
+            termination_id = termination.id
+            termination.delete()
+
+            # Log the action for audit trail
+            self.log_action(
+                request,
+                'DELETE',
+                'CompanyTermination',
+                termination_id,
+                termination_data
+            )
+
+            return Response({
+                'success': True,
+                'message': 'Company termination request deleted successfully.'
             }, status=status.HTTP_200_OK)
 
         except Exception as e:
@@ -855,10 +951,12 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     'success': False,
                     'message': 'Previous approvals must be completed first'
                 }, status=status.HTTP_400_BAD_REQUEST)
+                
             with transaction.atomic():
                 # Update approval
                 approval.approval_status = 'approved'
                 approval.comments = comments
+                # Fix: Check if user is authenticated before assigning
                 approval.approved_by = request.user if request.user.is_authenticated else None
                 approval.approval_date = timezone.now()
                 approval.save()
@@ -919,7 +1017,8 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Update approval
                 approval.approval_status = 'rejected'
                 approval.comments = comments
-                approval.approved_by = request.user
+                # Fix: Check if user is authenticated before assigning
+                approval.approved_by = request.user if request.user.is_authenticated else None
                 approval.approval_date = timezone.now()
                 approval.save()
                 

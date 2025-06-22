@@ -688,34 +688,76 @@ class TerminationApprovalSerializer(serializers.ModelSerializer):
         read_only_fields = ['created_at', 'updated_at']
     
     def get_approved_by_name(self, obj):
-        """Get approved by user's full name"""
+        """Get approved by user's full name - handles custom user model"""
         if obj.approved_by:
-            # Assuming User model has first_name and last_name
-            return f"{obj.approved_by.first_name} {obj.approved_by.last_name}".strip()
+            try:
+                # Try different possible field combinations for custom user model
+                if hasattr(obj.approved_by, 'get_full_name'):
+                    return obj.approved_by.get_full_name()
+                elif hasattr(obj.approved_by, 'full_name'):
+                    return obj.approved_by.full_name
+                elif hasattr(obj.approved_by, 'first_name') and hasattr(obj.approved_by, 'last_name'):
+                    return f"{obj.approved_by.first_name} {obj.approved_by.last_name}".strip()
+                elif hasattr(obj.approved_by, 'name'):
+                    return obj.approved_by.name
+                elif hasattr(obj.approved_by, 'username'):
+                    return obj.approved_by.username
+                else:
+                    return str(obj.approved_by)
+            except AttributeError:
+                return str(obj.approved_by)
         return None
     
     def get_employee_name(self, obj):
         """Get employee name from related termination"""
-        if obj.employee_resignation:
-            return obj.employee_resignation.employee.employee_full_name()
-        elif obj.company_termination:
-            return obj.company_termination.employee.employee_full_name()
+        try:
+            if obj.employee_resignation:
+                employee = obj.employee_resignation.employee
+                if hasattr(employee, 'employee_full_name') and callable(getattr(employee, 'employee_full_name')):
+                    return employee.employee_full_name()
+                elif hasattr(employee, 'get_full_name') and callable(getattr(employee, 'get_full_name')):
+                    return employee.get_full_name()
+                elif hasattr(employee, 'employee_first_name') and hasattr(employee, 'employee_last_name'):
+                    return f"{employee.employee_first_name or ''} {employee.employee_last_name or ''}".strip()
+                else:
+                    return str(employee)
+            elif obj.company_termination:
+                employee = obj.company_termination.employee
+                if hasattr(employee, 'employee_full_name') and callable(getattr(employee, 'employee_full_name')):
+                    return employee.employee_full_name()
+                elif hasattr(employee, 'get_full_name') and callable(getattr(employee, 'get_full_name')):
+                    return employee.get_full_name()
+                elif hasattr(employee, 'employee_first_name') and hasattr(employee, 'employee_last_name'):
+                    return f"{employee.employee_first_name or ''} {employee.employee_last_name or ''}".strip()
+                else:
+                    return str(employee)
+        except AttributeError:
+            pass
         return None
     
     def get_employee_id(self, obj):
         """Get employee ID from related termination"""
-        if obj.employee_resignation:
-            return obj.employee_resignation.employee.employee_id
-        elif obj.company_termination:
-            return obj.company_termination.employee.employee_id
+        try:
+            if obj.employee_resignation:
+                return obj.employee_resignation.employee.employee_id
+            elif obj.company_termination:
+                return obj.company_termination.employee.employee_id
+        except AttributeError:
+            pass
         return None
     
     def get_termination_type(self, obj):
         """Get termination type"""
-        if obj.employee_resignation:
-            return 'Employee Resignation'
-        elif obj.company_termination:
-            return obj.company_termination.get_termination_type_display()
+        try:
+            if obj.employee_resignation:
+                return 'Employee Resignation'
+            elif obj.company_termination:
+                if hasattr(obj.company_termination, 'get_termination_type_display'):
+                    return obj.company_termination.get_termination_type_display()
+                else:
+                    return 'Company Termination'
+        except AttributeError:
+            pass
         return None
     
     def validate_approval_date(self, value):
@@ -762,7 +804,6 @@ class TerminationApprovalSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError("Cannot change status back to pending once approved or rejected.")
         
         return data
-
 
 class TerminationSignatoryLayerSerializer(serializers.ModelSerializer):
     """
