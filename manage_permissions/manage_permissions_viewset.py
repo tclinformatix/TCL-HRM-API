@@ -1189,7 +1189,6 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
             if user.is_superuser:
 
                 self.log_action('read', changes={
-                'super_user':True,
                 'user_id': user_id,
                 'feature_name': feature_name,
                 'action_name': action_name,
@@ -1199,7 +1198,6 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
                 })
                 
                 return Response({
-                    'super_user':True,
                     'user': user.username,
                     'feature': feature_name,
                     'action': action_name,
