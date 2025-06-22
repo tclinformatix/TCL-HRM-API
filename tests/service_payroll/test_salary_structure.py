@@ -5,8 +5,7 @@ from decimal import Decimal
 from audit.models import CRUDLog
 from business_company.models import Company
 from service_payroll.models import (
-    SalaryStructure, SalaryStructureAllowance, SalaryStructureDeduction,
-    SalaryGrade, AllowanceType, DeductionType
+    SalaryStructure, SalaryGrade, AllowanceType, DeductionType
 )
 
 User = get_user_model()
@@ -98,21 +97,9 @@ class BasePayrollTestCase(APITestCase):
             is_active=True,
             description='Test salary structure'
         )
-        
-        # Create allowance and deduction for the structure
-        self.structure_allowance = SalaryStructureAllowance.objects.create(
-            salary_structure=self.salary_structure,
-            allowance_type=self.allowance_type1,
-            amount=Decimal('5000.00'),
-            is_percentage=False
-        )
-        
-        self.structure_deduction = SalaryStructureDeduction.objects.create(
-            salary_structure=self.salary_structure,
-            deduction_type=self.deduction_type1,
-            amount=Decimal('15.00'),
-            is_percentage=True
-        )
+        self.salary_structure.allowances.add(self.allowance_type1)
+        self.salary_structure.deductions.add(self.deduction_type1)
+        self.salary_structure.deductions.add(self.deduction_type2)
         
         # Clear any existing audit logs from setup
         CRUDLog.objects.all().delete()

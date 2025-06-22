@@ -113,28 +113,37 @@ salary_structure_routes = [
     path('get-related-data/', SalaryStructureViewSet.as_view({'get': 'get_related_data'}), name='salary-structure-related-data'),
 ]
 
-# Salary Structure Allowance routes
-from service_payroll.views.salary.salary_structure_allowance import SalaryStructureAllowanceViewSet
-salary_structure_allowance_routes = [
-    path('fetch-all/', SalaryStructureAllowanceViewSet.as_view({'get': 'fetch_all'}), name='salary-structure-allowance-fetch-all'),
-    path('fetch-by-structure/', SalaryStructureAllowanceViewSet.as_view({'get': 'fetch_by_structure'}), name='salary-structure-allowance-fetch-by-structure'),
-    path('<int:pk>/fetch-allowance/', SalaryStructureAllowanceViewSet.as_view({'get': 'fetch_allowance'}), name='salary-structure-allowance-fetch'),
-    path('create/', SalaryStructureAllowanceViewSet.as_view({'post': 'create_allowance'}), name='salary-structure-allowance-create'),
-    path('<int:pk>/update/', SalaryStructureAllowanceViewSet.as_view({'put': 'update_allowance'}), name='salary-structure-allowance-update'),
-    path('<int:pk>/delete/', SalaryStructureAllowanceViewSet.as_view({'delete': 'delete_allowance'}), name='salary-structure-allowance-delete'),
-    path('get-allowance-types/', SalaryStructureAllowanceViewSet.as_view({'get': 'get_allowance_types'}), name='salary-structure-allowance-types'),
-]
+# Salary Structure Allowance and Deduction Management URLs
+from service_payroll.views.salary.salary_structure_allowance_deduction import SalaryStructureAllowanceDeductionViewSet
+salary_structure_management_routes = [
+    # Allowance Management
+    path('structure-allowances/fetch/', 
+         SalaryStructureAllowanceDeductionViewSet.as_view({'get': 'fetch_structure_allowances'}),name='structure-allowances-fetch'),
+    path('structure-allowances/add/', 
+         SalaryStructureAllowanceDeductionViewSet.as_view({'post': 'add_allowance_to_structure'}),name='structure-allowances-add'),
+    path('structure-allowances/remove/', 
+         SalaryStructureAllowanceDeductionViewSet.as_view({'delete': 'remove_allowance_from_structure'}),name='structure-allowances-remove'),
+    path('structure-allowances/bulk-update/', 
+         SalaryStructureAllowanceDeductionViewSet.as_view({'post': 'bulk_update_allowances'}),name='structure-allowances-bulk-update'), 
+    path('structure-allowances/available/', 
+         SalaryStructureAllowanceDeductionViewSet.as_view({'get': 'get_available_allowances'}),name='structure-allowances-available'),
+    
+    # Deduction Management
+    path('structure-deductions/fetch/', 
+         SalaryStructureAllowanceDeductionViewSet.as_view({'get': 'fetch_structure_deductions'}),name='structure-deductions-fetch'),
+    path('structure-deductions/add/', 
+         SalaryStructureAllowanceDeductionViewSet.as_view({'post': 'add_deduction_to_structure'}),name='structure-deductions-add'),
+    path('structure-deductions/remove/', 
+         SalaryStructureAllowanceDeductionViewSet.as_view({'delete': 'remove_deduction_from_structure'}),name='structure-deductions-remove'),
 
-# Salary Structure Deduction routes
-from service_payroll.views.salary.salary_structure_deduction import SalaryStructureDeductionViewSet
-salary_structure_deduction_routes = [
-    path('fetch-all/', SalaryStructureDeductionViewSet.as_view({'get': 'fetch_all'}), name='salary-structure-deduction-fetch-all'),
-    path('fetch-by-structure/', SalaryStructureDeductionViewSet.as_view({'get': 'fetch_by_structure'}), name='salary-structure-deduction-fetch-by-structure'),
-    path('<int:pk>/fetch-deduction/', SalaryStructureDeductionViewSet.as_view({'get': 'fetch_deduction'}), name='salary-structure-deduction-fetch'),
-    path('create/', SalaryStructureDeductionViewSet.as_view({'post': 'create_deduction'}), name='salary-structure-deduction-create'),
-    path('<int:pk>/update/', SalaryStructureDeductionViewSet.as_view({'put': 'update_deduction'}), name='salary-structure-deduction-update'),
-    path('<int:pk>/delete/', SalaryStructureDeductionViewSet.as_view({'delete': 'delete_deduction'}), name='salary-structure-deduction-delete'),
-    path('get-deduction-types/', SalaryStructureDeductionViewSet.as_view({'get': 'get_deduction_types'}), name='salary-structure-deduction-types'),
+    path('structure-deductions/bulk-update/', 
+         SalaryStructureAllowanceDeductionViewSet.as_view({'post': 'bulk_update_deductions'}),name='structure-deductions-bulk-update'),
+    
+    path('structure-deductions/available/', 
+         SalaryStructureAllowanceDeductionViewSet.as_view({'get': 'get_available_deductions'}),name='structure-deductions-available'),
+    # Summary and Utility
+    path('structure-summary/', 
+         SalaryStructureAllowanceDeductionViewSet.as_view({'get': 'get_structure_summary'}),name='structure-summary'),
 ]
 
 # Salary Structure Advanced Operations routes
@@ -423,8 +432,6 @@ urlpatterns = [
     path('deduction-types/', include(deduction_type_routes)),
     path('salary-structures/', include(salary_structure_routes)),
     path('salary-structures-advanced/', include(salary_structure_advanced_routes)),
-    path('salary-structure-allowances/', include(salary_structure_allowance_routes)),
-    path('salary-structure-deductions/', include(salary_structure_deduction_routes)),
     path('employee-salary-structures/', include(employee_salary_structure_routes)),
     path('employee-allowances/', include(employee_allowance_routes)),
     path('employee-deductions/', include(employee_deduction_routes)),
@@ -451,4 +458,4 @@ urlpatterns = [
     # Payment Method URLs
     path('payment-methods/', include(payment_method_routes)),
     
-]
+]+salary_structure_management_routes
