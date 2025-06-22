@@ -146,16 +146,25 @@ salary_structure_management_routes = [
          SalaryStructureAllowanceDeductionViewSet.as_view({'get': 'get_structure_summary'}),name='structure-summary'),
 ]
 
-# Salary Structure Advanced Operations routes
+# Advanced Salary Structure Management URLs
 from service_payroll.views.salary.salary_structure_advanced import SalaryStructureAdvancedViewSet
 salary_structure_advanced_routes = [
-    path('<int:pk>/copy-structure/', SalaryStructureAdvancedViewSet.as_view({'post': 'copy_structure'}), name='salary-structure-copy'),
-    path('<int:pk>/calculate-breakdown/', SalaryStructureAdvancedViewSet.as_view({'get': 'calculate_salary_breakdown'}), name='salary-structure-calculate-breakdown'),
-    path('<int:pk>/validate/', SalaryStructureAdvancedViewSet.as_view({'get': 'validate_structure'}), name='salary-structure-validate'),
-    path('<int:pk>/bulk-update-allowances/', SalaryStructureAdvancedViewSet.as_view({'put': 'bulk_update_allowances'}), name='salary-structure-bulk-allowances'),
-    path('<int:pk>/bulk-update-deductions/', SalaryStructureAdvancedViewSet.as_view({'put': 'bulk_update_deductions'}), name='salary-structure-bulk-deductions'),
-    path('compare/', SalaryStructureAdvancedViewSet.as_view({'post': 'compare_structures'}), name='salary-structure-compare'),
-    path('company-summary/', SalaryStructureAdvancedViewSet.as_view({'get': 'get_company_structures_summary'}), name='salary-structure-company-summary'),
+    # Structure Operations (Detail actions - require structure ID)
+    path('salary-structures/<int:pk>/copy/',SalaryStructureAdvancedViewSet.as_view({'post': 'copy_structure'}), name='salary-structure-copy'),
+    path('salary-structures/<int:pk>/calculate-breakdown/',SalaryStructureAdvancedViewSet.as_view({'get': 'calculate_salary_breakdown'}),name='salary-structure-calculate-breakdown'),
+    path('salary-structures/<int:pk>/validate/',SalaryStructureAdvancedViewSet.as_view({'get': 'validate_structure'}), name='salary-structure-validate'),
+    path('salary-structures/<int:pk>/bulk-update-allowances/',SalaryStructureAdvancedViewSet.as_view({'put': 'bulk_update_allowances'}),name='salary-structure-bulk-update-allowances'),
+    path('salary-structures/<int:pk>/bulk-update-deductions/',SalaryStructureAdvancedViewSet.as_view({'put': 'bulk_update_deductions'}),name='salary-structure-bulk-update-deductions'),
+    path('salary-structures/<int:pk>/payslip-preview/',SalaryStructureAdvancedViewSet.as_view({'post': 'generate_payslip_preview'}),name='salary-structure-payslip-preview'),
+
+    # List Operations (No structure ID required)
+    path('salary-structures/compare/', 
+         SalaryStructureAdvancedViewSet.as_view({'post': 'compare_structures'}), 
+         name='salary-structures-compare'),
+    
+    path('salary-structures/company-summary/', 
+         SalaryStructureAdvancedViewSet.as_view({'get': 'get_company_structures_summary'}), 
+         name='salary-structures-company-summary'),
 ]
 
 # Employee Salary Structure routes
@@ -458,4 +467,4 @@ urlpatterns = [
     # Payment Method URLs
     path('payment-methods/', include(payment_method_routes)),
     
-]+salary_structure_management_routes
+]+salary_structure_management_routes+salary_structure_advanced_routes
