@@ -1364,14 +1364,16 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
                 return Response({'feature_permissions':self.get_feature_hierarchy(super_user=True,features_name=features_name)}, status=status.HTTP_200_OK)
 
             user_role = UserRole.objects.filter(user=user, is_active=True).first()
-            if not user_role:
-                return Response({'feature_permissions':self.get_feature_hierarchy(features_name=features_name)}, status=status.HTTP_200_OK)
             
             #get all user_role permissions
-            role_permissions = RolePermission.objects.filter(role__in=user_role.role.all())
-            for permission in role_permissions:
-                for perm in permission.permission.all():
-                        features_name.append(perm.feature.name)
+            try:
+                role_permissions = RolePermission.objects.filter(role__in=user_role.role.all())
+                for permission in role_permissions:
+                    for perm in permission.permission.all():
+                            features_name.append(perm.feature.name)
+            except:
+                print("user has no user role")
+                pass
 
             user_permissions = UserPermission.objects.filter(user=user, is_active=True).filter( (Q(effective_from = None) | Q(effective_from__lte = datetime.now())) & (Q(effective_to = None) | Q(effective_to__gte = datetime.now())))
             for user_permission in user_permissions:
