@@ -1374,7 +1374,10 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
             user_permissions = UserPermission.objects.filter(user=user, is_active=True)
             for user_permission in user_permissions:
                 for perm in user_permission.permission.all():
-                    features_name.append(perm.feature.name)
+                    if perm.feature.name not in features_name:
+                        features_name.append(perm.feature.name)
+
+            return Response({'feature_permissions': self.get_feature_hierarchy(features_name=features_name)}, status=status.HTTP_200_OK)
 
             
 
