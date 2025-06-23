@@ -1370,7 +1370,7 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
                 role_permissions = RolePermission.objects.filter(role__in=user_role.role.all())
                 for permission in role_permissions:
                     for perm in permission.permission.all():
-                            features_name.append(perm.feature.name)
+                        features_name.append(perm.feature.name)
             except:
                 print("user has no user role")
                 pass
