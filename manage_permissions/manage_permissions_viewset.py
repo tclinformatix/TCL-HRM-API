@@ -92,8 +92,8 @@ class HierarchicalPermissionMixin:
                 hierarchy[feature.name] = {
                     'id': feature.id,
                     'label': feature.description,
+                    'has_permission':True if (super_user or feature.name in features_name) else False,
                     'children': [],
-                    'has_permission':False if (not super_user or feature.name not in features_name) else True
                 }
             else:
                 # This is a child feature
@@ -102,15 +102,17 @@ class HierarchicalPermissionMixin:
                     hierarchy[parent_name] = {
                         'id': feature.parent_feature.id,
                         'label': feature.parent_feature.description,
+                        'has_permission':True if (super_user or feature.name in features_name) else False,
                         'children': [],
-                        'has_permission':False if (not super_user or feature.name not in features_name) else True
                     }
                 hierarchy[parent_name]['children'].append({
                     'id': feature.id,
                     'name': feature.name,
+                    'has_permission':True if (super_user or feature.name in features_name) else False,
                     'label': feature.description,
-                    'has_permission':False if (not super_user or feature.name not in features_name) else True
                 })
+        
+        return hierarchy
     
     def get_parent_features(self, feature):
         """Get all parent features of a given feature"""
@@ -1366,12 +1368,12 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
                 return Response({'feature_permissions':self.get_feature_hierarchy(features_name=features_name)}, status=status.HTTP_200_OK)
             
             #get all user_role permissions
-            role_permissions = RolePermission.objects.filter(role__in=user_role.role.all(), is_active=True)
+            role_permissions = RolePermission.objects.filter(role__in=user_role.role.all())
             for permission in role_permissions:
                 for perm in permission.permission.all():
                         features_name.append(perm.feature.name)
 
-            user_permissions = UserPermission.objects.filter(user=user, is_active=True)
+            user_permissions = UserPermission.objects.filter(user=user, is_active=True).filter( (Q(effective_from = None) | Q(effective_from__lte = datetime.now())) & (Q(effective_to = None) | Q(effective_to__gte = datetime.now())))
             for user_permission in user_permissions:
                 for perm in user_permission.permission.all():
                     if perm.feature.name not in features_name:
