@@ -1,0 +1,305 @@
+from django.db import transaction
+from django.shortcuts import get_object_or_404
+from rest_framework import viewsets, status
+from rest_framework.decorators import action
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from service_payroll.audit_utils import AuditLogMixin
+from service_payroll.serializers import *
+
+
+def get_queryset():
+    return PayrollSettings.objects.select_related('company').all()
+
+
+class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing payroll settings.
+    Handles company-specific payroll configurations.
+    """
+    permission_classes = [IsAuthenticated]
+
+    @action(detail=False, methods=['get'])
+    def fetch_all(self, request):
+        """Fetch all payroll settings"""
+        queryset = get_queryset()
+        serializer = PayrollSettingsListSerializer(queryset, many=True)
+
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='PayrollSettings',
+            record_id='all'
+        )
+
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['get'])
+    def fetch_payroll_settings(self, request, pk=None):
+        """Fetch payroll settings by ID"""
+        try:
+            payroll_settings = get_object_or_404(PayrollSettings, id=pk)
+            serializer = PayrollSettingsSerializer(payroll_settings)
+
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayrollSettings',
+                record_id=str(pk)
+            )
+
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": "Payroll settings not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+    @action(detail=False, methods=['get'])
+    def fetch_by_company(self, request):
+        """Fetch payroll settings by company ID"""
+        company_id = request.query_params.get('company_id')
+
+        if not company_id:
+            return Response(
+                {"error": "company_id parameter is required"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            payroll_settings = get_object_or_404(PayrollSettings, company_id=company_id)
+            serializer = PayrollSettingsSerializer(payroll_settings)
+
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayrollSettings',
+                record_id=f"company_{company_id}"
+            )
+
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": "Payroll settings not found for this company"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+    @action(detail=False, methods=['post'])
+    def create_payroll_settings(self, request):
+        """Create new payroll settings"""
+        serializer = PayrollSettingsSerializer(data=request.data)
+
+        if serializer.is_valid():
+            try:
+                with transaction.atomic():
+                    payroll_settings = serializer.save()
+
+                    # Log the create action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='PayrollSettings',
+                        record_id=str(payroll_settings.id),
+                        changes=serializer.data
+                    )
+
+                    return Response(serializer.data, status=status.HTTP_201_CREATED)
+            except ValidationError as e:
+                return Response(
+                    {"error": str(e)},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            except Exception as e:
+                return Response(
+                    {"error": "Failed to create payroll settings"},
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
+
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=True, methods=['put'])
+    def update_payroll_settings(self, request, pk=None):
+        """Update payroll settings"""
+        try:
+            payroll_settings = get_object_or_404(PayrollSettings, id=pk)
+
+            # Get old data for change tracking
+            old_data = PayrollSettingsSerializer(payroll_settings).data
+
+            serializer = PayrollSettingsSerializer(payroll_settings, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='PayrollSettings',
+                        record_id=str(pk),
+                        changes=changes
+                    )
+
+                    return Response(serializer.data, status=status.HTTP_200_OK)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response(
+                {"error": "Payroll settings not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+    @action(detail=True, methods=['delete'])
+    def delete_payroll_settings(self, request, pk=None):
+        """Delete payroll settings"""
+        try:
+            payroll_settings = get_object_or_404(PayrollSettings, id=pk)
+
+            # Get data for logging before deleting
+            payroll_settings_data = PayrollSettingsSerializer(payroll_settings).data
+
+            with transaction.atomic():
+                payroll_settings.delete()
+
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='PayrollSettings',
+                    record_id=str(pk),
+                    changes=payroll_settings_data
+                )
+
+                return Response(
+                    {"message": "Payroll settings deleted successfully"},
+                    status=status.HTTP_204_NO_CONTENT
+                )
+        except Exception as e:
+            return Response(
+                {"error": "Payroll settings not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+    @action(detail=False, methods=['get'])
+    def get_frequency_choices(self, request):
+        """Get available payroll frequency choices"""
+        choices = PayrollSettings.PAYROLL_FREQUENCY_CHOICES
+
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='PayrollSettings',
+            record_id='frequency_choices'
+        )
+
+        return Response({
+            "choices": [{"value": choice[0], "label": choice[1]} for choice in choices]
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['get'])
+    def get_currency_choices(self, request):
+        """Get available currency choices"""
+        choices = PayrollSettings.CURRENCY_CHOICES
+
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='PayrollSettings',
+            record_id='currency_choices'
+        )
+
+        return Response({
+            "choices": [{"value": choice[0], "label": choice[1]} for choice in choices]
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['get'])
+    def get_companies_without_settings(self, request):
+        """Get companies that don't have payroll settings configured"""
+        companies_with_settings = PayrollSettings.objects.values_list('company_id', flat=True)
+        companies_without_settings = Company.objects.exclude(
+            id__in=companies_with_settings
+        ).values('id', 'name', 'short_name')
+
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='PayrollSettings',
+            record_id='companies_without_settings'
+        )
+
+        return Response(list(companies_without_settings), status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['post'])
+    def clone_settings(self, request, pk=None):
+        """Clone payroll settings to another company"""
+        try:
+            source_settings = get_object_or_404(PayrollSettings, id=pk)
+            target_company_id = request.data.get('target_company_id')
+
+            if not target_company_id:
+                return Response(
+                    {"error": "target_company_id is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            target_company = get_object_or_404(Company, id=target_company_id)
+
+            # Check if target company already has settings
+            if PayrollSettings.objects.filter(company=target_company).exists():
+                return Response(
+                    {"error": f"Company '{target_company.name}' already has payroll settings"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            with transaction.atomic():
+                # Clone the settings
+                new_settings = PayrollSettings.objects.create(
+                    company=target_company,
+                    payroll_frequency=source_settings.payroll_frequency,
+                    currency=source_settings.currency,
+                    pay_period_start_day=source_settings.pay_period_start_day,
+                    pay_period_end_day=source_settings.pay_period_end_day,
+                    default_payment_date=source_settings.default_payment_date,
+                    overtime_calculation_enabled=source_settings.overtime_calculation_enabled,
+                    standard_working_hours_per_day=source_settings.standard_working_hours_per_day,
+                    overtime_multiplier=source_settings.overtime_multiplier,
+                    tax_calculation_enabled=source_settings.tax_calculation_enabled,
+                    auto_calculate_statutory_deductions=source_settings.auto_calculate_statutory_deductions,
+                    allow_negative_pay=source_settings.allow_negative_pay,
+                    round_to_nearest_cent=source_settings.round_to_nearest_cent,
+                )
+
+                serializer = PayrollSettingsSerializer(new_settings)
+
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='PayrollSettings',
+                    record_id=str(new_settings.pk),
+                    changes={
+                        'action': 'CLONE',
+                        'source_id': str(pk),
+                        'source_company': source_settings.company.name,
+                        'target_company': target_company.name,
+                        **serializer.data
+                    }
+                )
+
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )

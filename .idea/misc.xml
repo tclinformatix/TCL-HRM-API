@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project version="4">
   <component name="Black">
+<<<<<<< HEAD
     <option name="sdkName" value="Python 3.11 (TCL-HRM)" />
   </component>
   <component name="ProjectRootManager" version="2" project-jdk-name="Python 3.11 (TCL-HRM)" project-jdk-type="Python SDK" />
+=======
+    <option name="sdkName" value="Python 3.10 (TCL HRM API)" />
+  </component>
+  <component name="ProjectRootManager" version="2" project-jdk-name="Python 3.10 (TCL HRM API)" project-jdk-type="Python SDK" />
+>>>>>>> dfcda649af1a3a517831422d4bddb2a32ec14257
 </project>

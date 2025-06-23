@@ -239,6 +239,22 @@ class BiotimeService:
                         })
                         error_count += 1
                         continue
+
+                    existing_record = AttendanceRecord.objects.filter(
+                        employee=employee,
+                        date=attendance_date,
+                        is_locked=True
+                    ).first()
+
+                    if existing_record:
+                        self.logger.warning(f"Attendance Date: {attendance_date} is locked. Cannot change now")
+                        errors.append({
+                            'employee_id': emp_code,
+                            'error': f'Attendance Date: {attendance_date} is locked. Cannot change now'
+                        })
+                        print(f'Attendance Date: {attendance_date} is locked. Cannot change now')
+                        error_count += 1
+                        continue
                     
                     # Filter by company if specified
                     if company_id and str(employee.employee_company.pk) != str(company_id):
@@ -422,7 +438,7 @@ class BiotimeService:
                         
                         if check_in_time:
                             # Determine if we have a valid checkout
-                            if (len(punches_datetime) > 1 and punches_datetime[0] != punches_datetime[-1] and (punches_datetime[-1] - punches_datetime[0]).total_seconds() >= 300): #mus tbe 5min gap
+                            if (len(punches_datetime) > 1 and punches_datetime[0] != punches_datetime[-1] and (punches_datetime[-1] - punches_datetime[0]).total_seconds() >= 300): #must be 5min gap
                                 check_out_time = punches_datetime[-1]
                             else:
                                 check_out_time = self.determine_missing_checkout_time(
@@ -451,8 +467,8 @@ class BiotimeService:
                             elif len(punches_datetime) <= 1:
                                 checkout_status = 'Missing - assumed shift end'
                             else:
-                                checkout_status = check_out_time
-                            notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)} (IN: {check_in_time}, OUT: {checkout_status}). "
+                                checkout_status = check_out_time.strftime('%I:%M:%S %p')
+                            notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)} (IN: {check_in_time.strftime('%I:%M:%S %p')}, OUT: {checkout_status}).\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime]}"
                             print(notes)
 
                     # Handle half-day detection

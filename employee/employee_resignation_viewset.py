@@ -11,17 +11,64 @@ from django.shortcuts import get_object_or_404
 from django.db import transaction
 from django.utils import timezone
 class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
-
     """
     CRUD operation for employee termination viewset
     """
-    permission_classes=[AllowAny]
+    permission_classes=[IsAuthenticated]
 
     def get_queryset(self):
         return EmployeeResignation.objects.all()
     
     def get_serializer(self,*args,**kwargs):
         return EmployeeResignationSerializer(*args, **kwargs)
+    
+    def is_admin_user(self, user):
+        """
+        Check if user is admin/superuser or has admin privileges
+        """
+        # Check if user is superuser
+        if hasattr(user, 'is_superuser') and user.is_superuser:
+            return True
+        
+        # Check if user is staff
+        if hasattr(user, 'is_staff') and user.is_staff:
+            return True
+        
+        # Add custom admin role checks here if you have custom user roles
+        # Example: if hasattr(user, 'role') and user.role == 'admin':
+        #     return True
+        
+        # Check if user has admin groups/permissions
+        if hasattr(user, 'groups'):
+            admin_groups = ['admin', 'hr', 'management', 'hr_admin']
+            if user.groups.filter(name__in=admin_groups).exists():
+                return True
+        
+        return False
+
+    def filter_queryset_by_user_role(self, queryset, request):
+        """
+        Filter queryset based on user role and permissions
+        """
+        user = request.user
+        
+        # If user is admin, return all records
+        if self.is_admin_user(user):
+            return queryset
+        
+        # For regular users, only show their own requests
+        # Assuming the user is linked to employee via some relationship
+        if hasattr(user, 'employee_profile'):
+            return queryset.filter(employee=user.employee_profile)
+        elif hasattr(user, 'employee'):
+            return queryset.filter(employee=user.employee)
+        else:
+            # If no employee relationship found, try to filter by user ID or email
+            return queryset.filter(
+                Q(employee__user=user) | 
+                Q(employee__email=user.email) |
+                Q(created_by=user)  # if you track who created the request
+            )
     
     @action(detail=False, methods=['post'], url_path='create-resignation-request')
     def create_resignation_request(self, request):
@@ -73,6 +120,19 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                     'success': False,
                     'message': 'Resignation request not found'
                 }, status=status.HTTP_404_NOT_FOUND)
+            
+            # Check permissions - admin can update any, users can only update their own
+            if not self.is_admin_user(request.user):
+                # Check if user owns this resignation request
+                user_resignations = self.filter_queryset_by_user_role(
+                    EmployeeResignation.objects.filter(pk=pk), 
+                    request
+                )
+                if not user_resignations.exists():
+                    return Response({
+                        'success': False,
+                        'message': 'You do not have permission to update this resignation request'
+                    }, status=status.HTTP_403_FORBIDDEN)
             
             # Check if resignation can be updated (business logic)
             if resignation.status in ['completed', 'cancelled','approved']:
@@ -135,6 +195,18 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                     'success': False,
                     'message': 'Resignation request not found'
                 }, status=status.HTTP_404_NOT_FOUND)
+            
+            # Check permissions - admin can delete any, users can only delete their own
+            if not self.is_admin_user(request.user):
+                user_resignations = self.filter_queryset_by_user_role(
+                    EmployeeResignation.objects.filter(pk=pk), 
+                    request
+                )
+                if not user_resignations.exists():
+                    return Response({
+                        'success': False,
+                        'message': 'You do not have permission to delete this resignation request'
+                    }, status=status.HTTP_403_FORBIDDEN)
             
             # Check if resignation can be deleted (business logic)
             if resignation.status in ['completed']:
@@ -215,10 +287,21 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                     'message': 'Resignation request not found'
                 }, status=status.HTTP_404_NOT_FOUND)
             
+            # Check permissions - admin can view any, users can only view their own
+            if not self.is_admin_user(request.user):
+                user_resignations = self.filter_queryset_by_user_role(
+                    EmployeeResignation.objects.filter(pk=pk), 
+                    request
+                )
+                if not user_resignations.exists():
+                    return Response({
+                        'success': False,
+                        'message': 'You do not have permission to view this resignation request'
+                    }, status=status.HTTP_403_FORBIDDEN)
+            
             # Serialize the resignation data
             serializer = EmployeeResignationSerializer(resignation)
             
-            # Log the action for audit trail
             # Log the action for audit trail
             self.log_action(
                     request,
@@ -247,6 +330,9 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
             # Get base queryset
             queryset = EmployeeResignation.objects.select_related('employee').all()
             
+            # Apply role-based filtering - THIS IS THE KEY FIX
+            queryset = self.filter_queryset_by_user_role(queryset, request)
+            
             # Apply filters based on query parameters
             status_filter = request.query_params.get('status')
             if status_filter:
@@ -272,14 +358,18 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                 'LIST',
                 'EmployeeResignation',
                 None,
-                {'total_count': queryset.count()}
+                {
+                    'total_count': queryset.count(),
+                    'user_role': 'admin' if self.is_admin_user(request.user) else 'user'
+                }
             )
             
             return Response({
                 'success': True,
                 'message': 'Resignation requests retrieved successfully',
                 'data': serializer.data,
-                'total_count': queryset.count()
+                'total_count': queryset.count(),
+                'is_admin': self.is_admin_user(request.user)  # Debug info
             }, status=status.HTTP_200_OK)
             
         except Exception as e:
@@ -287,6 +377,7 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                 'success': False,
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
 
 class CompanyTerminationViewset(AuditLogMixin,viewsets.ViewSet):
     """Company Termination Viewset"""

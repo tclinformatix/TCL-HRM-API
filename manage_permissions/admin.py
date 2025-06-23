@@ -11,7 +11,7 @@ from .models import (
 
 @admin.register(Feature)
 class FeatureAdmin(admin.ModelAdmin):
-    list_display = ['pk', 'name', 'parent_feature', 'get_children_count', 'get_permissions_count', 'is_active', 'created_at']
+    list_display = ['pk', 'name', 'parent_feature', 'get_children_count', 'is_active', 'created_at']
     list_filter = ['is_active', 'parent_feature', 'created_at']
     search_fields = ['name', 'description']
     ordering = ['name']
@@ -287,7 +287,7 @@ class UserRoleAdmin(admin.ModelAdmin):
             'description': 'Assigning roles will automatically create parent view permissions for any child feature permissions.'
         }),
         ('Effective Period', {
-            'fields': ('effective_from', 'effective_to')
+            'fields': ('effective_to',)
         }),
         ('Status & Tracking', {
             'fields': ('is_active', 'assigned_by'),
