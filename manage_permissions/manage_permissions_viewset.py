@@ -1363,10 +1363,9 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
 
             user_role = UserRole.objects.filter(user=user, is_active=True).first()
             if not user_role:
-                return Response({'feature_permissions':self.get_feature_hierarch(features_name=features_name)}, status=status.HTTP_200_OK)
-                                 status=status.HTTP_200_OK)
+                return Response({'feature_permissions':self.get_feature_hierarchy(features_name=features_name)}, status=status.HTTP_200_OK)
             
-            #get a;; user_role permissions
+            #get all user_role permissions
             role_permissions = RolePermission.objects.filter(role__in=user_role.role.all(), is_active=True)
             for permission in role_permissions:
                 for perm in permission.permission.all():
@@ -1376,6 +1375,8 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
             for user_permission in user_permissions:
                 for perm in user_permission.permission.all():
                     features_name.append(perm.feature.name)
+
+            
 
 
                         
