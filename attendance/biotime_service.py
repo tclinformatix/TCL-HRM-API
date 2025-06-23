@@ -316,9 +316,13 @@ class BiotimeService:
 
                             #use this after proper integration on zkbiotime
                             # if punch['punch_state'] == 0:  # Even index (0, 2, 4...) = IN
-                            #     check_ins.append(punch_time)
+                            #     if timezone.is_naive(punch_time):
+                            #         punch_time = timezone.make_aware(punch_time)
+                            #         check_ins.append(punch_time)
                             # elif punch['punch_state']==1:  # Odd index (1, 3, 5...) = OUT
-                            #     check_outs.append(punch_time)
+                            #     if timezone.is_naive(punch_time):
+                            #         punch_time = timezone.make_aware(punch_time)
+                            #         check_outs.append(punch_time)
 
                         check_in_time = check_ins[0] if check_ins else None
                         
