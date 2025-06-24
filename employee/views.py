@@ -29,6 +29,7 @@ from .serializers import (
 )
 from .audit_utils import AuditLogMixin
 import json,os
+from business_company.models import Company
 
 
 class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -44,6 +45,15 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_all(self, request):
         """Fetch all employees"""
         queryset = self.get_queryset()
+        company_id = request.query_params.get('company_id')
+
+        if company_id:
+            try:
+                company = Company.objects.get(pk=company_id)
+                queryset = queryset.filter(employee_company=company)
+            except:
+                pass
+
         serializer = EmployeeBasicInformationSerializer(queryset, many=True,context={'request': request})
         
         # Log the read action
