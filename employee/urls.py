@@ -141,7 +141,10 @@ termination_approval_routes=[
     path('<int:pk>/reverse/',TerminationApprovalViewSet.as_view({'patch':'reverse_termination_request'}),name='reverse-termination-request'),
     path('get-all-approvals/',TerminationApprovalViewSet.as_view({'get':'fetch_all_approvals'}),name='fetch-all-approvals'),
     path('<int:pk>/detail/',TerminationApprovalViewSet.as_view({'get':'fetch_individual_approval'}),name='fetch-individual-approvals'),
-    path('pending/',TerminationApprovalViewSet.as_view({'get':'get_pending_approvals'}),name='get-pending-approvals')
+    path('pending/',TerminationApprovalViewSet.as_view({'get':'get_pending_approvals'}),name='get-pending-approvals'),
+    path('get-pending-resignations/',TerminationApprovalViewSet.as_view({'get':'get_pending_resignation_requests'},name='get-pending-resignation')),
+    path('get-company-terminations/',TerminationApprovalViewSet.as_view({'get':'get_pending_company_terminations'}),name='get-company-resignations'),
+    path('approval-statistics/',TerminationApprovalViewSet.as_view({'get':'get_approval_statistics'}),name='get-approval-statistics')
 ]
 
 external_scripts_routes = [

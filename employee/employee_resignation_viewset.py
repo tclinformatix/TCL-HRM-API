@@ -10,77 +10,55 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.db import transaction
 from django.utils import timezone
-class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
+
+
+class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
     """
-    CRUD operation for employee termination viewset
+    CRUD operation for employee resignation viewset
     """
-    permission_classes=[IsAuthenticated]
+    permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
         return EmployeeResignation.objects.all()
     
-    def get_serializer(self,*args,**kwargs):
+    def get_serializer(self, *args, **kwargs):
         return EmployeeResignationSerializer(*args, **kwargs)
     
-    def is_admin_user(self, user):
+    def get_current_employee(self, request):
         """
-        Check if user is admin/superuser or has admin privileges
+        Get the current employee based on the logged-in user
+        Assumes username = employee_id
         """
-        # Check if user is superuser
-        if hasattr(user, 'is_superuser') and user.is_superuser:
-            return True
-        
-        # Check if user is staff
-        if hasattr(user, 'is_staff') and user.is_staff:
-            return True
-        
-        # Add custom admin role checks here if you have custom user roles
-        # Example: if hasattr(user, 'role') and user.role == 'admin':
-        #     return True
-        
-        # Check if user has admin groups/permissions
-        if hasattr(user, 'groups'):
-            admin_groups = ['admin', 'hr', 'management', 'hr_admin']
-            if user.groups.filter(name__in=admin_groups).exists():
-                return True
-        
-        return False
-
-    def filter_queryset_by_user_role(self, queryset, request):
-        """
-        Filter queryset based on user role and permissions
-        """
-        user = request.user
-        
-        # If user is admin, return all records
-        if self.is_admin_user(user):
-            return queryset
-        
-        # For regular users, only show their own requests
-        # Assuming the user is linked to employee via some relationship
-        if hasattr(user, 'employee_profile'):
-            return queryset.filter(employee=user.employee_profile)
-        elif hasattr(user, 'employee'):
-            return queryset.filter(employee=user.employee)
-        else:
-            # If no employee relationship found, try to filter by user ID or email
-            return queryset.filter(
-                Q(employee__user=user) | 
-                Q(employee__email=user.email) |
-                Q(created_by=user)  # if you track who created the request
-            )
+        try:
+            from .models import EmployeeBasicInformation
+            # Assuming username corresponds to employee_id
+            employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+            return employee
+        except EmployeeBasicInformation.DoesNotExist:
+            return None
     
-    @action(detail=False, methods=['post'], url_path='create-resignation-request')
+    @action(detail=False, methods=['post'], url_path='create')
     def create_resignation_request(self, request):
         """Creates a new resignation request"""
         try:
-            serializer = EmployeeResignationSerializer(data=request.data)
+            data = request.data.copy()
+            
+            # Get the current employee
+            employee = self.get_current_employee(request)
+            if not employee:
+                return Response({
+                    'success': False,
+                    'message': f'Employee record not found for user {request.user.username}'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Set the employee for the resignation
+            data['employee'] = employee.employee_id
+            
+            serializer = EmployeeResignationSerializer(data=data)
             
             if serializer.is_valid():
-                # Save the resignation request
                 resignation = serializer.save()
                 
-                # Log the action for audit trail
                 self.log_action(
                     request,
                     'CREATE',
@@ -108,11 +86,10 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
-    @action(detail=True, methods=['patch'], url_path='update-resignation-request')
+    @action(detail=True, methods=['patch'], url_path='update')
     def update_resignation_request(self, request, pk=None):
         """Updates an existing resignation request"""
         try:
-            # Get the resignation instance
             try:
                 resignation = EmployeeResignation.objects.get(pk=pk)
             except EmployeeResignation.DoesNotExist:
@@ -121,30 +98,20 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                     'message': 'Resignation request not found'
                 }, status=status.HTTP_404_NOT_FOUND)
             
-            # Check permissions - admin can update any, users can only update their own
-            if not self.is_admin_user(request.user):
-                # Check if user owns this resignation request
-                user_resignations = self.filter_queryset_by_user_role(
-                    EmployeeResignation.objects.filter(pk=pk), 
-                    request
-                )
-                if not user_resignations.exists():
-                    return Response({
-                        'success': False,
-                        'message': 'You do not have permission to update this resignation request'
-                    }, status=status.HTTP_403_FORBIDDEN)
+            # Check if this resignation belongs to the current user
+            current_employee = self.get_current_employee(request)
+            if not current_employee or resignation.employee.employee_id != current_employee.employee_id:
+                return Response({
+                    'success': False,
+                    'message': 'You do not have permission to update this resignation request'
+                }, status=status.HTTP_403_FORBIDDEN)
             
-            # Check if resignation can be updated (business logic)
-            if resignation.status in ['completed', 'cancelled','approved']:
+            if resignation.status in ['completed', 'cancelled', 'approved']:
                 return Response({
                     'success': False,
                     'message': f'Cannot update resignation in {resignation.status} status'
                 }, status=status.HTTP_400_BAD_REQUEST)
             
-            # Store original data for audit log
-            original_data = EmployeeResignationSerializer(resignation).data
-            
-            # Update with new data (partial=True allows PATCH)
             serializer = EmployeeResignationSerializer(
                 resignation, 
                 data=request.data, 
@@ -152,17 +119,15 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
             )
             
             if serializer.is_valid():
-                # Save the updated resignation
                 updated_resignation = serializer.save()
                 
-                # Log the action for audit trail
                 self.log_action(
-                        request,
-                        'UPDATE',
-                        'EmployeeResignation',
-                        resignation.id,
-                        request.data
-                    )
+                    request,
+                    'UPDATE',
+                    'EmployeeResignation',
+                    resignation.id,
+                    request.data
+                )
                 
                 return Response({
                     'success': True,
@@ -183,11 +148,10 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
-    @action(detail=True, methods=['delete'], url_path='delete-resignation-request')
+    @action(detail=True, methods=['delete'], url_path='delete')
     def delete_resignation_request(self, request, pk=None):
         """Deletes/Cancels an existing resignation request"""
         try:
-            # Get the resignation instance
             try:
                 resignation = EmployeeResignation.objects.get(pk=pk)
             except EmployeeResignation.DoesNotExist:
@@ -196,64 +160,46 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                     'message': 'Resignation request not found'
                 }, status=status.HTTP_404_NOT_FOUND)
             
-            # Check permissions - admin can delete any, users can only delete their own
-            if not self.is_admin_user(request.user):
-                user_resignations = self.filter_queryset_by_user_role(
-                    EmployeeResignation.objects.filter(pk=pk), 
-                    request
-                )
-                if not user_resignations.exists():
-                    return Response({
-                        'success': False,
-                        'message': 'You do not have permission to delete this resignation request'
-                    }, status=status.HTTP_403_FORBIDDEN)
+            # Check if this resignation belongs to the current user
+            current_employee = self.get_current_employee(request)
+            if not current_employee or resignation.employee.employee_id != current_employee.employee_id:
+                return Response({
+                    'success': False,
+                    'message': 'You do not have permission to delete this resignation request'
+                }, status=status.HTTP_403_FORBIDDEN)
             
-            # Check if resignation can be deleted (business logic)
             if resignation.status in ['completed']:
                 return Response({
                     'success': False,
                     'message': f'Cannot delete resignation in {resignation.status} status'
                 }, status=status.HTTP_400_BAD_REQUEST)
             
-            # Store data for audit log before deletion
-            resignation_data = EmployeeResignationSerializer(resignation).data
-            resignation_repr = str(resignation)
-            resignation_id = resignation.id
-            
-            # Option 1: Soft delete - Change status to cancelled
             if resignation.status in ['initiated', 'pending_approval']:
                 resignation.status = 'cancelled'
                 resignation.save()
                 
-                # Log the action for audit trail
                 self.log_action(
-                        request,
-                        'DELETE',
-                        'EmployeeResignation',
-                        resignation.id,
-                        request.data,
-
-                    )
-                   
-                
+                    request,
+                    'DELETE',
+                    'EmployeeResignation',
+                    resignation.id,
+                    request.data,
+                )
                 
                 return Response({
                     'success': True,
                     'message': 'Resignation request cancelled successfully'
                 }, status=status.HTTP_200_OK)
             
-            # Option 2: Hard delete for rejected or cancelled status
             elif resignation.status in ['rejected', 'cancelled']:
-                # Log the action before deletion
                 self.log_action(
-                        request,
-                        'DELETE',
-                        'EmployeeResignation',
-                        resignation.id,
-                        request.data
-                    )
+                    request,
+                    'DELETE',
+                    'EmployeeResignation',
+                    resignation.id,
+                    request.data
+                )
                 
-                # Hard delete the record
                 resignation.delete()
                 
                 return Response({
@@ -261,7 +207,6 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                     'message': 'Resignation request deleted successfully'
                 }, status=status.HTTP_204_NO_CONTENT)
             
-            # For approved status - require special handling
             else:
                 return Response({
                     'success': False,
@@ -274,11 +219,10 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
-    @action(detail=True, methods=['get'], url_path='fetch-individual-resignation-request')
+    @action(detail=True, methods=['get'], url_path='detail')
     def fetch_individual_resignation_request(self, request, pk=None):
         """Fetches a single resignation request by ID"""
         try:
-            # Get the resignation instance
             try:
                 resignation = EmployeeResignation.objects.select_related('employee').get(pk=pk)
             except EmployeeResignation.DoesNotExist:
@@ -287,29 +231,23 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                     'message': 'Resignation request not found'
                 }, status=status.HTTP_404_NOT_FOUND)
             
-            # Check permissions - admin can view any, users can only view their own
-            if not self.is_admin_user(request.user):
-                user_resignations = self.filter_queryset_by_user_role(
-                    EmployeeResignation.objects.filter(pk=pk), 
-                    request
-                )
-                if not user_resignations.exists():
-                    return Response({
-                        'success': False,
-                        'message': 'You do not have permission to view this resignation request'
-                    }, status=status.HTTP_403_FORBIDDEN)
+            # Check if this resignation belongs to the current user
+            current_employee = self.get_current_employee(request)
+            if not current_employee or resignation.employee.employee_id != current_employee.employee_id:
+                return Response({
+                    'success': False,
+                    'message': 'You do not have permission to view this resignation request'
+                }, status=status.HTTP_403_FORBIDDEN)
             
-            # Serialize the resignation data
             serializer = EmployeeResignationSerializer(resignation)
             
-            # Log the action for audit trail
             self.log_action(
-                    request,
-                    'VIEW',
-                    'EmployeeResignation',
-                    resignation.id,
-                    request.data
-                )
+                request,
+                'VIEW',
+                'EmployeeResignation',
+                resignation.id,
+                request.data
+            )
             
             return Response({
                 'success': True,
@@ -323,24 +261,27 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    @action(detail=False, methods=['get'], url_path='fetch-all-resignation-requests')
+    @action(detail=False, methods=['get'], url_path='all-resignation-requests')
     def fetch_all_resignation_requests(self, request):
-        """Fetches all resignation requests with filtering and pagination"""
+        """Fetches current user's resignation requests with filtering"""
         try:
-            # Get base queryset
-            queryset = EmployeeResignation.objects.select_related('employee').all()
+            # Get current employee
+            current_employee = self.get_current_employee(request)
+            if not current_employee:
+                return Response({
+                    'success': False,
+                    'message': f'Employee record not found for user {request.user.username}'
+                }, status=status.HTTP_400_BAD_REQUEST)
             
-            # Apply role-based filtering - THIS IS THE KEY FIX
-            queryset = self.filter_queryset_by_user_role(queryset, request)
+            # Get base queryset filtered by current user's employee
+            queryset = EmployeeResignation.objects.select_related('employee').filter(
+                employee=current_employee
+            )
             
-            # Apply filters based on query parameters
+            # Apply additional filters based on query parameters
             status_filter = request.query_params.get('status')
             if status_filter:
                 queryset = queryset.filter(status=status_filter)
-            
-            employee_id = request.query_params.get('employee_id')
-            if employee_id:
-                queryset = queryset.filter(employee__employee_id=employee_id)
             
             resignation_reason = request.query_params.get('resignation_reason')
             if resignation_reason:
@@ -352,24 +293,19 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
             
             serializer = EmployeeResignationSerializer(queryset, many=True)
             
-            # Log the action for audit trail
             self.log_action(
                 request,
                 'LIST',
                 'EmployeeResignation',
                 None,
-                {
-                    'total_count': queryset.count(),
-                    'user_role': 'admin' if self.is_admin_user(request.user) else 'user'
-                }
+                {'total_count': queryset.count()}
             )
             
             return Response({
                 'success': True,
                 'message': 'Resignation requests retrieved successfully',
                 'data': serializer.data,
-                'total_count': queryset.count(),
-                'is_admin': self.is_admin_user(request.user)  # Debug info
+                'total_count': queryset.count()
             }, status=status.HTTP_200_OK)
             
         except Exception as e:
@@ -377,39 +313,118 @@ class EmployeeResignationViewset(AuditLogMixin,viewsets.ViewSet):
                 'success': False,
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
-
-class CompanyTerminationViewset(AuditLogMixin,viewsets.ViewSet):
-    """Company Termination Viewset"""
-    permission_classes=[AllowAny]
+class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
+    """Company Termination Viewset with Role-Based Auto-Assignment"""
+    permission_classes = [IsAuthenticated]
+    
     def get_queryset(self):
         return CompanyTermination.objects.all()
     
     def get_serializer(self, *args, **kwargs):
-        return CompanyTerminationSerializer(*args,**kwargs)
+        return CompanyTerminationSerializer(*args, **kwargs)
     
-    @action(detail=False,methods=['post'],url_path='create-company-resignation-request')
-    def create_company_resignation_request(self,request):
-        """Creates a new company resignation request"""
+    def get_user_roles(self, user):
+        """
+        Get user's signatory roles from TerminationSignatoryLayer
+        """
         try:
-            serializer=CompanyTerminationSerializer(data=request.data)
+            from .models import TerminationSignatoryLayer
+            signatory_layers = TerminationSignatoryLayer.objects.filter(
+                signatory__employee_id=user.username
+            )
+            
+            roles = []
+            for layer in signatory_layers:
+                if layer.is_dept_head:
+                    roles.append('department_head')
+                if layer.is_hr:
+                    roles.append('hr_department')
+                if layer.is_management:
+                    roles.append('management')
+            
+            return roles
+        except Exception:
+            return []
+    
+    def is_admin_user(self, user):
+        """
+        Check if user is admin
+        """
+        if user.username == 'admin':
+            return True
+        if hasattr(user, 'is_superuser') and user.is_superuser:
+            return True
+        if hasattr(user, 'is_staff') and user.is_staff:
+            return True
+        return False
+    
+    def can_user_create_termination(self, user):
+        """
+        Check if user has permission to create company terminations
+        """
+        if self.is_admin_user(user):
+            return True, ['department_head', 'hr_department', 'management']
+        
+        # Check user's signatory roles
+        roles = self.get_user_roles(user)
+        if roles:
+            return True, roles
+        
+        return False, []
+    
+    @action(detail=False, methods=['post'], url_path='create-company-resignation-request')
+    def create_company_resignation_request(self, request):
+        """Creates a new company termination request with auto role assignment"""
+        try:
+            # Check if user can create terminations
+            can_create, user_roles = self.can_user_create_termination(request.user)
+            if not can_create:
+                return Response({
+                    'success': False,
+                    'message': 'You do not have permission to create company termination requests'
+                }, status=status.HTTP_403_FORBIDDEN)
+            
+            data = request.data.copy()
+            
+            # Auto-assign initiated_by based on user's role
+            if self.is_admin_user(request.user):
+                # Admin can specify initiated_by or it defaults to first available role
+                if 'initiated_by' not in data:
+                    data['initiated_by'] = 'hr_department'  # Default for admin
+            else:
+                # Non-admin users: auto-set based on their primary role
+                if len(user_roles) == 1:
+                    data['initiated_by'] = user_roles[0]
+                else:
+                    # If user has multiple roles, check if initiated_by is specified and valid
+                    requested_role = data.get('initiated_by')
+                    if requested_role and requested_role in user_roles:
+                        data['initiated_by'] = requested_role
+                    else:
+                        # Default to first role
+                        data['initiated_by'] = user_roles[0]
+            
+            # Set the user who initiated
+            data['initiated_by_user'] = request.user.id
+            
+            serializer = CompanyTerminationSerializer(data=data)
 
             if serializer.is_valid():
-                resignation=serializer.save()
+                termination = serializer.save()
 
                 self.log_action(
                     request,
                     'CREATE',
                     'CompanyTermination',
-                    resignation.id,
+                    termination.id,
                     request.data
                 )
 
                 return Response({
-                    'success':True,
-                    'message':'Company termination request created successfully',
-                    'data':CompanyTerminationSerializer(resignation).data
-                },status=status.HTTP_201_CREATED)
+                    'success': True,
+                    'message': 'Company termination request created successfully',
+                    'data': CompanyTerminationSerializer(termination).data
+                }, status=status.HTTP_201_CREATED)
             else:
                 return Response({
                     'success': False,
@@ -421,80 +436,110 @@ class CompanyTerminationViewset(AuditLogMixin,viewsets.ViewSet):
                 'success': False,
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        
+    
     @action(detail=True, methods=['patch'], url_path='update-company-resignation-request')
     def update_company_resignation_request(self, request, pk=None):
-        """
-        Updates an existing company termination request.
-        """
+        """Updates an existing company termination request"""
         try:
-            termination = CompanyTermination.objects.get(pk=pk)
-        except CompanyTermination.DoesNotExist:
-            return Response({
-                'success': False,
-                'message': 'Company termination request not found.'
-            }, status=status.HTTP_404_NOT_FOUND)
-
-        # Preserve old data for audit logging
-        old_data = self.get_serializer(termination).data
-
-        serializer = CompanyTerminationSerializer(termination, data=request.data, partial=True)
-        if serializer.is_valid():
-            updated_termination = serializer.save()
-
-            # Compare changes
-            changes = self._get_changes(old_data, serializer.data)
-
-            # Audit log
-            self.log_action(
-                request,
-                'UPDATE',
-                'CompanyTermination',
-                updated_termination.id,
-                changes
-            )
-
-            return Response({
-                'success': True,
-                'message': 'Company termination request updated successfully.',
-                'data': CompanyTerminationSerializer(updated_termination).data
-            }, status=status.HTTP_200_OK)
-
-        else:
-            return Response({
-                'success': False,
-                'message': 'Validation failed.',
-                'errors': serializer.errors
-            }, status=status.HTTP_400_BAD_REQUEST)  
-        
-    @action(detail=True, methods=['get'], url_path='fetch-individual-resignation-request')
-    def fetch_individual_company_resignation_request(self, request, pk=None):
-        """Fetches a single resignation request by ID"""
-        try:
-            # Get the resignation instance
             try:
-                resignation = CompanyTermination.objects.select_related('employee').get(pk=pk)
+                termination = CompanyTermination.objects.get(pk=pk)
             except CompanyTermination.DoesNotExist:
                 return Response({
                     'success': False,
-                    'message': 'Resignation request not found'
+                    'message': 'Company termination request not found'
+                }, status=status.HTTP_404_NOT_FOUND)
+
+            # Check if user can modify this termination
+            if not self.is_admin_user(request.user):
+                # Non-admin can only modify terminations they initiated
+                if termination.initiated_by_user != request.user:
+                    return Response({
+                        'success': False,
+                        'message': 'You can only modify termination requests you initiated'
+                    }, status=status.HTTP_403_FORBIDDEN)
+                
+                # Check if termination is still modifiable
+                if termination.status not in ['initiated', 'pending_approval']:
+                    return Response({
+                        'success': False,
+                        'message': f'Cannot modify termination in {termination.status} status'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+
+            # Preserve old data for audit logging
+            old_data = self.get_serializer(termination).data
+
+            serializer = CompanyTerminationSerializer(termination, data=request.data, partial=True)
+            if serializer.is_valid():
+                updated_termination = serializer.save()
+
+                # Compare changes
+                changes = {
+                    'old_data': old_data,
+                    'new_data': request.data
+                }
+
+                # Audit log
+                self.log_action(
+                    request,
+                    'UPDATE',
+                    'CompanyTermination',
+                    updated_termination.id,
+                    changes
+                )
+
+                return Response({
+                    'success': True,
+                    'message': 'Company termination request updated successfully',
+                    'data': CompanyTerminationSerializer(updated_termination).data
+                }, status=status.HTTP_200_OK)
+            else:
+                return Response({
+                    'success': False,
+                    'message': 'Validation failed',
+                    'errors': serializer.errors
+                }, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=True, methods=['get'], url_path='fetch-individual-resignation-request')
+    def fetch_individual_company_resignation_request(self, request, pk=None):
+        """Fetches a single company termination request by ID"""
+        try:
+            try:
+                termination = CompanyTermination.objects.select_related('employee', 'initiated_by_user').get(pk=pk)
+            except CompanyTermination.DoesNotExist:
+                return Response({
+                    'success': False,
+                    'message': 'Company termination request not found'
                 }, status=status.HTTP_404_NOT_FOUND)
             
-            # Serialize the resignation data
-            serializer = CompanyTerminationSerializer(resignation)
+            # Check if user can view this termination
+            if not self.is_admin_user(request.user):
+                # Non-admin can only view terminations they initiated or are involved in approval
+                user_roles = self.get_user_roles(request.user)
+                if (termination.initiated_by_user != request.user and 
+                    termination.initiated_by not in user_roles):
+                    return Response({
+                        'success': False,
+                        'message': 'You do not have permission to view this termination request'
+                    }, status=status.HTTP_403_FORBIDDEN)
             
-            # Log the action for audit trail
+            serializer = CompanyTerminationSerializer(termination)
+            
             self.log_action(
-                    request,
-                    'VIEW',
-                    'CompanyTermination',
-                    resignation.id,
-                    request.data
-                )
+                request,
+                'VIEW',
+                'CompanyTermination',
+                termination.id,
+                request.data
+            )
             
             return Response({
                 'success': True,
-                'message': 'Company Resignation request retrieved successfully',
+                'message': 'Company termination request retrieved successfully',
                 'data': serializer.data
             }, status=status.HTTP_200_OK)
             
@@ -503,38 +548,44 @@ class CompanyTerminationViewset(AuditLogMixin,viewsets.ViewSet):
                 'success': False,
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        
+    
     @action(detail=False, methods=['get'], url_path='fetch-all-company-resignation-requests')
     def fetch_all_company_resignation_requests(self, request):
-        """
-        Fetches all company termination requests with filtering and pagination.
-        """
+        """Fetches company termination requests with role-based filtering"""
         try:
+            queryset = CompanyTermination.objects.select_related('employee', 'initiated_by_user').all()
 
-            queryset = CompanyTermination.objects.select_related('employee').all()
+            # Role-based filtering
+            if not self.is_admin_user(request.user):
+                user_roles = self.get_user_roles(request.user)
+                if user_roles:
+                    # Show terminations user initiated or terminations for their role
+                    queryset = queryset.filter(
+                        Q(initiated_by_user=request.user) |
+                        Q(initiated_by__in=user_roles)
+                    )
+                else:
+                    # No roles, no access
+                    queryset = queryset.none()
 
-
-            # Filter by status
+            # Apply additional filters
             status_filter = request.query_params.get('status')
             if status_filter:
                 queryset = queryset.filter(status=status_filter)
 
-            # Filter by employee ID
             employee_id = request.query_params.get('employee_id')
             if employee_id:
                 queryset = queryset.filter(employee__employee_id=employee_id)
 
-            # Filter by termination_reason
             termination_reason = request.query_params.get('termination_reason')
             if termination_reason:
                 queryset = queryset.filter(termination_reason=termination_reason)
 
-            # Filter by notice_period_type
-            notice_period_type = request.query_params.get('notice_period_type')
-            if notice_period_type:
-                queryset = queryset.filter(notice_period_type=notice_period_type)
+            initiated_by = request.query_params.get('initiated_by')
+            if initiated_by:
+                queryset = queryset.filter(initiated_by=initiated_by)
 
-            # Date range filter: use initiation_date (CompanyTermination does NOT have submission_date)
+            # Date range filter
             from_date = request.query_params.get('from_date')
             to_date = request.query_params.get('to_date')
             if from_date:
@@ -542,7 +593,7 @@ class CompanyTerminationViewset(AuditLogMixin,viewsets.ViewSet):
             if to_date:
                 queryset = queryset.filter(initiation_date__lte=to_date)
 
-            # Search: by employee name or employee ID
+            # Search
             search = request.query_params.get('search')
             if search:
                 queryset = queryset.filter(
@@ -551,11 +602,9 @@ class CompanyTerminationViewset(AuditLogMixin,viewsets.ViewSet):
                     Q(employee__employee_id__icontains=search)
                 )
 
-            # Ordering: default to '-created_at'
+            # Ordering
             ordering = request.query_params.get('ordering', '-created_at')
             queryset = queryset.order_by(ordering)
-
-            serializer_class = CompanyTerminationSerializer
 
             # Pagination
             page_size = int(request.query_params.get('page_size', 50))
@@ -569,7 +618,7 @@ class CompanyTerminationViewset(AuditLogMixin,viewsets.ViewSet):
             else:
                 paginated_queryset = queryset
 
-            serializer = serializer_class(paginated_queryset, many=True)
+            serializer = CompanyTerminationSerializer(paginated_queryset, many=True)
 
             # Pagination flags
             has_next = (page * page_size) < total_count
@@ -582,15 +631,14 @@ class CompanyTerminationViewset(AuditLogMixin,viewsets.ViewSet):
                 None,
                 {
                     'filters': request.query_params.dict(),
-                    'page': page,
-                    'page_size': page_size,
-                    'total_count': total_count
+                    'total_count': total_count,
+                    'user_roles': self.get_user_roles(request.user)
                 }
             )
 
             return Response({
                 'success': True,
-                'message': 'Company termination requests retrieved successfully.',
+                'message': 'Company termination requests retrieved successfully',
                 'data': serializer.data,
                 'pagination': {
                     'current_page': page,
@@ -599,6 +647,10 @@ class CompanyTerminationViewset(AuditLogMixin,viewsets.ViewSet):
                     'total_pages': (total_count + page_size - 1) // page_size,
                     'has_next': has_next,
                     'has_previous': has_previous
+                },
+                'user_info': {
+                    'is_admin': self.is_admin_user(request.user),
+                    'roles': self.get_user_roles(request.user)
                 }
             }, status=status.HTTP_200_OK)
 
@@ -607,20 +659,34 @@ class CompanyTerminationViewset(AuditLogMixin,viewsets.ViewSet):
                 'success': False,
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
     @action(detail=True, methods=['delete'], url_path='delete-company-resignation-request')
     def delete_company_resignation_request(self, request, pk=None):
-        """
-        Deletes an existing company termination request.
-        """
+        """Deletes an existing company termination request"""
         try:
-            # Get the termination instance
             try:
                 termination = CompanyTermination.objects.get(pk=pk)
             except CompanyTermination.DoesNotExist:
                 return Response({
                     'success': False,
-                    'message': 'Company termination request not found.'
+                    'message': 'Company termination request not found'
                 }, status=status.HTTP_404_NOT_FOUND)
+
+            # Check if user can delete this termination
+            if not self.is_admin_user(request.user):
+                # Non-admin can only delete terminations they initiated
+                if termination.initiated_by_user != request.user:
+                    return Response({
+                        'success': False,
+                        'message': 'You can only delete termination requests you initiated'
+                    }, status=status.HTTP_403_FORBIDDEN)
+                
+                # Check if termination is still deletable
+                if termination.status not in ['initiated', 'pending_approval']:
+                    return Response({
+                        'success': False,
+                        'message': f'Cannot delete termination in {termination.status} status'
+                    }, status=status.HTTP_400_BAD_REQUEST)
 
             # Store data for audit logging before deletion
             termination_data = {
@@ -628,14 +694,14 @@ class CompanyTerminationViewset(AuditLogMixin,viewsets.ViewSet):
                 'employee_id': termination.employee.employee_id if termination.employee else None,
                 'status': termination.status,
                 'termination_reason': termination.termination_reason,
+                'initiated_by': termination.initiated_by,
+                'initiated_by_user': termination.initiated_by_user.username if termination.initiated_by_user else None,
                 'initiation_date': str(termination.initiation_date) if termination.initiation_date else None,
             }
 
-            # Delete the termination request
             termination_id = termination.id
             termination.delete()
 
-            # Log the action for audit trail
             self.log_action(
                 request,
                 'DELETE',
@@ -646,7 +712,7 @@ class CompanyTerminationViewset(AuditLogMixin,viewsets.ViewSet):
 
             return Response({
                 'success': True,
-                'message': 'Company termination request deleted successfully.'
+                'message': 'Company termination request deleted successfully'
             }, status=status.HTTP_200_OK)
 
         except Exception as e:
@@ -654,13 +720,37 @@ class CompanyTerminationViewset(AuditLogMixin,viewsets.ViewSet):
                 'success': False,
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        
+    
+    @action(detail=False, methods=['get'], url_path='user-role-info')
+    def get_user_role_info(self, request):
+        """Get current user's role information"""
+        try:
+            user_roles = self.get_user_roles(request.user)
+            is_admin = self.is_admin_user(request.user)
+            
+            return Response({
+                'success': True,
+                'message': 'User role information retrieved successfully',
+                'data': {
+                    'username': request.user.username,
+                    'is_admin': is_admin,
+                    'roles': user_roles,
+                    'can_create_termination': len(user_roles) > 0 or is_admin,
+                    'available_initiated_by_options': user_roles if not is_admin else ['department_head', 'hr_department', 'management']
+                }
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 class TerminationSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for HR/Admin to manage termination signatory layers.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
     
     def get_queryset(self):
         return TerminationSignatoryLayer.objects.select_related('signatory', 'signatory_department').all()
@@ -901,9 +991,9 @@ class TerminationSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         
 class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     """
-    ViewSet for managing termination approvals
+    ViewSet for admin to manage termination approvals (employee resignations & company terminations)
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
     
     def get_queryset(self):
         return TerminationApproval.objects.select_related(
@@ -912,10 +1002,74 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             'approved_by'
         ).all()
     
+    def is_admin_user(self, user):
+        """
+        Check if user is admin
+        """
+        # Check if username is 'admin' or if user is superuser/staff
+        if user.username == 'admin':
+            return True
+        if hasattr(user, 'is_superuser') and user.is_superuser:
+            return True
+        if hasattr(user, 'is_staff') and user.is_staff:
+            return True
+        return False
+    
+    def check_admin_permission(self, request):
+        """
+        Check if user has admin permission
+        """
+        if not self.is_admin_user(request.user):
+            return Response({
+                'success': False,
+                'message': 'Admin access required'
+            }, status=status.HTTP_403_FORBIDDEN)
+        return None
+    
+    def check_signatory_permission(self, request, approval):
+        """
+        Check if user is authorized to act on this specific approval
+        """
+        # Admin can always act
+        if self.is_admin_user(request.user):
+            return None
+            
+        # Check if user is the assigned signatory for this approval
+        try:
+            from .models import TerminationSignatoryLayer
+            # Find signatory layer that matches this approval type and user
+            signatory_layer = TerminationSignatoryLayer.objects.filter(
+                signatory__employee_id=request.user.username,
+                **{
+                    'is_dept_head': approval.approval_type == 'department_head',
+                    'is_hr': approval.approval_type == 'hr', 
+                    'is_management': approval.approval_type == 'management'
+                }
+            ).first()
+            
+            if not signatory_layer:
+                return Response({
+                    'success': False,
+                    'message': 'You are not authorized to act on this approval'
+                }, status=status.HTTP_403_FORBIDDEN)
+                
+        except Exception:
+            return Response({
+                'success': False,
+                'message': 'Authorization check failed'
+            }, status=status.HTTP_403_FORBIDDEN)
+            
+        return None
+    
     @action(detail=False, methods=['post'], url_path='create-approval-workflow')
     def create_approval_workflow(self, request):
         """Create approval workflow for termination"""
         try:
+            # Check admin permission
+            permission_check = self.check_admin_permission(request)
+            if permission_check:
+                return permission_check
+            
             employee_resignation_id = request.data.get('employee_resignation_id')
             company_termination_id = request.data.get('company_termination_id')
             
@@ -944,6 +1098,14 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                             'message': 'Employee resignation not found'
                         }, status=status.HTTP_404_NOT_FOUND)
                     
+                    # Check if workflow already exists
+                    existing_approvals = TerminationApproval.objects.filter(employee_resignation=resignation)
+                    if existing_approvals.exists():
+                        return Response({
+                            'success': False,
+                            'message': 'Approval workflow already exists for this resignation'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+                    
                     # Get configured signatory layers for workflow creation
                     employee = resignation.employee
                     signatory_layers = self._get_approval_layers(employee, 'resignation')
@@ -963,16 +1125,28 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                             sequence_order=layer.signatory_layer
                         )
                         approvals_created.append(approval)
+                    
+                    # Update resignation status to pending_approval
+                    resignation.status = 'pending_approval'
+                    resignation.save()
                 
                 elif company_termination_id:
                     # Handle company termination workflow
                     try:
-                        termination = CompanyTermination.objects.get(id=company_termination_id)
+                        termination = CompanyTermination.objects.select_related('employee').get(id=company_termination_id)
                     except CompanyTermination.DoesNotExist:
                         return Response({
                             'success': False,
                             'message': 'Company termination not found'
                         }, status=status.HTTP_404_NOT_FOUND)
+                    
+                    # Check if workflow already exists
+                    existing_approvals = TerminationApproval.objects.filter(company_termination=termination)
+                    if existing_approvals.exists():
+                        return Response({
+                            'success': False,
+                            'message': 'Approval workflow already exists for this company termination'
+                        }, status=status.HTTP_400_BAD_REQUEST)
                     
                     # Get configured signatory layers for company termination
                     signatory_layers = self._get_approval_layers(termination.employee, 'company_termination')
@@ -992,6 +1166,10 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                             sequence_order=layer.signatory_layer
                         )
                         approvals_created.append(approval)
+                    
+                    # Update termination status to pending_approval
+                    termination.status = 'pending_approval'
+                    termination.save()
                 
                 # Serialize created approvals
                 serializer = TerminationApprovalSerializer(approvals_created, many=True)
@@ -1022,6 +1200,12 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         """Approve a termination approval"""
         try:
             approval = get_object_or_404(TerminationApproval, pk=pk)
+            
+            # Check if user is authorized for this specific approval
+            permission_check = self.check_signatory_permission(request, approval)
+            if permission_check:
+                return permission_check
+            
             comments = request.data.get('comments', '')
             
             if approval.approval_status != 'pending':
@@ -1047,7 +1231,6 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Update approval
                 approval.approval_status = 'approved'
                 approval.comments = comments
-                # Fix: Check if user is authenticated before assigning
                 approval.approved_by = request.user if request.user.is_authenticated else None
                 approval.approval_date = timezone.now()
                 approval.save()
@@ -1096,6 +1279,12 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         """Reject a termination approval"""
         try:
             approval = get_object_or_404(TerminationApproval, pk=pk)
+            
+            # Check if user is authorized for this specific approval
+            permission_check = self.check_signatory_permission(request, approval)
+            if permission_check:
+                return permission_check
+            
             comments = request.data.get('comments', '')
             
             if approval.approval_status != 'pending':
@@ -1108,7 +1297,6 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Update approval
                 approval.approval_status = 'rejected'
                 approval.comments = comments
-                # Fix: Check if user is authenticated before assigning
                 approval.approved_by = request.user if request.user.is_authenticated else None
                 approval.approval_date = timezone.now()
                 approval.save()
@@ -1154,6 +1342,12 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         """Reverse a termination approval (back to pending)"""
         try:
             approval = get_object_or_404(TerminationApproval, pk=pk)
+            
+            # Check if user is authorized for this specific approval
+            permission_check = self.check_signatory_permission(request, approval)
+            if permission_check:
+                return permission_check
+            
             comments = request.data.get('comments', '')
             
             if approval.approval_status == 'pending':
@@ -1216,6 +1410,11 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_all_approvals(self, request):
         """Fetch all termination approvals with filtering"""
         try:
+            # Check admin permission
+            permission_check = self.check_admin_permission(request)
+            if permission_check:
+                return permission_check
+            
             queryset = self.get_queryset()
             
             # Apply filters
@@ -1233,6 +1432,13 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     Q(employee_resignation__employee__employee_id=employee_id) |
                     Q(company_termination__employee__employee_id=employee_id)
                 )
+            
+            # Filter by termination type
+            termination_type = request.query_params.get('termination_type')
+            if termination_type == 'resignation':
+                queryset = queryset.filter(employee_resignation__isnull=False)
+            elif termination_type == 'company_termination':
+                queryset = queryset.filter(company_termination__isnull=False)
             
             # Ordering
             ordering = request.query_params.get('ordering', '-created_at')
@@ -1257,6 +1463,11 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_individual_approval(self, request, pk=None):
         """Fetch a single termination approval"""
         try:
+            # Check admin permission
+            permission_check = self.check_admin_permission(request)
+            if permission_check:
+                return permission_check
+            
             approval = get_object_or_404(TerminationApproval, pk=pk)
             serializer = TerminationApprovalSerializer(approval)
             
@@ -1276,11 +1487,50 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     def get_pending_approvals(self, request):
         """Get pending approvals for current user"""
         try:
-            # This would need to be customized based on your user role logic
             queryset = self.get_queryset().filter(approval_status='pending')
             
-            # Filter based on user role (you'll need to implement role checking)
-            # For now, returning all pending approvals
+            # Role-based filtering: signatories see only their approvals, admin sees all
+            if not self.is_admin_user(request.user):
+                from .models import TerminationSignatoryLayer
+                # Filter to approvals where user is the signatory
+                user_signatory_layers = TerminationSignatoryLayer.objects.filter(
+                    signatory__employee_id=request.user.username
+                )
+                
+                # Build Q objects for each role the user has
+                role_filters = Q()
+                for layer in user_signatory_layers:
+                    if layer.is_dept_head:
+                        role_filters |= Q(approval_type='department_head')
+                    if layer.is_hr:
+                        role_filters |= Q(approval_type='hr')
+                    if layer.is_management:
+                        role_filters |= Q(approval_type='management')
+                
+                queryset = queryset.filter(role_filters)
+            
+            # Apply additional filters
+            approval_type = request.query_params.get('approval_type')
+            if approval_type:
+                queryset = queryset.filter(approval_type=approval_type)
+            
+            employee_id = request.query_params.get('employee_id')
+            if employee_id:
+                queryset = queryset.filter(
+                    Q(employee_resignation__employee__employee_id=employee_id) |
+                    Q(company_termination__employee__employee_id=employee_id)
+                )
+            
+            # Filter by termination type
+            termination_type = request.query_params.get('termination_type')
+            if termination_type == 'resignation':
+                queryset = queryset.filter(employee_resignation__isnull=False)
+            elif termination_type == 'company_termination':
+                queryset = queryset.filter(company_termination__isnull=False)
+            
+            # Ordering by sequence for workflow clarity
+            ordering = request.query_params.get('ordering', 'sequence_order')
+            queryset = queryset.order_by(ordering)
             
             serializer = TerminationApprovalSerializer(queryset, many=True)
             
@@ -1288,6 +1538,174 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'success': True,
                 'message': 'Pending approvals retrieved successfully',
                 'data': serializer.data
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=False, methods=['get'], url_path='pending-resignation-requests')
+    def get_pending_resignation_requests(self, request):
+        """Get all pending employee resignation requests for admin approval"""
+        try:
+            # Check admin permission
+            permission_check = self.check_admin_permission(request)
+            if permission_check:
+                return permission_check
+            
+            # Get all resignation requests that are pending approval
+            queryset = EmployeeResignation.objects.select_related('employee').filter(
+                status__in=['initiated', 'pending_approval']
+            )
+            
+            # Apply filters
+            employee_id = request.query_params.get('employee_id')
+            if employee_id:
+                queryset = queryset.filter(employee__employee_id=employee_id)
+            
+            resignation_reason = request.query_params.get('resignation_reason')
+            if resignation_reason:
+                queryset = queryset.filter(resignation_reason=resignation_reason)
+            
+            status_filter = request.query_params.get('status')
+            if status_filter:
+                queryset = queryset.filter(status=status_filter)
+            
+            # Ordering
+            ordering = request.query_params.get('ordering', '-created_at')
+            queryset = queryset.order_by(ordering)
+            
+            serializer = EmployeeResignationSerializer(queryset, many=True)
+            
+            self.log_action(
+                request=request,
+                action='LIST',
+                model_name='EmployeeResignation',
+                record_id=None,
+                changes={'total_pending': queryset.count()}
+            )
+            
+            return Response({
+                'success': True,
+                'message': 'Pending resignation requests retrieved successfully',
+                'data': serializer.data,
+                'total_count': queryset.count()
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=False, methods=['get'], url_path='pending-company-terminations')
+    def get_pending_company_terminations(self, request):
+        """Get all pending company termination requests for admin approval"""
+        try:
+            # Check admin permission
+            permission_check = self.check_admin_permission(request)
+            if permission_check:
+                return permission_check
+            
+            # Get all company termination requests that are pending approval
+            queryset = CompanyTermination.objects.select_related('employee').filter(
+                status__in=['initiated', 'pending_approval']
+            )
+            
+            # Apply filters
+            employee_id = request.query_params.get('employee_id')
+            if employee_id:
+                queryset = queryset.filter(employee__employee_id=employee_id)
+            
+            termination_reason = request.query_params.get('termination_reason')
+            if termination_reason:
+                queryset = queryset.filter(termination_reason=termination_reason)
+            
+            status_filter = request.query_params.get('status')
+            if status_filter:
+                queryset = queryset.filter(status=status_filter)
+            
+            # Ordering
+            ordering = request.query_params.get('ordering', '-created_at')
+            queryset = queryset.order_by(ordering)
+            
+            serializer = CompanyTerminationSerializer(queryset, many=True)
+            
+            self.log_action(
+                request=request,
+                action='LIST',
+                model_name='CompanyTermination',
+                record_id=None,
+                changes={'total_pending': queryset.count()}
+            )
+            
+            return Response({
+                'success': True,
+                'message': 'Pending company termination requests retrieved successfully',
+                'data': serializer.data,
+                'total_count': queryset.count()
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({
+                'success': False,
+                'message': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=False, methods=['get'], url_path='approval-statistics')
+    def get_approval_statistics(self, request):
+        """Get statistics for termination approvals"""
+        try:
+            # Check admin permission
+            permission_check = self.check_admin_permission(request)
+            if permission_check:
+                return permission_check
+            
+            # Get resignation statistics
+            total_resignations = EmployeeResignation.objects.count()
+            pending_resignations = EmployeeResignation.objects.filter(status__in=['initiated', 'pending_approval']).count()
+            approved_resignations = EmployeeResignation.objects.filter(status='approved').count()
+            rejected_resignations = EmployeeResignation.objects.filter(status='rejected').count()
+            
+            # Get company termination statistics
+            total_terminations = CompanyTermination.objects.count()
+            pending_terminations = CompanyTermination.objects.filter(status__in=['initiated', 'pending_approval']).count()
+            approved_terminations = CompanyTermination.objects.filter(status='approved').count()
+            rejected_terminations = CompanyTermination.objects.filter(status='rejected').count()
+            
+            # Get approval workflow statistics
+            total_approvals = TerminationApproval.objects.count()
+            pending_approvals = TerminationApproval.objects.filter(approval_status='pending').count()
+            approved_approvals = TerminationApproval.objects.filter(approval_status='approved').count()
+            rejected_approvals = TerminationApproval.objects.filter(approval_status='rejected').count()
+            
+            statistics = {
+                'resignations': {
+                    'total': total_resignations,
+                    'pending_approval': pending_resignations,
+                    'approved': approved_resignations,
+                    'rejected': rejected_resignations
+                },
+                'company_terminations': {
+                    'total': total_terminations,
+                    'pending_approval': pending_terminations,
+                    'approved': approved_terminations,
+                    'rejected': rejected_terminations
+                },
+                'approvals': {
+                    'total': total_approvals,
+                    'pending': pending_approvals,
+                    'approved': approved_approvals,
+                    'rejected': rejected_approvals
+                }
+            }
+            
+            return Response({
+                'success': True,
+                'message': 'Approval statistics retrieved successfully',
+                'data': statistics
             }, status=status.HTTP_200_OK)
             
         except Exception as e:
