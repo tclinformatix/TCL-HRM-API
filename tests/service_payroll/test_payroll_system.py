@@ -10,7 +10,7 @@ from business_company.models import Company, CompanyDepartment
 from employee.models import EmployeeBasicInformation
 from service_payroll.models import (
     PayrollRun, PayrollRecord, PaymentMethod,
-    PayPeriod, SalaryStructure, SalaryStructureAllowance, SalaryStructureDeduction,
+    PayPeriod, SalaryStructure,
     AllowanceType, DeductionType, EmployeeLoan, SalaryAdvance, OvertimeRecord, BonusRecord, BonusType, LoanType,
     TaxBracket, PayrollSettings, EmployeeSalaryStructure
 )
@@ -123,20 +123,8 @@ class BasePayrollTestCase(APITestCase):
             is_active=True
         )
 
-        # Create salary structure components
-        SalaryStructureAllowance.objects.create(
-            salary_structure=self.salary_structure,
-            allowance_type=self.allowance_type,
-            amount=Decimal('500.00'),
-            is_percentage=False
-        )
-
-        SalaryStructureDeduction.objects.create(
-            salary_structure=self.salary_structure,
-            deduction_type=self.deduction_type,
-            amount=Decimal('200.00'),
-            is_percentage=False
-        )
+        self.salary_structure.allowances.add(self.allowance_type)
+        self.salary_structure.deductions.add(self.deduction_type)
 
         self.employee1_salary_structure=EmployeeSalaryStructure.objects.create(
             employee=self.employee1,
