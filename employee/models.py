@@ -380,3 +380,326 @@ class EmployeeWorkSchedule(models.Model):
     class Meta:
         verbose_name="Employee Work Schedule"
         verbose_name_plural="Employee Work Schedules"
+
+
+
+from django.conf import settings
+from datetime import date, timedelta
+
+def getTerminationDocumentPath(instance, filename):
+    return f'employee_documents/termination/{instance.employee.employee_id}/{filename}'
+
+# Common status choices for all termination models
+STATUS_CHOICES = (
+    ('initiated', 'Initiated'),
+    ('pending_approval', 'Pending Approval'),
+    ('approved', 'Approved'),
+    ('rejected', 'Rejected'),
+    ('completed', 'Completed'),
+    ('cancelled', 'Cancelled'),
+)
+
+# Common notice period choices for all termination models
+NOTICE_PERIOD_TYPE_CHOICES = (
+    ('standard', 'Standard Notice Period'),
+    ('payment_in_lieu', 'Payment in Lieu of Notice'),
+    ('immediate', 'Immediate Termination'),
+    ('extended', 'Extended Notice Period'),
+    ('negotiated', 'Negotiated Notice Period'),
+)
+
+class EmployeeResignation(models.Model):
+    """
+    Employee self-initiated resignation
+    """
+    RESIGNATION_REASONS = (
+        ('better_opportunity', 'Better Opportunity'),
+        ('personal_reasons', 'Personal Reasons'),
+        ('family_reasons', 'Family Reasons'),
+        ('health_issues', 'Health Issues'),
+        ('relocation', 'Relocation'),
+        ('career_change', 'Career Change'),
+        ('work_environment', 'Work Environment'),
+        ('compensation_issues', 'Compensation Issues'),
+        ('work_life_balance', 'Work-Life Balance'),
+        ('retirement', 'Retirement'),
+        ('other', 'Other'),
+    )
+    
+    employee = models.ForeignKey('EmployeeBasicInformation', on_delete=models.CASCADE)
+    resignation_reason = models.CharField(max_length=30, choices=RESIGNATION_REASONS)
+    reason_details = models.TextField(null=True, blank=True)
+    
+    status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='initiated')
+    submission_date = models.DateField(default=date.today)
+    
+    # Notice Period Management
+    notice_period_type = models.CharField(max_length=20, choices=NOTICE_PERIOD_TYPE_CHOICES, default='standard')
+    standard_notice_period_days = models.IntegerField(default=30)
+    actual_notice_period_days = models.IntegerField(null=True, blank=True)
+    notice_period_start_date = models.DateField(null=True, blank=True)
+    last_working_day = models.DateField(null=True, blank=True)
+    payment_in_lieu_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    
+    resignation_letter = models.FileField(upload_to=getTerminationDocumentPath, null=True, blank=True)
+    employee_comments = models.TextField(null=True, blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Employee Resignation"
+        verbose_name_plural = "Employee Resignations"
+        ordering = ['-created_at']
+    
+    def __str__(self):
+        return f"{self.employee.employee_id} - Resignation ({self.status})"
+    
+    def save(self, *args, **kwargs):
+        # Set default notice period start date if not provided
+        if not self.notice_period_start_date:
+            self.notice_period_start_date = self.submission_date
+        
+        # Use actual notice period days if provided, otherwise use standard
+        notice_days = self.actual_notice_period_days or self.standard_notice_period_days
+        
+        # Calculate last working day based on notice period type
+        if self.notice_period_type == 'immediate':
+            self.last_working_day = self.notice_period_start_date
+        elif self.notice_period_type in ['standard', 'extended', 'negotiated'] and notice_days:
+            self.last_working_day = self.notice_period_start_date + timedelta(days=notice_days)
+        elif self.notice_period_type == 'payment_in_lieu':
+            # No actual working days, but calculate theoretical last day for reference
+            if notice_days:
+                self.last_working_day = self.notice_period_start_date + timedelta(days=notice_days)
+        
+        super().save(*args, **kwargs)
+
+
+class CompanyTermination(models.Model):
+    """
+    Company-initiated termination & Mutual agreements
+    """
+    TERMINATION_TYPE_CHOICES = (
+        ('termination_by_company', 'Termination by Company'),
+        ('mutual_agreement', 'Mutual Agreement'),
+        ('early_retirement', 'Early Retirement'),
+        ('voluntary_redundancy', 'Voluntary Redundancy'),
+        ('end_of_contract', 'End of Contract'),
+    )
+    
+    TERMINATION_REASONS = (
+        # Company termination reasons
+        ('performance_issues', 'Performance Issues'),
+        ('misconduct', 'Misconduct'),
+        ('violation_of_policy', 'Violation of Company Policy'),
+        ('redundancy', 'Redundancy'),
+        ('cost_cutting', 'Cost Cutting'),
+        ('restructuring', 'Company Restructuring'),
+        ('attendance_issues', 'Attendance Issues'),
+        ('insubordination', 'Insubordination'),
+        ('breach_of_contract', 'Breach of Contract'),
+        
+        # Mutual agreement reasons
+        ('mutual_agreement', 'Mutual Agreement'),
+        ('early_retirement_mutual', 'Early Retirement (Mutual)'),
+        ('voluntary_redundancy_mutual', 'Voluntary Redundancy'),
+        ('settlement', 'Settlement'),
+        ('contract_completion', 'Contract Completion'),
+        ('other', 'Other'),
+    )
+    
+    INITIATED_BY_CHOICES = (
+        ('department_head', 'Department Head'),
+        ('hr_department', 'HR Department'),
+        ('management', 'Management'),
+    )
+    
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE)
+    termination_type = models.CharField(max_length=30, choices=TERMINATION_TYPE_CHOICES)
+    termination_reason = models.CharField(max_length=30, choices=TERMINATION_REASONS)
+    reason_details = models.TextField(null=True, blank=True)
+    
+    initiated_by = models.CharField(max_length=20, choices=INITIATED_BY_CHOICES)
+    initiated_by_user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="initiated_terminations")
+    
+    status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='initiated')
+    initiation_date = models.DateField(default=date.today)
+    
+    # Notice Period Management
+    notice_period_type = models.CharField(max_length=20, choices=NOTICE_PERIOD_TYPE_CHOICES, default='standard')
+    standard_notice_period_days = models.IntegerField(default=30)
+    actual_notice_period_days = models.IntegerField(null=True, blank=True)
+    notice_period_start_date = models.DateField(null=True, blank=True)
+    last_working_day = models.DateField(null=True, blank=True)
+    effective_date = models.DateField(null=True, blank=True)
+    payment_in_lieu_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    
+    termination_letter = models.FileField(upload_to=getTerminationDocumentPath, null=True, blank=True)
+    supporting_documents = models.FileField(upload_to=getTerminationDocumentPath, null=True, blank=True)
+    
+    # For mutual agreements
+    settlement_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    employee_agreement = models.BooleanField(default=False)
+    employee_agreement_date = models.DateTimeField(null=True, blank=True)
+    employee_comments = models.TextField(null=True, blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Company Termination"
+        verbose_name_plural = "Company Terminations"
+        ordering = ['-created_at']
+    
+    def __str__(self):
+        return f"{self.employee.employee_id} - {self.get_termination_type_display()} ({self.status})"
+    
+    def save(self, *args, **kwargs):
+        # Set default notice period start date if not provided
+        if not self.notice_period_start_date:
+            self.notice_period_start_date = self.initiation_date
+        
+        # Use actual notice period days if provided, otherwise use standard
+        notice_days = self.actual_notice_period_days or self.standard_notice_period_days
+        
+        # Calculate last working day based on notice period type
+        if self.notice_period_type == 'immediate':
+            self.last_working_day = self.notice_period_start_date
+            self.effective_date = self.notice_period_start_date
+        elif self.notice_period_type in ['standard', 'extended', 'negotiated'] and notice_days:
+            self.last_working_day = self.notice_period_start_date + timedelta(days=notice_days)
+            self.effective_date = self.last_working_day + timedelta(days=1)
+        elif self.notice_period_type == 'payment_in_lieu':
+            # Immediate effective date but calculate theoretical last working day
+            self.effective_date = self.notice_period_start_date
+            if notice_days:
+                self.last_working_day = self.notice_period_start_date + timedelta(days=notice_days)
+        
+        super().save(*args, **kwargs)
+
+
+class TerminationApproval(models.Model):
+    """
+    Generic approval model for all termination types
+    """
+    APPROVAL_TYPE_CHOICES = (
+        ('department_head', 'Department Head'),
+        ('hr', 'HR Department'),
+        ('management', 'Management'),
+        ('employee_agreement', 'Employee Agreement'),
+    )
+    
+    APPROVAL_STATUS_CHOICES = (
+        ('pending', 'Pending'),
+        ('approved', 'Approved'),
+        ('rejected', 'Rejected')
+    )
+    
+    # Generic relations to termination models
+    employee_resignation = models.ForeignKey(
+        EmployeeResignation, 
+        on_delete=models.CASCADE, 
+        null=True, 
+        blank=True, 
+        related_name="approvals"
+    )
+    company_termination = models.ForeignKey(
+        CompanyTermination, 
+        on_delete=models.CASCADE, 
+        null=True, 
+        blank=True, 
+        related_name="approvals"
+    )
+    
+    approval_type = models.CharField(max_length=20, choices=APPROVAL_TYPE_CHOICES)
+    approval_status = models.CharField(max_length=15, choices=APPROVAL_STATUS_CHOICES, default='pending')
+    
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, 
+        on_delete=models.SET_NULL, 
+        null=True, 
+        blank=True
+    )
+    approval_date = models.DateTimeField(null=True, blank=True)
+    comments = models.TextField(null=True, blank=True)
+    
+    is_required = models.BooleanField(default=True)
+    sequence_order = models.IntegerField(default=1)  # For approval workflow order
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Termination Approval"
+        verbose_name_plural = "Termination Approvals"
+        ordering = ['sequence_order']
+        unique_together = [
+            ['employee_resignation', 'approval_type'],
+            ['company_termination', 'approval_type']
+        ]
+    
+    def __str__(self):
+        if self.employee_resignation:
+            return f"{self.employee_resignation.employee.employee_id} - {self.get_approval_type_display()} - {self.approval_status}"
+        elif self.company_termination:
+            return f"{self.company_termination.employee.employee_id} - {self.get_approval_type_display()} - {self.approval_status}"
+        return f"Approval - {self.get_approval_type_display()}"
+    
+    @property
+    def termination_instance(self):
+        """Get the related termination instance"""
+        return self.employee_resignation or self.company_termination
+    
+class TerminationSignatoryLayer(models.Model):
+    """
+    Signatory layer for termination approvals
+    """
+    
+    signatory_layer = models.IntegerField(
+        default=1, 
+        help_text="Signatory layer for the termination. Higher numbers indicate higher layers."
+    )
+    
+    # Signatory information
+    signatory_department = models.ForeignKey(
+        'business_company.CompanyDepartment', 
+        on_delete=models.SET_NULL, 
+        null=True, 
+        blank=True,
+        help_text="Department of the signatory"
+    )
+    signatory = models.ForeignKey(
+        'EmployeeBasicInformation', 
+        on_delete=models.SET_NULL, 
+        null=True, 
+        blank=True,
+        help_text="Employee who is the signatory for this layer"
+    )
+    
+    # Role identification
+    is_dept_head = models.BooleanField(
+        default=False,
+        help_text="True if this signatory is a department head"
+    )
+    is_hr = models.BooleanField(
+        default=False,
+        help_text="True if this signatory is from HR department"
+    )
+    is_management = models.BooleanField(
+        default=False,
+        help_text="True if this signatory is from management"
+    )
+    
+    comments = models.TextField(null=True, blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Signatory Layer {self.signatory_layer} - {self.signatory.employee_id if self.signatory else 'No Signatory'}"
+    
+    class Meta:
+        verbose_name = "Termination Signatory Layer"
+        verbose_name_plural = "Termination Signatory Layers"
+        ordering = ['signatory_layer']

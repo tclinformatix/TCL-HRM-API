@@ -3,10 +3,14 @@ from django.contrib import admin
 # Register your models here.
 from . models import *
 
+@admin.register(Store)
+class StoreAdmin(admin.ModelAdmin):
+    pass
+
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
-    list_display = ['name', 'company', 'created_at']
-    list_filter = ['company', 'created_at']
+    list_display = ['name', 'created_at']
+    list_filter = ['created_at']
     search_fields = ['name', 'description']
     readonly_fields = ['created_at']
     ordering = ['name']
@@ -14,8 +18,8 @@ class CategoryAdmin(admin.ModelAdmin):
 
 @admin.register(Item)
 class ItemAdmin(admin.ModelAdmin):
-    list_display = ['name', 'category', 'brand', 'model', 'total_quantity', 'quantity_available', 'is_active', 'created_at']
-    list_filter = ['category', 'brand', 'is_active', 'created_at', 'category__company']
+    list_display = ['name', 'category', 'brand', 'model','store', 'total_quantity', 'quantity_available', 'is_active', 'created_at']
+    list_filter = ['category', 'brand', 'is_active', 'created_at']
     search_fields = ['name', 'description', 'brand', 'model', 'serial_number']
     readonly_fields = ['created_at']
     list_editable = ['is_active', 'quantity_available']
@@ -26,7 +30,8 @@ class ItemRequestAdmin(admin.ModelAdmin):
     list_display = [
         'id', 
         'employee', 
-        'item', 
+        'item',
+        'location', 
         'quantity', 
         'status', 
         'priority', 

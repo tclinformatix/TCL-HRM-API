@@ -287,7 +287,7 @@ class UserRoleAdmin(admin.ModelAdmin):
             'description': 'Assigning roles will automatically create parent view permissions for any child feature permissions.'
         }),
         ('Effective Period', {
-            'fields': ('effective_from', 'effective_to')
+            'fields': ('effective_to',)
         }),
         ('Status & Tracking', {
             'fields': ('is_active', 'assigned_by'),
@@ -326,7 +326,7 @@ class UserPermissionAdmin(admin.ModelAdmin):
     autocomplete_fields = ['user', 'assigned_by']
     filter_horizontal = ['permission']
     ordering = ['user__username']
-    readonly_fields = ['assigned_by', 'created_at', 'updated_at']
+    readonly_fields = ['assigned_by','effective_from', 'effective_to', 'created_at', 'updated_at']
     list_editable = ['is_active']
     
     fieldsets = (

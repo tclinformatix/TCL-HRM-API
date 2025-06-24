@@ -307,19 +307,28 @@ class BiotimeService:
                         # Assume odd punches are IN, even punches are OUT
                         for i, punch in enumerate(sorted_punches):
                             punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                            print(punch_time)
                             if timezone.is_naive(punch_time):
                                 punch_time = timezone.make_aware(punch_time)
-                            if i % 2 == 0:  # Even index (0, 2, 4...) = IN
-                                check_ins.append(punch_time)
-                            else:  # Odd index (1, 3, 5...) = OUT
-                                check_outs.append(punch_time)
 
-                            #use this after proper integration on zkbiotime
-                            # if punch['punch_state'] == 0:  # Even index (0, 2, 4...) = IN
-                            #     check_ins.append(punch_time)
-                            # elif punch['punch_state']==1:  # Odd index (1, 3, 5...) = OUT
-                            #     check_outs.append(punch_time)
+                            punch_state = int(punch.get('punch_state', None))
+                            print(punch_state)
+    
+                            if punch_state == 0:  #CHECK IN
+                                if not check_ins or (punch_time - check_ins[-1]).total_seconds() >= 60:
+                                    check_ins.append(punch_time)
+                                else:
+                                    print(f"Skipping duplicate check-in at {punch_time.strftime('%H:%M:%S')} - too close to previous check-in")
+                                    
+                            elif punch_state == 1:  # Check OUT
+                                if not check_outs or (punch_time - check_outs[-1]).total_seconds() >= 60:
+                                    check_outs.append(punch_time)
+                                else:
+                                    print(f"Skipping duplicate check-out at {punch_time.strftime('%H:%M:%S')} - too close to previous check-out")
 
+                        print(check_ins)
+                        print(check_outs)
+                        
                         check_in_time = check_ins[0] if check_ins else None
                         
                         # Determine attendance status based on work shift
@@ -347,37 +356,64 @@ class BiotimeService:
                         total_working_minutes = 0
                         work_sessions = []
 
-                        # Calculate work sessions
+                        # Calculate work sessions with new pairing logic
                         if check_out_time is not None or (attendance_date == current_date and check_in_time):
-                            # Process all check-in/check-out pairs
                             for i in range(len(check_ins)):
                                 session_in = check_ins[i]
                                 session_out = None
                                 
-                                # Find corresponding OUT punch
-                                if i < len(check_outs):
-                                    session_out = check_outs[i]
-                                else:
-                                    # No matching checkout for this check-in
-                                    if i == len(check_ins) - 1:  # This is the last check-in
-                                        if attendance_date == current_date and check_out_time is None:
-                                            # Still working - use current time
-                                            session_out = current_time
-                                        else:
-                                            session_out = check_out_time  # Use the final checkout time we determined
+                                if i < len(check_ins) - 1:  # Not the last check-in
+                                    # Find checkout times between this check-in and the next check-in
+                                    next_checkin = check_ins[i + 1]
+                                    valid_checkouts = [co for co in check_outs if session_in < co < next_checkin]
+                                    
+                                    if valid_checkouts:
+                                        # Use the latest checkout between the two check-ins
+                                        session_out = min(valid_checkouts)
+                                        print(f"Session {i+1}: CheckIn {session_in.strftime('%H:%M:%S')} -> CheckOut {session_out.strftime('%H:%M:%S')} (latest among {len(valid_checkouts)} checkouts)")
                                     else:
-                                        # This shouldn't happen in normal cases, but handle it gracefully
+                                        # No checkout found between check-ins, skip this session
+                                        print(f"Session {i+1}: CheckIn {session_in.strftime('%H:%M:%S')} -> No valid checkout found between check-ins, skipping session")
                                         continue
+                                        
+                                else:
+                                    # This is the last check-in
+                                    # Find checkouts after this check-in
+                                    valid_checkouts = [co for co in check_outs if co > session_in]
+                                    
+                                    if valid_checkouts:
+                                        # Use the last checkout available
+                                        session_out = max(valid_checkouts)
+                                        print(f"Last Session: CheckIn {session_in.strftime('%H:%M:%S')} -> CheckOut {session_out.strftime('%H:%M:%S')} (last available checkout)")
+                                    else:
+                                        # No checkout found, handle based on attendance date
+                                        if attendance_date == current_date:
+                                            # Still working today - use current time
+                                            session_out = current_time
+                                            print(f"Last Session: CheckIn {session_in.strftime('%H:%M:%S')} -> Still working (using current time {session_out.strftime('%H:%M:%S')})")
+                                        else:
+                                            # Past date with no checkout - use the determined checkout time or skip
+                                            if check_out_time:
+                                                session_out = check_out_time
+                                                print(f"Last Session: CheckIn {session_in.strftime('%H:%M:%S')} -> Using determined checkout {session_out.strftime('%H:%M:%S')}")
+                                            else:
+                                                print(f"Last Session: CheckIn {session_in.strftime('%H:%M:%S')} -> No checkout available, skipping session")
+                                                continue
                                 
                                 if session_out and session_out > session_in:
                                     session_minutes = ((session_out - session_in).total_seconds() / 60)
-                                    if session_minutes >= 5:
-                                        total_working_minutes += session_minutes
-                                        work_sessions.append({
-                                            'in': session_in,
-                                            'out': session_out,
-                                            'minutes': session_minutes
-                                        })
+                                    total_working_minutes += session_minutes
+                                    work_sessions.append({
+                                        'in': session_in,
+                                        'out': session_out,
+                                        'minutes': session_minutes
+                                    })
+                                    print(f"Session working minutes: {session_minutes:.2f}, Total so far: {total_working_minutes:.2f}")
+                                else:
+                                    print(f"Invalid session: checkout time not greater than check-in time")
+
+                        print(f"Final total working minutes: {total_working_minutes}")
+                        print(f"Total sessions created: {len(work_sessions)}")
 
                         # Calculate working hours and overtime
                         working_hours, overtime_hours, break_minutes = self.calculate_work_hours_with_shift(
@@ -438,7 +474,7 @@ class BiotimeService:
                         
                         if check_in_time:
                             # Determine if we have a valid checkout
-                            if (len(punches_datetime) > 1 and punches_datetime[0] != punches_datetime[-1] and (punches_datetime[-1] - punches_datetime[0]).total_seconds() >= 300): #mus tbe 5min gap
+                            if (len(punches_datetime) > 1 and punches_datetime[0] != punches_datetime[-1] and (punches_datetime[-1] - punches_datetime[0]).total_seconds() >= 300): #must be 5min gap
                                 check_out_time = punches_datetime[-1]
                             else:
                                 check_out_time = self.determine_missing_checkout_time(
