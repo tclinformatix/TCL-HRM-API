@@ -80,6 +80,39 @@ class AuditLogMixin:
 
 class HierarchicalPermissionMixin:
     """Mixin to handle hierarchical permission logic"""
+
+    def get_feature_hierarchy(self,super_user=False,features_name = []):
+        """Get the hierarchy of features starting from a given feature"""
+        hierarchy = {}
+        
+        all_features = Feature.objects.filter(is_active=True)
+        for feature in all_features:
+            if feature.parent_feature is None:
+                # This is a root feature
+                hierarchy[feature.name] = {
+                    'id': feature.id,
+                    'label': feature.description,
+                    'has_permission':True if (super_user or feature.name in features_name) else False,
+                    'children': [],
+                }
+            else:
+                # This is a child feature
+                parent_name = feature.parent_feature.name
+                if parent_name not in hierarchy:
+                    hierarchy[parent_name] = {
+                        'id': feature.parent_feature.id,
+                        'label': feature.parent_feature.description,
+                        'has_permission':True if (super_user or feature.name in features_name) else False,
+                        'children': [],
+                    }
+                hierarchy[parent_name]['children'].append({
+                    'id': feature.id,
+                    'name': feature.name,
+                    'has_permission':True if (super_user or feature.name in features_name) else False,
+                    'label': feature.description,
+                })
+        
+        return hierarchy
     
     def get_parent_features(self, feature):
         """Get all parent features of a given feature"""
@@ -1150,7 +1183,7 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
-class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
+class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets.ViewSet):
     """
     ViewSet for checking user permissions.
     Provides comprehensive permission checking functionality with hierarchical support.
@@ -1312,7 +1345,47 @@ class PermissionCheckViewSet(AuditLogMixin, viewsets.ViewSet):
             
         except HRMUser.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+        
+    @action(detail=False, methods=['GET'], url_path='feature-permissions', url_name='feature-permissions')
+    def get_feature_permissions(self,request):
+        try:
+
+            from authentication.models import HRMUser
+            user_id = request.query_params.get('user_id')
+            try:
+                user = HRMUser.objects.get(employee_profile_employee_id=user_id)
+            except:
+                #admin
+                user = HRMUser.objects.get(username = user_id)
+
+            features_name = []
+
+            if user.is_superuser:
+                return Response({'feature_permissions':self.get_feature_hierarchy(super_user=True,features_name=features_name)}, status=status.HTTP_200_OK)
+
+            user_role = UserRole.objects.filter(user=user, is_active=True).first()
+            
+            #get all user_role permissions
+            try:
+                role_permissions = RolePermission.objects.filter(role__in=user_role.role.all())
+                for permission in role_permissions:
+                    for perm in permission.permission.all():
+                        features_name.append(perm.feature.name)
+            except:
+                print("user has no user role")
+                pass
+
+            user_permissions = UserPermission.objects.filter(user=user, is_active=True).filter( (Q(effective_from = None) | Q(effective_from__lte = datetime.now())) & (Q(effective_to = None) | Q(effective_to__gte = datetime.now())))
+            for user_permission in user_permissions:
+                for perm in user_permission.permission.all():
+                    if perm.feature.name not in features_name:
+                        features_name.append(perm.feature.name)
+
+            return Response({'feature_permissions': self.get_feature_hierarchy(features_name=features_name)}, status=status.HTTP_200_OK)
+
+        except HRMUser.DoesNotExist:
+            return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
+        
     def _check_user_permission_with_hierarchy(self, user, feature_name, action_name, company_id=None):
         """Internal method to check if user has specific permission with hierarchical support."""
         current_time = timezone.now()

@@ -194,9 +194,59 @@ class DeductionTypeAdmin(admin.ModelAdmin):
         })
     )
 
+class SalaryStructureAdminForm(forms.ModelForm):
+    """Custom form for SalaryStructure"""
+    
+    class Meta:
+        model = SalaryStructure
+        fields = '__all__'
+    
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        
+        # Filter allowances and deductions based on company if editing existing object
+        if self.instance and self.instance.pk and hasattr(self.instance, 'company') and self.instance.company:
+            company = self.instance.company
+            self.fields['allowances'].queryset = AllowanceType.objects.filter(
+                company=company, is_active=True
+            )
+            self.fields['deductions'].queryset = DeductionType.objects.filter(
+                company=company, is_active=True
+            )
+        else:
+            # For new objects, show all active items
+            self.fields['allowances'].queryset = AllowanceType.objects.filter(is_active=True)
+            self.fields['deductions'].queryset = DeductionType.objects.filter(is_active=True)
+    
+    def clean(self):
+        cleaned_data = super().clean()
+        company = cleaned_data.get('company')
+        allowances = cleaned_data.get('allowances')
+        deductions = cleaned_data.get('deductions')
+        
+        # Validate that allowances belong to the selected company
+        if company and allowances:
+            for allowance in allowances:
+                if allowance.company != company:
+                    raise forms.ValidationError(
+                        f"Allowance '{allowance.allowance_name}' does not belong to {company.name}."
+                    )
+        
+        # Validate that deductions belong to the selected company
+        if company and deductions:
+            for deduction in deductions:
+                if deduction.company != company:
+                    raise forms.ValidationError(
+                        f"Deduction '{deduction.deduction_name}' does not belong to {company.name}."
+                    )
+        
+        return cleaned_data
+
 
 @admin.register(SalaryStructure)
-class SalaryStructureAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+class SalaryStructureAdmin(admin.ModelAdmin):  # Removed AuditLogAdminMixin temporarily
+    form = SalaryStructureAdminForm
+    
     list_display = [
         'structure_name', 'company', 'salary_grade', 'base_salary',
         'get_allowance_count', 'get_deduction_count', 'is_active', 'created_at'
@@ -206,7 +256,7 @@ class SalaryStructureAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     readonly_fields = ['created_at', 'updated_at']
     list_editable = ['is_active']
     list_per_page = 50
-    filter_horizontal = ['allowances', 'deductions']  # Use filter_horizontal for many-to-many fields
+    filter_horizontal = ['allowances', 'deductions']  # This is the key!
 
     fieldsets = (
         ('Basic Information', {
@@ -217,7 +267,7 @@ class SalaryStructureAdmin(AuditLogAdminMixin, admin.ModelAdmin):
         }),
         ('Allowances & Deductions', {
             'fields': ('allowances', 'deductions'),
-            'classes': ('wide',)
+            'classes': ('wide',),
         }),
         ('Settings', {
             'fields': ('is_active',)
@@ -233,31 +283,58 @@ class SalaryStructureAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     )
 
     def get_allowance_count(self, obj):
-        return obj.allowances.count()
+        return obj.allowances.count() if obj.pk else 0
 
     get_allowance_count.short_description = 'Allowances'
 
     def get_deduction_count(self, obj):
-        return obj.deductions.count()
+        return obj.deductions.count() if obj.pk else 0
 
     get_deduction_count.short_description = 'Deductions'
 
     def formfield_for_manytomany(self, db_field, request, **kwargs):
-        """Filter allowances and deductions by company"""
+        """Filter querysets for M2M fields"""
         if db_field.name == "allowances":
             kwargs["queryset"] = AllowanceType.objects.filter(is_active=True).select_related('company')
         elif db_field.name == "deductions":
             kwargs["queryset"] = DeductionType.objects.filter(is_active=True).select_related('company')
         return super().formfield_for_manytomany(db_field, request, **kwargs)
 
+    def get_queryset(self, request):
+        """Optimize queryset"""
+        queryset = super().get_queryset(request)
+        return queryset.select_related('company', 'salary_grade').prefetch_related('allowances', 'deductions')
+
+    # Simple audit logging without transactions
+    def save_model(self, request, obj, form, change):
+        """Simple save with basic logging"""
+        action = "Updated" if change else "Created"
+        super().save_model(request, obj, form, change)
+        
+        # Simple logging without transactions
+        try:
+            from django.contrib.admin.models import LogEntry, ADDITION, CHANGE
+            from django.contrib.contenttypes.models import ContentType
+            
+            LogEntry.objects.create(
+                user_id=request.user.pk,
+                content_type=ContentType.objects.get_for_model(obj),
+                object_id=obj.pk,
+                object_repr=str(obj),
+                action_flag=CHANGE if change else ADDITION,
+                change_message=f"{action} salary structure: {obj.structure_name}"
+            )
+        except Exception:
+            pass
+
 
 @admin.register(EmployeeSalaryStructure)
-class EmployeeSalaryStructureAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+class EmployeeSalaryStructureAdmin(admin.ModelAdmin):
     list_display = [
         'employee', 'salary_structure', 'effective_from', 'effective_to',
         'actual_base_salary', 'is_active', 'created_at'
     ]
-    list_filter = ['is_active', 'effective_from', 'salary_structure__company', 'created_at']
+    list_filter = ['is_active', 'effective_from','salary_structure', 'salary_structure__company', 'created_at']
     search_fields = ['employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name',
                      'salary_structure__structure_name']
     readonly_fields = ['created_at', 'updated_at', 'actual_base_salary']
@@ -289,9 +366,9 @@ class EmployeeSalaryStructureAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     )
 
 @admin.register(EmployeeAllowance)
-class EmployeeAllowanceAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+class EmployeeAllowanceAdmin(admin.ModelAdmin):
     list_display = [
-        'employee', 'get_allowance_name', 'amount', 'effective_from',
+        'employee', 'get_allowance_name', 'effective_from',
         'effective_to', 'is_active', 'created_at'
     ]
     list_filter = ['is_active', 'effective_from', 'allowance_type__company', 'created_at']
@@ -303,7 +380,7 @@ class EmployeeAllowanceAdmin(AuditLogAdminMixin, admin.ModelAdmin):
 
     fieldsets = (
         ('Allowance Details', {
-            'fields': ('employee', 'allowance_type', 'amount')
+            'fields': ('employee', 'allowance_type')
         }),
         ('Effective Period', {
             'fields': ('effective_from', 'effective_to')
@@ -327,9 +404,9 @@ class EmployeeAllowanceAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     get_allowance_name.short_description = 'Allowance Type'
 
 @admin.register(EmployeeDeduction)
-class EmployeeDeductionAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+class EmployeeDeductionAdmin(admin.ModelAdmin):
     list_display = [
-        'employee', 'get_deduction_name', 'amount', 'effective_from',
+        'employee', 'get_deduction_name', 'effective_from',
         'effective_to', 'is_active', 'created_at'
     ]
     list_filter = ['is_active', 'effective_from', 'deduction_type__company', 'created_at']
@@ -341,7 +418,7 @@ class EmployeeDeductionAdmin(AuditLogAdminMixin, admin.ModelAdmin):
 
     fieldsets = (
         ('Deduction Details', {
-            'fields': ('employee', 'deduction_type', 'amount')
+            'fields': ('employee', 'deduction_type')
         }),
         ('Effective Period', {
             'fields': ('effective_from', 'effective_to')
@@ -544,7 +621,7 @@ class PaymentMethodAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     )
 
 @admin.register(OvertimeType)
-class OvertimeTypeAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+class OvertimeTypeAdmin(admin.ModelAdmin):
     list_display = [
         'overtime_name', 'overtime_code', 'company', 'calculation_type',
         'rate_multiplier', 'is_active', 'created_at'
@@ -576,7 +653,7 @@ class OvertimeTypeAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     )
 
 @admin.register(OvertimeRecord)
-class OvertimeRecordAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+class OvertimeRecordAdmin(admin.ModelAdmin):
     list_display = [
         'employee', 'overtime_type', 'overtime_date', 'hours_worked',
         'hourly_rate', 'total_amount', 'status', 'approved_by'
@@ -612,7 +689,7 @@ class OvertimeRecordAdmin(AuditLogAdminMixin, admin.ModelAdmin):
 
 
 @admin.register(SalaryAdvance)
-class SalaryAdvanceAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+class SalaryAdvanceAdmin(admin.ModelAdmin):
     list_display = [
         'employee', 'advance_amount', 'advance_date', 'recovery_installments',
         'installment_amount', 'total_recovered', 'remaining_balance', 'status'

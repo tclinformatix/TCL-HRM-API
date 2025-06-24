@@ -304,11 +304,6 @@ class PayPeriodStatusUpdateSerializer(serializers.ModelSerializer):
         
         return data
 
-from rest_framework import serializers
-from django.core.exceptions import ValidationError
-from .models import SalaryGrade
-from business_company.models import Company
-
 class SalaryGradeSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)
     company_short_name = serializers.CharField(source='company.short_name', read_only=True)
@@ -740,20 +735,18 @@ class DeductionTypeBasicSerializer(serializers.ModelSerializer):
             'category', 'calculation_type', 'default_amount', 'is_active'
         ]
 
-class SalaryStructureAllowanceDeductionSerializer(serializers.ModelSerializer):
+class SalaryStructureAllowanceSerializer(serializers.ModelSerializer):
     """Serializer for managing allowances and deductions in salary structure"""
     
     allowance_details = AllowanceTypeBasicSerializer(source='allowances', many=True, read_only=True)
-    deduction_details = DeductionTypeBasicSerializer(source='deductions', many=True, read_only=True)
     
     class Meta:
         model = SalaryStructure
-        fields = ['id', 'allowances', 'deductions', 'allowance_details', 'deduction_details']
+        fields = ['id', 'allowances','allowance_details']
     
     def update(self, instance, validated_data):
         """Custom update to handle many-to-many relationships"""
         allowances = validated_data.pop('allowances', None)
-        deductions = validated_data.pop('deductions', None)
         
         # Update other fields
         for attr, value in validated_data.items():
@@ -763,11 +756,36 @@ class SalaryStructureAllowanceDeductionSerializer(serializers.ModelSerializer):
         # Update many-to-many relationships
         if allowances is not None:
             instance.allowances.set(allowances)
-        
-        if deductions is not None:
-            instance.deductions.set(deductions)
-        
         return instance
+
+# class SalaryStructureAllowanceDeductionSerializer(serializers.ModelSerializer):
+#     """Serializer for managing allowances and deductions in salary structure"""
+    
+#     allowance_details = AllowanceTypeBasicSerializer(source='allowances', many=True, read_only=True)
+#     deduction_details = DeductionTypeBasicSerializer(source='deductions', many=True, read_only=True)
+    
+#     class Meta:
+#         model = SalaryStructure
+#         fields = ['id', 'allowances', 'deductions', 'allowance_details', 'deduction_details']
+    
+#     def update(self, instance, validated_data):
+#         """Custom update to handle many-to-many relationships"""
+#         allowances = validated_data.pop('allowances', None)
+#         deductions = validated_data.pop('deductions', None)
+        
+#         # Update other fields
+#         for attr, value in validated_data.items():
+#             setattr(instance, attr, value)
+#         instance.save()
+        
+#         # Update many-to-many relationships
+#         if allowances is not None:
+#             instance.allowances.set(allowances)
+        
+#         if deductions is not None:
+#             instance.deductions.set(deductions)
+        
+#         return instance
 
 class EmployeeSalaryStructureSerializer(serializers.ModelSerializer):
     """Serializer for employee salary structure assignments"""
@@ -939,7 +957,7 @@ class SalaryGradeListSerializer(serializers.ModelSerializer):
     """Simple salary grade serializer for lists"""
     class Meta:
         model = SalaryGrade
-        fields = ['id', 'grade_name', 'grade_code', 'min_salary', 'max_salary']
+        fields = ['company','id', 'grade_name', 'grade_code', 'min_salary', 'max_salary','is_active']
 
 
 class SalaryStructureListSerializer(serializers.ModelSerializer):

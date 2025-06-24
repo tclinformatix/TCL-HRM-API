@@ -326,7 +326,7 @@ class UserPermissionAdmin(admin.ModelAdmin):
     autocomplete_fields = ['user', 'assigned_by']
     filter_horizontal = ['permission']
     ordering = ['user__username']
-    readonly_fields = ['assigned_by', 'created_at', 'updated_at']
+    readonly_fields = ['assigned_by','effective_from', 'effective_to', 'created_at', 'updated_at']
     list_editable = ['is_active']
     
     fieldsets = (

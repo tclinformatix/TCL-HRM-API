@@ -82,14 +82,13 @@ class SalaryGradeViewSetCRUDTestCase(BaseSalaryGradeTestCase):
         
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 3)
-        
         # Check data structure
         for grade in response.data:
             self.assertIn('id', grade)
             self.assertIn('company_name', grade)
             self.assertIn('grade_name', grade)
             self.assertIn('salary_range', grade)
-            self.assertIn('status_display', grade)
+            self.assertIn('is_active', grade)
         
         # Check audit log
         log = CRUDLog.objects.last()
@@ -333,7 +332,6 @@ class SalaryGradeAdvancedQueryTestCase(BaseSalaryGradeTestCase):
         
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 2)  # Only grade1 and grade2 are active
-        
         # Check all returned grades are active
         for grade in response.data:
             self.assertTrue(grade['is_active'])
