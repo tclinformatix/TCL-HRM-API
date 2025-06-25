@@ -67,6 +67,12 @@
         .download-btn:hover {
             background-color: #218838;
         }
+        .server-download-btn {
+            background-color: #17a2b8;
+        }
+        .server-download-btn:hover {
+            background-color: #138496;
+        }
         .generate-btn {
             background-color: #fd7e14;
         }
@@ -131,6 +137,13 @@
             border-radius: 5px;
             margin: 5px 0;
         }
+        .download-options {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+            flex-wrap: wrap;
+            margin: 10px 0;
+        }
     </style>
 </head>
 <body>
@@ -173,7 +186,10 @@
                 <p id="qrDataText"></p>
                 <p id="qrItemInfo"></p>
                 <button onclick="scanDisplayedQR()">🔍 Scan This QR Code</button>
-                <button onclick="downloadQR()" class="download-btn">💾 Download QR Code</button>
+                <div class="download-options">
+                    <button onclick="downloadQRClient()" class="download-btn">💾 Download (Client)</button>
+                    <button onclick="downloadQRServer()" class="server-download-btn">📥 Download (Server)</button>
+                </div>
             </div>
         </div>
 
@@ -184,6 +200,8 @@
     <script>
         const API_BASE_URL = 'http://127.0.0.1:8000/api/service_inventory/item';
         let currentQRData = null;
+        let currentItemId = null;
+        let currentStoreId = null;
 
         async function generateQRCode() {
             const itemId = document.getElementById('generateItemId').value.trim();
@@ -219,6 +237,10 @@
                 const data = await response.json();
                 
                 if (data.success) {
+                    // Store IDs for server download
+                    currentItemId = itemId;
+                    currentStoreId = storeId;
+                    
                     // Display the generated QR code
                     displayGeneratedQR(data);
                     showSuccess('QR Code generated successfully! You can now scan it with your phone.');
@@ -262,13 +284,13 @@
             document.getElementById('qrDisplaySection').scrollIntoView({ behavior: 'smooth' });
         }
 
-        function downloadQR() {
+        function downloadQRClient() {
             if (!currentQRData || !currentQRData.qr_code) {
                 showError('No QR code to download. Generate one first.');
                 return;
             }
 
-            // Create download link
+            // Create download link for client-side download
             const link = document.createElement('a');
             link.href = `data:image/png;base64,${currentQRData.qr_code}`;
             link.download = `QR_Item_${currentQRData.item.id}_${currentQRData.item.name.replace(/[^a-zA-Z0-9]/g, '_')}.png`;
@@ -278,7 +300,62 @@
             link.click();
             document.body.removeChild(link);
             
-            showSuccess('QR Code downloaded successfully!');
+            showSuccess('QR Code downloaded successfully (Client-side)!');
+        }
+
+        async function downloadQRServer() {
+            if (!currentItemId || !currentStoreId) {
+                showError('No item information available for server download. Generate a QR code first.');
+                return;
+            }
+
+            showLoading('Downloading QR code from server...');
+
+            try {
+                const response = await fetch(`${API_BASE_URL}/${currentItemId}/download-qr/?store_id=${currentStoreId}`, {
+                    method: 'GET',
+                    mode: 'cors',
+                });
+
+                if (!response.ok) {
+                    const errorText = await response.text();
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}\n${errorText}`);
+                }
+
+                // Get the blob from response
+                const blob = await response.blob();
+                
+                // Get filename from Content-Disposition header or create default
+                const contentDisposition = response.headers.get('Content-Disposition');
+                let filename = `item_${currentItemId}_qr.png`;
+                
+                if (contentDisposition) {
+                    const filenameMatch = contentDisposition.match(/filename="(.+)"/);
+                    if (filenameMatch) {
+                        filename = filenameMatch[1];
+                    }
+                }
+
+                // Create download link
+                const url = window.URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = filename;
+                
+                // Trigger download
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                
+                // Clean up
+                window.URL.revokeObjectURL(url);
+                
+                showSuccess('QR Code downloaded successfully (Server-side)!');
+                
+            } catch (error) {
+                console.error('Error downloading QR from server:', error);
+                showError(`Error downloading QR code: ${error.message}`);
+            }
         }
 
         function displayQRCode() {
@@ -295,6 +372,9 @@
             
             // Clear generated item info since this is a pasted QR
             document.getElementById('qrItemInfo').innerHTML = '';
+            
+            // Store the pasted data for client download
+            currentQRData = { qr_code: base64Data, item: { id: 'pasted', name: 'Pasted_QR' } };
             
             document.getElementById('qrDataText').innerHTML = `
                 <strong>QR Data:</strong> Pasted from Postman (contains ITEM:X format)
@@ -344,25 +424,18 @@
             showLoading('Fetching item information...');
 
             try {
-                // Add CORS headers and error handling
                 const fetchOptions = {
                     method: 'GET',
                     headers: {
                         'Content-Type': 'application/json',
                         'Accept': 'application/json',
                     },
-                    mode: 'cors', // Enable CORS
+                    mode: 'cors',
                 };
 
-                // Try scan-qr endpoint first
+                // Use scan-qr endpoint with item_id parameter
                 console.log(`Trying: ${API_BASE_URL}/scan-qr/?item_id=${itemId}`);
-                let response = await fetch(`${API_BASE_URL}/scan-qr/?item_id=${itemId}`, fetchOptions);
-                
-                if (!response.ok) {
-                    console.log(`Scan-qr failed, trying item-info...`);
-                    // Fallback to item-info endpoint
-                    response = await fetch(`${API_BASE_URL}/item-info/?item_id=${itemId}`, fetchOptions);
-                }
+                const response = await fetch(`${API_BASE_URL}/scan-qr/?item_id=${itemId}`, fetchOptions);
 
                 if (!response.ok) {
                     const errorText = await response.text();
@@ -394,7 +467,7 @@
         }
 
         function displayItemInfo(data) {
-            const itemInfo = data.scanned_item || data.item_info;
+            const itemInfo = data.scanned_item;
             
             if (!itemInfo) {
                 showError('No item information received');
@@ -408,45 +481,55 @@
                     <div class="info-grid">
                         <div class="info-card">
                             <h4>🏷️ Item Details</h4>
+                            <p><strong>ID:</strong> ${itemInfo.item_details.id}</p>
                             <p><strong>Name:</strong> ${itemInfo.item_details.name}</p>
+                            <p><strong>Description:</strong> ${itemInfo.item_details.description || 'N/A'}</p>
                             <p><strong>Brand:</strong> ${itemInfo.item_details.brand || 'N/A'}</p>
                             <p><strong>Model:</strong> ${itemInfo.item_details.model || 'N/A'}</p>
                             <p><strong>Serial Number:</strong> ${itemInfo.item_details.serial_number || 'N/A'}</p>
-                            <p><strong>Category:</strong> ${typeof itemInfo.item_details.category === 'object' ? itemInfo.item_details.category.name : itemInfo.item_details.category}</p>
+                            <p><strong>Category:</strong> ${itemInfo.item_details.category}</p>
                         </div>
 
                         <div class="info-card">
                             <h4>📊 Inventory Status</h4>
-                            <p><strong>Available:</strong> ${itemInfo.item_details.quantity_available}</p>
-                            <p><strong>Total:</strong> ${itemInfo.item_details.total_quantity}</p>
+                            <p><strong>Available Quantity:</strong> ${itemInfo.item_details.quantity_available}</p>
+                            <p><strong>Total Quantity:</strong> ${itemInfo.item_details.total_quantity}</p>
                             <p><strong>Status:</strong> 
                                 <span style="color: ${itemInfo.status.is_available ? 'green' : 'red'}">
                                     ${itemInfo.status.is_available ? '✅ Available' : '❌ Not Available'}
                                 </span>
                             </p>
+                            <p><strong>Last Updated:</strong> ${new Date(itemInfo.status.last_updated).toLocaleDateString()}</p>
                         </div>
 
                         <div class="info-card">
                             <h4>🏢 Location Details</h4>
                             <p><strong>Store:</strong> ${itemInfo.store_details.store_name}</p>
-                            <p><strong>Location:</strong> ${typeof itemInfo.store_details.location === 'object' ? itemInfo.store_details.location.name : itemInfo.store_details.location}</p>
-                            <p><strong>Company:</strong> ${typeof itemInfo.store_details.company === 'object' ? itemInfo.store_details.company.name : itemInfo.store_details.company}</p>
+                            <p><strong>Location:</strong> ${itemInfo.store_details.location}</p>
+                            <p><strong>Company:</strong> ${itemInfo.store_details.company}</p>
                         </div>
 
                         ${itemInfo.assignment_details ? `
                         <div class="info-card">
                             <h4>👤 Assignment Details</h4>
-                            ${itemInfo.assignment_details.employee_name ? `
-                                <p><strong>Assigned to:</strong> ${itemInfo.assignment_details.employee_name}</p>
-                                <p><strong>Employee ID:</strong> ${itemInfo.assignment_details.employee_id}</p>
-                                <p><strong>Department:</strong> ${itemInfo.assignment_details.department || 'N/A'}</p>
-                                <p><strong>Quantity:</strong> ${itemInfo.assignment_details.quantity_assigned}</p>
-                            ` : `
-                                <p><strong>Total Assigned:</strong> ${itemInfo.assignment_details.total_assigned || 0}</p>
-                                <p><strong>Employees:</strong> ${itemInfo.assignment_details.assignment_count || 0}</p>
-                            `}
+                            <p><strong>Assigned to:</strong> ${itemInfo.assignment_details.employee_name || 'None'}</p>
+                            ${itemInfo.assignment_details.employee_id ? `<p><strong>Employee ID:</strong> ${itemInfo.assignment_details.employee_id}</p>` : ''}
+                            ${itemInfo.assignment_details.department ? `<p><strong>Department:</strong> ${itemInfo.assignment_details.department}</p>` : ''}
+                            ${itemInfo.assignment_details.quantity_assigned ? `<p><strong>Quantity Assigned:</strong> ${itemInfo.assignment_details.quantity_assigned}</p>` : ''}
+                            ${itemInfo.assignment_details.assigned_date ? `<p><strong>Assigned Date:</strong> ${new Date(itemInfo.assignment_details.assigned_date).toLocaleDateString()}</p>` : ''}
+                            <p><strong>Assignment Status:</strong> 
+                                <span style="color: ${itemInfo.status.is_assigned ? 'orange' : 'green'}">
+                                    ${itemInfo.status.is_assigned ? '🔄 Assigned' : '✅ Available'}
+                                </span>
+                            </p>
                         </div>
-                        ` : ''}
+                        ` : `
+                        <div class="info-card">
+                            <h4>👤 Assignment Details</h4>
+                            <p><strong>Status:</strong> <span style="color: green">✅ Not Assigned</span></p>
+                            <p><strong>Available for Assignment:</strong> Yes</p>
+                        </div>
+                        `}
                     </div>
                 </div>
             `;

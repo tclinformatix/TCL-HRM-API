@@ -919,6 +919,66 @@ class ItemViewset(AuditLogMixin, viewsets.ViewSet):
                 'error': f'Failed to scan QR code: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @action(detail=True, methods=['get'], url_path='download-qr')
+    def download_qr_code(self, request, pk=None):
+        """Download QR code for an item as PNG file"""
+        try:
+            store_id = request.query_params.get('store_id', None)
+            
+            if not store_id:
+                return Response({
+                    "error": "Store id is required"
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Verify store exists and is active
+            store = get_object_or_404(Store, pk=store_id, is_active=True)
+            
+            # Get item for this store
+            item = get_object_or_404(Item, pk=pk, store_id=store_id, is_active=True)
+            
+            # Create QR code data (item ID for scanning)
+            qr_data = f"ITEM:{item.id}"
+            
+            # Generate QR code
+            qr = qrcode.QRCode(
+                version=1,
+                error_correction=qrcode.constants.ERROR_CORRECT_L,
+                box_size=10,
+                border=4,
+            )
+            qr.add_data(qr_data)
+            qr.make(fit=True)
+            
+            # Create QR code image
+            qr_image = qr.make_image(fill_color="black", back_color="white")
+            
+            # Save image to buffer
+            buffer = io.BytesIO()
+            qr_image.save(buffer, format='PNG')
+            buffer.seek(0)
+            
+            # Log the action
+            self.log_action(
+                request=request,
+                action='QR_DOWNLOAD',
+                model_name='Item',
+                record_id=pk
+            )
+            
+            # Create filename
+            filename = f"item_{item.id}_{item.name.replace(' ', '_')}_qr.png"
+            
+            # Return file response
+            response = HttpResponse(buffer.getvalue(), content_type='image/png')
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            
+            return response
+            
+        except Exception as e:
+            return Response({
+                'error': f'Failed to download QR code: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            
     @action(detail=False, methods=['get'], url_path='item-info')
     def get_item_info(self, request):
         """Get item information by item ID (alternative to QR scan)"""
