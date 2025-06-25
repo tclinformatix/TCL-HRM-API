@@ -1,6 +1,4 @@
 
-    
-
 from django.db import models
 from business_company.models import Company, CompanyLocation
 from django.core.validators import MinValueValidator

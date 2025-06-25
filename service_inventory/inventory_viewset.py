@@ -195,7 +195,7 @@ class StoreViewset(AuditLogMixin, viewsets.ViewSet):
         """Fetch ALL stores (including inactive) - Admin only"""
         try:
             # Use all_queryset to get inactive stores too
-            queryset = self.get_all_queryset()
+            queryset = self.get_queryset()
             
             # Optional filtering
             include_inactive = request.query_params.get('include_inactive', 'true').lower() == 'true'
