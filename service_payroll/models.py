@@ -837,7 +837,7 @@ class PaymentMethod(models.Model):
     updated_at     = models.DateTimeField(auto_now=True)
     
     class Meta:
-        unique_together = [("employee", "is_primary")]
+        #unique_together = [("employee", "is_primary")]
         ordering        = ["-is_primary", "method_type"]
     
     def clean(self):
