@@ -857,8 +857,7 @@ class EmployeeAllowanceSerializer(serializers.ModelSerializer):
         model = EmployeeAllowance
         fields = [
             'id', 'employee', 'employee_name', 'employee_full_name',
-            'allowance_type', 'allowance_name', 'allowance_code', 'is_taxable',
-            'amount', 'effective_from', 'effective_to', 'is_active', 'remarks',
+            'allowance_type', 'allowance_name', 'allowance_code', 'is_taxable', 'effective_from', 'effective_to', 'is_active', 'remarks',
             'created_at', 'updated_at'
         ]
     

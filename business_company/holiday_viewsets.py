@@ -154,6 +154,7 @@ class HolidayViewset(viewsets.ModelViewSet):
                         status=status.HTTP_404_NOT_FOUND
                     )
                 except Exception as e:
+                    print(str(e))
                     return Response(
                         {"error": f"Could not auto-populate non-working days: {str(e)}"},
                         status=status.HTTP_400_BAD_REQUEST
