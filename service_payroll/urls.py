@@ -186,7 +186,7 @@ employee_salary_structure_routes = [
 from service_payroll.views.employee_related.employee_allowance import EmployeeAllowanceViewSet
 employee_allowance_routes = [
     path('fetch-all/', EmployeeAllowanceViewSet.as_view({'get': 'fetch_all'}), name='employee-allowance-fetch-all'),
-    path('<int:pk>/fetch-allowance/', EmployeeAllowanceViewSet.as_view({'get': 'fetch_allowance'}), name='employee-allowance-fetch'),
+    path('<int:pk>/fetch-assignment/', EmployeeAllowanceViewSet.as_view({'get': 'fetch_assignment'}), name='employee-allowance-fetch'),
     path('fetch-by-employee/', EmployeeAllowanceViewSet.as_view({'get': 'fetch_by_employee'}), name='employee-allowance-by-employee'),
     path('create/', EmployeeAllowanceViewSet.as_view({'post': 'create_allowance'}), name='employee-allowance-create'),
     path('<int:pk>/update/', EmployeeAllowanceViewSet.as_view({'put': 'update_allowance'}), name='employee-allowance-update'),
