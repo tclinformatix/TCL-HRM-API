@@ -1524,7 +1524,6 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
             
             # Get preview
             preview = settings.preview_format(location=location, department=department)
-            
             # Log the read action
             self.log_action(
                 request=request,

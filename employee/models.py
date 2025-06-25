@@ -703,3 +703,26 @@ class TerminationSignatoryLayer(models.Model):
         verbose_name = "Termination Signatory Layer"
         verbose_name_plural = "Termination Signatory Layers"
         ordering = ['signatory_layer']
+
+
+class EmployeeReportingHierarchy(models.Model):
+    """
+    Model to define employee reporting hierarchy
+    """
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='reporting_hierarchy')
+    manager = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='managed_employees', null=True, blank=True)
+    hierarchy_level = models.IntegerField(
+        default=1,
+        help_text="Hierarchy level to define the level of reporting. Higher values indicate higher levels."
+    )
+    is_active = models.BooleanField(
+        default=True,
+        help_text="Indicates if this reporting relationship is currently active"
+    )
+    
+    class Meta:
+        verbose_name = "Employee Reporting Hierarchy"
+        verbose_name_plural = "Employee Reporting Hierarchies"
+    
+    def __str__(self):
+        return f"{self.employee.employee_id} reports to {self.manager.employee_id if self.manager else 'No Manager'} - Hierarchy Level {self.hierarchy_level}"
