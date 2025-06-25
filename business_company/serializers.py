@@ -259,6 +259,7 @@ class HolidaySerializer(serializers.ModelSerializer):
         
         # Date validation for various types
         if data.get('is_recurring_weekly', False):
+            # For weekly holidays, date fields are optional
             # Skip non_working_days validation for create_holidays endpoint
             # This will be handled by the create_holidays action
             request = self.context.get('request')
@@ -274,10 +275,12 @@ class HolidaySerializer(serializers.ModelSerializer):
         ]):
             # For monthly, yearly, or non-recurring holidays, ensure date is provided
             if not data.get('date'):
-                raise serializers.ValidationError("Date is required")
+                raise serializers.ValidationError("Date is required for non-weekly holidays")
                 
-        # Validate end_date is after date if both provided
-        if data.get('date') and data.get('end_date') and data['end_date'] < data['date']:
+        # Validate end_date is after date if both provided and not None
+        if (data.get('date') and data.get('end_date') and 
+            data['date'] is not None and data['end_date'] is not None and 
+            data['end_date'] < data['date']):
             raise serializers.ValidationError("End date must be after start date")
             
         return data
