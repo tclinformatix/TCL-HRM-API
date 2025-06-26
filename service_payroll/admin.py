@@ -369,7 +369,7 @@ class EmployeeSalaryStructureAdmin(admin.ModelAdmin):
 class EmployeeAllowanceAdmin(admin.ModelAdmin):
     list_display = [
         'employee', 'get_allowance_name', 'effective_from',
-        'effective_to', 'is_active', 'created_at'
+        'effective_to', 'is_active', 'created_at','amount'
     ]
     list_filter = ['is_active', 'effective_from', 'allowance_type__company', 'created_at']
     search_fields = ['employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name',
@@ -380,7 +380,7 @@ class EmployeeAllowanceAdmin(admin.ModelAdmin):
 
     fieldsets = (
         ('Allowance Details', {
-            'fields': ('employee', 'allowance_type')
+            'fields': ('employee', 'allowance_type','amount')
         }),
         ('Effective Period', {
             'fields': ('effective_from', 'effective_to')
