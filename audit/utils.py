@@ -49,7 +49,8 @@ class AuditLogMixin:
                 timestamp=timezone.now(),
                 ip_address=ip_address,
                 user_agent=user_agent,
-                changes=changes
+                changes=changes,
+                operation=operation
             )
         except Exception as e:
             # Log the error but don't fail the main operation

@@ -9,7 +9,7 @@ from .models import (
     EmployeeMedicalHistory,
     EmployeePoliceCaseInformation,
     EmployeeBankInformation,
-    EmployeeWorkSchedule,EmployeeResignation,CompanyTermination,TerminationApproval,TerminationSignatoryLayer
+    EmployeeWorkSchedule,EmployeeResignation,CompanyTermination,TerminationApproval,TerminationSignatoryLayer,EmployeeReportingHierarchy
 )
 from attendance.models import WorkShift
 from datetime import timezone
@@ -859,3 +859,159 @@ class TerminationSignatoryLayerSerializer(serializers.ModelSerializer):
         
         
         return data
+
+class EmployeeReportingHierarchySerializer(serializers.ModelSerializer):
+    """
+    Serializer for Employee Reporting Hierarchy with complete validation
+    """
+    employee_name = serializers.CharField(source='employee.employee_name', read_only=True)
+    employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
+    manager_name = serializers.CharField(source='manager.employee_name', read_only=True)
+    manager_id_display = serializers.CharField(source='manager.employee_id', read_only=True)
+    
+    class Meta:
+        model = EmployeeReportingHierarchy
+        fields = [
+            'id', 'employee', 'manager', 'hierarchy_level', 'is_active',
+            'employee_name', 'employee_id_display', 'manager_name', 'manager_id_display'
+        ]
+    
+    def validate(self, data):
+        """
+        Validate the reporting hierarchy data
+        """
+        employee = data.get('employee')
+        manager = data.get('manager')
+        hierarchy_level = data.get('hierarchy_level', 1)
+        
+        # Employee cannot report to themselves
+        if manager and employee and manager.id == employee.id:
+            raise serializers.ValidationError("Employee cannot report to themselves")
+        
+        # Hierarchy level validation
+        if hierarchy_level < 1:
+            raise serializers.ValidationError("Hierarchy level must be at least 1")
+        
+        # If manager is provided, validate hierarchy level consistency
+        if manager:
+            # Get manager's hierarchy level
+            manager_hierarchy = EmployeeReportingHierarchy.objects.filter(
+                employee=manager, is_active=True
+            ).first()
+            
+            if manager_hierarchy and hierarchy_level >= manager_hierarchy.hierarchy_level:
+                raise serializers.ValidationError(
+                    f"Employee hierarchy level ({hierarchy_level}) must be lower than manager's level ({manager_hierarchy.hierarchy_level})"
+                )
+        
+        # Check for circular reporting relationships
+        if manager and self._would_create_circular_reporting(employee, manager):
+            raise serializers.ValidationError("This reporting relationship would create a circular dependency")
+        
+        return data
+    
+    def _would_create_circular_reporting(self, employee, manager):
+        """
+        Check if setting this reporting relationship would create a circular dependency
+        """
+        # Check if the manager reports to the employee (directly or indirectly)
+        current_manager = manager
+        visited = set()
+        
+        while current_manager:
+            if current_manager.id in visited:
+                # Circular dependency detected in existing structure
+                return True
+            
+            if current_manager.id == employee.id:
+                # Manager reports to employee
+                return True
+            
+            visited.add(current_manager.id)
+            
+            # Get the next level manager
+            next_hierarchy = EmployeeReportingHierarchy.objects.filter(
+                employee=current_manager, is_active=True
+            ).first()
+            
+            current_manager = next_hierarchy.manager if next_hierarchy else None
+        
+        return False
+
+
+class EmployeeReportingHierarchyListSerializer(serializers.ModelSerializer):
+    """
+    Simplified serializer for listing reporting hierarchies
+    """
+    employee_name = serializers.CharField(source='employee.employee_name', read_only=True)
+    employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
+    manager_name = serializers.CharField(source='manager.employee_name', read_only=True)
+    manager_id_display = serializers.CharField(source='manager.employee_id', read_only=True)
+    
+    class Meta:
+        model = EmployeeReportingHierarchy
+        fields = [
+            'id', 'employee', 'manager', 'hierarchy_level', 'is_active',
+            'employee_name', 'employee_id_display', 'manager_name', 'manager_id_display'
+        ]
+
+
+class EmployeeHierarchyTreeSerializer(serializers.Serializer):
+    """
+    Serializer for hierarchical tree structure display
+    """
+    employee_id = serializers.CharField()
+    employee_name = serializers.CharField()
+    hierarchy_level = serializers.IntegerField()
+    is_active = serializers.BooleanField()
+    subordinates = serializers.ListField(child=serializers.DictField(), read_only=True)
+    total_subordinates = serializers.IntegerField(read_only=True)
+
+
+class BulkHierarchyUpdateSerializer(serializers.Serializer):
+    """
+    Serializer for bulk hierarchy updates
+    """
+    hierarchy_updates = serializers.ListField(
+        child=serializers.DictField(),
+        allow_empty=False,
+        help_text="List of hierarchy updates with employee_id, manager_id, and hierarchy_level"
+    )
+    
+    def validate_hierarchy_updates(self, value):
+        """
+        Validate bulk hierarchy updates
+        """
+        if not value:
+            raise serializers.ValidationError("At least one hierarchy update is required")
+        
+        for update in value:
+            if 'employee_id' not in update:
+                raise serializers.ValidationError("employee_id is required for each update")
+            
+            # Validate employee exists
+            try:
+                EmployeeBasicInformation.objects.get(pk=update['employee_id'])
+            except EmployeeBasicInformation.DoesNotExist:
+                raise serializers.ValidationError(f"Employee {update['employee_id']} does not exist")
+            
+            # Validate manager exists if provided
+            if update.get('manager_id'):
+                try:
+                    EmployeeBasicInformation.objects.get(pk=update['manager_id'])
+                except EmployeeBasicInformation.DoesNotExist:
+                    raise serializers.ValidationError(f"Manager {update['manager_id']} does not exist")
+        
+        return value
+
+
+class HierarchyAnalyticsSerializer(serializers.Serializer):
+    """
+    Serializer for hierarchy analytics data
+    """
+    total_employees = serializers.IntegerField()
+    total_managers = serializers.IntegerField()
+    hierarchy_levels = serializers.DictField()
+    employees_without_manager = serializers.IntegerField()
+    managers_with_most_subordinates = serializers.ListField(child=serializers.DictField())
+    average_span_of_control = serializers.FloatField()
