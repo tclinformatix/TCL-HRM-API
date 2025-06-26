@@ -1465,6 +1465,51 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         
         pass
+
+    @action(detail=True, methods=['delete'], url_path='delete-request')
+    def delete_request(self, request, pk=None):
+        """Delete an existing item request"""
+        try:
+            item_request = get_object_or_404(ItemRequest, pk=pk)
+            
+            # Only allow deletion of pending requests
+            if item_request.status != 'pending':
+                return Response({
+                    "error": f"Only pending requests can be deleted. Current status: '{item_request.status}'"
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Store data for logging before deletion
+            request_data = self.get_serializer(item_request).data
+            
+            with transaction.atomic():
+                # Log the deletion action before actually deleting
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='ItemRequest',
+                    record_id=pk,
+                    changes={
+                        'deleted_request': request_data
+                    }
+                )
+                
+                # Delete the item request
+                item_request.delete()
+            
+            return Response({
+                'success': True,
+                'message': 'Item request deleted successfully',
+                'deleted_request_id': pk
+            }, status=status.HTTP_200_OK)
+            
+        except ItemRequest.DoesNotExist:
+            return Response({
+                "error": "Item request not found"
+            }, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({
+                "error": str(e)
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 from django.db.models import Q
 
 import logging
