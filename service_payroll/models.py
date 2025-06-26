@@ -285,6 +285,9 @@ class EmployeeAllowance(models.Model):
     """Individual allowances assigned to employees"""
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='allowances')
     allowance_type = models.ForeignKey(AllowanceType, on_delete=models.CASCADE)
+
+    #override default allowance amount
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
         
     effective_from = models.DateField()
     effective_to = models.DateField(null=True, blank=True)
@@ -314,6 +317,11 @@ class EmployeeDeduction(models.Model):
         
     effective_from = models.DateField()
     effective_to = models.DateField(null=True, blank=True)
+
+    # Override default deduction amount 
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
+    max_deduction_amount = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True, 
+                                             help_text="Override maximum deduction amount")
     
     is_active = models.BooleanField(default=True)
     remarks = models.TextField(blank=True)
@@ -329,9 +337,29 @@ class EmployeeDeduction(models.Model):
     def clean(self):
         if self.effective_to and self.effective_to < self.effective_from:
             raise ValidationError("Effective to date cannot be before effective from date.")
+            
+        # Get effective amounts for validation
+        effective_amount = self.get_effective_amount()
+        effective_max_amount = self.get_effective_max_deduction_amount()
+        
+        if effective_max_amount and effective_amount > effective_max_amount:
+            raise ValidationError("Deduction amount cannot exceed maximum deduction amount.")
+    
+    def get_effective_amount(self):
+        """Returns the effective deduction amount (override or default)"""
+        if self.amount and self.amount > 0:
+            return self.amount
+        return self.deduction_type.default_amount
+    
+    def get_effective_max_deduction_amount(self):
+        """Returns the effective max deduction amount (override or default)"""
+        if self.max_deduction_amount and self.max_deduction_amount > 0:
+            return self.max_deduction_amount
+        return self.deduction_type.max_deduction_amount
     
     def __str__(self):
         return f"{self.employee.employee_id} - {self.deduction_type.deduction_name}"
+
 
 class TaxBracket(models.Model):
     """Tax brackets for progressive tax calculation"""
