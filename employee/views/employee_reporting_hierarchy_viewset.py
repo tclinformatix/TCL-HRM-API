@@ -47,9 +47,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
             request=request,
             action='READ',
             model_name='EmployeeReportingHierarchy',
-            record_id='all',
-            action='FETCH_ALL',
-            operation='Fetch all employee reporting hierarchies'
+            record_id='all'
         )
         
         return Response(serializer.data)
@@ -66,8 +64,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
                 request=request,
                 action='READ',
                 model_name='EmployeeReportingHierarchy',
-                record_id=pk,
-                operation='Fetch employee reporting hierarchy by ID'
+                record_id=pk
             )
             
             return Response(serializer.data)
@@ -98,8 +95,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
                 request=request,
                 action='READ',
                 model_name='EmployeeReportingHierarchy',
-                record_id=f'employee_{employee_id}',
-                operation='Fetch employee reporting hierarchy by employee ID'
+                record_id=f'employee_{employee_id}'
             )
             
             return Response(serializer.data)
@@ -128,8 +124,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
             request=request,
             action='READ',
             model_name='EmployeeReportingHierarchy',
-            record_id=f'subordinates_{manager_id}',
-            operation='Fetch subordinates for manager'
+            record_id=f'subordinates_{manager_id}'
         )
         
         return Response(serializer.data)
@@ -152,7 +147,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
             
             tree_node = {
                 'employee_id': employee_hierarchy.employee.employee_id,
-                'employee_name': employee_hierarchy.employee.employee_name,
+                'employee_name': employee_hierarchy.employee.employee_full_name(),
                 'hierarchy_level': employee_hierarchy.hierarchy_level,
                 'is_active': employee_hierarchy.is_active,
                 'subordinates': [build_tree(sub) for sub in subordinates],
@@ -168,8 +163,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
             request=request,
             action='READ',
             model_name='EmployeeReportingHierarchy',
-            record_id='hierarchy_tree',
-            operation='Fetch hierarchical tree structure of employees'
+            record_id='hierarchy_tree'
         )
         
         return Response(tree_data)
@@ -201,12 +195,12 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
                     action='CREATE',
                     model_name='EmployeeReportingHierarchy',
                     record_id=str(hierarchy.id),
-                    changes=serializer.data,
-                    operation='Create new employee reporting hierarchy '
+                    changes=serializer.data
                 )
                 
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            return Response(data={"error":serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
     
     @action(detail=True, methods=['put'])
     def update_hierarchy(self, request, pk=None):
@@ -232,8 +226,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
                         action='UPDATE',
                         model_name='EmployeeReportingHierarchy',
                         record_id=pk,
-                        changes=changes,
-                        operation='Update employee reporting hierarchy'
+                        changes=changes
                     )
                     
                     return Response(serializer.data)
@@ -259,8 +252,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
                     action='DELETE',
                     model_name='EmployeeReportingHierarchy',
                     record_id=pk,
-                    changes=hierarchy_data,
-                    operation='Delete employee reporting hierarchy'
+                    changes=hierarchy_data
                 )
                 
                 return Response(status=status.HTTP_204_NO_CONTENT)
@@ -433,7 +425,6 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
             manager__isnull=False
         ).values(
             'manager__employee_id', 
-            'manager__employee_name'
         ).annotate(
             subordinate_count=Count('id')
         ).order_by('-subordinate_count')[:5]
@@ -487,9 +478,9 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
             
             employees_by_level[level].append({
                 'employee_id': hierarchy.employee.employee_id,
-                'employee_name': hierarchy.employee.employee_name,
+                'employee_full_name': hierarchy.employee.employee_full_name(),
                 'manager_id': hierarchy.manager.employee_id if hierarchy.manager else None,
-                'manager_name': hierarchy.manager.employee_name if hierarchy.manager else None
+                'manager_full_name': hierarchy.manager.employee_full_name() if hierarchy.manager else None
             })
         
         # Log the read action

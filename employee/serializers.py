@@ -885,24 +885,12 @@ class EmployeeReportingHierarchySerializer(serializers.ModelSerializer):
         hierarchy_level = data.get('hierarchy_level', 1)
         
         # Employee cannot report to themselves
-        if manager and employee and manager.id == employee.id:
+        if manager and employee and manager.employee_id == employee.employee_id:
             raise serializers.ValidationError("Employee cannot report to themselves")
         
-        # Hierarchy level validation
+        # Hierarchy level validation (basic validation only)
         if hierarchy_level < 1:
             raise serializers.ValidationError("Hierarchy level must be at least 1")
-        
-        # If manager is provided, validate hierarchy level consistency
-        if manager:
-            # Get manager's hierarchy level
-            manager_hierarchy = EmployeeReportingHierarchy.objects.filter(
-                employee=manager, is_active=True
-            ).first()
-            
-            if manager_hierarchy and hierarchy_level >= manager_hierarchy.hierarchy_level:
-                raise serializers.ValidationError(
-                    f"Employee hierarchy level ({hierarchy_level}) must be lower than manager's level ({manager_hierarchy.hierarchy_level})"
-                )
         
         # Check for circular reporting relationships
         if manager and self._would_create_circular_reporting(employee, manager):
@@ -919,15 +907,15 @@ class EmployeeReportingHierarchySerializer(serializers.ModelSerializer):
         visited = set()
         
         while current_manager:
-            if current_manager.id in visited:
+            if current_manager.employee_id in visited:
                 # Circular dependency detected in existing structure
                 return True
             
-            if current_manager.id == employee.id:
+            if current_manager.employee_id == employee.employee_id:
                 # Manager reports to employee
                 return True
             
-            visited.add(current_manager.id)
+            visited.add(current_manager.employee_id)
             
             # Get the next level manager
             next_hierarchy = EmployeeReportingHierarchy.objects.filter(
