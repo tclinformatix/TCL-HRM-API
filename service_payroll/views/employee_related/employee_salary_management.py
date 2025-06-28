@@ -4,7 +4,7 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated,AllowAny
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
@@ -15,7 +15,7 @@ class EmployeeSalaryManagementViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     Advanced operations for employee salary management including salary calculations and reports.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
 
     @action(detail=False, methods=['get'])
     def get_employee_salary_breakdown(self, request):
@@ -68,8 +68,8 @@ class EmployeeSalaryManagementViewSet(AuditLogMixin, viewsets.ViewSet):
 
             # Calculate breakdown
             base_salary = salary_assignment.actual_base_salary
-            total_allowances = sum(allowance.amount for allowance in allowances)
-            total_deductions = sum(deduction.amount for deduction in deductions)
+            total_allowances = sum(allowance.amount if allowance.amount>0 else allowance.allowance_type.default_amount for allowance in allowances)
+            total_deductions = sum(deduction.amount if deduction.amount>0 else deduction.deduction_type.default_amount for deduction in deductions)
             gross_salary = base_salary + total_allowances
             net_salary = gross_salary - total_deductions
 
@@ -86,15 +86,15 @@ class EmployeeSalaryManagementViewSet(AuditLogMixin, viewsets.ViewSet):
                 'allowances': [
                     {
                         'id': allowance.id,
-                        'type': allowance.allowance_type.allowance_type.allowance_name,
-                        'amount': float(allowance.amount)
+                        'type': "Overridden" if allowance.amount > 0 else allowance.allowance_type.allowance_name,
+                        'amount': float(allowance.amount) if allowance.amount>0 else float(allowance.allowance_type.default_amount)
                     } for allowance in allowances
                 ],
                 'deductions': [
                     {
                         'id': deduction.id,
-                        'type': deduction.deduction_type.deduction_type.deduction_name,
-                        'amount': float(deduction.amount)
+                        'type': "Overridden" if deduction.amount else deduction.deduction_type.deduction_name,
+                        'amount': float(deduction.amount) if deduction.amount>0 else float(deduction.deduction_type.default_amount)
                     } for deduction in deductions
                 ],
                 'totals': {

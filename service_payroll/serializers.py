@@ -857,7 +857,8 @@ class EmployeeAllowanceSerializer(serializers.ModelSerializer):
         model = EmployeeAllowance
         fields = [
             'id', 'employee', 'employee_name', 'employee_full_name',
-            'allowance_type', 'allowance_name', 'allowance_code', 'is_taxable', 'effective_from', 'effective_to', 'is_active', 'remarks',
+            'allowance_type', 'allowance_name', 'allowance_code', 'is_taxable',
+            'amount','effective_from', 'effective_to', 'is_active', 'remarks',
             'created_at', 'updated_at'
         ]
     
@@ -879,12 +880,24 @@ class EmployeeAllowanceSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "Effective to date cannot be before effective from date."
             )
-        
-        if amount and amount <= 0:
+
+        if amount < 0:
             raise serializers.ValidationError(
-                "Allowance amount must be greater than zero."
+                "Amount cannot be less than 0"
             )
         
+        return data
+    
+    def to_representation(self, instance):
+        """Override to show computed amount in responses"""
+        data = super().to_representation(instance)
+        
+        # Show the effective amount (override or default)
+        if instance.amount and instance.amount > 0:
+            data['amount'] = instance.amount
+        else:
+            data['amount'] = instance.allowance_type.default_amount
+            
         return data
 
 
@@ -907,7 +920,7 @@ class EmployeeDeductionSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'employee', 'employee_name', 'employee_full_name',
             'deduction_type', 'deduction_name', 'deduction_code', 'deduction_category',
-            'amount', 'effective_from', 'effective_to', 'is_active', 'remarks',
+            'amount', 'max_deduction_amount', 'effective_from', 'effective_to', 'is_active', 'remarks',
             'created_at', 'updated_at'
         ]
     
@@ -924,16 +937,41 @@ class EmployeeDeductionSerializer(serializers.ModelSerializer):
         effective_from = data.get('effective_from')
         effective_to = data.get('effective_to')
         amount = data.get('amount')
+        max_deduction_amount = data.get('max_deduction_amount')
+        deduction_type = data.get('deduction_type')
         
         if effective_to and effective_to < effective_from:
             raise serializers.ValidationError(
                 "Effective to date cannot be before effective from date."
             )
         
-        if amount and amount <= 0:
+        if amount and amount < 0:
             raise serializers.ValidationError(
-                "Deduction amount must be greater than zero."
+                "Amount cannot be less than 0"
             )
+        
+        # Determine effective amounts for validation
+        effective_amount = amount if amount and amount > 0 else (deduction_type.default_amount if deduction_type else 0)
+        effective_max_amount = max_deduction_amount if max_deduction_amount is not None else (deduction_type.max_deduction_amount if deduction_type else None)
+        
+        if effective_max_amount and effective_amount > effective_max_amount:
+            raise serializers.ValidationError(
+                "Deduction amount cannot exceed maximum deduction amount"
+            )
+        
+        return data
+    
+    def to_representation(self, instance):
+        """Override to show computed amounts in responses"""
+        data = super().to_representation(instance)
+        
+        # Show effective amounts (override or default)
+        data['amount'] = instance.get_effective_amount()
+        data['max_deduction_amount'] = instance.get_effective_max_deduction_amount()
+        
+        # Add additional computed fields for clarity
+        data['effective_amount'] = instance.get_effective_amount()
+        data['effective_max_deduction_amount'] = instance.get_effective_max_deduction_amount()
         
         return data
 
