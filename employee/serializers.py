@@ -864,17 +864,31 @@ class EmployeeReportingHierarchySerializer(serializers.ModelSerializer):
     """
     Serializer for Employee Reporting Hierarchy with complete validation
     """
-    employee_name = serializers.CharField(source='employee.employee_name', read_only=True)
-    employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
-    manager_name = serializers.CharField(source='manager.employee_name', read_only=True)
-    manager_id_display = serializers.CharField(source='manager.employee_id', read_only=True)
+    employee_full_name=serializers.SerializerMethodField()
+    manager_full_name = serializers.SerializerMethodField()
     
     class Meta:
         model = EmployeeReportingHierarchy
         fields = [
             'id', 'employee', 'manager', 'hierarchy_level', 'is_active',
-            'employee_name', 'employee_id_display', 'manager_name', 'manager_id_display'
+            'employee_full_name', 'manager_full_name'
         ]
+    
+    def get_employee_full_name(self, obj):
+        """Get employee full name"""
+        if obj.employee:
+            employee=EmployeeBasicInformation.objects.get(employee_id=obj.employee)
+            return employee.employee_full_name()
+        else:
+            return str(obj.employee)
+        
+    def get_manager_full_name(self, obj):
+        """Get manager full name"""
+        if obj.manager:
+            manager=EmployeeBasicInformation.objects.get(employee_id=obj.manager)
+            return manager.employee_full_name()
+        else:
+            return str(obj.manager)
     
     def validate(self, data):
         """
@@ -931,17 +945,29 @@ class EmployeeReportingHierarchyListSerializer(serializers.ModelSerializer):
     """
     Simplified serializer for listing reporting hierarchies
     """
-    employee_name = serializers.CharField(source='employee.employee_name', read_only=True)
-    employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
-    manager_name = serializers.CharField(source='manager.employee_name', read_only=True)
-    manager_id_display = serializers.CharField(source='manager.employee_id', read_only=True)
+    employee_full_name=serializers.SerializerMethodField()
+    manager_full_name = serializers.SerializerMethodField()
     
+        
     class Meta:
         model = EmployeeReportingHierarchy
         fields = [
             'id', 'employee', 'manager', 'hierarchy_level', 'is_active',
-            'employee_name', 'employee_id_display', 'manager_name', 'manager_id_display'
+            'employee_full_name', 'manager_full_name'
         ]
+    
+    def get_employee_full_name(self, obj):
+        """Get employee full name"""
+        if obj.employee:
+            employee=EmployeeBasicInformation.objects.get(employee_id=obj.employee)
+            return employee.employee_full_name()
+        
+    def get_manager_full_name(self, obj):
+        """Get manager full name"""
+        if obj.manager:
+            manager=EmployeeBasicInformation.objects.get(employee_id=obj.manager)
+            return manager.employee_full_name()
+
 
 
 class EmployeeHierarchyTreeSerializer(serializers.Serializer):
