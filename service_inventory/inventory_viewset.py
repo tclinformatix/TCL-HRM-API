@@ -17,6 +17,9 @@ import qrcode
 import io
 import base64
 from django.http import HttpResponse
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 
@@ -1510,11 +1513,7 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({
                 "error": str(e)
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-from django.db.models import Q
 
-import logging
-
-logger = logging.getLogger(__name__)
 
 
 class ItemAssignmentViewSet(AuditLogMixin, viewsets.ViewSet):
