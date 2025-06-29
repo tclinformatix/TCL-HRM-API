@@ -43,6 +43,9 @@ class Action(models.Model):
         ('import', 'Import'),
         ('approve', 'Approve'),
         ('reject', 'Reject'),
+        ('analysis', 'Analysis'),
+        ('generate', 'Generate'),
+        ('preview', 'Preview'),
     )
 
     name = models.CharField(max_length=10, choices=CHOICE_LIST, null=False, blank=False, unique=True)

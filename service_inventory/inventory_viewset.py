@@ -17,6 +17,9 @@ import qrcode
 import io
 import base64
 from django.http import HttpResponse
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 
@@ -552,61 +555,128 @@ class ItemViewset(AuditLogMixin, viewsets.ViewSet):
     def create_item(self, request, pk=None):
         """Create an item under a store and category"""
         try:
+            print(f"DEBUG: Received request data: {request.data}")  # Debug log
+            
             # Get store and category from request data
             store_id = request.data.get('store_id') or request.data.get('store') or request.query_params.get('store_id')
             category_id = request.data.get('category_id') or request.data.get('category') or request.query_params.get('category_id')
             
+            print(f"DEBUG: Extracted store_id: {store_id}, category_id: {category_id}")  # Debug log
+            
             # Validate required fields
             if not store_id:
                 return Response({
-                    "error": "Store id is required"
+                    "success": False,
+                    "error": "Store id is required",
+                    "field_errors": {"store": ["Store is required"]}
                 }, status=status.HTTP_400_BAD_REQUEST)
             
             if not category_id:
                 return Response({
-                    "error": "Category id is required"
+                    "success": False,
+                    "error": "Category id is required",
+                    "field_errors": {"category": ["Category is required"]}
                 }, status=status.HTTP_400_BAD_REQUEST)
             
             # Verify store exists and is active
-            store = get_object_or_404(Store, pk=store_id, is_active=True)
+            try:
+                store = Store.objects.get(pk=store_id, is_active=True)
+                print(f"DEBUG: Found store: {store.name}")  # Debug log
+            except Store.DoesNotExist:
+                return Response({
+                    "success": False,
+                    "error": "Store not found or inactive",
+                    "field_errors": {"store": ["Invalid store selected"]}
+                }, status=status.HTTP_400_BAD_REQUEST)
             
             # Verify category exists
-            category = get_object_or_404(Category, pk=category_id)
+            try:
+                category = Category.objects.get(pk=category_id)
+                print(f"DEBUG: Found category: {category.name}")  # Debug log
+            except Category.DoesNotExist:
+                return Response({
+                    "success": False,
+                    "error": "Category not found",
+                    "field_errors": {"category": ["Invalid category selected"]}
+                }, status=status.HTTP_400_BAD_REQUEST)
             
             # Prepare data for serializer
             item_data = request.data.copy()
-            item_data['store'] = store_id
-            item_data['category'] = category_id
+            
+            # Ensure we're using the correct field names for the serializer
+            item_data['store'] = int(store_id)
+            item_data['category'] = int(category_id)
+            
+            # Clean up and validate numeric fields
+            try:
+                if 'total_quantity' in item_data:
+                    item_data['total_quantity'] = int(item_data['total_quantity']) if item_data['total_quantity'] != '' else 0
+                if 'quantity_available' in item_data:
+                    item_data['quantity_available'] = int(item_data['quantity_available']) if item_data['quantity_available'] != '' else 0
+            except (ValueError, TypeError) as e:
+                return Response({
+                    "success": False,
+                    "error": "Invalid quantity values",
+                    "field_errors": {"quantity": ["Quantities must be valid numbers"]}
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            print(f"DEBUG: Prepared item_data: {item_data}")  # Debug log
             
             # Create the item
             serializer = ItemSerializer(data=item_data)
             if serializer.is_valid():
-                with transaction.atomic():
-                    item = serializer.save()
-                    
-                    # Log the create action
-                    self.log_action(
-                        request=request,
-                        action='CREATE',
-                        model_name='Item',
-                        record_id=str(item.id),
-                        changes=serializer.data
-                    )
-                    
+                try:
+                    with transaction.atomic():
+                        item = serializer.save()
+                        
+                        print(f"DEBUG: Item created successfully: {item.id}")  # Debug log
+                        
+                        # Log the create action
+                        self.log_action(
+                            request=request,
+                            action='CREATE',
+                            model_name='Item',
+                            record_id=str(item.id),
+                            changes=serializer.data
+                        )
+                        
+                        return Response({
+                            'success': True,
+                            'message': 'Item created successfully',
+                            'item': serializer.data
+                        }, status=status.HTTP_201_CREATED)
+                except Exception as save_error:
+                    print(f"DEBUG: Error saving item: {str(save_error)}")  # Debug log
                     return Response({
-                        'success': True,
-                        'message': 'Item created successfully',
-                        'item': serializer.data
-                    }, status=status.HTTP_201_CREATED)
+                        "success": False,
+                        "error": f"Failed to save item: {str(save_error)}"
+                    }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
             else:
+                print(f"DEBUG: Serializer validation errors: {serializer.errors}")  # Debug log
+                
+                # Format errors for frontend
+                formatted_errors = {}
+                for field, errors in serializer.errors.items():
+                    if field == 'non_field_errors':
+                        formatted_errors['general'] = errors
+                    else:
+                        formatted_errors[field] = errors
+                
                 return Response({
                     'success': False,
                     'error': 'Validation failed',
-                    'errors': serializer.errors
+                    'errors': formatted_errors,
+                    'details': serializer.errors
                 }, status=status.HTTP_400_BAD_REQUEST)
                 
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            print(f"DEBUG: Unexpected error in create_item: {str(e)}")  # Debug log
+            import traceback
+            traceback.print_exc()
+            return Response({
+                "success": False,
+                "error": f"Unexpected error: {str(e)}"
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @action(detail=True, methods=['patch'], url_path='update-item')
     def update_item(self, request, pk=None):
@@ -729,6 +799,7 @@ class ItemViewset(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    
     @action(detail=False, methods=['get'], url_path='get-by-store')
     def fetch_by_store(self, request):
         """Fetch all items for a specific store"""
@@ -919,6 +990,66 @@ class ItemViewset(AuditLogMixin, viewsets.ViewSet):
                 'error': f'Failed to scan QR code: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @action(detail=True, methods=['get'], url_path='download-qr')
+    def download_qr_code(self, request, pk=None):
+        """Download QR code for an item as PNG file"""
+        try:
+            store_id = request.query_params.get('store_id', None)
+            
+            if not store_id:
+                return Response({
+                    "error": "Store id is required"
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Verify store exists and is active
+            store = get_object_or_404(Store, pk=store_id, is_active=True)
+            
+            # Get item for this store
+            item = get_object_or_404(Item, pk=pk, store_id=store_id, is_active=True)
+            
+            # Create QR code data (item ID for scanning)
+            qr_data = f"ITEM:{item.id}"
+            
+            # Generate QR code
+            qr = qrcode.QRCode(
+                version=1,
+                error_correction=qrcode.constants.ERROR_CORRECT_L,
+                box_size=10,
+                border=4,
+            )
+            qr.add_data(qr_data)
+            qr.make(fit=True)
+            
+            # Create QR code image
+            qr_image = qr.make_image(fill_color="black", back_color="white")
+            
+            # Save image to buffer
+            buffer = io.BytesIO()
+            qr_image.save(buffer, format='PNG')
+            buffer.seek(0)
+            
+            # Log the action
+            self.log_action(
+                request=request,
+                action='QR_DOWNLOAD',
+                model_name='Item',
+                record_id=pk
+            )
+            
+            # Create filename
+            filename = f"item_{item.id}_{item.name.replace(' ', '_')}_qr.png"
+            
+            # Return file response
+            response = HttpResponse(buffer.getvalue(), content_type='image/png')
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            
+            return response
+            
+        except Exception as e:
+            return Response({
+                'error': f'Failed to download QR code: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            
     @action(detail=False, methods=['get'], url_path='item-info')
     def get_item_info(self, request):
         """Get item information by item ID (alternative to QR scan)"""
@@ -1337,11 +1468,52 @@ class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         
         pass
-from django.db.models import Q
 
-import logging
+    @action(detail=True, methods=['delete'], url_path='delete-request')
+    def delete_request(self, request, pk=None):
+        """Delete an existing item request"""
+        try:
+            item_request = get_object_or_404(ItemRequest, pk=pk)
+            
+            # Only allow deletion of pending requests
+            if item_request.status != 'pending':
+                return Response({
+                    "error": f"Only pending requests can be deleted. Current status: '{item_request.status}'"
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Store data for logging before deletion
+            request_data = self.get_serializer(item_request).data
+            
+            with transaction.atomic():
+                # Log the deletion action before actually deleting
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='ItemRequest',
+                    record_id=pk,
+                    changes={
+                        'deleted_request': request_data
+                    }
+                )
+                
+                # Delete the item request
+                item_request.delete()
+            
+            return Response({
+                'success': True,
+                'message': 'Item request deleted successfully',
+                'deleted_request_id': pk
+            }, status=status.HTTP_200_OK)
+            
+        except ItemRequest.DoesNotExist:
+            return Response({
+                "error": "Item request not found"
+            }, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({
+                "error": str(e)
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-logger = logging.getLogger(__name__)
 
 
 class ItemAssignmentViewSet(AuditLogMixin, viewsets.ViewSet):

@@ -1,83 +1,27 @@
+import os
+
+from django.db import transaction, IntegrityError
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
-from django.db import transaction, IntegrityError
-from audit.models import CRUDLog
+
 from employee.models import EmployeeBasicInformation
-from django_countries.fields import Country
 from .models import (
     Industry, Company, CompanyLocation,
-    CompanyDepartment, Designation,EmployeeIDCreationSettings,
+    CompanyDepartment, Designation, EmployeeIDCreationSettings,
     DepartmentType
 )
 from .serializers import (
     EmployeeIDCreationSettingsSerializer, IndustrySerializer, CompanyLocationSerializer,
     CompanyDepartmentSerializer,
     DesignationSerializer,
-    DepartmentTypeSerializer
+    DepartmentTypeSerializer, CompanySerializer
 )
-import os
-from django.db.models import Q,Count
+from .utils_audit import AuditLogMixin
 
-class AuditLogMixin:
-    """Mixin to add audit logging functionality to viewsets"""
-    
-    def log_action(self, action, instance=None, changes=None):
-        """Create an audit log entry"""
-        # Skip logging for anonymous users (when using AllowAny)
-        if not self.request.user.is_authenticated:
-            return
-            
-        model_name = instance.__class__.__name__ if instance else self.queryset.model.__name__
-        record_id = str(instance.pk) if instance else None
-        
-        ip_address = self.request.META.get('REMOTE_ADDR')
-        user_agent = self.request.META.get('HTTP_USER_AGENT', '')
-        
-        CRUDLog.objects.create(
-            user=self.request.user,
-            action=action,
-            model_name=model_name,
-            record_id=record_id,
-            ip_address=ip_address,
-            user_agent=user_agent,
-            changes=changes
-        )
-    
-    def make_json_serializable(self, data):
-        """
-        Recursively convert data to JSON serializable types
-        Handles special cases like Country fields
-        """
-        if data is None:
-            return None
-            
-        if isinstance(data, dict):
-            return {key: self.make_json_serializable(value) for key, value in data.items()}
-        elif isinstance(data, list):
-            return [self.make_json_serializable(item) for item in data]
-        elif isinstance(data, Country):
-            return str(data)
-        elif hasattr(data, '__dict__'):
-            # Handle model instances by getting their string representation
-            return str(data)
-        else:
-            # For basic types, just return as is
-            return data
-    
-    def get_changes_dict(self, old_instance, new_data):
-        """Get dictionary of changes between old and new data"""
-        changes = {}
-        for key, new_value in new_data.items():
-            old_value = getattr(old_instance, key, None)
-            if old_value != new_value:
-                changes[key] = {
-                    'old': str(old_value) if old_value is not None else None,
-                    'new': str(new_value) if new_value is not None else None
-                }
-        return changes
 
 class IndustryViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -95,7 +39,12 @@ class IndustryViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         industries = Industry.objects.all().order_by('-pk')
         serializer = IndustrySerializer(industries, many=True)
-        self.log_action('READ')
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='Industry',
+            record_id='All'
+        )
         return Response(serializer.data, status=status.HTTP_200_OK)
     
     @action(detail=True, methods=['GET'], url_path='fetch-industry', url_name='fetch-industry')
@@ -106,7 +55,12 @@ class IndustryViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             industry = Industry.objects.get(pk=pk)
             serializer = IndustrySerializer(industry)
-            self.log_action('READ', industry)
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='Industry',
+                record_id=industry.pk
+            )
             return Response(serializer.data, status=status.HTTP_200_OK)
         except Industry.DoesNotExist:
             return Response({'error': 'Industry not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -121,7 +75,13 @@ class IndustryViewSet(AuditLogMixin, viewsets.ViewSet):
             try:
                 with transaction.atomic():
                     instance = serializer.save()
-                    self.log_action('CREATE', instance, serializer.data)
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='Industry',
+                        record_id=instance.pk if instance else None,
+                        changes=serializer.data
+                    )
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
             except IntegrityError as e:
                 return Response({'error': 'Duplicate industry name'}, status=status.HTTP_400_BAD_REQUEST)
@@ -138,9 +98,15 @@ class IndustryViewSet(AuditLogMixin, viewsets.ViewSet):
             serializer = IndustrySerializer(industry, data=request.data)
             if serializer.is_valid():
                 with transaction.atomic():
-                    changes = self.get_changes_dict(industry, serializer.validated_data)
+                    changes = self._get_changes(old_data, serializer.validated_data)
                     instance = serializer.save()
-                    self.log_action('UPDATE', instance, changes)
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='Industry',
+                        record_id=industry.pk,
+                        changes=changes
+                    )
                 return Response(serializer.data, status=status.HTTP_200_OK)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except Industry.DoesNotExist:
@@ -155,7 +121,13 @@ class IndustryViewSet(AuditLogMixin, viewsets.ViewSet):
             industry = Industry.objects.get(pk=pk)
             industry_data = IndustrySerializer(industry).data
             with transaction.atomic():
-                self.log_action('DELETE', industry, industry_data)
+                self.log_action(
+                        request=request,
+                        action='DELETE',
+                        model_name='Industry',
+                        record_id=pk,
+                        changes=industry_data
+                    )
                 industry.delete()
             return Response({'message': 'Industry deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
         except Industry.DoesNotExist:
@@ -178,7 +150,12 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         
         companies = Company.objects.all().order_by('-pk')
         serializer = CompanySerializer(companies, many=True,context={'request': request})
-        self.log_action('READ', changes={'count': companies.count()})
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='Company',
+            record_id='All'
+        )
         return Response(serializer.data, status=status.HTTP_200_OK)
     
     @action(detail=True, methods=['GET'], url_path='fetch-company', url_name='fetch-company')
@@ -191,7 +168,12 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             company = Company.objects.get(pk=pk)
             serializer = CompanySerializer(company,context={'request': request})
-            self.log_action('READ', company)
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='Company',
+                record_id=pk
+            )
             return Response(serializer.data, status=status.HTTP_200_OK)
         except Company.DoesNotExist:
             return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -201,8 +183,6 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         Creates a new company.
         """
-        from .serializers import CompanySerializer
-        
         serializer = CompanySerializer(data=request.data,context={'request': request})
         
         if not serializer.is_valid():
@@ -225,7 +205,13 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Log action with JSON-safe data
                 simple_data = self.make_json_serializable(serializer.data)
-                self.log_action('CREATE', instance, simple_data)
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='Company',
+                    record_id=instance.pk,
+                    changes=simple_data
+                )
                 
                 # Return the created instance
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
@@ -246,16 +232,20 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         Updates an existing company.
         """
-        from .serializers import CompanySerializer
-        
         try:
             company = Company.objects.get(pk=pk)
             serializer = CompanySerializer(company, data=request.data,context={'request': request})
             if serializer.is_valid():
                 with transaction.atomic():
-                    changes = self.get_changes_dict(company, serializer.validated_data)
+                    changes = self._get_changes(CompanySerializer(company).data, serializer.validated_data)
                     instance = serializer.save()
-                    self.log_action('UPDATE', instance, changes)
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='Company',
+                        record_id=instance.pk,
+                        changes=changes
+                    )
                 return Response(serializer.data, status=status.HTTP_200_OK)
             return Response(
                 {
@@ -291,7 +281,13 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
             
             with transaction.atomic():
                 # Log action with simplified data
-                self.log_action('DELETE', company, company_data)
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='Company',
+                    record_id=pk,
+                    changes=company_data
+                )
                 if company.logo:
                     path = company.logo.path
                     if os.path.isfile(path):
@@ -342,9 +338,11 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         locations = CompanyLocation.objects.all().order_by('-pk')
         serializer = CompanyLocationSerializer(locations, many=True)
-        self.log_action('READ')
+        self.log_action(
+            request=request,action="READ",record_id="All",model_name='CompanyLocation'
+        )
         return Response(serializer.data, status=status.HTTP_200_OK)
-    
+
     @action(detail=True, methods=['GET'], url_path='fetch-location', url_name='fetch-location')
     def fetch_location(self, request, pk=None):
         """
@@ -353,7 +351,12 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             location = CompanyLocation.objects.get(pk=pk)
             serializer = CompanyLocationSerializer(location)
-            self.log_action('READ', location)
+            self.log_action(
+                    request=request,
+                    action='READ',
+                    model_name='CompanyLocation',
+                    record_id=location.pk,
+            )
             return Response(serializer.data, status=status.HTTP_200_OK)
         except CompanyLocation.DoesNotExist:
             return Response({'error': 'Location not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -368,7 +371,12 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
             try:
                 with transaction.atomic():
                     instance = serializer.save()
-                    self.log_action('CREATE', instance, serializer.data)
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='CompanyLocation',
+                        record_id=instance.pk,
+                    )
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
             except IntegrityError as e:
                 return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -384,9 +392,15 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
             serializer = CompanyLocationSerializer(location, data=request.data)
             if serializer.is_valid():
                 with transaction.atomic():
-                    changes = self.get_changes_dict(location, serializer.validated_data)
+                    changes = self._get_changes(CompanyLocationSerializer(location).data, serializer.validated_data)
                     instance = serializer.save()
-                    self.log_action('UPDATE', instance, changes)
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='CompanyLocation',
+                        record_id=location.pk,
+                        changes=changes
+                    )
                 return Response(serializer.data, status=status.HTTP_200_OK)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except CompanyLocation.DoesNotExist:
@@ -401,7 +415,13 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
             location = CompanyLocation.objects.get(pk=pk)
             location_data = CompanyLocationSerializer(location).data
             with transaction.atomic():
-                self.log_action('DELETE', location, location_data)
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='CompanyLocation',
+                    record_id=location.pk,
+                    changes=location_data
+                )
                 location.delete()
             return Response({'message': 'Location deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
         except CompanyLocation.DoesNotExist:
@@ -423,24 +443,34 @@ class CompanyDepartmentTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         department_types = DepartmentType.objects.all().order_by('-pk')
         serializer = DepartmentTypeSerializer(department_types, many=True)
-        self.log_action('READ')
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='DepartmentType',
+            record_id="All",
+        )
         return Response(serializer.data, status=status.HTTP_200_OK)
     
     @action(detail=True, methods=['GET'], url_path='fetch-department-type', url_name='fetch-department-type')
-    def fetch_department(self, request, pk=None):
+    def fetch_department_type(self, request, pk=None):
         """
         Retrieves a single department type by ID.
         """
         try:
             department_type = DepartmentType.objects.get(pk=pk)
             serializer = DepartmentTypeSerializer(department_type)
-            self.log_action('READ', department_type)
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='DepartmentType',
+                record_id=department_type.pk
+            )
             return Response(serializer.data, status=status.HTTP_200_OK)
         except CompanyDepartment.DoesNotExist:
             return Response({'error': 'Department Type not found'}, status=status.HTTP_404_NOT_FOUND)
     
     @action(detail=False, methods=['POST'], url_path='create', url_name='create')
-    def create_department(self, request):
+    def create_department_type(self, request):
         """
         Creates a new department type.
         """
@@ -449,14 +479,20 @@ class CompanyDepartmentTypeViewSet(AuditLogMixin, viewsets.ViewSet):
             try:
                 with transaction.atomic():
                     instance = serializer.save()
-                    self.log_action('CREATE', instance, serializer.data)
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='DepartmentType',
+                        record_id=instance.pk,
+                        changes=serializer.validated_data
+                    )
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
             except IntegrityError as e:
                 return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
     @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
-    def update_department(self, request, pk=None):
+    def update_department_type(self, request, pk=None):
         """
         Updates an existing department type.
         """
@@ -465,16 +501,22 @@ class CompanyDepartmentTypeViewSet(AuditLogMixin, viewsets.ViewSet):
             serializer = DepartmentTypeSerializer(department_type, data=request.data)
             if serializer.is_valid():
                 with transaction.atomic():
-                    changes = self.get_changes_dict(department_type, serializer.validated_data)
+                    changes = self._get_changes(DepartmentTypeSerializer(department_type).data, serializer.validated_data)
                     instance = serializer.save()
-                    self.log_action('UPDATE', instance, changes)
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='DepartmentType',
+                        record_id=department_type.pk,
+                        changes=changes
+                    )
                 return Response(serializer.data, status=status.HTTP_200_OK)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except CompanyDepartment.DoesNotExist:
             return Response({'error': 'Department Type not found'}, status=status.HTTP_404_NOT_FOUND)
     
     @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
-    def delete_department(self, request, pk=None):
+    def delete_department_type(self, request, pk=None):
         """
         Deletes a department type.
         """
@@ -482,7 +524,13 @@ class CompanyDepartmentTypeViewSet(AuditLogMixin, viewsets.ViewSet):
             department_type = DepartmentType.objects.get(pk=pk)
             department_type_data = DepartmentTypeSerializer(department_type).data
             with transaction.atomic():
-                self.log_action('DELETE', department_type, department_type_data)
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='DepartmentType',
+                    record_id=department_type.pk,
+                    changes=department_type_data
+                )
                 department_type.delete()
             return Response({'message': 'Department Type deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
         except CompanyDepartment.DoesNotExist:
@@ -504,7 +552,12 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         departments = CompanyDepartment.objects.all().order_by('-pk')
         serializer = CompanyDepartmentSerializer(departments, many=True)
-        self.log_action('READ')
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='CompanyDepartment',
+            record_id="All"
+        )
         return Response(serializer.data, status=status.HTTP_200_OK)
     
     @action(detail=True, methods=['GET'], url_path='fetch-department', url_name='fetch-department')
@@ -515,7 +568,12 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             department = CompanyDepartment.objects.get(pk=pk)
             serializer = CompanyDepartmentSerializer(department)
-            self.log_action('READ', department)
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='CompanyDepartment',
+                record_id=department.pk
+            )
             return Response(serializer.data, status=status.HTTP_200_OK)
         except CompanyDepartment.DoesNotExist:
             return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -530,7 +588,12 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
             try:
                 with transaction.atomic():
                     instance = serializer.save()
-                    self.log_action('CREATE', instance, serializer.data)
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='CompanyDepartment',
+                        record_id=instance.pk
+                    )
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
             except IntegrityError as e:
                 return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -546,9 +609,15 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
             serializer = CompanyDepartmentSerializer(department, data=request.data)
             if serializer.is_valid():
                 with transaction.atomic():
-                    changes = self.get_changes_dict(department, serializer.validated_data)
+                    changes = self._get_changes(CompanyDepartmentSerializer(department).data, serializer.validated_data)
                     instance = serializer.save()
-                    self.log_action('UPDATE', instance, changes)
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='CompanyDepartment',
+                        record_id=instance.pk,
+                        changes=changes
+                    )
                 return Response(serializer.data, status=status.HTTP_200_OK)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except CompanyDepartment.DoesNotExist:
@@ -563,7 +632,13 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
             department = CompanyDepartment.objects.get(pk=pk)
             department_data = CompanyDepartmentSerializer(department).data
             with transaction.atomic():
-                self.log_action('DELETE', department, department_data)
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='CompanyDepartment',
+                    record_id=department.pk,
+                    changes=department_data
+                )
                 department.delete()
             return Response({'message': 'Department deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
         except CompanyDepartment.DoesNotExist:
@@ -629,7 +704,12 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                     } if emp.employee_working_location else None
                 })
             
-            self.log_action('READ', department, {'operation': 'get_employees', 'count': len(employees_data)})
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='CompanyDepartment, EmployeeBasicInformation',
+                record_id=department.pk
+            )
             return Response({
                 'department': {
                     'id': department.id,
@@ -666,7 +746,12 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                     'department_specific': designation.department == department
                 })
             
-            self.log_action('READ', department, {'operation': 'get_available_designations'})
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='CompanyDepartment, Designation',
+                record_id=department.pk
+            )
             return Response({
                 'department': department.name,
                 'designations': designations_data
@@ -760,7 +845,13 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                 }
                 
                 if request.user.is_authenticated:
-                    self.log_action('UPDATE', employee, log_changes)
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='CompanyDepartment, EmployeeBasicInformation, Designation',
+                        record_id=f"CompanyDepartment Record: {department.pk}, EmployeeBasicInformation: {employee.employee_id}, Designation: {designation.pk}",
+                        changes=log_changes
+                    )
                 
                 return Response({
                     'message': 'Employee assigned to department successfully',
@@ -913,7 +1004,13 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                 }
                 
                 if request.user.is_authenticated:
-                    self.log_action('UPDATE', department, log_changes)
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='CompanyDepartment, EmployeeBasicInformation',
+                        record_id=department.pk,
+                        changes=log_changes
+                    )
                 
                 # Prepare response
                 assignment_message = f'department {department.name}'
@@ -984,7 +1081,12 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         designations = Designation.objects.all().order_by('-pk')
         serializer = DesignationSerializer(designations, many=True)
-        self.log_action('READ')
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='Designation',
+            record_id='All'
+        )
         return Response(serializer.data, status=status.HTTP_200_OK)
     
     @action(detail=True, methods=['GET'], url_path='fetch-designation', url_name='fetch-designation')
@@ -995,7 +1097,12 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             designation = Designation.objects.get(pk=pk)
             serializer = DesignationSerializer(designation)
-            self.log_action('READ', designation)
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='Designation',
+                record_id=designation.pk
+            )
             return Response(serializer.data, status=status.HTTP_200_OK)
         except Designation.DoesNotExist:
             return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -1010,7 +1117,12 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
             try:
                 with transaction.atomic():
                     instance = serializer.save()
-                    self.log_action('CREATE', instance, serializer.data)
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='Designation',
+                        record_id=instance.pk
+                    )
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
             except IntegrityError as e:
                 return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -1026,9 +1138,15 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
             serializer = DesignationSerializer(designation, data=request.data)
             if serializer.is_valid():
                 with transaction.atomic():
-                    changes = self.get_changes_dict(designation, serializer.validated_data)
+                    changes = self._get_changes(DesignationSerializer(designation).data, serializer.validated_data)
                     instance = serializer.save()
-                    self.log_action('UPDATE', instance, changes)
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='Designation',
+                        record_id=designation.pk,
+                        changes=changes
+                    )
                 return Response(serializer.data, status=status.HTTP_200_OK)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except Designation.DoesNotExist:
@@ -1043,7 +1161,13 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
             designation = Designation.objects.get(pk=pk)
             designation_data = DesignationSerializer(designation).data
             with transaction.atomic():
-                self.log_action('DELETE', designation, designation_data)
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='Designation',
+                    record_id=designation.pk,
+                    changes=designation_data
+                )
                 designation.delete()
             return Response({'message': 'Designation deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
         except Designation.DoesNotExist:
@@ -1076,11 +1200,16 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee.employee_designation = designation
                 employee.save()
                 
-                self.log_action('UPDATE', employee, {
-                    'operation': 'assign_employee_designation',
-                    'old_designation': old_designation.title if old_designation else None,
-                    'new_designation': designation.title
-                })
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='Designation, Employee Basic Information',
+                    record_id=f"Designation {designation_id}, Employee {employee_id}",
+                    changes={
+                        'old_designation': old_designation,
+                        'new_designation': designation
+                    }
+                )
                 
                 return Response({
                     'message': 'Employee designation updated successfully',
@@ -1118,7 +1247,12 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
                     'joining_date': emp.employee_joining_date
                 })
             
-            self.log_action('READ', designation, {'operation': 'get_employees'})
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='Designation, EmployeeBasicInformation',
+                record_id=designation.pk
+            )
             return Response({
                 'designation': {
                     'id': designation.id,
@@ -1149,7 +1283,13 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
             designations = designations.order_by('designation_weight', 'title')
             serializer = DesignationSerializer(designations, many=True)
             
-            self.log_action('READ', changes={'operation': 'get_by_department', 'department_id': department_id})
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='Designation, CompanyDepartment',
+                record_id=f"Designation fetched by CompanyDepartment, {department.name}",
+            )
+
             return Response({
                 'department_id': department_id,
                 'designations': serializer.data
@@ -1195,10 +1335,15 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
                         'new_designation': designation.title
                     })
                 
-                self.log_action('UPDATE', designation, {
-                    'operation': 'bulk_assign_employees',
-                    'employee_count': len(updated_employees)
-                })
+                self.log_action(
+                    request=request,
+                    action='READ',
+                    model_name='Designation',
+                    record_id='Multiple',
+                    changes={
+                        'changes':updated_employees
+                    }
+                )
                 
                 return Response({
                     'message': f'Successfully assigned {designation.title} to {len(updated_employees)} employees',
@@ -1235,10 +1380,13 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
         serializer = self.get_serializer(data=request.data)
         if serializer.is_valid():
             with transaction.atomic():
-                settings = serializer.save()
-                
+                instance = serializer.save()
+
                 self.log_action(
+                    request=request,
                     action='CREATE',
+                    model_name='EmployeeIDCreationSettings',
+                    record_id=instance.pk,
                     changes=serializer.data
                 )
                 
@@ -1256,7 +1404,7 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
                 settings = serializer.save()
                 
                 # Get changes
-                changes = self.get_changes_dict(old_data, serializer.validated_data)
+                changes = self._get_changes(old_data, serializer.validated_data)
                 
                 self.log_action(
                     request=request,
@@ -1309,11 +1457,14 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
             
             # Log the action
             self.log_action(
-                action='CREATE',
+                request=request,
+                action='UPDATE',
+                model_name='EmployeeIDCreationSettings',
+                record_id=str(settings.id),
                 changes={
-                    'location_id': location_id,
-                    'department_id': department_id,
-                    'generated_id': new_employee_id
+                    'location_id': location.pk,
+                    'department_id': department.pk,
+                    'generated_employee_id': new_employee_id
                 }
             )
             
@@ -1376,8 +1527,13 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
             
             # Log the read action
             self.log_action(
-                action='READ',
-                changes=preview,
+                request=request,
+                action='Read',
+                model_name='EmployeeIDCreationSettings',
+                record_id=str(settings.id),
+                changes={
+                    'preview': preview
+                }
             )
             
             return Response(preview, status=status.HTTP_200_OK)
@@ -1401,8 +1557,14 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
             stats = settings.get_stats_by_combination()
             
             self.log_action(
+                request=request,
                 action='READ',
-                changes={'stats_count': len(stats)}
+                model_name='EmployeeIDCreationSettings',
+                record_id=str(settings.id),
+                changes={
+                    'operation':"AnalyzeExistingIDs",
+                    'stats': stats
+                }
             )
             
             return Response({
@@ -1663,7 +1825,7 @@ class EmployeeIDAnalyticsViewSet(AuditLogMixin, viewsets.ViewSet):
             matched_location = None
             
             for location in locations:
-                expected_prefix = settings._build_expected_prefix(location=location)
+                expected_prefix = settings.build_expected_prefix(location=location)
                 if employee_id.startswith(expected_prefix):
                     valid_format = True
                     matched_location = location.name
