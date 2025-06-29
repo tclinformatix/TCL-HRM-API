@@ -356,10 +356,8 @@ from service_payroll.views.salary.salary_advance import SalaryAdvanceViewSet
 salary_advance_routes = [
     # Basic CRUD operations
     path('fetch-all/', SalaryAdvanceViewSet.as_view({'get': 'fetch_all'}), name='salary-advance-fetch-all'),
-    path('<int:pk>/fetch-advance/', SalaryAdvanceViewSet.as_view({'get': 'fetch_advance'}),
-         name='salary-advance-fetch'),
-    path('fetch-by-employee/', SalaryAdvanceViewSet.as_view({'get': 'fetch_by_employee'}),
-         name='salary-advance-fetch-by-employee'),
+    path('<int:pk>/fetch-advance/', SalaryAdvanceViewSet.as_view({'get': 'fetch_advance'}),name='salary-advance-fetch'),
+    path('fetch-by-employee/', SalaryAdvanceViewSet.as_view({'get': 'fetch_by_employee'}),name='salary-advance-fetch-by-employee'),
     path('create/', SalaryAdvanceViewSet.as_view({'post': 'create_advance'}), name='salary-advance-create'),
     path('<int:pk>/update/', SalaryAdvanceViewSet.as_view({'put': 'update_advance'}), name='salary-advance-update'),
     path('<int:pk>/delete/', SalaryAdvanceViewSet.as_view({'delete': 'delete_advance'}), name='salary-advance-delete'),
@@ -370,13 +368,11 @@ salary_advance_routes = [
     path('<int:pk>/mark-paid/', SalaryAdvanceViewSet.as_view({'post': 'mark_paid'}), name='salary-advance-mark-paid'),
 
     # Recovery operations
-    path('<int:pk>/record-recovery/', SalaryAdvanceViewSet.as_view({'post': 'record_recovery'}),
-         name='salary-advance-record-recovery'),
+    path('<int:pk>/record-recovery/', SalaryAdvanceViewSet.as_view({'post': 'record_recovery'}),name='salary-advance-record-recovery'),
 
     # Reporting and statistics
     path('statistics/', SalaryAdvanceViewSet.as_view({'get': 'get_statistics'}), name='salary-advance-statistics'),
-    path('pending-recoveries/', SalaryAdvanceViewSet.as_view({'get': 'pending_recoveries'}),
-         name='salary-advance-pending-recoveries'),
+    path('pending-recoveries/', SalaryAdvanceViewSet.as_view({'get': 'pending_recoveries'}),name='salary-advance-pending-recoveries'),
 ]
 
 # PayrollRun routes

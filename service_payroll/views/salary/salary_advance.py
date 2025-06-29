@@ -3,7 +3,7 @@ from django.db.models import Sum
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated,AllowAny
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
@@ -20,7 +20,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing salary advances with full CRUD operations and audit logging.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
@@ -155,7 +155,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             advance = get_object_or_404(SalaryAdvance, pk=pk)
 
             # Check if advance can be updated
-            if advance.status in ['PAID', 'RECOVERED', 'REJECTED']:
+            if advance.status != 'PENDING':
                 return Response(
                     {"error": f"Cannot update advance with status '{advance.status}'"},
                     status=status.HTTP_400_BAD_REQUEST
