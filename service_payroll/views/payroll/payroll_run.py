@@ -11,7 +11,9 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from service_payroll.utils.utils_salary_structure import PayrollCalculationUtils
-
+from attendance.models import AttendanceRecord
+from service_leave_management.models import LeaveRequest
+from datetime import timedelta
 
 def get_queryset():
     return PayrollRun.objects.all().select_related(
@@ -296,7 +298,38 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 return None
 
             # Calculate base salary (pro-rated if needed)
-            base_salary = salary_structure.base_salary
+            salary_type,base_salary = salary_structure.salary_type
+            hourly_rate = None
+            if salary_type == "HOURLY_RATE":
+                hourly_rate = base_salary
+
+                approved_leaves = LeaveRequest.objects.filter(
+                    employee=employee,
+                    status='Approved',
+                    leave_start_date__lte=payroll_run.pay_period.start_date,
+                    leave_end_date__gte=payroll_run.pay_period.end_date
+                )
+                leave_dates = set()
+                for leave in approved_leaves:
+                    current = leave.leave_start_date
+                    while current <= leave.leave_end_date:
+                        leave_dates.add(current)
+                        current += timedelta(days=1)
+                attendance_records = AttendanceRecord.objects.filter(employee = employee,
+                                    date__range = [payroll_run.pay_period.start_date, payroll_run.pay_period.end_date],
+                                    status__in=['present', 'late', 'half day']).exclude(date__in=leave_dates)
+                
+                records = attendance_records.values('date', 'workhours', 'overtime_hours').order_by('date')
+
+                total_working_days = records.count()
+                totals = attendance_records.aggregate(
+                    total_workhours=Sum('workhours'),
+                    total_overtime=Sum('overtime_hours')
+                )
+                total_workhours = totals['workhours']
+                total_overtime_hours = totals['overtime_hours']
+
+                base_salary = hourly_rate * total_workhours
 
             # Get allowances
             allowances = EmployeeAllowance.objects.filter(
@@ -437,8 +470,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Calculate net salary
             net_salary = gross_salary - total_deductions
 
-            # Calculate working days (simplified - can be enhanced based on attendance)
-            total_working_days = (payroll_run.pay_period.end_date - payroll_run.pay_period.start_date).days + 1
 
             # Create payroll record
             payroll_record = PayrollRecord.objects.create(

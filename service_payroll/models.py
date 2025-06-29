@@ -345,6 +345,20 @@ class EmployeeSalaryStructure(models.Model):
     
     def __str__(self):
         return f"{self.employee.employee_id} - {self.salary_structure.structure_name}"
+    
+    @property
+    def salary_type(self):
+        if self.custom_base_salary or self.custom_hourly_rate:
+            if self.custom_base_salary:
+                return "BASE_SALARY",self.custom_base_salary
+            else:
+                return  "HOURLY_RATE",self.custom_hourly_rate
+        else:
+            if self.salary_structure.base_salary:
+                return "BASE_SALARY",self.salary_structure.base_salary
+            else:
+                return "HOURLY_RATE",self.salary_structure.hourly_rate
+        
 
 class EmployeeAllowance(models.Model):
     """Individual allowances assigned to employees"""
