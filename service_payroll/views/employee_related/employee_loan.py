@@ -3,7 +3,7 @@ from django.db.models import Sum
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated,AllowAny
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
@@ -18,7 +18,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing employee loans.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
@@ -158,6 +158,12 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
 
             # Get old data for change tracking
             old_data = EmployeeLoanSerializer(loan).data
+
+            if loan.status != 'PENDING':
+                return Response(
+                    {"error": "Only pending loans can be approved"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
             serializer = EmployeeLoanSerializer(loan, data=request.data)
             if serializer.is_valid():
