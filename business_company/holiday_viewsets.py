@@ -121,59 +121,131 @@ class HolidayViewset(viewsets.ModelViewSet):
         # First check if we need to auto-populate non_working_days
         data = request.data.copy()  # Make a mutable copy
         
+        
+        # Clean up empty date fields for weekly holidays
+        if data.get('is_recurring_weekly'):
+            # For weekly holidays, date and end_date are not required
+            if data.get('date') == '':
+                data['date'] = None
+            if data.get('end_date') == '':
+                data['end_date'] = None
+        
         # If weekly recurring but no non_working_days provided, auto-populate from company settings
         if data.get('is_recurring_weekly') and not data.get('non_working_days'):
             company_id = data.get('company')
+            
             if company_id:
                 try:
                     company = Company.objects.get(id=company_id)
+                    print(f"DEBUG: Found company: {company.name}")  # Debug log
+                    
+                    # Check if company has attendance settings
+                    if not hasattr(company, 'attendance_settings'):
+                        return Response(
+                            {"error": "Company attendance settings not found. Please configure company working days first."},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+                    
                     settings = company.attendance_settings
+                    
                     all_days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
                     
-                    # Convert working_days to a list
+                    # Handle different formats of working_days
+                    working_days = []
                     if isinstance(settings.working_days, list):
-                        working_days = settings.working_days
+                        working_days = [day.lower().strip() for day in settings.working_days]
                     elif isinstance(settings.working_days, str):
-                        working_days = [d.strip() for d in settings.working_days.split(',')]
+                        # Handle comma-separated string
+                        working_days = [day.lower().strip() for day in settings.working_days.split(',') if day.strip()]
                     else:
-                        working_days = list(settings.working_days)
+                        # Handle other iterable types
+                        try:
+                            working_days = [day.lower().strip() for day in settings.working_days]
+                        except (TypeError, AttributeError):
+                            return Response(
+                                {"error": "Invalid working_days format in company settings"},
+                                status=status.HTTP_400_BAD_REQUEST
+                            )
+                    
+
+                    # Validate working_days contains valid day names
+                    valid_working_days = [day for day in working_days if day in all_days]
+                    
+                    if not valid_working_days:
+                        return Response(
+                            {"error": "No valid working days found in company settings. Please check company configuration."},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
                     
                     # Set non-working days as days not in working_days
-                    non_working = [day for day in all_days if day not in working_days]
+                    non_working = [day for day in all_days if day not in valid_working_days]
                     
                     if non_working:
                         data['non_working_days'] = ','.join(non_working)
                     else:
                         return Response(
-                            {"error": "No non-working days available in company settings"},
+                            {"error": "No non-working days available. All days are marked as working days in company settings."},
                             status=status.HTTP_400_BAD_REQUEST
                         )
+                        
                 except Company.DoesNotExist:
+                    print("DEBUG: Company not found")  # Debug log
                     return Response(
                         {"error": "Company not found"},
                         status=status.HTTP_404_NOT_FOUND
                     )
                 except Exception as e:
+                    print(f"DEBUG: Exception occurred: {str(e)}")  # Debug log
+                    import traceback
+                    traceback.print_exc()  # Print full traceback for debugging
                     return Response(
                         {"error": f"Could not auto-populate non-working days: {str(e)}"},
                         status=status.HTTP_400_BAD_REQUEST
                     )
+            else:
+                return Response(
+                    {"error": "Company is required for weekly recurring holidays"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
         
         # Now pass the modified data to serializer
         serializer = self.get_serializer(data=data)
-        serializer.is_valid(raise_exception=True)
+        
+        try:
+            serializer.is_valid(raise_exception=True)
+        except Exception as e:
+            return Response(
+                {
+                    "error": "Validation failed", 
+                    "details": serializer.errors,
+                    "received_data": data
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
         
         # Create the holiday record
-        holiday = serializer.save()
+        try:
+            holiday = serializer.save()
+            print(f"DEBUG: Holiday created successfully: {holiday.id}")  # Debug log
+        except Exception as e:
+            print(f"DEBUG: Error saving holiday: {str(e)}")  # Debug log
+            return Response(
+                {"error": f"Failed to save holiday: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
         
         # Log create operation
-        self.create_log(
-            request=request, 
-            action='CREATE', 
-            model_name='Holiday', 
-            record_id=holiday.id,
-            changes=data
-        )
+        try:
+            self.create_log(
+                request=request, 
+                action='CREATE', 
+                model_name='Holiday', 
+                record_id=holiday.id,
+                changes=data
+            )
+        except Exception as e:
+            print(f"DEBUG: Error creating log: {str(e)}")  # Debug log
+            # Don't fail the request if logging fails
         
         headers = self.get_success_headers(serializer.data)
         
@@ -182,12 +254,17 @@ class HolidayViewset(viewsets.ModelViewSet):
         
         # Add additional context for weekly holidays
         if holiday.is_recurring_weekly and holiday.non_working_days:
-            days_list = [day.strip().capitalize() for day in holiday.non_working_days.split(',')]
-            response_data['non_working_days_display'] = ', '.join(days_list)
-            response_data['message'] = "Holiday created successfully with non-working days auto-populated from company settings"
+            try:
+                days_list = [day.strip().capitalize() for day in holiday.non_working_days.split(',')]
+                response_data['non_working_days_display'] = ', '.join(days_list)
+                response_data['message'] = "Holiday created successfully with non-working days auto-populated from company settings"
+            except Exception as e:
+                print(f"DEBUG: Error formatting non_working_days_display: {str(e)}")  # Debug log
+                # Continue without the display formatting
         
+        print(f"DEBUG: Returning response: {response_data}")  # Debug log
         return Response(response_data, status=status.HTTP_201_CREATED, headers=headers)
-    
+        
     @action(detail=False, methods=['patch'], url_path='company/(?P<company_id>[^/.]+)/update-holiday/(?P<holiday_id>[^/.]+)')
     def update_holiday(self, request, company_id=None, holiday_id=None):
         """
