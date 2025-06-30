@@ -5,7 +5,7 @@ from django.utils import timezone
 from decimal import Decimal
 from business_company.models import Company, CompanyLocation, CompanyDepartment, Designation
 from employee.models import EmployeeBasicInformation
-import uuid
+from .utils.utils_workhours import get_working_hours_per_month
 
 # Create your models here.
 
@@ -179,7 +179,6 @@ class DeductionType(models.Model):
     CALCULATION_TYPE_CHOICES = [
         ('FIXED', 'Fixed Amount'),
         ('PERCENTAGE', 'Percentage of Gross Salary'),
-        ('PROGRESSIVE', 'Progressive/Tax Bracket'),
         ('VARIABLE', 'Variable Amount'),
     ]
     
@@ -265,6 +264,18 @@ class SalaryStructure(models.Model):
         if self.base_salary and self.hourly_rate:
             raise ValidationError({
                 '__all__': 'Cannot provide both base salary and hourly rate. Choose one.'
+            })
+        
+        if self.base_salary:
+            if not (self.salary_grade.min_salary <= self.base_salary <= self.salary_grade.max_salary):
+                raise ValidationError({
+                    f'Base Salary must be with in {self.salary_grade.min_salary} and {self.salary_grade.max_salary}, according to salary grade.'
+            })
+        elif self.hourly_rate:
+            total_salary = get_working_hours_per_month(self.company) * self.hourly_rate
+            if not (self.salary_grade.min_salary <= total_salary <= self.salary_grade.max_salary):
+                raise ValidationError({
+                    f'Base Salary must be with in {self.salary_grade.min_salary} and {self.salary_grade.max_salary}, according to salary grade. Lower the hour rate'
             })
         
     def save(self, *args, **kwargs):
@@ -385,6 +396,13 @@ class EmployeeAllowance(models.Model):
     def clean(self):
         if self.effective_to and self.effective_to < self.effective_from:
             raise ValidationError("Effective to date cannot be before effective from date.")
+        
+    def get_amount(self):
+        if self.amount and self.amount>0:
+            return self.amount
+        else:
+            if self.allowance_type:
+                return self.allowance_type.default_amount
     
     def __str__(self):
         return f"{self.employee.employee_id} - {self.allowance_type.allowance_name}"

@@ -5,7 +5,9 @@ from typing import Dict, List, Optional
 from service_payroll.models import (
     SalaryStructure, 
     AllowanceType,
-    DeductionType
+    DeductionType,
+    EmployeeAllowance,
+    EmployeeDeduction
 )
 
 
@@ -239,7 +241,7 @@ class PayrollCalculationUtils:
     
     @staticmethod
     def calculate_allowance_amount(
-        allowance: AllowanceType, 
+        allowance: EmployeeAllowance, 
         base_salary: Decimal
     ) -> Decimal:
         """
@@ -252,13 +254,16 @@ class PayrollCalculationUtils:
         Returns:
             Calculated allowance amount
         """
-        if allowance.is_percentage:
-            return (base_salary * allowance.amount) / 100
-        return allowance.amount
+        if allowance.allowance_type.calculation_type == 'FIXED':
+            return allowance.get_amount()
+        elif allowance.allowance_type.calculation_type == 'PERCENTAGE':
+            print(allowance.get_amount())
+            return (base_salary * allowance.get_amount()) / 100
+        
     
     @staticmethod
     def calculate_deduction_amount(
-        deduction: DeductionType, 
+        deduction: EmployeeDeduction, 
         gross_salary: Decimal
     ) -> Decimal:
         """
@@ -271,9 +276,12 @@ class PayrollCalculationUtils:
         Returns:
             Calculated deduction amount
         """
-        if deduction.is_percentage:
-            return (gross_salary * deduction.amount) / 100
-        return deduction.amount
+        if deduction.deduction_type.calculation_type == "FIXED":
+            return deduction.get_effective_amount()
+        elif deduction.deduction_type.calculation_type == "PERCENTAGE":
+            return (gross_salary * deduction.get_effective_amount()) / 100
+        elif deduction.deduction_type.calculation_type == "VARIABLE":
+            return deduction.get_effective_amount()
     
     @staticmethod
     def get_salary_breakdown_for_employee(

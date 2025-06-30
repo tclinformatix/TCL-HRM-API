@@ -215,12 +215,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     employees = EmployeeBasicInformation.objects.filter(
                         employee_id__in=employee_ids,
                         employee_company=payroll_run.company,
-                        employee_status='ACTIVE'
+                        employee_status='Active'
                     )
                 else:
                     employees = EmployeeBasicInformation.objects.filter(
                         employee_company=payroll_run.company,
-                        employee_status='ACTIVE'
+                        employee_status='Active'
                     )
 
                 # Clear existing payroll records
@@ -230,10 +230,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 total_gross_pay = Decimal('0.00')
                 total_deductions = Decimal('0.00')
                 total_net_pay = Decimal('0.00')
-
                 # Calculate payroll for each employee
                 for employee in employees:
-                    payroll_record = self._calculate_employee_payroll(
+                    payroll_record = PayrollRunViewSet._calculate_employee_payroll(
                         payroll_run, employee, include_overtime, include_bonuses,
                         include_loans, include_advances
                     )
@@ -282,14 +281,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Failed to calculate payroll: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-
-    def _calculate_employee_payroll(self, payroll_run, employee, include_overtime=True,
+        
+    @staticmethod
+    def _calculate_employee_payroll(payroll_run, employee, include_overtime=True,
                                     include_bonuses=True, include_loans=True, include_advances=True):
         """Calculate payroll for a single employee"""
         try:
             # Get employee's salary structure
             salary_structure = EmployeeSalaryStructure.objects.filter(
-                company=payroll_run.company,
                 employee=employee,
                 is_active=True
             ).first()
@@ -300,37 +299,40 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Calculate base salary (pro-rated if needed)
             salary_type,base_salary = salary_structure.salary_type
             hourly_rate = None
-            if salary_type == "HOURLY_RATE":
-                hourly_rate = base_salary
 
-                approved_leaves = LeaveRequest.objects.filter(
+            approved_leaves = LeaveRequest.objects.filter(
                     employee=employee,
                     status='Approved',
                     leave_start_date__lte=payroll_run.pay_period.start_date,
                     leave_end_date__gte=payroll_run.pay_period.end_date
                 )
-                leave_dates = set()
-                for leave in approved_leaves:
-                    current = leave.leave_start_date
-                    while current <= leave.leave_end_date:
-                        leave_dates.add(current)
-                        current += timedelta(days=1)
-                attendance_records = AttendanceRecord.objects.filter(employee = employee,
-                                    date__range = [payroll_run.pay_period.start_date, payroll_run.pay_period.end_date],
-                                    status__in=['present', 'late', 'half day']).exclude(date__in=leave_dates)
-                
-                records = attendance_records.values('date', 'workhours', 'overtime_hours').order_by('date')
+            leave_dates = set()
+            for leave in approved_leaves:
+                current = leave.leave_start_date
+                while current <= leave.leave_end_date:
+                    leave_dates.add(current)
+                    current += timedelta(days=1)
+            attendance_records = AttendanceRecord.objects.filter(employee = employee,
+                                date__range = [payroll_run.pay_period.start_date, payroll_run.pay_period.end_date],
+                                status__in=['present', 'late', 'half day']).exclude(date__in=leave_dates)
+            
+            records = attendance_records.values('date', 'workhours', 'overtime_hours').order_by('date')
 
-                total_working_days = records.count()
-                totals = attendance_records.aggregate(
-                    total_workhours=Sum('workhours'),
-                    total_overtime=Sum('overtime_hours')
-                )
-                total_workhours = totals['workhours']
-                total_overtime_hours = totals['overtime_hours']
+            total_working_days = records.count()
+            totals = attendance_records.aggregate(
+                total_workhours=Sum('workhours'),
+                total_overtime=Sum('overtime_hours')
+            )
+            print("total working days")
+            print(total_working_days)
+            total_workhours = totals['total_workhours']
+            total_overtime_hours = totals['total_overtime']
 
+            if salary_type == "HOURLY_RATE":
+                hourly_rate = base_salary
                 base_salary = hourly_rate * total_workhours
-
+            print("base salary")
+            print(base_salary)
             # Get allowances
             allowances = EmployeeAllowance.objects.filter(
                 employee=employee,
@@ -345,6 +347,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 amount = PayrollCalculationUtils.calculate_allowance_amount(
                     allowance, base_salary
                 )
+                print("allowance")
+                print(amount)
                 total_allowances += amount
                 allowance_line_items.append({
                     'line_item_type': 'ALLOWANCE',
@@ -416,7 +420,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     deduction, gross_salary
                 )
                 total_deductions += amount
-
+                print("deduction")
+                print(amount)
                 if deduction.deduction_type.category == 'TAX':
                     tax_deductions += amount
 
@@ -437,6 +442,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 for loan in active_loans:
                     if loan.remaining_balance > 0:
                         installment = min(loan.installment_amount, loan.remaining_balance)
+                        print("loan")
+                        print(installment)
                         loan_deductions += installment
                         total_deductions += installment
 
