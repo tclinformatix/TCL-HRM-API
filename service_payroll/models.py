@@ -542,7 +542,7 @@ class OvertimeRecord(models.Model):
     
     def save(self, *args, **kwargs):
         # Calculate total amount
-        self.total_amount = self.hours_worked * self.hourly_rate * self.overtime_type.rate_multiplier
+        self.total_amount = Decimal(self.hours_worked) * Decimal(self.hourly_rate) * Decimal(self.overtime_type.rate_multiplier)
         super().save(*args, **kwargs)
     
     def __str__(self):
