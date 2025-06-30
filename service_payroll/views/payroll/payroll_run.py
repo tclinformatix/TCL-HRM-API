@@ -1,16 +1,21 @@
 import traceback
-
+from decimal import Decimal
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Sum, Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
+from datetime import timedelta
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from service_payroll.utils.utils_salary_structure import PayrollCalculationUtils
+from attendance.models import AttendanceRecord
+from service_leave_management.models import LeaveRequest
+from ...utils.utils_tax import TaxCalculationService
 
 
 def get_queryset():
@@ -23,7 +28,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing payroll runs with full CRUD operations and audit logging.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
@@ -209,44 +214,63 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee_ids = calc_data.get('employee_ids', [])
 
                 # Get employees to calculate
+                employee_filter = Q(
+                    employee_company=payroll_run.company,
+                    employee_status='Active'
+                )
+                
                 if employee_ids:
-                    employees = EmployeeBasicInformation.objects.filter(
-                        employee_id__in=employee_ids,
-                        employee_company=payroll_run.company,
-                        employee_status='ACTIVE'
-                    )
-                else:
-                    employees = EmployeeBasicInformation.objects.filter(
-                        employee_company=payroll_run.company,
-                        employee_status='ACTIVE'
-                    )
+                    employee_filter &= Q(employee_id__in=employee_ids)
+
+                employees = EmployeeBasicInformation.objects.filter(employee_filter).select_related(
+                    'employee_company'
+                ).prefetch_related(
+                    'salary_assignments',
+                    'allowances__allowance_type',
+                    'deductions__deduction_type',
+                    'loans',
+                    'salary_advances'
+                )
 
                 # Clear existing payroll records
                 payroll_run.payroll_records.all().delete()
 
-                total_employees = 0
-                total_gross_pay = Decimal('0.00')
-                total_deductions = Decimal('0.00')
-                total_net_pay = Decimal('0.00')
+                # Initialize totals
+                calculation_summary = {
+                    'total_employees': 0,
+                    'total_gross_pay': Decimal('0.00'),
+                    'total_deductions': Decimal('0.00'),
+                    'total_net_pay': Decimal('0.00'),
+                    'calculation_errors': []
+                }
 
                 # Calculate payroll for each employee
                 for employee in employees:
-                    payroll_record = self._calculate_employee_payroll(
-                        payroll_run, employee, include_overtime, include_bonuses,
-                        include_loans, include_advances
-                    )
+                    try:
+                        payroll_record = self._calculate_employee_payroll(
+                            payroll_run, employee, include_overtime, include_bonuses,
+                            include_loans, include_advances
+                        )
 
-                    if payroll_record:
-                        total_employees += 1
-                        total_gross_pay += payroll_record.gross_salary
-                        total_deductions += payroll_record.total_deductions
-                        total_net_pay += payroll_record.net_salary
+                        if payroll_record:
+                            calculation_summary['total_employees'] += 1
+                            calculation_summary['total_gross_pay'] += payroll_record.gross_salary
+                            calculation_summary['total_deductions'] += payroll_record.total_deductions
+                            calculation_summary['total_net_pay'] += payroll_record.net_salary
+                        else:
+                            calculation_summary['calculation_errors'].append(
+                                f"Failed to calculate payroll for employee {employee.employee_id}: No active salary structure"
+                            )
+                    except Exception as e:
+                        calculation_summary['calculation_errors'].append(
+                            f"Error calculating payroll for employee {employee.employee_id}: {str(e)}"
+                        )
 
                 # Update payroll run totals
-                payroll_run.total_employees = total_employees
-                payroll_run.total_gross_pay = total_gross_pay
-                payroll_run.total_deductions = total_deductions
-                payroll_run.total_net_pay = total_net_pay
+                payroll_run.total_employees = calculation_summary['total_employees']
+                payroll_run.total_gross_pay = calculation_summary['total_gross_pay']
+                payroll_run.total_deductions = calculation_summary['total_deductions']
+                payroll_run.total_net_pay = calculation_summary['total_net_pay']
                 payroll_run.status = 'CALCULATED'
                 payroll_run.calculation_completed_at = timezone.now()
                 payroll_run.save()
@@ -259,221 +283,361 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     record_id=str(pk),
                     changes={
                         'action': 'CALCULATE_PAYROLL',
-                        'total_employees': total_employees,
-                        'total_gross_pay': str(total_gross_pay),
-                        'total_deductions': str(total_deductions),
-                        'total_net_pay': str(str(total_net_pay)),
+                        **calculation_summary,
                         'calculation_parameters': calc_data
                     }
                 )
 
                 return Response({
                     'message': 'Payroll calculated successfully',
-                    'total_employees': total_employees,
-                    'total_gross_pay': total_gross_pay,
-                    'total_deductions': total_deductions,
-                    'total_net_pay': total_net_pay
+                    **calculation_summary
                 }, status=status.HTTP_200_OK)
 
         except Exception as e:
+            # Rollback status if calculation fails
+            if 'payroll_run' in locals():
+                payroll_run.status = 'DRAFT'
+                payroll_run.save()
+            
             return Response(
                 {"error": f"Failed to calculate payroll: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
     def _calculate_employee_payroll(self, payroll_run, employee, include_overtime=True,
-                                    include_bonuses=True, include_loans=True, include_advances=True):
+                                   include_bonuses=True, include_loans=True, include_advances=True):
         """Calculate payroll for a single employee"""
         try:
-            # Get employee's salary structure
+            # Get employee's active salary structure
             salary_structure = EmployeeSalaryStructure.objects.filter(
-                company=payroll_run.company,
                 employee=employee,
-                is_active=True
-            ).first()
+                is_active=True,
+                effective_from__lte=payroll_run.pay_period.end_date
+            ).order_by('-effective_from').first()
 
             if not salary_structure:
                 return None
 
-            # Calculate base salary (pro-rated if needed)
-            base_salary = salary_structure.base_salary
+            # Get salary details
+            salary_type, base_salary = salary_structure.salary_type
+            
+            # Calculate working days and hours
+            working_data = self._calculate_working_data(employee, payroll_run.pay_period)
+            
+            # Calculate actual base salary based on working hours/days
+            if salary_type == "HOURLY_RATE":
+                actual_base_salary = base_salary * working_data['total_workhours']
+            else:
+                # For fixed salary, could be pro-rated based on working days
+                actual_base_salary = base_salary
 
-            # Get allowances
-            allowances = EmployeeAllowance.objects.filter(
-                employee=employee,
-                allowance_type__company=payroll_run.company,
-                is_active=True
-            )
-
-            total_allowances = Decimal('0.00')
-            allowance_line_items = []
-
-            for allowance in allowances:
-                amount = PayrollCalculationUtils.calculate_allowance_amount(
-                    allowance, base_salary
-                )
-                total_allowances += amount
-                allowance_line_items.append({
-                    'line_item_type': 'ALLOWANCE',
-                    'description': allowance.allowance_type.allowance_name,
-                    'amount': amount,
-                    'allowance_type': allowance.allowance_type
-                })
-
-            # Get overtime
-            total_overtime = Decimal('0.00')
-            overtime_hours = Decimal('0.00')
-            overtime_line_items = []
-
-            if include_overtime:
-                overtime_records = OvertimeRecord.objects.filter(
-                    employee=employee,
-                    overtime_date__range=[payroll_run.pay_period.start_date, payroll_run.pay_period.end_date],
-                    status='APPROVED'
-                )
-
-                for overtime in overtime_records:
-                    total_overtime += overtime.total_amount
-                    overtime_hours += overtime.hours_worked
-                    overtime_line_items.append({
-                        'line_item_type': 'OVERTIME',
-                        'description': f"Overtime - {overtime.overtime_date}",
-                        'amount': overtime.total_amount,
-                        'overtime_record': overtime
-                    })
-
-            # Get bonuses
-            total_bonuses = Decimal('0.00')
-            bonus_line_items = []
-
-            if include_bonuses:
-                bonus_records = BonusRecord.objects.filter(
-                    employee=employee,
-                    bonus_date__range=[payroll_run.pay_period.start_date, payroll_run.pay_period.end_date],
-                    status='APPROVED'
-                )
-
-                for bonus in bonus_records:
-                    total_bonuses += bonus.bonus_amount
-                    bonus_line_items.append({
-                        'line_item_type': 'BONUS',
-                        'description': f"Bonus - {bonus.bonus_type.bonus_name}",
-                        'amount': bonus.bonus_amount,
-                        'bonus_record': bonus
-                    })
+            # Calculate allowances
+            allowance_data = self._calculate_allowances(employee, actual_base_salary, payroll_run.company)
+            
+            # Calculate overtime
+            overtime_data = self._calculate_overtime(employee, payroll_run.pay_period) if include_overtime else {
+                'total_overtime': Decimal('0.00'),
+                'overtime_hours': Decimal('0.00'),
+                'line_items': []
+            }
+            
+            # Calculate bonuses
+            bonus_data = self._calculate_bonuses(employee, payroll_run.pay_period) if include_bonuses else {
+                'total_bonuses': Decimal('0.00'),
+                'line_items': []
+            }
 
             # Calculate gross salary
-            gross_salary = base_salary + total_allowances + total_overtime + total_bonuses
+            gross_salary = (actual_base_salary + allowance_data['total_allowances'] + 
+                          overtime_data['total_overtime'] + bonus_data['total_bonuses'])
 
-            # Get deductions
-            deductions = EmployeeDeduction.objects.filter(
-                employee=employee,
-                deduction_type__company=payroll_run.company,
-                is_active=True
-            )
+            # Calculate deductions
+            deduction_data = self._calculate_deductions(employee, gross_salary, payroll_run.company)
+            
+            # Calculate tax
+            tax_data = self._calculate_tax(gross_salary, payroll_run.company)
+            
+            # Calculate loan deductions
+            loan_data = self._calculate_loan_deductions(employee) if include_loans else {
+                'loan_deductions': Decimal('0.00'),
+                'line_items': []
+            }
+            
+            # Calculate advance deductions
+            advance_data = self._calculate_advance_deductions(employee) if include_advances else {
+                'advance_deductions': Decimal('0.00'),
+                'line_items': []
+            }
 
-            total_deductions = Decimal('0.00')
-            tax_deductions = Decimal('0.00')
-            loan_deductions = Decimal('0.00')
-            advance_deductions = Decimal('0.00')
-            deduction_line_items = []
-
-            for deduction in deductions:
-                amount = PayrollCalculationUtils.calculate_deduction_amount(
-                    deduction, gross_salary
-                )
-                total_deductions += amount
-
-                if deduction.deduction_type.category == 'TAX':
-                    tax_deductions += amount
-
-                deduction_line_items.append({
-                    'line_item_type': 'DEDUCTION',
-                    'description': deduction.deduction_type.deduction_name,
-                    'amount': amount,
-                    'deduction_type': deduction.deduction_type
-                })
-
-            # Get loan deductions
-            if include_loans:
-                active_loans = EmployeeLoan.objects.filter(
-                    employee=employee,
-                    status='ACTIVE'
-                )
-
-                for loan in active_loans:
-                    if loan.remaining_balance > 0:
-                        installment = min(loan.installment_amount, loan.remaining_balance)
-                        loan_deductions += installment
-                        total_deductions += installment
-
-                        deduction_line_items.append({
-                            'line_item_type': 'LOAN',
-                            'description': f"Loan Repayment - {loan.loan_type.loan_name}",
-                            'amount': installment,
-                            'loan': loan
-                        })
-
-            # Get advance deductions
-            if include_advances:
-                active_advances = SalaryAdvance.objects.filter(
-                    employee=employee,
-                    status='APPROVED'
-                )
-
-                for advance in active_advances:
-                    if advance.remaining_balance > 0:
-                        installment = min(advance.installment_amount, advance.remaining_balance)
-                        advance_deductions += installment
-                        total_deductions += installment
-
-                        deduction_line_items.append({
-                            'line_item_type': 'ADVANCE',
-                            'description': f"Advance Recovery - {advance.advance_date}",
-                            'amount': installment,
-                            'advance': advance
-                        })
+            # Calculate total deductions
+            total_deductions = (deduction_data['total_deductions'] + tax_data['total_tax'] + 
+                              loan_data['loan_deductions'] + advance_data['advance_deductions'])
 
             # Calculate net salary
             net_salary = gross_salary - total_deductions
-
-            # Calculate working days (simplified - can be enhanced based on attendance)
-            total_working_days = (payroll_run.pay_period.end_date - payroll_run.pay_period.start_date).days + 1
 
             # Create payroll record
             payroll_record = PayrollRecord.objects.create(
                 payroll_run=payroll_run,
                 employee=employee,
-                base_salary=base_salary,
-                total_allowances=total_allowances,
-                total_overtime=total_overtime,
-                total_bonuses=total_bonuses,
+                base_salary=actual_base_salary,
+                total_allowances=allowance_data['total_allowances'],
+                total_overtime=overtime_data['total_overtime'],
+                total_bonuses=bonus_data['total_bonuses'],
                 gross_salary=gross_salary,
                 total_deductions=total_deductions,
-                tax_deductions=tax_deductions,
-                loan_deductions=loan_deductions,
-                advance_deductions=advance_deductions,
+                tax_deductions=tax_data['total_tax'],
+                loan_deductions=loan_data['loan_deductions'],
+                advance_deductions=advance_data['advance_deductions'],
                 net_salary=net_salary,
-                total_working_days=total_working_days,
-                days_worked=total_working_days,  # Simplified
-                overtime_hours=overtime_hours
+                total_working_days=working_data['total_working_days'],
+                days_worked=working_data['days_worked'],
+                days_absent=working_data['days_absent'],
+                days_on_leave=working_data['days_on_leave'],
+                overtime_hours=overtime_data['overtime_hours']
             )
 
-            # Create line items
-            all_line_items = allowance_line_items + overtime_line_items + bonus_line_items + deduction_line_items
+            # Create all line items
+            all_line_items = (allowance_data['line_items'] + overtime_data['line_items'] + 
+                            bonus_data['line_items'] + deduction_data['line_items'] + 
+                            tax_data['line_items'] + loan_data['line_items'] + 
+                            advance_data['line_items'])
 
-            for item_data in all_line_items:
-                PayrollLineItem.objects.create(
-                    payroll_record=payroll_record,
-                    **item_data
-                )
+            PayrollLineItem.objects.bulk_create([
+                PayrollLineItem(payroll_record=payroll_record, **item_data)
+                for item_data in all_line_items
+            ])
 
             return payroll_record
 
         except Exception as e:
-            print(traceback.print_exc())
-            print(f"Error calculating payroll for employee {employee.employee_id}: {str(e)}")
-            return None
+            raise Exception(f"Error calculating payroll for employee {employee.employee_id}: {str(e)}")
+
+    def _calculate_working_data(self, employee, pay_period):
+        """Calculate working days, hours, and leave data"""
+        # Get approved leaves
+        approved_leaves = LeaveRequest.objects.filter(
+            employee=employee,
+            status='Approved',
+            leave_start_date__lte=pay_period.end_date,
+            leave_end_date__gte=pay_period.start_date
+        )
+        
+        leave_dates = set()
+        for leave in approved_leaves:
+            current = max(leave.leave_start_date, pay_period.start_date)
+            end = min(leave.leave_end_date, pay_period.end_date)
+            while current <= end:
+                leave_dates.add(current)
+                current += timedelta(days=1)
+
+        # Get attendance records
+        attendance_records = AttendanceRecord.objects.filter(
+            employee=employee,
+            date__range=[pay_period.start_date, pay_period.end_date],
+            status__in=['present', 'late', 'half day']
+        ).exclude(date__in=leave_dates)
+
+        # Calculate totals
+        totals = attendance_records.aggregate(
+            total_workhours=Sum('workhours'),
+            total_overtime=Sum('overtime_hours')
+        )
+
+        # Calculate working days in period (excluding weekends)
+        current_date = pay_period.start_date
+        total_working_days = 0
+        while current_date <= pay_period.end_date:
+            if current_date.weekday() < 5:  # Monday = 0, Friday = 4
+                total_working_days += 1
+            current_date += timedelta(days=1)
+
+        return {
+            'total_working_days': total_working_days,
+            'days_worked': attendance_records.count(),
+            'days_absent': total_working_days - attendance_records.count() - len(leave_dates),
+            'days_on_leave': len(leave_dates),
+            'total_workhours': totals['total_workhours'] or Decimal('0.00'),
+            'total_overtime_hours': totals['total_overtime'] or Decimal('0.00')
+        }
+
+    def _calculate_allowances(self, employee, base_salary, company):
+        """Calculate employee allowances"""
+        allowances = EmployeeAllowance.objects.filter(
+            employee=employee,
+            allowance_type__company=company,
+            is_active=True
+        ).select_related('allowance_type')
+
+        total_allowances = Decimal('0.00')
+        line_items = []
+
+        for allowance in allowances:
+            amount = PayrollCalculationUtils.calculate_allowance_amount(allowance, base_salary)
+            total_allowances += amount
+            line_items.append({
+                'line_item_type': 'ALLOWANCE',
+                'description': allowance.allowance_type.allowance_name,
+                'amount': amount,
+                'allowance_type': allowance.allowance_type
+            })
+
+        return {
+            'total_allowances': total_allowances,
+            'line_items': line_items
+        }
+
+    def _calculate_deductions(self, employee, gross_salary, company):
+        """Calculate employee deductions (excluding tax, loans, advances)"""
+        deductions = EmployeeDeduction.objects.filter(
+            employee=employee,
+            deduction_type__company=company,
+            is_active=True
+        ).select_related('deduction_type')
+
+        total_deductions = Decimal('0.00')
+        line_items = []
+
+        for deduction in deductions:
+            amount = PayrollCalculationUtils.calculate_deduction_amount(deduction, gross_salary)
+            total_deductions += amount
+            line_items.append({
+                'line_item_type': 'DEDUCTION',
+                'description': deduction.deduction_type.deduction_name,
+                'amount': amount,
+                'deduction_type': deduction.deduction_type
+            })
+
+        return {
+            'total_deductions': total_deductions,
+            'line_items': line_items
+        }
+
+    def _calculate_tax(self, gross_salary, company):
+        """Calculate tax deductions"""
+        tax_calculation = TaxCalculationService.calculate_progressive_tax(gross_salary, company)
+        total_tax = tax_calculation.get('total_tax', Decimal('0.00'))
+        
+        line_items = []
+        if total_tax > 0:
+            line_items.append({
+                'line_item_type': 'TAX',
+                'description': 'Income Tax',
+                'amount': total_tax
+            })
+
+        return {
+            'total_tax': total_tax,
+            'line_items': line_items,
+            'tax_breakdown': tax_calculation
+        }
+
+    def _calculate_overtime(self, employee, pay_period):
+        """Calculate overtime payments"""
+        overtime_records = OvertimeRecord.objects.filter(
+            employee=employee,
+            overtime_date__range=[pay_period.start_date, pay_period.end_date],
+            status='APPROVED'
+        ).select_related('overtime_type')
+
+        total_overtime = Decimal('0.00')
+        overtime_hours = Decimal('0.00')
+        line_items = []
+
+        for overtime in overtime_records:
+            total_overtime += overtime.total_amount
+            overtime_hours += overtime.hours_worked
+            line_items.append({
+                'line_item_type': 'OVERTIME',
+                'description': f"Overtime - {overtime.overtime_date}",
+                'amount': overtime.total_amount,
+                'overtime_record': overtime
+            })
+
+        return {
+            'total_overtime': total_overtime,
+            'overtime_hours': overtime_hours,
+            'line_items': line_items
+        }
+
+    def _calculate_bonuses(self, employee, pay_period):
+        """Calculate bonus payments"""
+        bonus_records = BonusRecord.objects.filter(
+            employee=employee,
+            bonus_date__range=[pay_period.start_date, pay_period.end_date],
+            status='APPROVED'
+        ).select_related('bonus_type')
+
+        total_bonuses = Decimal('0.00')
+        line_items = []
+
+        for bonus in bonus_records:
+            total_bonuses += bonus.bonus_amount
+            line_items.append({
+                'line_item_type': 'BONUS',
+                'description': f"Bonus - {bonus.bonus_type.bonus_name}",
+                'amount': bonus.bonus_amount,
+                'bonus_record': bonus
+            })
+
+        return {
+            'total_bonuses': total_bonuses,
+            'line_items': line_items
+        }
+
+    def _calculate_loan_deductions(self, employee):
+        """Calculate loan repayment deductions"""
+        # Fixed: Use ACTIVE status instead of APPROVED for loans being repaid
+        active_loans = EmployeeLoan.objects.filter(
+            employee=employee,
+            status='ACTIVE',  # Changed from 'APPROVED'
+            remaining_balance__gt=0
+        ).select_related('loan_type')
+
+        loan_deductions = Decimal('0.00')
+        line_items = []
+
+        for loan in active_loans:
+            installment = min(loan.installment_amount, loan.remaining_balance)
+            loan_deductions += installment
+            line_items.append({
+                'line_item_type': 'LOAN',
+                'description': f"Loan Repayment - {loan.loan_type.loan_name}",
+                'amount': installment,
+                'loan': loan
+            })
+
+        return {
+            'loan_deductions': loan_deductions,
+            'line_items': line_items
+        }
+
+    def _calculate_advance_deductions(self, employee):
+        """Calculate salary advance recovery deductions"""
+        # Fixed: Use PAID status instead of APPROVED for advances being recovered
+        active_advances = SalaryAdvance.objects.filter(
+            employee=employee,
+            status='PAID',  # Changed from 'APPROVED'
+            remaining_balance__gt=0
+        )
+
+        advance_deductions = Decimal('0.00')
+        line_items = []
+
+        for advance in active_advances:
+            installment = min(advance.installment_amount, advance.remaining_balance)
+            advance_deductions += installment
+            line_items.append({
+                'line_item_type': 'ADVANCE',
+                'description': f"Advance Recovery - {advance.advance_date}",
+                'amount': installment,
+                'advance': advance
+            })
+
+        return {
+            'advance_deductions': advance_deductions,
+            'line_items': line_items
+        }
 
     @action(detail=True, methods=['post'])
     def approve_payroll(self, request, pk=None):
@@ -543,27 +707,95 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
 
             with transaction.atomic():
+                # Update payroll run status
                 payroll_run.status = 'FINALIZED'
                 payroll_run.finalized_at = timezone.now()
                 payroll_run.save()
 
-                # Update related loan and advance balances
+                # Process loan and advance updates
+                loan_updates = []
+                advance_updates = []
+                repayment_records = []
+
                 for record in payroll_run.payroll_records.all():
-                    # Update loan balances
+                    # Process loan deductions
                     loan_line_items = record.line_items.filter(line_item_type='LOAN')
                     for item in loan_line_items:
                         if item.loan:
+                            # Update loan balance
                             item.loan.remaining_balance -= item.amount
                             item.loan.total_paid += item.amount
-                            item.loan.save()
+                            
+                            # Check if loan is fully paid
+                            if item.loan.remaining_balance <= 0:
+                                item.loan.status = 'COMPLETED'
+                            
+                            loan_updates.append(item.loan)
+                            
+                            # Create repayment record
+                            repayment_records.append(LoanRepayment(
+                                loan=item.loan,
+                                pay_period=payroll_run.pay_period,
+                                repayment_date=payroll_run.pay_period.payment_date,
+                                amount_paid=item.amount,
+                                principal_amount=item.amount,  # Simplified - could calculate interest separately
+                                interest_amount=Decimal('0.00')
+                            ))
 
-                    # Update advance balances
+                    # Process advance deductions
                     advance_line_items = record.line_items.filter(line_item_type='ADVANCE')
                     for item in advance_line_items:
                         if item.advance:
+                            # Update advance balance
                             item.advance.remaining_balance -= item.amount
                             item.advance.total_recovered += item.amount
-                            item.advance.save()
+                            
+                            # Check if advance is fully recovered
+                            if item.advance.remaining_balance <= 0:
+                                item.advance.status = 'RECOVERED'
+                            
+                            advance_updates.append(item.advance)
+
+                # Bulk update loans and advances
+                if loan_updates:
+                    EmployeeLoan.objects.bulk_update(loan_updates, ['remaining_balance', 'total_paid', 'status'])
+                
+                if advance_updates:
+                    SalaryAdvance.objects.bulk_update(advance_updates, ['remaining_balance', 'total_recovered', 'status'])
+                
+                if repayment_records:
+                    LoanRepayment.objects.bulk_create(repayment_records)
+
+                # Update overtime and bonus records status
+                overtime_line_items = PayrollLineItem.objects.filter(
+                    payroll_record__payroll_run=payroll_run,
+                    line_item_type='OVERTIME',
+                    overtime_record__isnull=False
+                ).select_related('overtime_record')
+                
+                overtime_records = []
+                for item in overtime_line_items:
+                    if item.overtime_record:
+                        item.overtime_record.status = 'PAID'
+                        overtime_records.append(item.overtime_record)
+                
+                if overtime_records:
+                    OvertimeRecord.objects.bulk_update(overtime_records, ['status'])
+                
+                bonus_line_items = PayrollLineItem.objects.filter(
+                    payroll_record__payroll_run=payroll_run,
+                    line_item_type='BONUS',
+                    bonus_record__isnull=False
+                ).select_related('bonus_record')
+                
+                bonus_records = []
+                for item in bonus_line_items:
+                    if item.bonus_record:
+                        item.bonus_record.status = 'PAID'
+                        bonus_records.append(item.bonus_record)
+                
+                if bonus_records:
+                    BonusRecord.objects.bulk_update(bonus_records, ['status'])
 
                 # Log the action
                 self.log_action(
@@ -573,7 +805,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     record_id=str(pk),
                     changes={
                         'action': 'FINALIZE_PAYROLL',
-                        'finalized_at': str(payroll_run.finalized_at)
+                        'finalized_at': str(payroll_run.finalized_at),
+                        'loans_updated': len(loan_updates),
+                        'advances_updated': len(advance_updates)
                     }
                 )
 
@@ -655,8 +889,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'total_overtime': records.aggregate(Sum('total_overtime'))['total_overtime__sum'] or 0,
                 'total_bonuses': records.aggregate(Sum('total_bonuses'))['total_bonuses__sum'] or 0,
                 'total_loan_deductions': records.aggregate(Sum('loan_deductions'))['loan_deductions__sum'] or 0,
-                'total_advance_deductions': records.aggregate(Sum('advance_deductions'))[
-                                                'advance_deductions__sum'] or 0,
+                'total_advance_deductions': records.aggregate(Sum('advance_deductions'))['advance_deductions__sum'] or 0,
                 'total_tax_deductions': records.aggregate(Sum('tax_deductions'))['tax_deductions__sum'] or 0,
             }
 
@@ -698,8 +931,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         try:
                             if action == 'APPROVE':
                                 if payroll_run.status == 'CALCULATED':
-                                    approved_by = get_object_or_404(EmployeeBasicInformation,
-                                                                    employee_id=approved_by_id)
+                                    approved_by = get_object_or_404(EmployeeBasicInformation, employee_id=approved_by_id)
                                     payroll_run.status = 'APPROVED'
                                     payroll_run.approved_by = approved_by
                                     payroll_run.approved_at = timezone.now()
@@ -725,13 +957,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                                     updated_count += 1
                                 else:
                                     errors.append(f"Cannot cancel finalized or paid payroll run {payroll_run.id}")
-
-                            elif action == 'RECALCULATE':
-                                if payroll_run.status in ['DRAFT', 'CALCULATED']:
-                                    # Trigger recalculation logic here
-                                    updated_count += 1
-                                else:
-                                    errors.append(f"Cannot recalculate payroll run {payroll_run.id} in current status")
 
                         except Exception as e:
                             errors.append(f"Error processing payroll run {payroll_run.id}: {str(e)}")

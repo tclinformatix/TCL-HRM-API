@@ -121,7 +121,7 @@ class PayrollWorkflowManager:
                 )
 
             # Check payroll settings
-            from .models import PayrollSettings
+            from ..models import PayrollSettings
             payroll_settings = PayrollSettings.objects.filter(
                 company_id=self.company_id
             ).first()
