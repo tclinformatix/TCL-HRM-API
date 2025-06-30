@@ -13,6 +13,7 @@ from business_company.models import Company,Holiday
 import os
 from .serializers import AttendanceRecordSerializer
 from service_leave_management.models import LeaveRequest
+from service_payroll.models import OvertimeRecord
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -661,6 +662,9 @@ class BiotimeService:
                 break_minutes = 0
                 working_hours = total_working_minutes / 60
                 overtime_hours = total_working_minutes / 60
+
+            #type of overtime
+            #overtime_record = OvertimeRecord
             
             
             return round(working_hours, 2), round(overtime_hours, 2), break_minutes

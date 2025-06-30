@@ -227,7 +227,8 @@ class SalaryStructure(models.Model):
     structure_name = models.CharField(max_length=100, help_text="e.g., 'Standard Structure', 'Executive Structure'")
     
     salary_grade = models.ForeignKey(SalaryGrade, on_delete=models.SET_NULL, null=True, blank=True)
-    base_salary = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    base_salary = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)],null=True,blank=True)
+    hourly_rate = models.DecimalField(max_digits=10, decimal_places=2,null=True,blank=True)
     
     allowances = models.ManyToManyField(AllowanceType, blank=True)
     deductions = models.ManyToManyField(DeductionType, blank=True)
@@ -242,6 +243,48 @@ class SalaryStructure(models.Model):
         verbose_name = "Salary Structure"
         verbose_name_plural = "Salary Structures"
         ordering = ['structure_name']
+        constraints = [
+            models.CheckConstraint(
+                check=(
+                    models.Q(base_salary__isnull=False, hourly_rate__isnull=True) |
+                    models.Q(base_salary__isnull=True, hourly_rate__isnull=False)
+                ),
+                name='salary_structure_either_base_or_hourly'
+            )
+        ]
+    
+    def clean(self):
+        """Validate that exactly one of base_salary or hourly_rate is provided"""
+        super().clean()
+        
+        if not self.base_salary and not self.hourly_rate:
+            raise ValidationError({
+                '__all__': 'Either base salary or hourly rate must be provided.'
+            })
+        
+        if self.base_salary and self.hourly_rate:
+            raise ValidationError({
+                '__all__': 'Cannot provide both base salary and hourly rate. Choose one.'
+            })
+        
+    def save(self, *args, **kwargs):
+        """Override save to call clean validation"""
+        self.clean()
+        super().save(*args, **kwargs)
+
+    @property
+    def salary_type(self):
+        """Return the type of salary structure"""
+        if self.base_salary:
+            return 'BASE_SALARY'
+        elif self.hourly_rate:
+            return 'HOURLY_RATE'
+        return 'NOT_SET'
+    
+    @property
+    def salary_amount(self):
+        """Return the salary amount regardless of type"""
+        return self.base_salary or self.hourly_rate
     
     def __str__(self):
         return f"{self.company.name} - {self.structure_name}"
@@ -254,9 +297,11 @@ class EmployeeSalaryStructure(models.Model):
     effective_from = models.DateField()
     effective_to = models.DateField(null=True, blank=True, help_text="Leave blank if currently active")
     
-    # Override base salary if needed
-    custom_base_salary = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True, 
-                                           validators=[MinValueValidator(0)])
+    # Override base salary if salary structure uses base salary
+    custom_base_salary = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)])
+    
+    # Override hourly rate if salary structure uses hourly rate
+    custom_hourly_rate = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)])
     
     is_active = models.BooleanField(default=True)
     remarks = models.TextField(blank=True)
@@ -270,16 +315,50 @@ class EmployeeSalaryStructure(models.Model):
         ordering = ['-effective_from']
     
     def clean(self):
+        """Validate the employee salary structure assignment"""
+        super().clean()
+        
+        # Check effective dates
         if self.effective_to and self.effective_to < self.effective_from:
             raise ValidationError("Effective to date cannot be before effective from date.")
+        
+        # Validate that both custom values > 0 are not provided
+        if (self.custom_base_salary and self.custom_base_salary > 0 and 
+            self.custom_hourly_rate and self.custom_hourly_rate > 0):
+            raise ValidationError("Cannot provide both custom base salary and custom hourly rate. Choose one.")
     
-    @property
-    def actual_base_salary(self):
-        """Returns the actual base salary (custom or from structure)"""
-        return self.custom_base_salary or self.salary_structure.base_salary
+    def save(self, *args, **kwargs):
+        """Override save to call clean validation"""
+        self.clean()
+        super().save(*args, **kwargs)
+    
+    @property  
+    def actual_salary_amount(self):
+        """Returns the effective salary amount"""
+        if self.custom_base_salary and self.custom_base_salary > 0:
+            return self.custom_base_salary
+        elif self.custom_hourly_rate and self.custom_hourly_rate > 0:
+            return self.custom_hourly_rate
+        else:
+            return (self.salary_structure.base_salary or 
+                   self.salary_structure.hourly_rate) if self.salary_structure else None
     
     def __str__(self):
         return f"{self.employee.employee_id} - {self.salary_structure.structure_name}"
+    
+    @property
+    def salary_type(self):
+        if self.custom_base_salary or self.custom_hourly_rate:
+            if self.custom_base_salary:
+                return "BASE_SALARY",self.custom_base_salary
+            else:
+                return  "HOURLY_RATE",self.custom_hourly_rate
+        else:
+            if self.salary_structure.base_salary:
+                return "BASE_SALARY",self.salary_structure.base_salary
+            else:
+                return "HOURLY_RATE",self.salary_structure.hourly_rate
+        
 
 class EmployeeAllowance(models.Model):
     """Individual allowances assigned to employees"""
