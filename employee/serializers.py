@@ -873,7 +873,10 @@ class EmployeeReportingHierarchySerializer(serializers.ModelSerializer):
             'id', 'employee', 'manager', 'hierarchy_level', 'is_active',
             'employee_full_name', 'manager_full_name'
         ]
-    
+
+
+
+
     def get_employee_full_name(self, obj):
         """Get employee full name"""
         if obj.employee:

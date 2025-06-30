@@ -1,17 +1,18 @@
 from django.db import transaction
-from django.db.models import Q, Count, Prefetch
+from django.db.models import Q, Count
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from django.utils import timezone
+
 from audit.utils import AuditLogMixin
-from employee.models import EmployeeReportingHierarchy
+from employee.models import EmployeeReportingHierarchy, EmployeeBasicInformation
 from employee.serializers import (
-    EmployeeReportingHierarchySerializer,EmployeeReportingHierarchyListSerializer,
+    EmployeeReportingHierarchySerializer, EmployeeReportingHierarchyListSerializer,
     BulkHierarchyUpdateSerializer
-    )
+)
+
 
 class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -75,7 +76,8 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_by_employee(self, request):
         """Fetch reporting hierarchy for a specific employee"""
         employee_id = request.query_params.get('employee_id')
-        
+        employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+        print(f"Employee: {employee}")
         if not employee_id:
             return Response(
                 {"error": "employee_id parameter is required"}, 
@@ -83,12 +85,9 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
             )
         
         try:
-            hierarchy = get_object_or_404(
-                EmployeeReportingHierarchy, 
-                employee_id=employee_id, 
-                is_active=True
-            )
-            serializer = EmployeeReportingHierarchySerializer(hierarchy)
+            hierarchy = EmployeeReportingHierarchy.objects.filter(employee=employee)
+
+            serializer = EmployeeReportingHierarchySerializer(hierarchy.all(), many=True)
             
             # Log the read action
             self.log_action(
@@ -171,19 +170,40 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['post'])
     def create_hierarchy(self, request):
         """Create a new employee reporting hierarchy"""
+        error_message=""
         serializer = EmployeeReportingHierarchySerializer(data=request.data)
-        
         if serializer.is_valid():
             with transaction.atomic():
-                # Check if employee already has an active hierarchy
-                existing_hierarchy = EmployeeReportingHierarchy.objects.filter(
+                # Check if employee already has an active hierarchy on the same level
+                hierarchy_on_same_level=EmployeeReportingHierarchy.objects.filter(
                     employee=serializer.validated_data['employee'],
+                    hierarchy_level=serializer.validated_data['hierarchy_level'],
                     is_active=True
                 ).first()
-                
+
+                # Check if employee already has same manager in hierarchy.
+                hierarchy_has_same_manager=EmployeeReportingHierarchy.objects.filter(
+                    employee=serializer.validated_data['employee'],
+                    manager=serializer.validated_data['manager'],
+                    is_active=True
+                ).first()
+
+                # Logics to check if there are existing hierarchy
+                if hierarchy_on_same_level and hierarchy_has_same_manager:
+                    existing_hierarchy = True
+                    error_message = f"Can not create Employee Hierarchy. Employee reporting hierarchy already exists on level - {hierarchy_on_same_level.hierarchy_level} with - {hierarchy_has_same_manager.manager.employee_full_name()} - {hierarchy_has_same_manager.manager.employee_id}. Please enter a different manager or hierarchy level."
+                elif hierarchy_on_same_level and not hierarchy_has_same_manager:
+                    existing_hierarchy = True
+                    error_message=f"Employee Reporting hierarchy already exists on level - {hierarchy_on_same_level.hierarchy_level} with - {hierarchy_on_same_level.manager.employee_full_name()} - {hierarchy_on_same_level.manager.employee_id}. Please choose a different level"
+                elif hierarchy_has_same_manager and not hierarchy_on_same_level:
+                    existing_hierarchy = True
+                    error_message=f"Employee Reporting hierarchy already exists with {hierarchy_has_same_manager.manager.employee_full_name()} - {hierarchy_has_same_manager.manager.employee_id} on level - {hierarchy_has_same_manager.hierarchy_level}. Please choose a different Employee to add as a manager."
+                else:
+                    existing_hierarchy = False
+
                 if existing_hierarchy:
                     return Response(
-                        {"error": "Employee already has an active reporting hierarchy"}, 
+                        {"error": error_message},
                         status=status.HTTP_400_BAD_REQUEST
                     )
                 
@@ -197,7 +217,6 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
                     record_id=str(hierarchy.id),
                     changes=serializer.data
                 )
-                
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         else:
             return Response(data={"error":serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
@@ -214,6 +233,42 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
             serializer = EmployeeReportingHierarchySerializer(hierarchy, data=request.data)
             if serializer.is_valid():
                 with transaction.atomic():
+
+                    error_message=""
+                    existing_hierarchy = False
+
+                    hierarchy_on_same_level=EmployeeReportingHierarchy.objects.filter(
+                        employee=serializer.validated_data['employee'],
+                        hierarchy_level=serializer.validated_data['hierarchy_level'],
+                        is_active=True
+                    ).first()
+
+                    hierarchy_has_same_manager = EmployeeReportingHierarchy.objects.filter(
+                        employee=serializer.validated_data['employee'],
+                        manager=serializer.validated_data['manager'],
+                        is_active=True
+                    ).exclude(manager=old_data['manager']).first()
+
+                    print(f"Hierarchy on same level: {hierarchy_on_same_level}")
+                    print(f"Hierarchy has same manager: {hierarchy_has_same_manager}")
+
+                    # Logics to check if there are existing hierarchy
+                    if hierarchy_on_same_level and hierarchy_has_same_manager:
+                        existing_hierarchy = True
+                        error_message = f"Can not update Employee Hierarchy. Employee reporting hierarchy already exists on level - {hierarchy_on_same_level.hierarchy_level} with - {hierarchy_has_same_manager.manager.employee_full_name()} - {hierarchy_has_same_manager.manager.employee_id}. Please enter a different manager or hierarchy level."
+                    elif hierarchy_on_same_level and not hierarchy_has_same_manager:
+                        existing_hierarchy = True
+                        error_message = f"Employee Reporting hierarchy already exists on level - {hierarchy_on_same_level.hierarchy_level} with - {hierarchy_on_same_level.manager.employee_full_name()} - {hierarchy_on_same_level.manager.employee_id}. Please choose a different level"
+                    elif hierarchy_has_same_manager and not hierarchy_on_same_level:
+                        existing_hierarchy = True
+                        error_message = f"Employee Reporting hierarchy already exists with {hierarchy_has_same_manager.manager.employee_full_name()} - {hierarchy_has_same_manager.manager.employee_id} on level - {hierarchy_has_same_manager.hierarchy_level}. Please choose a different Employee to add as a manager."
+
+                    if existing_hierarchy:
+                        return Response(
+                            {"error": error_message},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+
                     serializer.save()
                     
                     # Get new data and compare for changes
