@@ -1,6 +1,6 @@
 
 from django.db import models
-from business_company.models import Company, CompanyLocation
+from business_company.models import Company, CompanyLocation,CompanyDepartment
 from django.core.validators import MinValueValidator
 from employee.models import EmployeeBasicInformation
 from django.conf import settings
@@ -102,6 +102,151 @@ class ItemRequest(models.Model):
     def store(self):
         """Helper property to get store through item"""
         return self.item.store
+
+class DepartmentItemRequest(models.Model):
+    STATUS_CHOICES = [
+        ('pending', 'PENDING'),
+        ('approved', 'APPROVED'),
+        ('rejected', 'REJECTED')
+    ]
+
+    PRIORITY_CHOICES = [
+            ('low', 'LOW'),
+            ('medium', 'MEDIUM'),
+            ('high', 'HIGH'),
+            ('urgent', 'URGENT')
+        ]
+    department = models.ForeignKey(
+        CompanyDepartment, 
+        on_delete=models.CASCADE, 
+        related_name='department_item_requests'
+    )
+    item = models.ForeignKey(
+        Item, 
+        on_delete=models.CASCADE, 
+        related_name='department_requests'
+    )
+    requested_by = models.ForeignKey(
+        EmployeeBasicInformation, 
+        on_delete=models.CASCADE, 
+        related_name='department_requests_made',
+        help_text="Employee who made the request on behalf of the department"
+    )
+
+    # Request details
+    quantity_requested = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)],
+        help_text="Number of items requested"
+    )
+
+    
+    # Dates
+    requested_date = models.DateTimeField(auto_now_add=True)
+    expected_usage_date = models.DateField(
+        null=True, 
+        blank=True,
+        help_text="When the department expects to use these items"
+    )
+
+     # Classification
+    priority = models.CharField(
+        max_length=20, 
+        choices=PRIORITY_CHOICES, 
+        default='medium'
+    )
+    status = models.CharField(
+        max_length=20, 
+        choices=STATUS_CHOICES, 
+        default='pending'
+    )
+    
+    # Additional information
+    usage_description = models.TextField(
+        blank=True,
+        help_text="How the department plans to use these items"
+    )
+    budget_code = models.CharField(
+        max_length=50, 
+        blank=True,
+        help_text="Budget or cost center code for this request"
+    )
+    
+    # Administrative fields
+    notes = models.TextField(blank=True)
+    rejection_reason = models.TextField(
+        blank=True,
+        help_text="Reason for rejection if status is rejected"
+    )
+    admin_notes = models.TextField(
+        blank=True,
+        help_text="Internal notes for administrators"
+    )
+    
+    # Tracking
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Department Item Request'
+        verbose_name_plural = 'Department Item Requests'
+        ordering = ['-requested_date', '-priority']
+        indexes = [
+            models.Index(fields=['status', 'priority']),
+            models.Index(fields=['department', 'requested_date']),
+            models.Index(fields=['item', 'status']),
+        ]
+
+    def __str__(self):
+        return f"{self.department.name} - {self.item.name} ({self.quantity_requested} units) - {self.get_status_display()}"
+
+    def clean(self):
+        """Validate the model fields"""
+        if self.quantity_approved > self.quantity_requested:
+            raise ValidationError("Approved quantity cannot exceed requested quantity")
+        
+        if self.expected_usage_date and self.expected_usage_date < timezone.now().date():
+            raise ValidationError("Expected usage date cannot be in the past")
+        
+        if self.status == 'approved' and self.quantity_approved == 0:
+            raise ValidationError("Approved requests must have quantity_approved > 0")
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        
+        # Auto-set dates based on status changes
+        if self.pk:  # If updating existing record
+            old_instance = DepartmentItemRequest.objects.get(pk=self.pk)
+            if old_instance.status != self.status:
+                if self.status in ['approved', 'rejected']:
+                    self.approved_date = timezone.now()
+        super().save(*args, **kwargs)
+
+    @property
+    def is_pending(self):
+        """Check if request is still pending"""
+        return self.status == 'pending'
+    
+    
+    @property
+    def approval_percentage(self):
+        """Calculate what percentage of the request was approved"""
+        if self.quantity_requested == 0:
+            return 0
+        return (self.quantity_approved / self.quantity_requested) * 100
+    
+    @property
+    def days_pending(self):
+        """Calculate how many days the request has been pending"""
+        if self.status == 'pending':
+            return (timezone.now().date() - self.requested_date.date()).days
+        return 0
+    
+    @property
+    def store(self):
+        """Helper property to get store through item"""
+        return self.item.store if self.item else None
+
 
 class ItemAssignment(models.Model):
     STATUS_CHOICES = [
