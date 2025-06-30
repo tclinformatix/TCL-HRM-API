@@ -436,11 +436,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             if include_loans:
                 active_loans = EmployeeLoan.objects.filter(
                     employee=employee,
-                    status='ACTIVE'
+                    status='APPROVED'
                 )
 
                 for loan in active_loans:
-                    if loan.remaining_balance > 0:
+                    if loan.remaining_balance >= 0:
                         installment = min(loan.installment_amount, loan.remaining_balance)
                         print("loan")
                         print(installment)
