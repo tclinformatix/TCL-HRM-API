@@ -137,3 +137,4 @@ class ItemAssignment(models.Model):
     
     def __str__(self):
         return f"{self.employee.employee_full_name()} - {self.item.name} - {self.quantity_assigned} units"
+

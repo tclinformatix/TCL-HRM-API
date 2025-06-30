@@ -5,11 +5,11 @@ from . models import *
 
 @admin.register(Store)
 class StoreAdmin(admin.ModelAdmin):
-    pass
+    list_display=['id','name']
 
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
-    list_display = ['name', 'created_at']
+    list_display = ['id','name', 'created_at']
     list_filter = ['created_at']
     search_fields = ['name', 'description']
     readonly_fields = ['created_at']
@@ -18,7 +18,7 @@ class CategoryAdmin(admin.ModelAdmin):
 
 @admin.register(Item)
 class ItemAdmin(admin.ModelAdmin):
-    list_display = ['name', 'category', 'brand', 'model','store', 'total_quantity', 'quantity_available', 'is_active', 'created_at']
+    list_display = ['id','name', 'category', 'brand', 'model','store', 'total_quantity', 'quantity_available', 'is_active', 'created_at']
     list_filter = ['category', 'brand', 'is_active', 'created_at']
     search_fields = ['name', 'description', 'brand', 'model', 'serial_number']
     readonly_fields = ['created_at']
