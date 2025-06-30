@@ -16,7 +16,7 @@ class AdvancedPayrollCalculationUtils:
     """Advanced utility class for complex payroll calculations"""
 
     @staticmethod
-    def calculate_tax_deduction(gross_salary: Decimal, employee: 'EmployeeBasicInformation',
+    def calculate_tax_deduction(gross_salary: Decimal,
                                 company_id: int) -> Tuple[Decimal, List[Dict]]:
         """
         Calculate tax deductions based on tax brackets and employee details.
@@ -32,10 +32,10 @@ class AdvancedPayrollCalculationUtils:
         try:
             # Get applicable tax brackets for the company
             tax_brackets = TaxBracket.objects.filter(
-                company_id=company_id,
+                company=company_id,
                 is_active=True,
                 effective_from__lte=timezone.now().date()
-            ).order_by('min_income')
+            ).order_by('min_amount')
 
             if not tax_brackets.exists():
                 return Decimal('0.00'), []
@@ -52,8 +52,8 @@ class AdvancedPayrollCalculationUtils:
                     break
 
                 # Calculate taxable amount for this bracket
-                if bracket.max_income:
-                    bracket_range = min(remaining_income, bracket.max_income - bracket.min_income)
+                if bracket.max_amount:
+                    bracket_range = min(remaining_income, bracket.max_amount - bracket.min_amount)
                 else:
                     bracket_range = remaining_income
 
@@ -63,8 +63,8 @@ class AdvancedPayrollCalculationUtils:
 
                     tax_breakdown.append({
                         'bracket_name': bracket.bracket_name,
-                        'min_income': bracket.min_income,
-                        'max_income': bracket.max_income,
+                        'min_income': bracket.min_amount,
+                        'max_income': bracket.max_amount,
                         'tax_rate': bracket.tax_rate,
                         'taxable_amount': bracket_range,
                         'tax_amount': bracket_tax
