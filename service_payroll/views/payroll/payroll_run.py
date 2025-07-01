@@ -323,6 +323,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Calculate working days and hours
             working_data = self._calculate_working_data(employee, payroll_run.pay_period)
+            print("working data")
+            print(working_data)
+            print()
             
             # Calculate actual base salary based on working hours/days
             if salary_type == "HOURLY_RATE":
@@ -331,8 +334,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 # For fixed salary, could be pro-rated based on working days
                 actual_base_salary = base_salary
 
+            print("base salary")
+            print(actual_base_salary)
+            print()
+
             # Calculate allowances
             allowance_data = self._calculate_allowances(employee, actual_base_salary, payroll_run.company)
+
+            print("allowance_data")
+            print(allowance_data)
+            print()
             
             # Calculate overtime
             overtime_data = self._calculate_overtime(employee, payroll_run.pay_period) if include_overtime else {
@@ -340,6 +351,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'overtime_hours': Decimal('0.00'),
                 'line_items': []
             }
+
+            print("overtime_data")
+            print(overtime_data)
+            print()
             
             # Calculate bonuses
             bonus_data = self._calculate_bonuses(employee, payroll_run.pay_period) if include_bonuses else {
@@ -347,21 +362,40 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'line_items': []
             }
 
+            print("bonus_data")
+            print(bonus_data)
+            print()
+
             # Calculate gross salary
             gross_salary = (actual_base_salary + allowance_data['total_allowances'] + 
                           overtime_data['total_overtime'] + bonus_data['total_bonuses'])
+            print("gross_salary")
+            print(gross_salary)
+            print()
 
             # Calculate deductions
             deduction_data = self._calculate_deductions(employee, gross_salary, payroll_run.company)
+
+            print("deduction_data")
+            print(deduction_data)
+            print()
             
             # Calculate tax
             tax_data = self._calculate_tax(gross_salary, payroll_run.company)
+
+            print("tax_data")
+            print(tax_data)
+            print()
             
             # Calculate loan deductions
             loan_data = self._calculate_loan_deductions(employee,payroll_run.pay_period) if include_loans else {
                 'loan_deductions': Decimal('0.00'),
                 'line_items': []
             }
+
+            print("loan_data")
+            print(loan_data)
+            print()
             
             # Calculate advance deductions
             advance_data = self._calculate_advance_deductions(employee,payroll_run.pay_period) if include_advances else {
@@ -369,12 +403,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'line_items': []
             }
 
+            print("advance_data")
+            print(advance_data)
+            print()
+
             # Calculate total deductions
             total_deductions = (deduction_data['total_deductions'] + tax_data['total_tax'] + 
                               loan_data['loan_deductions'] + advance_data['advance_deductions'])
 
             # Calculate net salary
             net_salary = gross_salary - total_deductions
+
+            print("net_salary")
+            print(net_salary)
+            print()
 
             # Create payroll record
             payroll_record = PayrollRecord.objects.create(
