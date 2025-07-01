@@ -2,7 +2,7 @@ from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated,AllowAny
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
@@ -18,7 +18,7 @@ class AllowanceTypeViewSet(AuditLogMixin, viewsets.ViewSet):
     ViewSet for managing allowance types.
     Provides CRUD operations with audit logging.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):

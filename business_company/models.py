@@ -77,13 +77,13 @@ class CompanyGroup(models.Model):
     def company_count(self):
         return self.companies.count()
     
-    def save(self, *args, **kwargs):
-        """Ensure only one instance of CompanyGroup exists"""
-        if CompanyGroup.objects.exists() and not self.pk:
-            # If an instance already exists and this is a new one (no primary key yet),
-            # don't save it
-            raise ValueError("Only one Company Group instance can exist. Update the existing one instead.")
-        return super().save(*args, **kwargs)
+    # def save(self, *args, **kwargs):
+    #     """Ensure only one instance of CompanyGroup exists"""
+    #     if CompanyGroup.objects.exists() and not self.pk:
+    #         # If an instance already exists and this is a new one (no primary key yet),
+    #         # don't save it
+    #         raise ValueError("Only one Company Group instance can exist. Update the existing one instead.")
+    #     return super().save(*args, **kwargs)
     
     @classmethod
     def get_solo(cls):
