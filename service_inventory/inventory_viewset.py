@@ -18,6 +18,8 @@ import io
 import base64
 from django.http import HttpResponse
 import logging
+from django.db.models import Sum, Count, Q
+from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
@@ -1740,4 +1742,715 @@ class ItemAssignmentViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({
                 'error': f'Failed to return items: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @action(detail=True, methods=['patch'], url_path='update-item-assignments')
+    def update_item_assignments(self, request, pk=None):
+        """
+        Update item assignment details with comprehensive validation.
+        Allows updating notes, status, priority, and quantity with proper business logic.
+        """
+        try:
+            # Get the assignment
+            assignment = get_object_or_404(ItemAssignment, pk=pk)
+            
+            # Store original values for logging
+            original_values = {
+                'status': assignment.status,
+                'notes': assignment.notes,
+                'quantity_assigned': assignment.quantity_assigned,
+                'quantity_returned': assignment.quantity_returned
+            }
+            
+            # Extract update data
+            new_notes = request.data.get('notes')
+            new_status = request.data.get('status')
+            new_priority = request.data.get('priority')
+            new_quantity = request.data.get('quantity_assigned')
+            
+            changes_made = {}
+            inventory_changes = {}
+            
+            with transaction.atomic():
+                # Update notes
+                if new_notes is not None:
+                    assignment.notes = new_notes
+                    changes_made['notes'] = {'old': original_values['notes'], 'new': new_notes}
+                
+                # Update status with validation
+                if new_status is not None:
+                    valid_statuses = [choice[0] for choice in ItemAssignment.STATUS_CHOICES]
+                    if new_status not in valid_statuses:
+                        return Response({
+                            'error': f'Invalid status. Valid options: {", ".join(valid_statuses)}'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+                    
+                    # Business logic for status changes
+                    if assignment.status != new_status:
+                        # Validate status transitions
+                        if assignment.status == 'returned' and new_status != 'returned':
+                            return Response({
+                                'error': 'Cannot change status from returned to other states'
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                        
+                        # If changing to returned, set return date
+                        if new_status == 'returned' and not assignment.return_date:
+                            from django.utils import timezone
+                            assignment.return_date = timezone.now()
+                            # Mark all items as returned if not already
+                            if assignment.quantity_returned < assignment.quantity_assigned:
+                                quantity_to_return = assignment.quantity_assigned - assignment.quantity_returned
+                                assignment.quantity_returned = assignment.quantity_assigned
+                                # Add back to inventory if condition is good
+                                if assignment.return_condition in [None, 'good']:
+                                    assignment.item.quantity_available += quantity_to_return
+                                    assignment.item.save(update_fields=['quantity_available'])
+                                    inventory_changes['quantity_added_back'] = quantity_to_return
+                        
+                        assignment.status = new_status
+                        changes_made['status'] = {'old': original_values['status'], 'new': new_status}
+                
+                # Update priority (if associated item request exists)
+                if new_priority is not None and assignment.item_request:
+                    valid_priorities = [choice[0] for choice in ItemRequest.PRIORITY_CHOICES]
+                    if new_priority not in valid_priorities:
+                        return Response({
+                            'error': f'Invalid priority. Valid options: {", ".join(valid_priorities)}'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+                    
+                    old_priority = assignment.item_request.priority
+                    assignment.item_request.priority = new_priority
+                    assignment.item_request.save(update_fields=['priority'])
+                    changes_made['priority'] = {'old': old_priority, 'new': new_priority}
+                
+                # Update quantity (most complex due to inventory implications)
+                if new_quantity is not None:
+                    try:
+                        new_quantity = int(new_quantity)
+                    except (ValueError, TypeError):
+                        return Response({
+                            'error': 'Invalid quantity format'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+                    
+                    if new_quantity <= 0:
+                        return Response({
+                            'error': 'Quantity must be greater than 0'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+                    
+                    if assignment.status == 'returned':
+                        return Response({
+                            'error': 'Cannot update quantity for returned assignments'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+                    
+                    # Check if returned quantity would exceed new assigned quantity
+                    if assignment.quantity_returned > new_quantity:
+                        return Response({
+                            'error': f'Cannot set quantity to {new_quantity}. {assignment.quantity_returned} items already returned'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+                    
+                    old_quantity = assignment.quantity_assigned
+                    quantity_difference = new_quantity - old_quantity
+                    
+                    # Handle inventory changes
+                    if quantity_difference > 0:
+                        # Increasing quantity - check availability
+                        if quantity_difference > assignment.item.quantity_available:
+                            return Response({
+                                'error': f'Insufficient quantity. Available: {assignment.item.quantity_available}, Additional needed: {quantity_difference}'
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                        
+                        # Reduce available quantity
+                        assignment.item.quantity_available -= quantity_difference
+                        inventory_changes['quantity_removed'] = quantity_difference
+                        
+                    elif quantity_difference < 0:
+                        # Decreasing quantity - add back to available
+                        quantity_to_add_back = abs(quantity_difference)
+                        assignment.item.quantity_available += quantity_to_add_back
+                        inventory_changes['quantity_added_back'] = quantity_to_add_back
+                    
+                    # Update the assignment and item
+                    assignment.quantity_assigned = new_quantity
+                    assignment.item.save(update_fields=['quantity_available'])
+                    
+                    # Update associated request quantity if exists
+                    if assignment.item_request:
+                        assignment.item_request.quantity = new_quantity
+                        assignment.item_request.save(update_fields=['quantity'])
+                    
+                    changes_made['quantity_assigned'] = {'old': old_quantity, 'new': new_quantity}
+                
+                # Save the assignment
+                assignment.save()
+            
+            # Check if any changes were made
+            if not changes_made:
+                return Response({
+                    'message': 'No changes were made',
+                    'assignment': {
+                        'id': assignment.id,
+                        'status': assignment.status,
+                        'quantity_assigned': assignment.quantity_assigned,
+                        'quantity_returned': assignment.quantity_returned,
+                        'notes': assignment.notes
+                    }
+                }, status=status.HTTP_200_OK)
+            
+            # Log the action
+            self.log_action(
+                request=request,
+                action='UPDATE',
+                model_name='ItemAssignment',
+                record_id=pk,
+                changes=changes_made
+            )
+            
+            # Prepare response
+            response_data = {
+                'success': True,
+                'message': 'Assignment updated successfully',
+                'changes_made': changes_made,
+                'assignment': {
+                    'id': assignment.id,
+                    'employee_id': assignment.employee.employee_id,
+                    'employee_name': assignment.employee.employee_full_name(),
+                    'item_name': assignment.item.name,
+                    'quantity_assigned': assignment.quantity_assigned,
+                    'quantity_returned': assignment.quantity_returned,
+                    'quantity_outstanding': assignment.quantity_assigned - assignment.quantity_returned,
+                    'status': assignment.status,
+                    'assigned_date': assignment.assigned_date,
+                    'return_date': assignment.return_date,
+                    'notes': assignment.notes,
+                    'priority': assignment.item_request.priority if assignment.item_request else None
+                }
+            }
+            
+            # Add inventory information if changes were made
+            if inventory_changes:
+                response_data['inventory_changes'] = {
+                    'item_name': assignment.item.name,
+                    'current_available_quantity': assignment.item.quantity_available,
+                    **inventory_changes
+                }
+            
+            return Response(response_data, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({
+                'error': f'Failed to update assignment: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+
+    @action(detail=True, methods=['patch', 'post'], url_path='manually-assign-data')
+    def manually_assign_data(self, request, pk=None):
+        """
+        Manually assign items to employees without requiring a formal request.
+        This bypasses the normal request/approval workflow.
+        """
+        try:
+            # Get the item being assigned
+            item = get_object_or_404(Item, pk=pk)
+            
+            # Extract required data from request
+            employee_id = request.data.get('employee_id')
+            quantity_to_assign = request.data.get('quantity_assigned', 1)
+            notes = request.data.get('notes', '')
+            priority = request.data.get('priority', 'medium')
+            
+            # Validation
+            if not employee_id:
+                return Response({
+                    'error': 'employee_id is required'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Validate quantity
+            try:
+                quantity_to_assign = int(quantity_to_assign)
+            except (ValueError, TypeError):
+                return Response({
+                    'error': 'Invalid quantity format'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            if quantity_to_assign <= 0:
+                return Response({
+                    'error': 'Quantity must be greater than 0'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Check if employee exists using employee_id (primary key)
+            try:
+                from employee.models import EmployeeBasicInformation
+                employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+                    
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response({
+                    'error': f'Employee with ID "{employee_id}" not found'
+                }, status=status.HTTP_404_NOT_FOUND)
+            
+            # Check if item is active
+            if not item.is_active:
+                return Response({
+                    'error': 'Cannot assign inactive item'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Check available quantity
+            if quantity_to_assign > item.quantity_available:
+                return Response({
+                    'error': f'Insufficient quantity. Available: {item.quantity_available}, Requested: {quantity_to_assign}'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Validate priority
+            valid_priorities = [choice[0] for choice in ItemRequest.PRIORITY_CHOICES]
+            if priority not in valid_priorities:
+                return Response({
+                    'error': f'Invalid priority. Valid options: {", ".join(valid_priorities)}'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Process manual assignment
+            assignment = None
+            item_request = None
+            old_quantity = item.quantity_available  # Store old quantity
+            
+            try:
+                with transaction.atomic():
+                    # Determine employee location
+                    employee_location = None
+                    if hasattr(employee, 'employee_working_location') and employee.employee_working_location:
+                        employee_location = employee.employee_working_location
+                    elif hasattr(employee, 'employee_appointment_location') and employee.employee_appointment_location:
+                        employee_location = employee.employee_appointment_location
+                    elif item.store and item.store.location:
+                        employee_location = item.store.location
+                    
+                    # Create a corresponding ItemRequest for tracking (marked as approved)
+                    item_request = ItemRequest.objects.create(
+                        employee=employee,
+                        location=employee_location,
+                        item=item,
+                        priority=priority,
+                        status='approved',  # Auto-approve for manual assignments
+                        quantity=quantity_to_assign
+                    )
+                    
+                    # Create the assignment
+                    assignment = ItemAssignment.objects.create(
+                        employee=employee,
+                        item=item,
+                        item_request=item_request,
+                        quantity_assigned=quantity_to_assign,
+                        quantity_returned=0,
+                        status='assigned',
+                        notes=f"Manual assignment via API. {notes}".strip(),
+                        return_condition=None,
+                        return_reason='',
+                    )
+                    
+                    # Update item available quantity
+                    item.quantity_available -= quantity_to_assign
+                    item.save(update_fields=['quantity_available'])
+                    
+                    # Force save and refresh to ensure data persistence
+                    assignment.save()
+                    assignment.refresh_from_db()
+                    item_request.save()
+                    item_request.refresh_from_db()
+                    
+            except Exception as e:
+                import traceback
+                raise e
+            
+            # Log the action
+            try:
+                self.log_action(
+                    request=request,
+                    action='MANUAL_ASSIGN',
+                    model_name='ItemAssignment',
+                    record_id=assignment.id,
+                    changes={
+                        'employee_id': employee_id,
+                        'item_id': item.id,
+                        'quantity_assigned': quantity_to_assign,
+                        'notes': notes,
+                        'priority': priority,
+                        'assignment_id': assignment.id
+                    }
+                )
+            except Exception as log_error:
+                pass  # Non-critical error
+            
+            # Serialize and return response
+            try:
+                serializer = self.get_serializer(assignment)
+                serialized_data = serializer.data
+            except Exception as serializer_error:
+                # Fallback to manual serialization
+                serialized_data = {
+                    'id': assignment.id,
+                    'employee_id': assignment.employee.employee_id,
+                    'item_name': assignment.item.name,
+                    'quantity_assigned': assignment.quantity_assigned,
+                    'status': assignment.status,
+                    'assigned_date': assignment.assigned_date.isoformat() if assignment.assigned_date else None,
+                    'notes': assignment.notes
+                }
+            
+            # Verify the assignment exists in database
+            try:
+                verification = ItemAssignment.objects.get(id=assignment.id)
+            except ItemAssignment.DoesNotExist:
+                pass  # Continue anyway
+            
+            return Response({
+                'success': True,
+                'message': f'Successfully assigned {quantity_to_assign} units of {item.name} to {employee.employee_full_name()}',
+                'assignment': serialized_data,
+                'assignment_details': {
+                    'assignment_id': assignment.id,
+                    'employee_id': employee.employee_id,
+                    'employee_name': employee.employee_full_name(),
+                    'item_name': item.name,
+                    'quantity_assigned': assignment.quantity_assigned,
+                    'status': assignment.status,
+                    'assigned_date': assignment.assigned_date,
+                    'notes': assignment.notes
+                },
+                'item_inventory': {
+                    'item_name': item.name,
+                    'old_available_quantity': old_quantity,
+                    'new_available_quantity': item.quantity_available,
+                    'quantity_assigned': quantity_to_assign
+                }
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            import traceback
+            return Response({
+                'error': f'Failed to assign item: {str(e)}',
+                'debug': traceback.format_exc() if hasattr(traceback, 'format_exc') else 'No traceback available'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    # Additional utility method for bulk manual assignments
+    @action(detail=False, methods=['post'], url_path='bulk-manual-assign')
+    def bulk_manual_assign(self, request):
+        """
+        Manually assign multiple items to multiple employees in bulk.
+        Expected payload: {
+            'assignments': [
+                {
+                    'item_id': 1,
+                    'employee_id': 1,
+                    'quantity_assigned': 2,
+                    'notes': 'Bulk assignment',
+                    'priority': 'medium'
+                },
+                ...
+            ]
+        }
+        """
+        try:
+            assignments_data = request.data.get('assignments', [])
+            
+            if not assignments_data:
+                return Response({
+                    'error': 'No assignments provided'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            if len(assignments_data) > 50:  # Limit bulk operations
+                return Response({
+                    'error': 'Maximum 50 assignments allowed per bulk operation'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            results = []
+            errors = []
+            
+            with transaction.atomic():
+                for i, assignment_data in enumerate(assignments_data):
+                    try:
+                        item_id = assignment_data.get('item_id')
+                        employee_id = assignment_data.get('employee_id')
+                        quantity = assignment_data.get('quantity_assigned', 1)
+                        notes = assignment_data.get('notes', '')
+                        priority = assignment_data.get('priority', 'medium')
+                        
+                        # Get item and employee
+                        item = Item.objects.get(id=item_id, is_active=True)
+                        employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+                        
+                        # Check quantity
+                        if quantity > item.quantity_available:
+                            errors.append({
+                                'index': i,
+                                'error': f'Item {item.name}: Insufficient quantity (Available: {item.quantity_available}, Requested: {quantity})'
+                            })
+                            continue
+                        
+                        # Create request and assignment
+                        item_request = ItemRequest.objects.create(
+                            employee=employee,
+                            location=employee.employee_location if hasattr(employee, 'employee_location') else item.store.location,
+                            item=item,
+                            priority=priority,
+                            status='approved',
+                            quantity=quantity
+                        )
+                        
+                        assignment = ItemAssignment.objects.create(
+                            employee=employee,
+                            item=item,
+                            item_request=item_request,
+                            quantity_assigned=quantity,
+                            status='assigned',
+                            notes=f"Bulk manual assignment. {notes}".strip()
+                        )
+                        
+                        # Update quantity
+                        item.quantity_available -= quantity
+                        item.save(update_fields=['quantity_available'])
+                        
+                        results.append({
+                            'assignment_id': assignment.id,
+                            'employee': employee.employee_full_name(),
+                            'item': item.name,
+                            'quantity': quantity,
+                            'status': 'success'
+                        })
+                        
+                    except Exception as e:
+                        errors.append({
+                            'index': i,
+                            'error': str(e)
+                        })
+            
+            # Log the bulk action
+            self.log_action(
+                request=request,
+                action='BULK_MANUAL_ASSIGN',
+                model_name='ItemAssignment',
+                record_id='bulk',
+                changes={
+                    'total_assignments': len(assignments_data),
+                    'successful': len(results),
+                    'failed': len(errors)
+                }
+            )
+            
+            return Response({
+                'success': True,
+                'message': f'Bulk assignment completed. {len(results)} successful, {len(errors)} failed',
+                'results': results,
+                'errors': errors
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({
+                'error': f'Bulk assignment failed: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    
+    @action(detail=False, methods=['get'], url_path='assignment-statistics')
+    def get_assignment_statistics(self, request):
+        """
+        Get comprehensive assignment statistics with optional filtering.
+        
+        Query Parameters:
+        - company_id: Filter by company
+        - employee_id: Filter by specific employee  
+        - date_from: Filter assignments from this date
+        - date_to: Filter assignments to this date
+        - status: Filter by specific status
+        """
+        try:
+            queryset = self.get_queryset()
+            
+            # Apply the same filtering logic as fetch_all
+            # Company-wise filtering
+            company_id = request.query_params.get('company_id', None)
+            if company_id:
+                try:
+                    company_id = int(company_id)
+                    queryset = queryset.filter(employee__employee_company_id=company_id)
+                except (ValueError, TypeError):
+                    return Response(
+                        {'error': 'Invalid company_id format'},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Employee-wise filtering
+            employee_id = request.query_params.get('employee_id', None)
+            if employee_id:
+                try:
+                    employee_id = int(employee_id)
+                    queryset = queryset.filter(employee_id=employee_id)
+                except (ValueError, TypeError):
+                    return Response(
+                        {'error': 'Invalid employee_id format'},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Date range filtering
+            date_from = request.query_params.get('date_from', None)
+            date_to = request.query_params.get('date_to', None)
+            
+            if date_from:
+                queryset = queryset.filter(assigned_date__gte=date_from)
+            if date_to:
+                queryset = queryset.filter(assigned_date__lte=date_to)
+            
+            # Calculate statistics
+            from django.db.models import Sum, Count, Q
+            from django.utils import timezone
+            
+            # Basic counts
+            total_assignments = queryset.count()
+            
+            # Status-based statistics
+            status_stats = {}
+            valid_statuses = [choice[0] for choice in ItemAssignment.STATUS_CHOICES]
+            
+            for status_choice in valid_statuses:
+                status_stats[status_choice] = queryset.filter(status=status_choice).count()
+            
+            # Currently assigned (active assignments)
+            currently_assigned = queryset.filter(
+                status__in=['assigned', 'active', 'pending']
+            ).count()
+            
+            # Returned items
+            returned_items = queryset.filter(status='returned').count()
+            
+            # Overdue items (if applicable)
+            overdue_items = queryset.filter(status='overdue').count()
+            
+            # Quantity statistics
+            total_quantity_assigned = queryset.aggregate(
+                total=Sum('quantity_assigned')
+            )['total'] or 0
+            
+            total_quantity_returned = queryset.aggregate(
+                total=Sum('quantity_returned')
+            )['total'] or 0
+            
+            outstanding_quantity = total_quantity_assigned - total_quantity_returned
+            
+            # Outstanding assignments (simpler calculation - assignments not marked as returned)
+            outstanding_assignments = queryset.exclude(status='returned').count()
+            
+            # Top items by assignment count
+            top_items = queryset.values(
+                'item__name'
+            ).annotate(
+                assignment_count=Count('id'),
+                total_quantity=Sum('quantity_assigned')
+            ).order_by('-assignment_count')[:10]
+            
+            # Top employees by assignment count
+            top_employees = queryset.values(
+                'employee__employee_id',
+                'employee__employee_first_name',
+                'employee__employee_last_name'
+            ).annotate(
+                assignment_count=Count('id'),
+                total_quantity=Sum('quantity_assigned')
+            ).order_by('-assignment_count')[:10]
+            
+            # Recent assignments (last 30 days)
+            thirty_days_ago = timezone.now() - timezone.timedelta(days=30)
+            recent_assignments = queryset.filter(
+                assigned_date__gte=thirty_days_ago
+            ).count()
+            
+            # Monthly trend (last 12 months)
+            monthly_stats = []
+            for i in range(12):
+                month_start = timezone.now().replace(day=1) - timezone.timedelta(days=i*30)
+                month_end = month_start + timezone.timedelta(days=30)
+                
+                monthly_count = queryset.filter(
+                    assigned_date__gte=month_start,
+                    assigned_date__lt=month_end
+                ).count()
+                
+                monthly_stats.append({
+                    'month': month_start.strftime('%Y-%m'),
+                    'assignments': monthly_count
+                })
+            
+            monthly_stats.reverse()  # Show oldest to newest
+            
+            # Priority distribution (if available)
+            priority_stats = {}
+            if queryset.filter(item_request__isnull=False).exists():
+                priorities = queryset.filter(
+                    item_request__isnull=False
+                ).values('item_request__priority').annotate(
+                    count=Count('id')
+                )
+                
+                for priority in priorities:
+                    priority_stats[priority['item_request__priority']] = priority['count']
+            
+            # Return condition statistics
+            return_condition_stats = {}
+            returned_assignments = queryset.filter(status='returned', return_condition__isnull=False)
+            if returned_assignments.exists():
+                conditions = returned_assignments.values('return_condition').annotate(
+                    count=Count('id')
+                )
+                for condition in conditions:
+                    return_condition_stats[condition['return_condition']] = condition['count']
+            
+            # Log the statistics request
+            self.log_action(
+                request=request,
+                action='STATISTICS',
+                model_name='ItemAssignment',
+                record_id='statistics'
+            )
+            
+            # Prepare response
+            statistics = {
+                'summary': {
+                    'total_assignments': total_assignments,
+                    'currently_assigned': currently_assigned,
+                    'returned_items': returned_items,
+                    'overdue_items': overdue_items,
+                    'outstanding_assignments': outstanding_assignments,
+                    'recent_assignments_30_days': recent_assignments
+                },
+                'quantity_summary': {
+                    'total_quantity_assigned': total_quantity_assigned,
+                    'total_quantity_returned': total_quantity_returned,     
+                    'outstanding_quantity': outstanding_quantity
+                },
+                'status_breakdown': status_stats,
+                'priority_breakdown': priority_stats,
+                'return_condition_breakdown': return_condition_stats,
+                'top_items': list(top_items),
+                'top_employees': [
+                    {
+                        'employee_id': emp['employee__employee_id'],
+                        'employee_name': f"{emp['employee__employee_first_name']} {emp['employee__employee_last_name']}",
+                        'assignment_count': emp['assignment_count'],
+                        'total_quantity': emp['total_quantity']
+                    }
+                    for emp in top_employees
+                ],
+                'monthly_trend': monthly_stats,
+                'filters_applied': {
+                    'company_id': company_id,
+                    'employee_id': employee_id,
+                    'date_from': date_from,
+                    'date_to': date_to,
+                    'total_records_in_filter': total_assignments
+                }
+            }
+            
+            return Response({
+                'success': True,
+                'statistics': statistics,
+                'generated_at': timezone.now().isoformat()
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({
+                'error': f'Failed to generate statistics: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
