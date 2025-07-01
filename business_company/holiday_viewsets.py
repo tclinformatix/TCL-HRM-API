@@ -179,11 +179,9 @@ class HolidayViewset(viewsets.ModelViewSet):
                     
                     # Set non-working days as days not in working_days
                     non_working = [day for day in all_days if day not in valid_working_days]
-                    print(f"DEBUG: Non-working days calculated: {non_working}")  # Debug log
                     
                     if non_working:
                         data['non_working_days'] = ','.join(non_working)
-                        print(f"DEBUG: Set non_working_days to: {data['non_working_days']}")  # Debug log
                     else:
                         return Response(
                             {"error": "No non-working days available. All days are marked as working days in company settings."},

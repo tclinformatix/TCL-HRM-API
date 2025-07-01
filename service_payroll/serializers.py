@@ -589,14 +589,16 @@ class SalaryStructureSerializer(serializers.ModelSerializer):
     salary_grade_name = serializers.CharField(source='salary_grade.grade_name', read_only=True)
     allowances_count = serializers.SerializerMethodField()
     deductions_count = serializers.SerializerMethodField()
+    salary_type = serializers.CharField(read_only=True)
+    salary_amount = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
     
     class Meta:
         model = SalaryStructure
         fields = [
             'id', 'company', 'company_name', 'structure_name', 'salary_grade', 
-            'salary_grade_name', 'base_salary', 'allowances', 'deductions',
+            'salary_grade_name', 'base_salary', 'hourly_rate', 'allowances', 'deductions',
             'is_active', 'description', 'allowances_count', 'deductions_count', 
-            'created_at', 'updated_at'
+            'salary_type', 'salary_amount', 'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
     
@@ -607,6 +609,35 @@ class SalaryStructureSerializer(serializers.ModelSerializer):
     def get_deductions_count(self, obj):
         """Get count of deductions in this structure"""
         return obj.deductions.count()
+    
+    def validate(self, data):
+        """Validate that exactly one of base_salary or hourly_rate is provided"""
+        base_salary = data.get('base_salary')
+        hourly_rate = data.get('hourly_rate')
+        
+        # For updates, check if either field exists in current instance
+        if self.instance:
+            current_base = self.instance.base_salary
+            current_hourly = self.instance.hourly_rate
+            
+            # If updating, use existing values if not provided in data
+            if base_salary is None and 'base_salary' not in data:
+                base_salary = current_base
+            if hourly_rate is None and 'hourly_rate' not in data:
+                hourly_rate = current_hourly
+        
+        # Check that exactly one is provided
+        if not base_salary and not hourly_rate:
+            raise serializers.ValidationError(
+                "Either 'base_salary' or 'hourly_rate' must be provided."
+            )
+        
+        if base_salary and hourly_rate:
+            raise serializers.ValidationError(
+                "Cannot provide both 'base_salary' and 'hourly_rate'. Choose one."
+            )
+        
+        return data
     
     def validate_company(self, value):
         """Validate that the company exists and is active"""
@@ -621,9 +652,15 @@ class SalaryStructureSerializer(serializers.ModelSerializer):
         return value
     
     def validate_base_salary(self, value):
-        """Validate base salary amount"""
-        if value <= 0:
+        """Validate base salary amount if provided"""
+        if value is not None and value < 0:
             raise serializers.ValidationError("Base salary must be greater than zero.")
+        return value
+    
+    def validate_hourly_rate(self, value):
+        """Validate hourly rate amount if provided"""
+        if value is not None and value <0:
+            raise serializers.ValidationError("Hourly rate must be greater than zero.")
         return value
     
     def validate_allowances(self, value):
@@ -649,7 +686,6 @@ class SalaryStructureSerializer(serializers.ModelSerializer):
                             f"Deduction '{deduction.deduction_name}' must belong to the same company."
                         )
         return value
-
 
 
 class SalaryStructureDetailSerializer(SalaryStructureSerializer):
@@ -793,21 +829,21 @@ class EmployeeSalaryStructureSerializer(serializers.ModelSerializer):
     employee_full_name = serializers.SerializerMethodField(read_only=True)
     structure_name = serializers.CharField(source='salary_structure.structure_name', read_only=True)
     company_name = serializers.CharField(source='salary_structure.company.name', read_only=True)
-    base_salary_from_structure = serializers.DecimalField(
-        source='salary_structure.base_salary', 
-        max_digits=15, 
-        decimal_places=2, 
-        read_only=True
-    )
+
+    # These will be computed in to_representation
+    salary_type = serializers.CharField(read_only=True)
+    base_salary = serializers.CharField(read_only=True)
+    hourly_rate = serializers.CharField(read_only=True)
     
     class Meta:
         model = EmployeeSalaryStructure
         fields = [
             'id', 'employee', 'employee_name', 'employee_full_name',
             'salary_structure', 'structure_name', 'company_name',
-            'effective_from', 'effective_to', 'custom_base_salary',
-            'base_salary_from_structure', 'is_active', 'remarks',
-            'created_at', 'updated_at'
+            'effective_from', 'effective_to', 
+            'base_salary','hourly_rate','salary_type',
+            'is_active', 'remarks', 'created_at', 'updated_at','custom_base_salary',
+            'custom_hourly_rate'
         ]
     
     def get_employee_full_name(self, obj):
@@ -820,6 +856,7 @@ class EmployeeSalaryStructureSerializer(serializers.ModelSerializer):
     
     def validate(self, data):
         """Validate the salary structure assignment"""
+        # Validate effective dates
         effective_from = data.get('effective_from')
         effective_to = data.get('effective_to')
         
@@ -828,6 +865,59 @@ class EmployeeSalaryStructureSerializer(serializers.ModelSerializer):
                 "Effective to date cannot be before effective from date."
             )
         
+        # Validate that both custom values > 0 are not provided
+        custom_base_salary = data.get('custom_base_salary')
+        custom_hourly_rate = data.get('custom_hourly_rate')
+        
+        # For updates, check existing values if not in data
+        if self.instance:
+            if custom_base_salary is None and 'custom_base_salary' not in data:
+                custom_base_salary = self.instance.custom_base_salary
+            if custom_hourly_rate is None and 'custom_hourly_rate' not in data:
+                custom_hourly_rate = self.instance.custom_hourly_rate
+        
+        # Check that both custom values > 0 are not provided
+        if (custom_base_salary and custom_base_salary > 0 and 
+            custom_hourly_rate and custom_hourly_rate > 0):
+            raise serializers.ValidationError(
+                "Cannot provide both custom base salary and custom hourly rate. Choose one."
+            )
+        
+        return data
+    
+    def validate_custom_base_salary(self, value):
+        """Validate custom base salary if provided"""
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Custom base salary cannot be negative.")
+        return value
+    
+    def validate_custom_hourly_rate(self, value):
+        """Validate custom hourly rate if provided"""
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Custom hourly rate cannot be negative.")
+        return value
+    
+    def to_representation(self, instance):
+        """Override to show computed values in responses"""
+        data = super().to_representation(instance)
+        
+        # Show the effective salary values (override or default from structure)
+        if instance.custom_base_salary and instance.custom_base_salary > 0:
+            # Using custom base salary
+            data['base_salary'] = instance.custom_base_salary
+            data['hourly_rate'] = None
+            data['salary_type'] = 'BASE_SALARY'
+        elif instance.custom_hourly_rate and instance.custom_hourly_rate > 0:
+            # Using custom hourly rate
+            data['base_salary'] = None
+            data['hourly_rate'] = instance.custom_hourly_rate
+            data['salary_type'] = 'HOURLY_RATE'
+        else:
+            # Using values from salary structure
+            data['base_salary'] = instance.salary_structure.base_salary
+            data['hourly_rate'] = instance.salary_structure.hourly_rate
+            data['salary_type'] = instance.salary_structure.salary_type
+            
         return data
 
 
@@ -858,7 +948,7 @@ class EmployeeAllowanceSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'employee', 'employee_name', 'employee_full_name',
             'allowance_type', 'allowance_name', 'allowance_code', 'is_taxable',
-            'amount','effective_from', 'effective_to', 'is_active', 'remarks',
+            'amount', 'effective_from', 'effective_to', 'is_active', 'remarks',
             'created_at', 'updated_at'
         ]
     
@@ -1690,6 +1780,17 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
             total_with_interest = loan_amount * (1 + (interest_rate / 100))
             data['installment_amount'] = total_with_interest / total_installments
         
+        return data
+    
+    def to_representation(self, instance):
+        """Override to show computed amount in responses"""
+        data = super().to_representation(instance)
+        
+        if instance.interest_rate and instance.interest_rate > 0:
+            data['interest_rate'] = instance.interest_rate
+        else:
+            data['interest_rate'] = instance.loan_type.interest_rate
+            
         return data
 
 class LoanRepaymentSerializer(serializers.ModelSerializer):

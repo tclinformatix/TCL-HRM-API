@@ -4,6 +4,8 @@ from datetime import date, timedelta
 from typing import Dict, List, Optional, Tuple
 from django.db.models import Sum, Count, Avg, Q
 from service_payroll.models import EmployeeLoan, LoanRepayment, LoanType
+from django.db.models import DateTimeField
+from django.db.models.functions import TruncMonth
 
 
 class LoanCalculator:
@@ -210,18 +212,29 @@ class LoanAnalytics:
         monthly_data = queryset.filter(
             loan_date__gte=start_date,
             loan_date__lte=end_date
-        ).extra(
-            select={'month': "DATE_FORMAT(loan_date, '%%Y-%%m')"}
+        ).annotate(
+            month=TruncMonth('loan_date')
         ).values('month').annotate(
             loan_count=Count('id'),
             total_amount=Sum('loan_amount')
         ).order_by('month')
 
-        return list(monthly_data)
+        # Format the month field for consistency
+        result = []
+        for item in monthly_data:
+            result.append({
+                'month': item['month'].strftime('%Y-%m'),
+                'loan_count': item['loan_count'],
+                'total_amount': item['total_amount']
+            })
+        
+        return result
 
     @staticmethod
     def get_repayment_performance(company_id: Optional[int] = None) -> Dict:
-        """Analyze repayment performance"""
+        """Analyze repayment performance - database agnostic version"""
+        from django.db.models.functions import TruncMonth
+        
         queryset = LoanRepayment.objects.all()
         if company_id:
             queryset = queryset.filter(loan__loan_type__company_id=company_id)
@@ -230,19 +243,28 @@ class LoanAnalytics:
         total_repayments = queryset.count()
         total_amount_collected = queryset.aggregate(Sum('amount_paid'))['amount_paid__sum'] or Decimal('0')
 
-        # Monthly collection trend
-        monthly_collections = queryset.extra(
-            select={'month': "DATE_FORMAT(repayment_date, '%%Y-%%m')"}
+        # Monthly collection trend using database-agnostic approach
+        monthly_collections_qs = queryset.annotate(
+            month=TruncMonth('repayment_date')
         ).values('month').annotate(
             repayment_count=Count('id'),
             total_collected=Sum('amount_paid')
         ).order_by('-month')[:12]
 
+        # Format the month field for consistency
+        monthly_collections = []
+        for item in monthly_collections_qs:
+            monthly_collections.append({
+                'month': item['month'].strftime('%Y-%m'),
+                'repayment_count': item['repayment_count'],
+                'total_collected': item['total_collected']
+            })
+
         return {
             'total_repayments': total_repayments,
             'total_amount_collected': total_amount_collected,
             'avg_repayment_amount': total_amount_collected / total_repayments if total_repayments > 0 else Decimal('0'),
-            'monthly_trend': list(monthly_collections)
+            'monthly_trend': monthly_collections
         }
 
     @staticmethod

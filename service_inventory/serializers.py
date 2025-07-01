@@ -61,11 +61,106 @@ class ItemSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ['created_at']
     
+    def validate_name(self, value):
+        """Validate item name"""
+        if not value or len(value.strip()) < 2:
+            raise serializers.ValidationError("Item name must be at least 2 characters long")
+        return value.strip()
+    
+    def validate_total_quantity(self, value):
+        """Validate total quantity"""
+        if value is None:
+            return 0
+        if value < 0:
+            raise serializers.ValidationError("Total quantity cannot be negative")
+        return value
+    
+    def validate_quantity_available(self, value):
+        """Validate available quantity"""
+        if value is None:
+            return 0
+        if value < 0:
+            raise serializers.ValidationError("Available quantity cannot be negative")
+        return value
+    
+    def validate_store(self, value):
+        """Validate store exists and is active"""
+        if not value:
+            raise serializers.ValidationError("Store is required")
+        
+        try:
+            store = Store.objects.get(pk=value.id if hasattr(value, 'id') else value)
+            if not store.is_active:
+                raise serializers.ValidationError("Selected store is not active")
+            return value
+        except Store.DoesNotExist:
+            raise serializers.ValidationError("Invalid store selected")
+    
+    def validate_category(self, value):
+        """Validate category exists"""
+        if not value:
+            raise serializers.ValidationError("Category is required")
+        
+        try:
+            Category.objects.get(pk=value.id if hasattr(value, 'id') else value)
+            return value
+        except Category.DoesNotExist:
+            raise serializers.ValidationError("Invalid category selected")
+    
     def validate(self, attrs):
-        if 'quantity_available' in attrs and 'total_quantity' in attrs:
-            if attrs['quantity_available'] > attrs['total_quantity']:
-                raise serializers.ValidationError("Available quantity cannot exceed total quantity")
+        """Cross-field validation"""
+        print(f"DEBUG: Serializer validate() called with attrs: {attrs}")  # Debug log
+        
+        # Get quantity values, handling both new and existing instances
+        total_quantity = attrs.get('total_quantity')
+        quantity_available = attrs.get('quantity_available')
+        
+        # If this is an update, get existing values if not provided
+        if self.instance:
+            if total_quantity is None:
+                total_quantity = self.instance.total_quantity
+            if quantity_available is None:
+                quantity_available = self.instance.quantity_available
+        
+        # Set defaults if still None
+        if total_quantity is None:
+            total_quantity = 0
+        if quantity_available is None:
+            quantity_available = 0
+        
+        print(f"DEBUG: Validating quantities - total: {total_quantity}, available: {quantity_available}")  # Debug log
+        
+        # Validate quantity relationship
+        if quantity_available > total_quantity:
+            raise serializers.ValidationError({
+                'quantity_available': ["Available quantity cannot exceed total quantity"]
+            })
+        
+        # Validate required fields for new instances
+        if not self.instance:  # Only for creation
+            required_fields = ['name', 'store', 'category']
+            for field in required_fields:
+                if field not in attrs or not attrs[field]:
+                    raise serializers.ValidationError({
+                        field: [f"{field.replace('_', ' ').title()} is required"]
+                    })
+        
+        print(f"DEBUG: Validation passed")  # Debug log
         return attrs
+    
+    def to_representation(self, instance):
+        """Custom representation to include related object names"""
+        representation = super().to_representation(instance)
+        
+        # Add store name for easier frontend handling
+        if instance.store:
+            representation['store_name'] = instance.store.name
+        
+        # Add category name for easier frontend handling
+        if instance.category:
+            representation['category_name'] = instance.category.name
+            
+        return representation
 
 
 class ItemRequestSerializer(serializers.ModelSerializer):
