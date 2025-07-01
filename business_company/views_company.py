@@ -427,7 +427,6 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
         except CompanyLocation.DoesNotExist:
             return Response({'error': 'Location not found'}, status=status.HTTP_404_NOT_FOUND)
         
-
 class CompanyDepartmentTypeViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for CompanyDepartmentType model providing CRUD operations.
@@ -536,7 +535,6 @@ class CompanyDepartmentTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         except CompanyDepartment.DoesNotExist:
             return Response({'error': 'Department Type not found'}, status=status.HTTP_404_NOT_FOUND)
         
-
 class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for CompanyDepartment model providing CRUD operations.
@@ -1065,6 +1063,443 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                     
         except CompanyDepartment.DoesNotExist:
             return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+    @action(detail=False, methods=['POST'], url_path='bulk-create', url_name='bulk-create')
+    def bulk_create_departments(self, request):
+        """
+        Bulk create multiple departments at once.
+        Expected payload:
+        {
+            "departments": [
+                {
+                    "company": 1,
+                    "location": 2,
+                    "name": "Department Name",
+                    "department_type": [1, 2],
+                    "description": "Description",
+                    "parent_department": null,
+                    "department_id_prefix": "DEPT"
+                },
+                ...
+            ]
+        }
+        """
+        departments_data = request.data.get('departments', [])
+        
+        if not departments_data:
+            return Response({
+                'error': 'departments list is required and cannot be empty'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        if not isinstance(departments_data, list):
+            return Response({
+                'error': 'departments must be a list'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            with transaction.atomic():
+                created_departments = []
+                validation_errors = []
+                
+                # Validate all departments first
+                for i, dept_data in enumerate(departments_data):
+                    serializer = CompanyDepartmentSerializer(data=dept_data)
+                    if not serializer.is_valid():
+                        validation_errors.append({
+                            'index': i,
+                            'department_name': dept_data.get('name', f'Department {i+1}'),
+                            'errors': serializer.errors
+                        })
+                
+                # If any validation errors, return them without creating anything
+                if validation_errors:
+                    return Response({
+                        'error': 'Validation failed for some departments',
+                        'validation_errors': validation_errors,
+                        'total_requested': len(departments_data),
+                        'failed_validations': len(validation_errors)
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                
+                # Create all departments if validation passes
+                for i, dept_data in enumerate(departments_data):
+                    try:
+                        serializer = CompanyDepartmentSerializer(data=dept_data)
+                        if serializer.is_valid():
+                            instance = serializer.save()
+                            created_departments.append({
+                                'id': instance.id,
+                                'name': instance.name,
+                                'company': instance.company.name,
+                                'location': instance.location.name if instance.location else None,
+                                'department_id_prefix': instance.department_id_prefix,
+                                'description': instance.description
+                            })
+                        else:
+                            # This shouldn't happen since we validated above, but just in case
+                            validation_errors.append({
+                                'index': i,
+                                'department_name': dept_data.get('name', f'Department {i+1}'),
+                                'errors': serializer.errors
+                            })
+                    except IntegrityError as e:
+                        validation_errors.append({
+                            'index': i,
+                            'department_name': dept_data.get('name', f'Department {i+1}'),
+                            'errors': {'integrity_error': str(e)}
+                        })
+                    except Exception as e:
+                        validation_errors.append({
+                            'index': i,
+                            'department_name': dept_data.get('name', f'Department {i+1}'),
+                            'errors': {'unexpected_error': str(e)}
+                        })
+                
+                # If there were any creation errors, rollback the transaction
+                if validation_errors:
+                    raise Exception("Creation errors occurred")
+                
+                # Log the bulk creation action
+                log_changes = {
+                    'operation': 'bulk_create_departments',
+                    'total_requested': len(departments_data),
+                    'successfully_created': len(created_departments),
+                    'departments_created': [dept['name'] for dept in created_departments],
+                    'companies_involved': list(set([dept['company'] for dept in created_departments]))
+                }
+                
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='CompanyDepartment',
+                    record_id=f"Bulk created {len(created_departments)} departments",
+                    changes=log_changes
+                )
+                
+                return Response({
+                    'message': f'Successfully created {len(created_departments)} departments',
+                    'summary': {
+                        'total_requested': len(departments_data),
+                        'successfully_created': len(created_departments),
+                        'failed_creations': 0
+                    },
+                    'created_departments': created_departments
+                }, status=status.HTTP_201_CREATED)
+                
+        except Exception as e:
+            # If we reach here, there were creation errors after validation passed
+            return Response({
+                'error': 'Bulk creation failed due to creation errors',
+                'message': 'Some departments failed to create after validation passed',
+                'validation_errors': validation_errors,
+                'summary': {
+                    'total_requested': len(departments_data),
+                    'successfully_created': len(created_departments),
+                    'failed_creations': len(validation_errors)
+                },
+                'created_departments': created_departments
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+    @action(detail=False, methods=['GET'], url_path='department-analysis', url_name='department-analysis')
+    def get_department_analysis(self, request):
+        """
+        Get comprehensive analysis of all departments for a company.
+        """
+        company_id = request.query_params.get('company_id')
+        
+        if not company_id:
+            return Response({
+                'error': 'company_id parameter is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            company = Company.objects.get(pk=company_id)
+            departments = CompanyDepartment.objects.filter(company=company).select_related(
+                'location', 'parent_department'
+            ).prefetch_related('department_type')
+            
+            # Basic statistics
+            total_departments = departments.count()
+            root_departments = departments.filter(parent_department__isnull=True).count()
+            
+            # Employee analysis
+            from employee.models import EmployeeBasicInformation
+            total_employees = EmployeeBasicInformation.objects.filter(
+                employee_company=company, employee_status='Active'
+            ).count()
+            
+            employees_with_dept = EmployeeBasicInformation.objects.filter(
+                employee_company=company, 
+                employee_status='Active',
+                employee_department__isnull=False
+            ).count()
+            
+            # Department breakdown
+            department_details = []
+            for dept in departments:
+                # Employee count for this department
+                dept_employees = EmployeeBasicInformation.objects.filter(
+                    employee_department=dept, employee_status='Active'
+                ).count()
+                
+                # Sub-departments count
+                sub_depts = CompanyDepartment.objects.filter(parent_department=dept).count()
+                
+                # Hierarchy depth
+                depth = self._calculate_depth(dept)
+                
+                department_details.append({
+                    'id': dept.id,
+                    'name': dept.name,
+                    'description': dept.description,
+                    'location': dept.location.name if dept.location else None,
+                    'parent_department': dept.parent_department.name if dept.parent_department else None,
+                    'department_types': [dt.department_type for dt in dept.department_type.all()],
+                    'employee_count': dept_employees,
+                    'sub_departments_count': sub_depts,
+                    'hierarchy_depth': depth,
+                    'department_id_prefix': dept.department_id_prefix
+                })
+            
+            # Location distribution
+            location_stats = {}
+            for dept in departments:
+                location_name = dept.location.name if dept.location else 'No Location'
+                location_stats[location_name] = location_stats.get(location_name, 0) + 1
+            
+            analysis_data = {
+                'company': {
+                    'id': company.id,
+                    'name': company.name
+                },
+                'summary': {
+                    'total_departments': total_departments,
+                    'root_departments': root_departments,
+                    'nested_departments': total_departments - root_departments,
+                    'total_company_employees': total_employees,
+                    'employees_with_departments': employees_with_dept,
+                    'employees_without_departments': total_employees - employees_with_dept
+                },
+                'location_distribution': location_stats,
+                'departments': department_details
+            }
+            
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='CompanyDepartment',
+                record_id=f'Analysis for company {company_id}'
+            )
+            
+            return Response(analysis_data, status=status.HTTP_200_OK)
+            
+        except Company.DoesNotExist:
+            return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({
+                'error': 'Error generating department analysis',
+                'details': str(e)
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @action(detail=False, methods=['GET'], url_path='hierarchy-structure', url_name='hierarchy-structure')
+    def get_hierarchy_structure(self, request):
+        """
+        Get hierarchical structure of departments showing parent-child relationships.
+        """
+        company_id = request.query_params.get('company_id')
+        
+        if not company_id:
+            return Response({
+                'error': 'company_id parameter is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            company = Company.objects.get(pk=company_id)
+            departments = CompanyDepartment.objects.filter(company=company).select_related(
+                'location', 'parent_department'
+            )
+            
+            # Build hierarchy tree
+            def build_tree(parent_id=None):
+                children = []
+                child_depts = departments.filter(parent_department_id=parent_id)
+                
+                for dept in child_depts:
+                    # Get employee count
+                    from employee.models import EmployeeBasicInformation
+                    emp_count = EmployeeBasicInformation.objects.filter(
+                        employee_department=dept, employee_status='Active'
+                    ).count()
+                    
+                    dept_data = {
+                        'id': dept.id,
+                        'name': dept.name,
+                        'description': dept.description,
+                        'location': dept.location.name if dept.location else None,
+                        'employee_count': emp_count,
+                        'hierarchy_depth': self._calculate_depth(dept),
+                        'children': build_tree(dept.id)
+                    }
+                    children.append(dept_data)
+                
+                return children
+            
+            hierarchy_tree = build_tree()
+            
+            # Calculate max depth
+            max_depth = 0
+            for dept in departments:
+                depth = self._calculate_depth(dept)
+                max_depth = max(max_depth, depth)
+            
+            response_data = {
+                'company': {
+                    'id': company.id,
+                    'name': company.name
+                },
+                'statistics': {
+                    'total_departments': departments.count(),
+                    'root_departments': departments.filter(parent_department__isnull=True).count(),
+                    'max_hierarchy_depth': max_depth
+                },
+                'hierarchy': hierarchy_tree
+            }
+            
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='CompanyDepartment',
+                record_id=f'Hierarchy for company {company_id}'
+            )
+            
+            return Response(response_data, status=status.HTTP_200_OK)
+            
+        except Company.DoesNotExist:
+            return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({
+                'error': 'Error generating hierarchy structure',
+                'details': str(e)
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @action(detail=True, methods=['GET'], url_path='hierarchy-position', url_name='hierarchy-position')
+    def get_department_hierarchy_position(self, request, pk=None):
+        """
+        Get hierarchical position and relationships of a specific department.
+        """
+        try:
+            department = CompanyDepartment.objects.get(pk=pk)
+            
+            # Get ancestors (path to root)
+            ancestors = []
+            current = department.parent_department
+            while current:
+                ancestors.append({
+                    'id': current.id,
+                    'name': current.name
+                })
+                current = current.parent_department
+            
+            # Get direct children
+            children = CompanyDepartment.objects.filter(parent_department=department)
+            children_data = []
+            for child in children:
+                from employee.models import EmployeeBasicInformation
+                emp_count = EmployeeBasicInformation.objects.filter(
+                    employee_department=child, employee_status='Active'
+                ).count()
+                
+                children_data.append({
+                    'id': child.id,
+                    'name': child.name,
+                    'employee_count': emp_count,
+                    'has_children': CompanyDepartment.objects.filter(parent_department=child).exists()
+                })
+            
+            # Get siblings
+            siblings = CompanyDepartment.objects.filter(
+                parent_department=department.parent_department,
+                company=department.company
+            ).exclude(id=department.id)
+            
+            siblings_data = []
+            for sibling in siblings:
+                from employee.models import EmployeeBasicInformation
+                emp_count = EmployeeBasicInformation.objects.filter(
+                    employee_department=sibling, employee_status='Active'
+                ).count()
+                
+                siblings_data.append({
+                    'id': sibling.id,
+                    'name': sibling.name,
+                    'employee_count': emp_count
+                })
+            
+            # Calculate depth and path
+            depth = self._calculate_depth(department)
+            path_names = [ancestor['name'] for ancestor in reversed(ancestors)] + [department.name]
+            
+            # Get employee count for this department
+            from employee.models import EmployeeBasicInformation
+            employee_count = EmployeeBasicInformation.objects.filter(
+                employee_department=department, employee_status='Active'
+            ).count()
+            
+            position_data = {
+                'department': {
+                    'id': department.id,
+                    'name': department.name,
+                    'description': department.description,
+                    'location': department.location.name if department.location else None,
+                    'employee_count': employee_count
+                },
+                'hierarchy_info': {
+                    'depth': depth,
+                    'is_root': department.parent_department is None,
+                    'is_leaf': len(children_data) == 0,
+                    'full_path': ' → '.join(path_names)
+                },
+                'relationships': {
+                    'parent': {
+                        'id': department.parent_department.id,
+                        'name': department.parent_department.name
+                    } if department.parent_department else None,
+                    'ancestors': ancestors,
+                    'children': children_data,
+                    'siblings': siblings_data
+                },
+                'statistics': {
+                    'children_count': len(children_data),
+                    'siblings_count': len(siblings_data),
+                    'ancestors_count': len(ancestors)
+                }
+            }
+            
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='CompanyDepartment',
+                record_id=department.pk
+            )
+            
+            return Response(position_data, status=status.HTTP_200_OK)
+            
+        except CompanyDepartment.DoesNotExist:
+            return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    def _calculate_depth(self, department):
+        """Calculate hierarchy depth of a department"""
+        depth = 0
+        current = department
+        visited = set()
+        
+        while current.parent_department and current.id not in visited:
+            visited.add(current.id)
+            depth += 1
+            current = current.parent_department
+            if depth > 20:  # Safety limit
+                break
+        
+        return depth
 
 class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -1352,6 +1787,147 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
                 
         except Designation.DoesNotExist:
             return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+    @action(detail=False, methods=['POST'], url_path='bulk-create', url_name='bulk-create')
+    def bulk_create_designations(self, request):
+        """
+        Bulk create multiple designations at once.
+        Expected payload:
+        {
+            "designations": [
+                {
+                    "company": 1,
+                    "department": 2,
+                    "title": "Senior Developer",
+                    "description": "Leads development projects",
+                    "designation_weight": 10,
+                    "is_management": false,
+                    "is_executive": false
+                },
+                ...
+            ]
+        }
+        """
+        designations_data = request.data.get('designations', [])
+        
+        if not designations_data:
+            return Response({
+                'error': 'designations list is required and cannot be empty'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        if not isinstance(designations_data, list):
+            return Response({
+                'error': 'designations must be a list'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            with transaction.atomic():
+                created_designations = []
+                validation_errors = []
+                
+                # Validate all designations first
+                for i, designation_data in enumerate(designations_data):
+                    serializer = DesignationSerializer(data=designation_data)
+                    if not serializer.is_valid():
+                        validation_errors.append({
+                            'index': i,
+                            'designation_title': designation_data.get('title', f'Designation {i+1}'),
+                            'errors': serializer.errors
+                        })
+                
+                # If any validation errors, return them without creating anything
+                if validation_errors:
+                    return Response({
+                        'error': 'Validation failed for some designations',
+                        'validation_errors': validation_errors,
+                        'total_requested': len(designations_data),
+                        'failed_validations': len(validation_errors)
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                
+                # Create all designations if validation passes
+                for i, designation_data in enumerate(designations_data):
+                    try:
+                        serializer = DesignationSerializer(data=designation_data)
+                        if serializer.is_valid():
+                            instance = serializer.save()
+                            created_designations.append({
+                                'id': instance.id,
+                                'title': instance.title,
+                                'company': instance.company.name,
+                                'department': instance.department.name if instance.department else None,
+                                'designation_weight': instance.designation_weight,
+                                'is_management': instance.is_management,
+                                'is_executive': instance.is_executive,
+                                'description': instance.description
+                            })
+                        else:
+                            # This shouldn't happen since we validated above, but just in case
+                            validation_errors.append({
+                                'index': i,
+                                'designation_title': designation_data.get('title', f'Designation {i+1}'),
+                                'errors': serializer.errors
+                            })
+                    except IntegrityError as e:
+                        validation_errors.append({
+                            'index': i,
+                            'designation_title': designation_data.get('title', f'Designation {i+1}'),
+                            'errors': {'integrity_error': str(e)}
+                        })
+                    except Exception as e:
+                        validation_errors.append({
+                            'index': i,
+                            'designation_title': designation_data.get('title', f'Designation {i+1}'),
+                            'errors': {'unexpected_error': str(e)}
+                        })
+                
+                # If there were any creation errors, rollback the transaction
+                if validation_errors:
+                    raise Exception("Creation errors occurred")
+                
+                # Log the bulk creation action
+                log_changes = {
+                    'operation': 'bulk_create_designations',
+                    'total_requested': len(designations_data),
+                    'successfully_created': len(created_designations),
+                    'designations_created': [desig['title'] for desig in created_designations],
+                    'companies_involved': list(set([desig['company'] for desig in created_designations])),
+                    'management_positions': sum(1 for desig in created_designations if desig['is_management']),
+                    'executive_positions': sum(1 for desig in created_designations if desig['is_executive'])
+                }
+                
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='Designation',
+                    record_id=f"Bulk created {len(created_designations)} designations",
+                    changes=log_changes
+                )
+                
+                return Response({
+                    'message': f'Successfully created {len(created_designations)} designations',
+                    'summary': {
+                        'total_requested': len(designations_data),
+                        'successfully_created': len(created_designations),
+                        'failed_creations': 0,
+                        'management_positions_created': sum(1 for desig in created_designations if desig['is_management']),
+                        'executive_positions_created': sum(1 for desig in created_designations if desig['is_executive'])
+                    },
+                    'created_designations': created_designations
+                }, status=status.HTTP_201_CREATED)
+                
+        except Exception as e:
+            # If we reach here, there were creation errors after validation passed
+            return Response({
+                'error': 'Bulk creation failed due to creation errors',
+                'message': 'Some designations failed to create after validation passed',
+                'validation_errors': validation_errors,
+                'summary': {
+                    'total_requested': len(designations_data),
+                    'successfully_created': len(created_designations),
+                    'failed_creations': len(validation_errors)
+                },
+                'created_designations': created_designations
+            }, status=status.HTTP_400_BAD_REQUEST)
 
 class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
     """

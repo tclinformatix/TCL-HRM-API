@@ -358,13 +358,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             tax_data = self._calculate_tax(gross_salary, payroll_run.company)
             
             # Calculate loan deductions
-            loan_data = self._calculate_loan_deductions(employee) if include_loans else {
+            loan_data = self._calculate_loan_deductions(employee,payroll_run.pay_period) if include_loans else {
                 'loan_deductions': Decimal('0.00'),
                 'line_items': []
             }
             
             # Calculate advance deductions
-            advance_data = self._calculate_advance_deductions(employee) if include_advances else {
+            advance_data = self._calculate_advance_deductions(employee,payroll_run.pay_period) if include_advances else {
                 'advance_deductions': Decimal('0.00'),
                 'line_items': []
             }
@@ -585,13 +585,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             'line_items': line_items
         }
 
-    def _calculate_loan_deductions(self, employee):
+    def _calculate_loan_deductions(self, employee,pay_period):
         """Calculate loan repayment deductions"""
         # Fixed: Use ACTIVE status instead of APPROVED for loans being repaid
         active_loans = EmployeeLoan.objects.filter(
             employee=employee,
-            status='ACTIVE',  # Changed from 'APPROVED'
-            remaining_balance__gt=0
+            status='ACTIVE',  
+            remaining_balance__gte=0,
+            repayment_start_date__lte = pay_period.start_date
         ).select_related('loan_type')
 
         loan_deductions = Decimal('0.00')
@@ -612,13 +613,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             'line_items': line_items
         }
 
-    def _calculate_advance_deductions(self, employee):
+    def _calculate_advance_deductions(self, employee,pay_period):
         """Calculate salary advance recovery deductions"""
         # Fixed: Use PAID status instead of APPROVED for advances being recovered
         active_advances = SalaryAdvance.objects.filter(
             employee=employee,
-            status='PAID',  # Changed from 'APPROVED'
-            remaining_balance__gt=0
+            status='PAID',  
+            remaining_balance__gte=0,
+            recovery_start_period__start_date__lte = pay_period.start_date
         )
 
         advance_deductions = Decimal('0.00')
