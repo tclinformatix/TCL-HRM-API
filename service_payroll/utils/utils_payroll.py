@@ -109,7 +109,7 @@ class PayrollUtils:
             print()
 
             # Calculate deductions
-            deduction_data = PayrollUtils._calculate_deductions(employee=employee,annual_salary=annual_salary,base_salary=base_salary,
+            deduction_data = PayrollUtils._calculate_deductions(employee=employee,annual_salary=annual_salary,base_salary=monthly_gross_salary,
                                                         company=payroll_run.company,fiscal_year_start=fiscal_start_year,fisal_year_end=fiscal_end_year,
                                                         months_in_fiscal_year=months_in_fiscal_year,annual=False)
 
@@ -149,7 +149,7 @@ class PayrollUtils:
             net_salary = monthly_gross_salary - total_deductions
 
             # Calculate tax
-            tax_data = PayrollUtils._calculate_tax(annual_salary=annual_salary,company=payroll_run.company,
+            tax_data = PayrollUtils._calculate_tax(annual_salary=annual_salary,company=payroll_run.company,employee=employee,
                                                    base_salary=base_salary,payroll_run=payroll_run,allowance_taxable=True,fiscal_start_year=fiscal_start_year,
                                                    fiscal_end_year=fiscal_end_year,months_in_fiscal_year=months_in_fiscal_year,annual=True)
             print("tax_data")
@@ -363,6 +363,8 @@ class PayrollUtils:
         else:
             for deduction in employee_deductions:
                 amount = PayrollCalculationUtils.calculate_deduction_amount(deduction,base_salary)
+                print("printing amount")
+                print(amount)
                 if deduction.deduction_type in employee_deductions:
                     salary_structure_deduction.remove(deduction.deduction_type)
                 total_deduction += amount
@@ -375,6 +377,8 @@ class PayrollUtils:
 
             for deduction in salary_structure_deduction:
                 amount = Decimal(deduction.default_amount)
+                print("printing amount 2")
+                print(amount)
                 total_deduction += amount
                 line_items.append({
                     'line_item_type': 'DEDUCTION',
@@ -416,7 +420,7 @@ class PayrollUtils:
         gross_salary = annual_gross_salary - total_deductions
 
         line_items = []
-        exemption_amount = TaxCalculationService.calculate_exemption_amount(company=company,gross_salary=gross_salary)
+        exemption_amount = TaxCalculationService.calculate_exemption_amount(company=payroll_run.company,gross_salary=gross_salary)
         line_items.append({
                 'line_item_type': 'EXEMPTION AMOUNT',
                 'description': 'exemption amount deducted',
@@ -430,7 +434,7 @@ class PayrollUtils:
                 'line_item_type': line_items
             }
         
-        progressive_tax_calculations = TaxCalculationService.calculate_progressive_tax(gross_salary, company)
+        progressive_tax_calculations = TaxCalculationService.calculate_progressive_tax(gross_salary, payroll_run.company)
         total_tax = progressive_tax_calculations.get('total_tax', Decimal('0.00'))
         bracket_breakdowns = progressive_tax_calculations.get('bracket_breakdown',[])
         line_items.append({
@@ -446,7 +450,7 @@ class PayrollUtils:
                 'description': '3 percentage rebate applied',
                 'amount': rebate_amount
             })
-        minimum_tax_payable = total_tax - rebate_amount
+        minimum_tax_payable = total_tax - rebate_amount if (total_tax - rebate_amount) > 0 else 0
         line_items.append({
                 'line_item_type': 'MINIMUM PAYABLE TAX',
                 'description': 'minimum tax to be paid',
@@ -456,7 +460,8 @@ class PayrollUtils:
 
         return {
             'total_tax': total_tax,
-            'monthly_tax':monthly_payable_tax
+            'monthly_tax':monthly_payable_tax,
+            'line_items':line_items
         }
 
     @staticmethod

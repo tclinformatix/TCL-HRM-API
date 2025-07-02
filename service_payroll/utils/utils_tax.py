@@ -162,6 +162,8 @@ class TaxCalculationService:
                         'tax_amount': partial_tax
                     })
                     continue
+                else:
+                    break
             else:
                 range = remaining_amount
                 if (remaining_amount - prev)>0:
@@ -181,7 +183,7 @@ class TaxCalculationService:
                     break
 
         return {
-            'total_tax': tax.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+            'total_tax': tax,
             'bracket_breakdown': bracket_breakdown
         }
     
