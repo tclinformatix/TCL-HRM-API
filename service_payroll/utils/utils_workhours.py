@@ -1,31 +1,40 @@
 
-from calendar import monthrange
-from datetime import datetime
-from django.utils import timezone
 from attendance.models import AttendanceSettings
+from business_company.models import Holiday
+from calendar import monthrange
+from datetime import timezone,date,timedelta
 
-
-def get_working_hours_per_month(company, year=None, month=None):
-
-    now = timezone.now()
-    year = year or now.year
-    month = month or now.month
-
+def get_working_hours_per_month(company):
     try:
         settings = company.attendance_settings
     except AttendanceSettings.DoesNotExist:
-        return 0  # Or raise error
+        return 0
 
-    # Get working days list from settings (e.g., ['monday', 'tuesday', ...])
-    working_days = settings.working_days
+    # Define working days and hours
+    working_days_set = len(set(settings.working_days))
+    working_days_in_a_year = working_days_set * 52
+    total_holidays_in_a_year = get_total_holiday_days_in_standard_year(company)
+    daily_hours = float(settings.standard_work_hours)
 
-    # Count how many of those working days occur in the month
-    total_days = monthrange(year, month)[1]  # total days in month
-    working_day_count = 0
-    for day in range(1, total_days + 1):
-        date = datetime(year, month, day)
-        if date.strftime('%A').lower() in working_days:
-            working_day_count += 1
+    net_working_days_in_a_year = working_days_in_a_year - total_holidays_in_a_year
+    net_working_days_in_a_month = net_working_days_in_a_year/12
+    net_working_hours_in_a_month = net_working_days_in_a_month * daily_hours
 
-    total_working_hours = working_day_count * float(settings.standard_work_hours)
-    return total_working_hours
+    return net_working_hours_in_a_month
+
+def get_total_holiday_days_in_standard_year(company):
+    #not taking any leap year
+    start_date = date(2020, 1, 1)
+    end_date = date(2020, 12, 31)
+
+    total_holidays = 0
+    checked_dates = set()
+    current = start_date
+
+    while current <= end_date:
+        if current not in checked_dates and Holiday.is_date_off(company, current):
+            total_holidays += 1
+            checked_dates.add(current)
+        current += timedelta(days=1)
+
+    return total_holidays

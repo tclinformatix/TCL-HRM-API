@@ -332,12 +332,12 @@ class SalaryStructureAdmin(admin.ModelAdmin):  # Removed AuditLogAdminMixin temp
 class EmployeeSalaryStructureAdmin(admin.ModelAdmin):
     list_display = [
         'employee', 'salary_structure', 'effective_from', 'effective_to',
-        'actual_salary_amount', 'is_active', 'created_at'
+        'salary_amount', 'is_active', 'created_at'
     ]
     list_filter = ['is_active', 'effective_from','salary_structure', 'salary_structure__company', 'created_at']
     search_fields = ['employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name',
                      'salary_structure__structure_name']
-    readonly_fields = ['created_at', 'updated_at', 'actual_salary_amount']
+    readonly_fields = ['created_at', 'updated_at', 'salary_amount']
     date_hierarchy = 'effective_from'
     list_per_page = 50
 
