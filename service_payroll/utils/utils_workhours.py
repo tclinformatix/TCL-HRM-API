@@ -1,8 +1,7 @@
 
 from attendance.models import AttendanceSettings
-from business_company.models import Holiday
-from calendar import monthrange
-from datetime import timezone,date,timedelta
+from decimal import Decimal
+
 
 def get_working_hours_per_month(company):
     try:
@@ -15,4 +14,4 @@ def get_working_hours_per_month(company):
     daily_hours = float(settings.standard_work_hours)
     net_working_hours_in_a_month = working_days_set * 4.345 * daily_hours
 
-    return net_working_hours_in_a_month
+    return Decimal(net_working_hours_in_a_month)

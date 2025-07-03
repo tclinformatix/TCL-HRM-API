@@ -268,7 +268,8 @@ class PayrollUtils:
             'days_absent': absent_days,
             'days_on_leave': on_leave_days,
             'total_workhours': totals['total_workhours'] or Decimal('0.00'),
-            'total_overtime_hours': totals['total_overtime'] or Decimal('0.00')
+            'total_overtime_hours': totals['total_overtime'] or Decimal('0.00'),
+            'note':'total overtime hours here is retrieved from AttendanceRecord. Requests for this overtimes are made, in OverTimeRecord but those which are approved and finally marked as paid, those overtimes are taxable. So this total overtime may be more than that found in overtime record.'
         }
 
     @staticmethod
@@ -330,10 +331,7 @@ class PayrollUtils:
                     'calculation_type':allowance.allowance_type.calculation_type
                 })
 
-            print("lengtih of salary_structure_allowances")
-            print(len(salary_structure_allowances))
             for allowance in salary_structure_allowances:
-                print("Entering herer")
                 amount = allowance.default_amount
                 total_allowances += amount
                 line_items.append({
@@ -452,29 +450,29 @@ class PayrollUtils:
         print(bonus_data)
         print()
         
-        deduction_data = PayrollUtils._calculate_deductions(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_salary,
-                                                        company=company,pay_period=payroll_run.pay_period,fiscal_year_start=fiscal_start_year,fiscal_year_end=fiscal_end_year,
-                                                        months_in_fiscal_year=months_in_fiscal_year,annual=annual)
+        # deduction_data = PayrollUtils._calculate_deductions(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_salary,
+        #                                                 company=company,pay_period=payroll_run.pay_period,fiscal_year_start=fiscal_start_year,fiscal_year_end=fiscal_end_year,
+        #                                                 months_in_fiscal_year=months_in_fiscal_year,annual=annual)
         
-        print("deduction_data data for tax")
-        print(deduction_data)
-        print()
+        # print("deduction_data data for tax")
+        # print(deduction_data)
+        # print()
         
-        loan_data = PayrollUtils._calculate_loan_deductions(employee=employee,pay_period=payroll_run.pay_period,
-                                                                fiscal_year_start=fiscal_start_year,fiscal_year_end=fiscal_end_year,
-                                                                months_in_fiscal_year=months_in_fiscal_year,annual=annual)
+        # loan_data = PayrollUtils._calculate_loan_deductions(employee=employee,pay_period=payroll_run.pay_period,
+        #                                                         fiscal_year_start=fiscal_start_year,fiscal_year_end=fiscal_end_year,
+        #                                                         months_in_fiscal_year=months_in_fiscal_year,annual=annual)
         
-        print("loan_data data for tax")
-        print(loan_data)
-        print()
+        # print("loan_data data for tax")
+        # print(loan_data)
+        # print()
         
-        advance_data = PayrollUtils._calculate_advance_deductions(employee=employee,pay_period=payroll_run.pay_period,
-                                                                fiscal_year_start=fiscal_start_year,fiscal_year_end=fiscal_end_year,
-                                                                months_in_fiscal_year=months_in_fiscal_year,annual=annual)
+        # advance_data = PayrollUtils._calculate_advance_deductions(employee=employee,pay_period=payroll_run.pay_period,
+        #                                                         fiscal_year_start=fiscal_start_year,fiscal_year_end=fiscal_end_year,
+        #                                                         months_in_fiscal_year=months_in_fiscal_year,annual=annual)
         
-        print("advance_data data for tax")
-        print(advance_data)
-        print()
+        # print("advance_data data for tax")
+        # print(advance_data)
+        # print()
         
         annual_gross_salary = (annual_salary + allowance_data['total_allowances'] + overtime_data['total_overtime'] + bonus_data['total_bonuses'])
 
@@ -482,13 +480,13 @@ class PayrollUtils:
         print(annual_gross_salary)
         print()
         
-        annual_total_deductions = (deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions'])
+        # annual_total_deductions = (deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions'])
 
-        print("annual_total_deductions data for tax")
-        print(annual_total_deductions)
-        print()
+        # print("annual_total_deductions data for tax")
+        # print(annual_total_deductions)
+        # print()
 
-        annual_net_salary = annual_gross_salary - annual_total_deductions
+        annual_net_salary = annual_gross_salary #- annual_total_deductions
 
         print("annual_net_salary data for tax")
         print(annual_net_salary)
@@ -580,7 +578,8 @@ class PayrollUtils:
                 'line_item_type': 'OVERTIME',
                 'description': f"Overtime - {overtime.overtime_date}",
                 'amount': overtime.total_amount,
-                'overtime_record': overtime
+                'overtime_record': overtime,
+                'overtime_paid':True
             })
 
         return {

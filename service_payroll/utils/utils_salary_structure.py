@@ -144,6 +144,11 @@ class PayrollCalculationUtils:
         elif allowance.allowance_type.calculation_type == 'FIXED':
             return allowance.get_amount() * months_in_fiscal_year
         elif allowance.allowance_type.calculation_type == 'PERCENTAGE':
+            print()
+            print("for annual allowance of a particular allowance, if calculation type is percentage, then" \
+            " logic used is to find the allowance of that type for a month * percentage rate. Then multiplying the result" \
+            " with fiscal months in the year for the employee")
+            print()
             one_month_allowance = Decimal((monthly_salary * (allowance.get_amount())) / 100)
             return one_month_allowance * months_in_fiscal_year
     
