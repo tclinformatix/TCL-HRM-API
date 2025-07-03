@@ -141,7 +141,7 @@ class PayrollCalculationUtils:
         elif allowance.allowance_type.calculation_type == 'FIXED':
             return allowance.get_amount() * months_in_fiscal_year
         elif allowance.allowance_type.calculation_type == 'PERCENTAGE':
-            one_month_allowance = Decimal(monthly_salary * (allowance.get_amount())) / 100
+            one_month_allowance = Decimal((monthly_salary * (allowance.get_amount())) / 100)
             return one_month_allowance * months_in_fiscal_year
     
     @staticmethod

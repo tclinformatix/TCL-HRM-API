@@ -42,13 +42,13 @@ class TaxCalculationService:
         return tax_brackets
     
     @staticmethod
-    def calculate_exemption_amount(company,gross_salary):
+    def calculate_exemption_amount(company,net_salary):
 
         payroll_settings = PayrollSettings.objects.get(company=company)
         if payroll_settings.exemption_type == "FIXED":
             return payroll_settings.exemption_amount
         else:
-            return Decimal((payroll_settings.exemption_amount * gross_salary)/100)
+            return Decimal((payroll_settings.exemption_amount * net_salary)/100)
 
     @staticmethod
     def calculate_fiscal_year_amount(company, monthly_salary, employee, pay_period):
