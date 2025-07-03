@@ -3,6 +3,7 @@ from django.utils import timezone
 from django.db.models import Q
 from service_payroll.models import TaxBracket,PayrollSettings
 from business_company.models import Company
+from employee.models import CompanyTermination
 from datetime import date
 from dateutil.relativedelta import relativedelta
 
@@ -60,25 +61,63 @@ class TaxCalculationService:
         joining_date = employee.employee_joining_date
         pay_period_date = pay_period.start_date
 
-        # If pay_period_date is beyond fiscal_end (meaning fiscal year ended),
-        # you might want to handle rollover externally, so here we assume fiscal dates are current.
+        # Helper to get fiscal year range (start, end) that contains a given date
+        def get_fiscal_year_dates(reference_date):
+            if fiscal_start <= reference_date <= fiscal_end:
+                return fiscal_start, fiscal_end
+            elif reference_date < fiscal_start:
+                prev_year_start = fiscal_start.replace(year=fiscal_start.year - 1)
+                prev_year_end = fiscal_end.replace(year=fiscal_end.year - 1)
+                if prev_year_start <= reference_date <= prev_year_end:
+                    return prev_year_start, prev_year_end
+            else:
+                next_year_start = fiscal_start.replace(year=fiscal_start.year + 1)
+                next_year_end = fiscal_end.replace(year=fiscal_end.year + 1)
+                if next_year_start <= reference_date <= next_year_end:
+                    return next_year_start, next_year_end
+            return fiscal_start, fiscal_end
 
-        # Check if joining date falls within current fiscal year
-        if fiscal_start <= joining_date <= fiscal_end:
-            # Prorate from joining month to fiscal_end
+        # Check if employee has approved termination
+        termination = (CompanyTermination.objects
+                    .filter(employee=employee, status='approved')
+                    .order_by('-effective_date')
+                    .first())
+
+        joining_fiscal_start, joining_fiscal_end = get_fiscal_year_dates(joining_date)
+        payperiod_fiscal_start, payperiod_fiscal_end = get_fiscal_year_dates(pay_period_date)
+
+        # Determine fiscal end date to consider (may be adjusted if termination exists)
+        if termination:
+            # Check if pay period fiscal year matches termination fiscal year
+            termination_last_working_day = termination.last_working_day
+
+            termination_fiscal_start, termination_fiscal_end = get_fiscal_year_dates(termination_last_working_day)
+
+            if payperiod_fiscal_start == termination_fiscal_start:
+                # Use last working day as fiscal end for prorating in termination year
+                effective_fiscal_end = termination_last_working_day
+            else:
+                # Normal fiscal year end for other years
+                effective_fiscal_end = payperiod_fiscal_end
+        else:
+            # No termination, use normal fiscal year end
+            effective_fiscal_end = payperiod_fiscal_end
+
+        # Fiscal months calculation logic
+        if joining_fiscal_start == payperiod_fiscal_start:
             dynamic_start = date(joining_date.year, joining_date.month, 1)
-            dynamic_end = fiscal_end
+            dynamic_end = effective_fiscal_end
 
             months_diff = relativedelta(dynamic_end, dynamic_start)
             months_in_fiscal = months_diff.years * 12 + months_diff.months + 1  # inclusive
-            calculation_type = 'joined_in_current_fiscal_year'
+
+            calculation_type = "joined_in_current_fiscal_year_prorated"
 
         else:
-            # Joining date outside fiscal year → full fiscal year (12 months)
-            dynamic_start = fiscal_start
-            dynamic_end = fiscal_end
+            dynamic_start = payperiod_fiscal_start
+            dynamic_end = effective_fiscal_end
             months_in_fiscal = 12
-            calculation_type = 'joined_before_current_fiscal_year'
+            calculation_type = "subsequent_fiscal_year_full"
 
         fiscal_year_amount = monthly_salary * months_in_fiscal
 
@@ -88,7 +127,9 @@ class TaxCalculationService:
             'fiscal_year_start': dynamic_start,
             'fiscal_year_end': dynamic_end,
             'joining_date': joining_date,
-            'calculation_type': calculation_type
+            'calculation_type': calculation_type,
+            'termination_applied': termination is not None,
+            'termination_last_working_day': termination.last_working_day if termination else None
         }
 
     

@@ -114,6 +114,11 @@ class PayrollSettingsListSerializer(serializers.ModelSerializer):
             'currency',
             'overtime_calculation_enabled',
             'tax_calculation_enabled',
+            'overtime_multiplier',
+            'fiscal_start',
+            'fiscal_end',
+            'exemption_type',
+            'exemption_amount',
             'created_at',
             'updated_at'
         ]
