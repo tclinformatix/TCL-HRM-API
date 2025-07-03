@@ -158,11 +158,14 @@ class PayrollUtils:
             # Calculate net salary
             net_salary = monthly_gross_salary - total_deductions
 
-            print("net salaryt for the month")
+            print("net salary for the month")
             print(net_salary)
             print()
 
             # Calculate tax
+            print("annual salary before tax calcution")
+            print(annual_salary)
+            print()
             tax_data = PayrollUtils._calculate_tax(annual_salary=annual_salary,company=payroll_run.company,employee=employee,
                                                    monthly_salary=monthly_salary,payroll_run=payroll_run,taxable=True,fiscal_start_year=fiscal_start_year,
                                                    fiscal_end_year=fiscal_end_year,months_in_fiscal_year=months_in_fiscal_year,annual=True)
@@ -244,6 +247,7 @@ class PayrollUtils:
         ).exclude(date__in=leave_dates)
 
         attendance_dates = set(attendance_records.values_list('date', flat=True))
+        absent_days = 0
 
         # Calculate totals
         totals = attendance_records.aggregate(
@@ -255,14 +259,17 @@ class PayrollUtils:
         current_date = pay_period.start_date
         total_working_days = 0
         while current_date <= pay_period.end_date:
-            if current_date in attendance_dates and not Holiday.is_date_off(employee.employee_company,current_date):
-                total_working_days += 1
+            if not Holiday.is_date_off(employee.employee_company,current_date):
+                if current_date in attendance_dates:
+                    total_working_days += 1
+                else:
+                    absent_days += 1
             current_date += timedelta(days=1)
 
         return {
             'total_working_days': total_working_days,
-            'days_worked': attendance_records.count(),
-            'days_absent': total_working_days - attendance_records.count() - len(leave_dates),
+            'days_worked':total_working_days,
+            'days_absent': absent_days,
             'days_on_leave': len(leave_dates),
             'total_workhours': totals['total_workhours'] or Decimal('0.00'),
             'total_overtime_hours': totals['total_overtime'] or Decimal('0.00')
@@ -281,7 +288,7 @@ class PayrollUtils:
             allowance_type__is_taxable=allowance_taxable
         )
         try:
-            salary_structure_allowances = EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.allowances.filter(is_taxable=allowance_taxable)
+            salary_structure_allowances = list(EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.allowances.filter(is_taxable=allowance_taxable).all())
         except:
             return Decimal('0.00')
         
@@ -292,7 +299,7 @@ class PayrollUtils:
             employee_allowances = employee_allowances.filter(effective_from__lte = fiscal_year_end).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=fiscal_year_start))
             for allowance in employee_allowances:
                 amount = PayrollCalculationUtils.calculate_annual_allowance_amount(allowance,monthly_salary,months_in_fiscal_year)
-                if allowance.allowance_type in employee_allowances:
+                if allowance.allowance_type in salary_structure_allowances:
                     salary_structure_allowances.remove(allowance.allowance_type)
                 total_allowances += amount
                 line_items.append({
@@ -316,7 +323,7 @@ class PayrollUtils:
             employee_allowances = employee_allowances.filter(effective_from__lte = pay_period.end_date).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=pay_period.start_date))
             for allowance in employee_allowances:
                 amount = PayrollCalculationUtils.calculate_allowance_amount(allowance,monthly_salary)
-                if allowance.allowance_type in employee_allowances:
+                if allowance.allowance_type in salary_structure_allowances:
                     salary_structure_allowances.remove(allowance.allowance_type)
                 total_allowances += amount
                 line_items.append({
@@ -353,7 +360,7 @@ class PayrollUtils:
             is_active=True,
         )
         try:
-            salary_structure_deduction = EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.deductions.all()
+            salary_structure_deduction = list(EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.deductions.all())
         except:
             return Decimal('0.00')
         
@@ -364,7 +371,7 @@ class PayrollUtils:
             employee_deductions = employee_deductions.filter(effective_from__lte = fiscal_year_end).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=fiscal_year_start))
             for deduction in employee_deductions:
                 amount = PayrollCalculationUtils.calculate_annual_deduction_amount(deduction,monthly_salary,months_in_fiscal_year)
-                if deduction.deduction_type in employee_deductions:
+                if deduction.deduction_type in salary_structure_deduction:
                     salary_structure_deduction.remove(deduction.deduction_type)
                 total_deduction += amount
                 line_items.append({
@@ -388,7 +395,7 @@ class PayrollUtils:
             employee_deductions = employee_deductions.filter(effective_from__lte = pay_period.end_date).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=pay_period.start_date))
             for deduction in employee_deductions:
                 amount = PayrollCalculationUtils.calculate_deduction_amount(deduction,monthly_salary)
-                if deduction.deduction_type in employee_deductions:
+                if deduction.deduction_type in salary_structure_deduction:
                     salary_structure_deduction.remove(deduction.deduction_type)
                 total_deduction += amount
                 line_items.append({
@@ -419,6 +426,9 @@ class PayrollUtils:
                        payroll_run,taxable,fiscal_start_year,fiscal_end_year,
                        months_in_fiscal_year,annual):
         """Calculate tax deductions"""
+
+        print("tax calcution begins")
+        print()
 
         allowance_data = PayrollUtils._calculate_allowances(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_salary,
                                                         company=company,pay_period=payroll_run.pay_period,
@@ -504,6 +514,11 @@ class PayrollUtils:
                 'line_item_type': line_items
             }
         
+        print("annual net salary after exemption amount deducted")
+        print(annual_net_salary)
+        print()
+        
+        print("progressive tax calcution begins")
         progressive_tax_calculations = TaxCalculationService.calculate_progressive_tax(annual_net_salary, payroll_run.company)
         total_tax = progressive_tax_calculations.get('total_tax', Decimal('0.00'))
         bracket_breakdowns = progressive_tax_calculations.get('bracket_breakdown',[])
@@ -517,10 +532,13 @@ class PayrollUtils:
         rebate_amount = Decimal((3 * annual_net_salary)/100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         line_items.append({
                 'line_item_type': 'REBATE AMOUNT',
-                'description': '3 percentage rebate applied',
+                'description': f'3 percentage rebate applied on annual net salary of: {annual_net_salary}',
                 'amount': rebate_amount
             })
         minimum_tax_payable = total_tax - rebate_amount if (total_tax - rebate_amount) > 0 else 0
+        if total_tax  == 0:
+            print("minimum payable tax 0 as total tax is 0")
+            print()
         line_items.append({
                 'line_item_type': 'MINIMUM PAYABLE TAX',
                 'description': 'minimum tax to be paid',
@@ -541,14 +559,14 @@ class PayrollUtils:
                 overtime_records = OvertimeRecord.objects.filter(
                 employee=employee,
                 overtime_date__range=[fiscal_year_start, fiscal_year_end],
-                status='APPROVED',
+                status='PAID',
                 overtime_type__is_taxable = overtime_taxable
             ).select_related('overtime_type')
         else:
             overtime_records = OvertimeRecord.objects.filter(
                 employee=employee,
                 overtime_date__range=[pay_period.start_date, pay_period.end_date],
-                status='APPROVED',
+                status='PAID',
                 overtime_type__is_taxable = overtime_taxable
             ).select_related('overtime_type')
 
@@ -581,16 +599,17 @@ class PayrollUtils:
                 bonus_records = BonusRecord.objects.filter(
                 employee=employee,
                 bonus_date__range=[fiscal_start_year,fiscal_end_year],
-                status='APPROVED',
+                status='PAID',
                 bonus_type__is_taxable = bonus_taxable
             ).select_related('bonus_type')
         else:
             bonus_records = BonusRecord.objects.filter(
                 employee=employee,
                 bonus_date__range=[pay_period.start_date, pay_period.end_date],
-                status='APPROVED',
+                status='PAID',
                 bonus_type__is_taxable = bonus_taxable
             ).select_related('bonus_type')
+
 
         total_bonuses = Decimal('0.00')
         line_items = []
