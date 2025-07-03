@@ -20,6 +20,8 @@ from django.http import HttpResponse
 import logging
 from django.db.models import Sum, Count, Q
 from django.utils import timezone
+from django.db.models import Count, Sum, Avg, Q, F, Max, Min
+from datetime import timedelta
 
 logger = logging.getLogger(__name__)
 
@@ -466,7 +468,7 @@ class CategoryViewset(AuditLogMixin, viewsets.ViewSet):
                 
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-        
+    
 
 class ItemViewset(AuditLogMixin, viewsets.ViewSet):
     """
@@ -801,7 +803,6 @@ class ItemViewset(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
-    
     @action(detail=False, methods=['get'], url_path='get-by-store')
     def fetch_by_store(self, request):
         """Fetch all items for a specific store"""
@@ -1051,7 +1052,7 @@ class ItemViewset(AuditLogMixin, viewsets.ViewSet):
             return Response({
                 'error': f'Failed to download QR code: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-            
+
     @action(detail=False, methods=['get'], url_path='item-info')
     def get_item_info(self, request):
         """Get item information by item ID (alternative to QR scan)"""
@@ -1131,6 +1132,159 @@ class ItemViewset(AuditLogMixin, viewsets.ViewSet):
             return Response({
                 'error': f'Failed to get item information: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+   # Add these imports to your existing imports
+from django.db.models import Count, Sum, Avg, Q, F, Max, Min
+from django.utils import timezone
+from datetime import timedelta
+
+class ItemViewset(AuditLogMixin, viewsets.ViewSet):
+    """
+    CRUD operation for Item model with analytics
+    """
+    permission_classes = [AllowAny]
+
+    def get_queryset(self):
+        return Item.objects.select_related('store', 'category').filter(is_active=True)
+    
+    def get_all_queryset(self):
+        """Get all items including inactive ones"""
+        return Item.objects.select_related('store', 'category').all()
+    
+    def get_serializer(self, *args, **kwargs):
+        """Get serializer instance"""
+        return ItemSerializer(*args, **kwargs)
+    
+
+
+    @action(detail=False, methods=['get'], url_path='analytics-overview')
+    def analytics_overview(self, request):
+        """Get comprehensive overview of all items analytics"""
+        try:
+            store_id = request.query_params.get('store_id')
+            category_id = request.query_params.get('category_id')
+            include_inactive = request.query_params.get('include_inactive', 'false').lower() == 'true'
+            
+            # Base queryset
+            if include_inactive:
+                queryset = self.get_all_queryset()
+            else:
+                queryset = self.get_queryset()
+            
+            # Apply filters
+            if store_id:
+                queryset = queryset.filter(store_id=store_id)
+            if category_id:
+                queryset = queryset.filter(category_id=category_id)
+            
+            # Calculate basic statistics
+            basic_stats = queryset.aggregate(
+                total_items=Count('id'),
+                total_qty=Sum('total_quantity'),
+                available_qty=Sum('quantity_available')
+            )
+            
+            # Handle None values
+            total_quantity = basic_stats.get('total_qty') or 0
+            available_quantity = basic_stats.get('available_qty') or 0
+            assigned_quantity = total_quantity - available_quantity
+            
+            # Calculate active/inactive counts separately if including inactive
+            if include_inactive:
+                active_count = queryset.filter(is_active=True).count()
+                inactive_count = queryset.filter(is_active=False).count()
+            else:
+                active_count = basic_stats['total_items']
+                inactive_count = 0
+
+            
+            # Calculate total value (available quantity * purchase_price)
+            total_value = 0
+            for item in queryset.filter(purchase_price__isnull=False):
+                if hasattr(item, 'purchase_price') and item.purchase_price and item.quantity_available:
+                    total_value += float(item.quantity_available * item.purchase_price)
+            
+            # Compile stats
+            stats = {
+                'total_items': basic_stats['total_items'],
+                'active_items': active_count,
+                'inactive_items': inactive_count,
+                'total_quantity': total_quantity,
+                'available_quantity': available_quantity,
+                'assigned_quantity': assigned_quantity,
+                'total_value': total_value
+            }
+            
+            # Category breakdown
+            category_breakdown = queryset.values('category__id', 'category__name').annotate(
+                item_count=Count('id'),
+                total_qty=Sum('total_quantity') or 0,
+                available_qty=Sum('quantity_available') or 0
+            ).order_by('-item_count')[:10]
+            
+            # Store breakdown
+            store_breakdown = queryset.values('store__id', 'store__name', 'store__location__name').annotate(
+                item_count=Count('id'),
+                total_qty=Sum('total_quantity') or 0,
+                available_qty=Sum('quantity_available') or 0
+            ).order_by('-item_count')[:10]
+            
+            # Low stock items (items with quantity_available < 5)
+            low_stock_items = queryset.filter(
+                quantity_available__lt=5,
+                quantity_available__gt=0
+            ).values('id', 'name', 'quantity_available', 'store__name', 'category__name')[:10]
+            
+            # Out of stock items
+            out_of_stock_count = queryset.filter(quantity_available=0).count()
+            
+            # Recent activity (items created in last 30 days)
+            thirty_days_ago = timezone.now() - timedelta(days=30)
+            
+            response_data = {
+                'success': True,
+                'summary': {
+                    'total_items': stats['total_items'],
+                    'active_items': stats['active_items'],
+                    'inactive_items': stats['inactive_items'],
+                    'total_quantity': stats['total_quantity'],
+                    'available_quantity': stats['available_quantity'],
+                    'assigned_quantity': stats['assigned_quantity'],
+                    'out_of_stock_items': out_of_stock_count,
+                    'low_stock_items': len(low_stock_items),
+                },
+                'financial': {
+                    'total_inventory_value': float(stats['total_value'])
+                },
+                'category_breakdown': list(category_breakdown),
+                'store_breakdown': list(store_breakdown),
+                'alerts': {
+                    'low_stock_items': list(low_stock_items),
+                    'out_of_stock_count': out_of_stock_count
+                },
+                'filters_applied': {
+                    'store_id': store_id,
+                    'category_id': category_id,
+                    'include_inactive': include_inactive
+                }
+            }
+            
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='ItemAnalytics',
+                record_id='overview'
+            )
+            
+            return Response(response_data)
+            
+        except Exception as e:
+            return Response({
+                'success': False,
+                'error': f'Failed to generate analytics overview: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        
 class ItemRequestViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     CRUD operations for item requests
