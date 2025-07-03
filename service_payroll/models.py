@@ -211,8 +211,7 @@ class DeductionType(models.Model):
     """Types of deductions that can be applied to employees"""
     CALCULATION_TYPE_CHOICES = [
         ('FIXED', 'Fixed Amount'),
-        ('PERCENTAGE', 'Percentage of Gross Salary'),
-        ('VARIABLE', 'Variable Amount'),
+        ('PERCENTAGE', 'Percentage of Gross Salary')
     ]
     
     DEDUCTION_CATEGORY_CHOICES = [

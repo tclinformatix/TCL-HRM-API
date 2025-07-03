@@ -149,9 +149,17 @@ class PayrollUtils:
 
             # Calculate total deductions
             total_deductions = (deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions'])
+
+            print("total deductions")
+            print(total_deductions)
+            print()
             
             # Calculate net salary
             net_salary = monthly_gross_salary - total_deductions
+
+            print("net salaryt for the month")
+            print(net_salary)
+            print()
 
             # Calculate tax
             tax_data = PayrollUtils._calculate_tax(annual_salary=annual_salary,company=payroll_run.company,employee=employee,
@@ -163,7 +171,7 @@ class PayrollUtils:
             
             net_salary = net_salary - tax_data['monthly_tax']
 
-            print("net_salary")
+            print("net_salary after tax deduction for the month")
             print(net_salary)
             print()
 
@@ -404,30 +412,67 @@ class PayrollUtils:
                                                         company=company,pay_period=payroll_run.pay_period,
                                                         allowance_taxable=taxable,fiscal_year_start=fiscal_start_year,
                                                         fiscal_year_end=fiscal_end_year,months_in_fiscal_year=months_in_fiscal_year,annual=annual)
+        
+        print("allowance data for tax")
+        print(allowance_data)
+        print()
     
         overtime_data = PayrollUtils._calculate_overtime(employee, payroll_run.pay_period,fiscal_start_year,fiscal_end_year,
                                                              annual=annual,overtime_taxable=taxable)
         
+        print("overtime data for tax")
+        print(overtime_data)
+        print()
+        
         bonus_data = PayrollUtils._calculate_bonuses(employee, payroll_run.pay_period,fiscal_start_year,fiscal_end_year,
                                                          annual=annual,bonus_taxable=taxable)
+        
+        print("bonus_data data for tax")
+        print(bonus_data)
+        print()
         
         deduction_data = PayrollUtils._calculate_deductions(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_salary,
                                                         company=company,pay_period=payroll_run.pay_period,fiscal_year_start=fiscal_start_year,fiscal_year_end=fiscal_end_year,
                                                         months_in_fiscal_year=months_in_fiscal_year,annual=annual)
         
+        print("deduction_data data for tax")
+        print(deduction_data)
+        print()
+        
         loan_data = PayrollUtils._calculate_loan_deductions(employee=employee,pay_period=payroll_run.pay_period,
                                                                 fiscal_year_start=fiscal_start_year,fiscal_year_end=fiscal_end_year,
                                                                 months_in_fiscal_year=months_in_fiscal_year,annual=annual)
+        
+        print("loan_data data for tax")
+        print(loan_data)
+        print()
         
         advance_data = PayrollUtils._calculate_advance_deductions(employee=employee,pay_period=payroll_run.pay_period,
                                                                 fiscal_year_start=fiscal_start_year,fiscal_year_end=fiscal_end_year,
                                                                 months_in_fiscal_year=months_in_fiscal_year,annual=False)
         
+        print("advance_data data for tax")
+        print(advance_data)
+        print()
+        
         annual_gross_salary = (annual_salary + allowance_data['total_allowances'] + overtime_data['total_overtime'] + bonus_data['total_bonuses'])
+
+        print("annual_gross_salary data for tax")
+        print(annual_gross_salary)
+        print()
         
         annual_total_deductions = (deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions'])
 
+        print("annual_total_deductions data for tax")
+        print(annual_total_deductions)
+        print()
+
         annual_net_salary = annual_gross_salary - annual_total_deductions
+
+        print("annual_net_salary data for tax")
+        print(annual_net_salary)
+        print()
+
         line_items = []
         exemption_amount = TaxCalculationService.calculate_exemption_amount(company=payroll_run.company,net_salary=annual_net_salary)
         line_items.append({
@@ -435,6 +480,10 @@ class PayrollUtils:
                 'description': 'exemption amount deducted',
                 'amount': exemption_amount
             })
+        
+        print("exemption_amount data for tax")
+        print(exemption_amount)
+        print()
 
         annual_net_salary = annual_net_salary - exemption_amount
         if annual_net_salary <= 0:
