@@ -217,7 +217,7 @@ class PayrollUtils:
             PayrollLineItem.objects.bulk_create([
                 PayrollLineItem(
                     payroll_record=payroll_record,
-                    **{k: v for k, v in item_data.items() if k != 'calculation_type'}
+                    **{k: v for k, v in item_data.items() if (k != 'calculation_type' and k != 'overtime_paid')}
                 )
                 for item_data in all_line_items
             ])
