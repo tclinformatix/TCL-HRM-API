@@ -461,7 +461,7 @@ class PayrollUtils:
         
         advance_data = PayrollUtils._calculate_advance_deductions(employee=employee,pay_period=payroll_run.pay_period,
                                                                 fiscal_year_start=fiscal_start_year,fiscal_year_end=fiscal_end_year,
-                                                                months_in_fiscal_year=months_in_fiscal_year,annual=False)
+                                                                months_in_fiscal_year=months_in_fiscal_year,annual=annual)
         
         print("advance_data data for tax")
         print(advance_data)
