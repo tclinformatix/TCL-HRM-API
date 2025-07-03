@@ -1056,12 +1056,8 @@ class EmployeeDeductionSerializer(serializers.ModelSerializer):
         data = super().to_representation(instance)
         
         # Show effective amounts (override or default)
-        data['amount'] = instance.get_effective_amount()
-        data['max_deduction_amount'] = instance.get_effective_max_deduction_amount()
-        
-        # Add additional computed fields for clarity
-        data['effective_amount'] = instance.get_effective_amount()
-        data['effective_max_deduction_amount'] = instance.get_effective_max_deduction_amount()
+        data['amount'] = instance.get_amount()
+        data['max_deduction_amount'] = instance.get_max_deduction_amount()
         
         return data
 

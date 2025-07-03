@@ -463,3 +463,19 @@ class TerminationSignatoryLayerAdmin(admin.ModelAdmin):
         return super().get_queryset(request).select_related(
             'signatory', 'signatory_department'
         )
+
+@admin.register(EmployeeReportingHierarchy)
+class EmployeeReportingHierarchyAdmin(admin.ModelAdmin):
+    list_display = ('employee', 'manager', 'hierarchy_level', 'is_active')
+    list_filter = ('hierarchy_level', 'is_active')
+    search_fields = ('employee__employee_id', 'employee__employee_first_name', 'manager__employee_id', 'manager__employee_first_name')
+    ordering = ('hierarchy_level', 'employee__employee_id')
+    
+    fieldsets = (
+        (None, {
+            'fields': ('employee', 'manager', 'hierarchy_level', 'is_active')
+        }),
+    )
+    
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('employee', 'manager')
