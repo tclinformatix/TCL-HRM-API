@@ -51,7 +51,7 @@ class TaxCalculationService:
             return Decimal((payroll_settings.exemption_amount * gross_salary)/100)
 
     @staticmethod
-    def calculate_fiscal_year_amount(company, base_salary, employee, pay_period):
+    def calculate_fiscal_year_amount(company, monthly_salary, employee, pay_period):
         
         payroll_settings = PayrollSettings.objects.get(company=company)
         
@@ -109,7 +109,6 @@ class TaxCalculationService:
             months_in_fiscal_year = 12
         
         # Calculate the proportional amount
-        monthly_salary = base_salary
         fiscal_year_amount = monthly_salary * months_in_fiscal_year
         
         return {

@@ -120,19 +120,19 @@ class PayrollCalculationUtils:
     @staticmethod
     def calculate_allowance_amount(
         allowance: EmployeeAllowance, 
-        base_salary: Decimal
+        monthly_salary: Decimal
     ) -> Decimal:
         if allowance.amount and allowance.amount > 0:
             return allowance.get_amount() #override amount
         elif allowance.allowance_type.calculation_type == 'FIXED':
             return allowance.get_amount()
         elif allowance.allowance_type.calculation_type == 'PERCENTAGE':
-            return (base_salary * (allowance.get_amount())) / 100
+            return (monthly_salary * (allowance.get_amount())) / 100
         
     @staticmethod
     def calculate_annual_allowance_amount(
         allowance: EmployeeAllowance, 
-        base_salary: Decimal,
+        monthly_salary: Decimal,
         months_in_fiscal_year: int
     ) -> Decimal:
         
@@ -141,13 +141,13 @@ class PayrollCalculationUtils:
         elif allowance.allowance_type.calculation_type == 'FIXED':
             return allowance.get_amount() * months_in_fiscal_year
         elif allowance.allowance_type.calculation_type == 'PERCENTAGE':
-            one_month_allowance = Decimal(base_salary * (allowance.get_amount())) / 100
+            one_month_allowance = Decimal(monthly_salary * (allowance.get_amount())) / 100
             return one_month_allowance * months_in_fiscal_year
     
     @staticmethod
     def calculate_deduction_amount(
         deduction: EmployeeDeduction, 
-        base_salary: Decimal
+        monthly_salary: Decimal
     ) -> Decimal:
         
         if deduction.amount and deduction.amount > 0:
@@ -155,13 +155,13 @@ class PayrollCalculationUtils:
         elif deduction.deduction_type.calculation_type == "FIXED":
             return deduction.get_amount()
         elif deduction.deduction_type.calculation_type == "PERCENTAGE":
-            return (base_salary * deduction.get_amount()) / 100
+            return (monthly_salary * deduction.get_amount()) / 100
 
     
     @staticmethod
     def calculate_annual_deduction_amount(
         deduction: EmployeeDeduction, 
-        base_salary: Decimal,
+        monthly_salary: Decimal,
         months_in_fiscal_year: int
     ) -> Decimal:
         
@@ -170,7 +170,7 @@ class PayrollCalculationUtils:
         elif deduction.deduction_type.calculation_type == "FIXED":
             return deduction.get_amount() * months_in_fiscal_year
         elif deduction.deduction_type.calculation_type == "PERCENTAGE":
-            one_month_deduction = Decimal(base_salary * (deduction.get_amount())) / 100
+            one_month_deduction = Decimal(monthly_salary * (deduction.get_amount())) / 100
             return one_month_deduction * months_in_fiscal_year
         
     @staticmethod

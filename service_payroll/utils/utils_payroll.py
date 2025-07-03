@@ -9,6 +9,7 @@ from service_payroll.models import (
     PayPeriod, EmployeeLoan, SalaryAdvance, TaxBracket,EmployeeSalaryStructure,EmployeeAllowance,
     EmployeeDeduction,OvertimeRecord,BonusRecord
 )
+from business_company.models import Holiday
 from datetime import timedelta
 from dateutil.relativedelta import relativedelta
 from service_payroll.utils.utils_salary_structure import PayrollCalculationUtils
@@ -50,28 +51,29 @@ class PayrollUtils:
                 base_salary = base_salary * working_data['total_workhours']
             else:
                 #base salary equals monthly salary here otherwise
+                monthly_salary = base_salary
                 if (employee.employee_joining_date.month == payroll_run.pay_period.start_date.month 
                 and employee.employee_joining_date.year == payroll_run.pay_period.start_date.year):
                     if employee.employee_joining_date.day > 10:
                         #since after mid month so half monthly salary
-                        base_salary = base_salary/2
+                        monthly_salary = base_salary/2
             
             #fiscal year details
-            fiscal_year_details = TaxCalculationService.calculate_fiscal_year_amount(payroll_run.company,base_salary,employee,payroll_run.pay_period)
+            fiscal_year_details = TaxCalculationService.calculate_fiscal_year_amount(payroll_run.company,monthly_salary,employee,payroll_run.pay_period)
             annual_salary = fiscal_year_details['fiscal_year_amount']
             fiscal_start_year = fiscal_year_details['fiscal_year_start']
             fiscal_end_year = fiscal_year_details['fiscal_year_end']
             months_in_fiscal_year = fiscal_year_details['months_in_fiscal_year']
 
-            print("base_salary")
-            print(base_salary)
+            print("monthly_salary")
+            print(monthly_salary)
             print()
             print(f"annual_salary for the year {payroll_run.pay_period.start_date.year}")
             print(annual_salary)
             print()
 
             # Calculate allowances
-            allowance_data = PayrollUtils._calculate_allowances(employee=employee,annual_salary=annual_salary,base_salary=base_salary,
+            allowance_data = PayrollUtils._calculate_allowances(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_salary,
                                                         company=payroll_run.company,allowance_taxable=True,fiscal_year_start=fiscal_start_year,
                                                         fisal_year_end=fiscal_end_year,months_in_fiscal_year=months_in_fiscal_year,annual=False)
 
@@ -109,7 +111,7 @@ class PayrollUtils:
             print()
 
             # Calculate deductions
-            deduction_data = PayrollUtils._calculate_deductions(employee=employee,annual_salary=annual_salary,base_salary=monthly_gross_salary,
+            deduction_data = PayrollUtils._calculate_deductions(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_gross_salary,
                                                         company=payroll_run.company,fiscal_year_start=fiscal_start_year,fisal_year_end=fiscal_end_year,
                                                         months_in_fiscal_year=months_in_fiscal_year,annual=False)
 
@@ -150,7 +152,7 @@ class PayrollUtils:
 
             # Calculate tax
             tax_data = PayrollUtils._calculate_tax(annual_salary=annual_salary,company=payroll_run.company,employee=employee,
-                                                   base_salary=base_salary,payroll_run=payroll_run,allowance_taxable=True,fiscal_start_year=fiscal_start_year,
+                                                   monthly_salary=net_salary,payroll_run=payroll_run,allowance_taxable=True,fiscal_start_year=fiscal_start_year,
                                                    fiscal_end_year=fiscal_end_year,months_in_fiscal_year=months_in_fiscal_year,annual=True)
             print("tax_data")
             print(tax_data)
@@ -238,7 +240,7 @@ class PayrollUtils:
         current_date = pay_period.start_date
         total_working_days = 0
         while current_date <= pay_period.end_date:
-            if current_date in attendance_dates:
+            if current_date in attendance_dates and not Holiday.is_date_off(employee.employee_company,current_date):
                 total_working_days += 1
             current_date += timedelta(days=1)
 
@@ -252,7 +254,7 @@ class PayrollUtils:
         }
 
     @staticmethod
-    def _calculate_allowances(employee,annual_salary,base_salary,company,
+    def _calculate_allowances(employee,annual_salary,monthly_salary,company,
                               allowance_taxable,fiscal_year_start,fisal_year_end,
                               months_in_fiscal_year,annual=False):
         
@@ -274,7 +276,7 @@ class PayrollUtils:
 
         if annual:
             for allowance in employee_allowances:
-                amount = PayrollCalculationUtils.calculate_annual_allowance_amount(allowance,base_salary,months_in_fiscal_year)
+                amount = PayrollCalculationUtils.calculate_annual_allowance_amount(allowance,monthly_salary,months_in_fiscal_year)
                 if allowance.allowance_type in employee_allowances:
                     salary_structure_allowances.remove(allowance.allowance_type)
                 total_allowances += amount
@@ -295,7 +297,7 @@ class PayrollUtils:
                 })
         else:
             for allowance in employee_allowances:
-                amount = PayrollCalculationUtils.calculate_allowance_amount(allowance,base_salary)
+                amount = PayrollCalculationUtils.calculate_allowance_amount(allowance,monthly_salary)
                 if allowance.allowance_type in employee_allowances:
                     salary_structure_allowances.remove(allowance.allowance_type)
                 total_allowances += amount
@@ -321,7 +323,7 @@ class PayrollUtils:
         }
 
     @staticmethod
-    def _calculate_deductions(employee,annual_salary,base_salary,company,
+    def _calculate_deductions(employee,annual_salary,monthly_salary,company,
                               fiscal_year_start,fisal_year_end,
                               months_in_fiscal_year,annual=False):
 
@@ -341,7 +343,7 @@ class PayrollUtils:
 
         if annual:
             for deduction in employee_deductions:
-                amount = PayrollCalculationUtils.calculate_annual_deduction_amount(deduction,base_salary,months_in_fiscal_year)
+                amount = PayrollCalculationUtils.calculate_annual_deduction_amount(deduction,monthly_salary,months_in_fiscal_year)
                 if deduction.deduction_type in employee_deductions:
                     salary_structure_deduction.remove(deduction.deduction_type)
                 total_deduction += amount
@@ -362,7 +364,7 @@ class PayrollUtils:
                 })
         else:
             for deduction in employee_deductions:
-                amount = PayrollCalculationUtils.calculate_deduction_amount(deduction,base_salary)
+                amount = PayrollCalculationUtils.calculate_deduction_amount(deduction,monthly_salary)
                 print("printing amount")
                 print(amount)
                 if deduction.deduction_type in employee_deductions:
@@ -392,16 +394,16 @@ class PayrollUtils:
         }
 
     @staticmethod
-    def _calculate_tax(annual_salary,company,employee,base_salary,
+    def _calculate_tax(annual_salary,company,employee,monthly_salary,
                        payroll_run,allowance_taxable,fiscal_start_year,fiscal_end_year,
                        months_in_fiscal_year,annual):
         """Calculate tax deductions"""
 
-        allowance_data = PayrollUtils._calculate_allowances(employee=employee,annual_salary=annual_salary,base_salary=base_salary,
+        allowance_data = PayrollUtils._calculate_allowances(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_salary,
                                                         company=payroll_run.company,allowance_taxable=allowance_taxable,fiscal_year_start=fiscal_start_year,
                                                         fisal_year_end=fiscal_end_year,months_in_fiscal_year=months_in_fiscal_year,annual=annual)
 
-        deduction_data = PayrollUtils._calculate_deductions(employee=employee,annual_salary=annual_salary,base_salary=base_salary,
+        deduction_data = PayrollUtils._calculate_deductions(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_salary,
                                                         company=payroll_run.company,fiscal_year_start=fiscal_start_year,fisal_year_end=fiscal_end_year,
                                                         months_in_fiscal_year=months_in_fiscal_year,annual=annual)
         
