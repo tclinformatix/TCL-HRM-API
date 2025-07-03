@@ -143,9 +143,27 @@ class TaxCalculationService:
         i=0
         while (remaining_amount>0):
             tax_b = tax_brackets[i]
-            if tax_b.max_amount:
+            if tax_b.min_amount == 0:
+                range = (tax_b.max_amount - tax_b.min_amount)
+            else:
                 range = (tax_b.max_amount - tax_b.min_amount) + 1
+            print()
+            print(f"net amount: {net_amount}")
+            print(f"remaining amount: {remaining_amount}")
+            print(f"tax bracket: {tax_b.bracket_name}")
+            print(f"min amount: {tax_b.min_amount}")
+            print(f"max amount: {tax_b.max_amount}")
+            print(f"taxable amount: {range}")
+            print(f"tax rate: {tax_b.tax_rate}")
+            print()
+            if tax_b.max_amount:
+                if tax_b.min_amount == 0:
+                    range = (tax_b.max_amount - tax_b.min_amount)
+                else:
+                    range = (tax_b.max_amount - tax_b.min_amount) + 1
                 if net_amount > range and (remaining_amount - prev) > 0 :
+                    print(f"Net amount greater than taxable amount: True")
+                    print()
                     partial_tax = (range * (tax_b.tax_rate / 100)).quantize(Decimal('1.'), rounding=ROUND_CEILING)
                     tax += partial_tax
                     remaining_amount -= prev
@@ -162,6 +180,9 @@ class TaxCalculationService:
                     })
                     continue
                 else:
+                    print(f"Net amount greater than taxable amount: False")
+                    print()
+                    print(f"tax to be applied: {tax}")
                     break
             else:
                 range = remaining_amount
