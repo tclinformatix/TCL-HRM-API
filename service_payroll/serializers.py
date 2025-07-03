@@ -40,6 +40,10 @@ class PayrollSettingsSerializer(serializers.ModelSerializer):
             'auto_calculate_statutory_deductions',
             'allow_negative_pay',
             'round_to_nearest_cent',
+            'fiscal_start',
+            'fiscal_end',
+            'exemption_type',
+            'exemption_amount',
             'created_at',
             'updated_at'
         ]
