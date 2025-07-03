@@ -22,7 +22,7 @@ class PayrollUtils:
     @staticmethod
     def _calculate_employee_payroll(payroll_run, employee, include_overtime=True,
                                    include_bonuses=True, include_loans=True, include_advances=True,
-                                   allowance_taxable=True):
+                                   allowance_taxable=True,overtime_taxable=True,bonus_taxable=True):
         """Calculate payroll for a single employee"""
         try:
             # Get employee's active salary structure
@@ -52,11 +52,11 @@ class PayrollUtils:
             else:
                 #base salary equals monthly salary here otherwise
                 monthly_salary = base_salary
-                if (employee.employee_joining_date.month == payroll_run.pay_period.start_date.month 
-                and employee.employee_joining_date.year == payroll_run.pay_period.start_date.year):
-                    if employee.employee_joining_date.day > 10:
-                        #since after mid month so half monthly salary
-                        monthly_salary = base_salary/2
+                # if (employee.employee_joining_date.month == payroll_run.pay_period.start_date.month 
+                # and employee.employee_joining_date.year == payroll_run.pay_period.start_date.year):
+                #     if employee.employee_joining_date.day > 10:
+                #         #since after mid month so half monthly salary
+                #         monthly_salary = base_salary/2
             
             #fiscal year details
             fiscal_year_details = TaxCalculationService.calculate_fiscal_year_amount(payroll_run.company,monthly_salary,employee,payroll_run.pay_period)
@@ -74,7 +74,8 @@ class PayrollUtils:
 
             # Calculate allowances
             allowance_data = PayrollUtils._calculate_allowances(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_salary,
-                                                        company=payroll_run.company,pay_period=payroll_run.pay_period,allowance_taxable=True,fiscal_year_start=fiscal_start_year,
+                                                        company=payroll_run.company,pay_period=payroll_run.pay_period,allowance_taxable=allowance_taxable,
+                                                        fiscal_year_start=fiscal_start_year,
                                                         fiscal_year_end=fiscal_end_year,months_in_fiscal_year=months_in_fiscal_year,annual=False)
 
             print("allowance_data for the month")
@@ -83,7 +84,7 @@ class PayrollUtils:
             
             # Calculate overtime
             overtime_data = PayrollUtils._calculate_overtime(employee, payroll_run.pay_period,fiscal_start_year,fiscal_end_year,
-                                                             annual=False,overtime_taxable=True) if include_overtime else {
+                                                             annual=False,overtime_taxable=overtime_taxable) if include_overtime else {
                 'total_overtime': Decimal('0.00'),
                 'overtime_hours': Decimal('0.00'),
                 'line_items': []
@@ -95,7 +96,7 @@ class PayrollUtils:
             
             # Calculate bonuses
             bonus_data = PayrollUtils._calculate_bonuses(employee, payroll_run.pay_period,fiscal_start_year,fiscal_end_year,
-                                                         annual=False,bonus_taxable=True) if include_bonuses else {
+                                                         annual=False,bonus_taxable=bonus_taxable) if include_bonuses else {
                 'total_bonuses': Decimal('0.00'),
                 'line_items': []
             }
@@ -203,7 +204,10 @@ class PayrollUtils:
                             advance_data['line_items'])
 
             PayrollLineItem.objects.bulk_create([
-                PayrollLineItem(payroll_record=payroll_record, **item_data)
+                PayrollLineItem(
+                    payroll_record=payroll_record,
+                    **{k: v for k, v in item_data.items() if k != 'calculation_type'}
+                )
                 for item_data in all_line_items
             ])
 
@@ -295,7 +299,8 @@ class PayrollUtils:
                     'line_item_type': 'ALLOWANCE',
                     'description': allowance.allowance_type.allowance_name,
                     'amount': amount,
-                    'allowance_type': allowance.allowance_type
+                    'allowance_type': allowance.allowance_type,
+                    'calculation_type':allowance.allowance_type.calculation_type
                 })
 
             for allowance in salary_structure_allowances:
@@ -305,6 +310,7 @@ class PayrollUtils:
                     'line_item_type': 'ALLOWANCE',
                     'description': allowance.allowance_name,
                     'amount': amount,
+                    'calculation_type':allowance.calculation_type
                 })
         else:
             employee_allowances = employee_allowances.filter(effective_from__lte = pay_period.end_date).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=pay_period.start_date))
@@ -317,7 +323,8 @@ class PayrollUtils:
                     'line_item_type': 'ALLOWANCE',
                     'description': allowance.allowance_type.allowance_name,
                     'amount': amount,
-                    'allowance_type': allowance.allowance_type
+                    'allowance_type': allowance.allowance_type,
+                    'calculation_type':allowance.allowance_type.calculation_type
                 })
 
             for allowance in salary_structure_allowances:
@@ -327,6 +334,7 @@ class PayrollUtils:
                     'line_item_type': 'ALLOWANCE',
                     'description': allowance.allowance_name,
                     'amount': amount,
+                    'calculation_type':allowance.calculation_type
                 })
 
         return {
@@ -363,7 +371,8 @@ class PayrollUtils:
                     'line_item_type': 'DEDUCTION',
                     'description': deduction.deduction_type.deduction_name,
                     'amount': amount,
-                    'deduction_type': deduction.deduction_type
+                    'deduction_type': deduction.deduction_type,
+                    'calculation_type':deduction.deduction_type.calculation_type
                 })
 
             for deduction in salary_structure_deduction:
@@ -373,6 +382,7 @@ class PayrollUtils:
                     'line_item_type': 'DEDUCTION',
                     'description': deduction.deduction_name,
                     'amount': amount,
+                    'calculation_type':deduction.calculation_type
                 })
         else:
             employee_deductions = employee_deductions.filter(effective_from__lte = pay_period.end_date).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=pay_period.start_date))
@@ -385,7 +395,8 @@ class PayrollUtils:
                     'line_item_type': 'DEDUCTION',
                     'description': deduction.deduction_type.deduction_name,
                     'amount': amount,
-                    'deduction_type': deduction.deduction_type
+                    'deduction_type': deduction.deduction_type,
+                    'calculation_type':deduction.deduction_type.calculation_type
                 })
 
             for deduction in salary_structure_deduction:
@@ -395,6 +406,7 @@ class PayrollUtils:
                     'line_item_type': 'DEDUCTION',
                     'description': deduction.deduction_name,
                     'amount': amount,
+                    'calculation_type':deduction.calculation_type
                 })
 
         return {
@@ -449,7 +461,7 @@ class PayrollUtils:
         
         advance_data = PayrollUtils._calculate_advance_deductions(employee=employee,pay_period=payroll_run.pay_period,
                                                                 fiscal_year_start=fiscal_start_year,fiscal_year_end=fiscal_end_year,
-                                                                months_in_fiscal_year=months_in_fiscal_year,annual=False)
+                                                                months_in_fiscal_year=months_in_fiscal_year,annual=annual)
         
         print("advance_data data for tax")
         print(advance_data)
