@@ -246,9 +246,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 # Calculate payroll for each employee
                 for employee in employees:
+                    payroll_settings = PayrollSettings.objects.get(company=employee.employee_company)
                     try:
                         payroll_record = PayrollUtils._calculate_employee_payroll(
-                            payroll_run, employee, include_overtime, include_bonuses,
+                            payroll_settings,payroll_run, employee, include_overtime, include_bonuses,
                             include_loans, include_advances,allowance_taxable,overtime_taxable,
                             bonus_taxable
                         )

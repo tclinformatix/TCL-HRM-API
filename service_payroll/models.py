@@ -64,8 +64,8 @@ class PayrollSettings(models.Model):
     tax_calculation_enabled = models.BooleanField(default=True)
     auto_calculate_statutory_deductions = models.BooleanField(default=True)
 
-    fiscal_start_month = models.IntegerField(default=6)
-    fiscal_end_month = models.IntegerField(default=7)
+    fiscal_start = models.DateField(default="2025-06-01")
+    fiscal_end = models.DateField(default="2025-07-30")
     exemption_type  = models.CharField(max_length=20, choices=EXEMPTION_CHOICES, default='FIXED')
     exemption_amount = models.BigIntegerField(default=450000)
     

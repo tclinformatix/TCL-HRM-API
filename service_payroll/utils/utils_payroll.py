@@ -14,13 +14,13 @@ from datetime import timedelta
 from dateutil.relativedelta import relativedelta
 from service_payroll.utils.utils_salary_structure import PayrollCalculationUtils
 from attendance.models import AttendanceRecord
-from service_leave_management.models import LeaveRequest
 from ..utils.utils_tax import TaxCalculationService
+from ..utils.utils_workhours import get_working_hours_per_month
 
 class PayrollUtils:
 
     @staticmethod
-    def _calculate_employee_payroll(payroll_run, employee, include_overtime=True,
+    def _calculate_employee_payroll(payroll_settings,payroll_run, employee, include_overtime=True,
                                    include_bonuses=True, include_loans=True, include_advances=True,
                                    allowance_taxable=True,overtime_taxable=True,bonus_taxable=True):
         """Calculate payroll for a single employee"""
@@ -47,23 +47,21 @@ class PayrollUtils:
             # Calculate actual base salary based on working hours/days. Less chances to use this
             if salary_type == "HOURLY_RATE":
                 #base salary = an hour rate here
-                #TODO:need further enhancements here
-                base_salary = base_salary * working_data['total_workhours']
+                monthly_salary = Decimal(base_salary * working_data['total_workhours']).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                ground_truth_salary = Decimal(salary_structure.salary_amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
             else:
                 #base salary equals monthly salary here otherwise
-                monthly_salary = base_salary
-                # if (employee.employee_joining_date.month == payroll_run.pay_period.start_date.month 
-                # and employee.employee_joining_date.year == payroll_run.pay_period.start_date.year):
-                #     if employee.employee_joining_date.day > 10:
-                #         #since after mid month so half monthly salary
-                #         monthly_salary = base_salary/2
+                ground_truth_salary = Decimal(base_salary).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
+                working_hours_per_month = Decimal(get_working_hours_per_month(employee.employee_company)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                monthly_salary = Decimal((ground_truth_salary/working_hours_per_month) * working_data['total_workhours']).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
             
             #fiscal year details
-            fiscal_year_details = TaxCalculationService.calculate_fiscal_year_amount(payroll_run.company,monthly_salary,employee,payroll_run.pay_period)
+            fiscal_year_details = TaxCalculationService.calculate_fiscal_year_amount(payroll_run.company,ground_truth_salary,employee,payroll_run.pay_period)
             annual_salary = fiscal_year_details['fiscal_year_amount']
             fiscal_start_year = fiscal_year_details['fiscal_year_start']
             fiscal_end_year = fiscal_year_details['fiscal_year_end']
             months_in_fiscal_year = fiscal_year_details['months_in_fiscal_year']
+            monthly_gross_salary = 0
 
             print("NOTES")
             print(f"fiscal year: {fiscal_start_year}-{fiscal_end_year}")
@@ -87,17 +85,22 @@ class PayrollUtils:
             print(allowance_data)
             print()
             
-            # Calculate overtime
-            overtime_data = PayrollUtils._calculate_overtime(employee, payroll_run.pay_period,fiscal_start_year,fiscal_end_year,
-                                                             annual=False,overtime_taxable=overtime_taxable) if include_overtime else {
-                'total_overtime': Decimal('0.00'),
-                'overtime_hours': Decimal('0.00'),
-                'line_items': []
-            }
+            if payroll_settings.overtime_calculation_enabled:
+                # Calculate overtime
+                overtime_data = PayrollUtils._calculate_overtime(employee, payroll_run.pay_period,fiscal_start_year,fiscal_end_year,
+                                                                annual=False,overtime_taxable=overtime_taxable) if include_overtime else {
+                    'total_overtime': Decimal('0.00'),
+                    'overtime_hours': Decimal('0.00'),
+                    'line_items': []
+                }
 
-            print("overtime_data")
-            print(overtime_data)
-            print()
+                print("overtime_data")
+                print(overtime_data)
+                print()
+
+                monthly_gross_salary = monthly_gross_salary + overtime_data['total_overtime']
+
+
             
             # Calculate bonuses
             bonus_data = PayrollUtils._calculate_bonuses(employee, payroll_run.pay_period,fiscal_start_year,fiscal_end_year,
@@ -111,8 +114,7 @@ class PayrollUtils:
             print()
 
             # Calculate gross salary
-            monthly_gross_salary = (base_salary+ allowance_data['total_allowances'] + 
-                          overtime_data['total_overtime'] + bonus_data['total_bonuses'])
+            monthly_gross_salary = (base_salary+ allowance_data['total_allowances'] + bonus_data['total_bonuses'])
             
             print("monthly_gross_salary")
             print(monthly_gross_salary)
@@ -167,18 +169,19 @@ class PayrollUtils:
             print(net_salary)
             print()
 
-            # Calculate tax
-            print("annual salary before tax calcution")
-            print(annual_salary)
-            print()
-            tax_data = PayrollUtils._calculate_tax(annual_salary=annual_salary,company=payroll_run.company,employee=employee,
-                                                   monthly_salary=monthly_salary,payroll_run=payroll_run,taxable=True,fiscal_start_year=fiscal_start_year,
-                                                   fiscal_end_year=fiscal_end_year,months_in_fiscal_year=months_in_fiscal_year,annual=True)
-            print("tax_data")
-            print(tax_data)
-            print()
-            
-            net_salary = net_salary - tax_data['monthly_tax']
+            if payroll_settings.tax_calculation_enabled:
+                # Calculate tax
+                print("annual salary before tax calcution")
+                print(annual_salary)
+                print()
+                tax_data = PayrollUtils._calculate_tax(annual_salary=annual_salary,company=payroll_run.company,employee=employee,
+                                                    monthly_salary=monthly_salary,payroll_run=payroll_run,taxable=True,fiscal_start_year=fiscal_start_year,
+                                                    fiscal_end_year=fiscal_end_year,months_in_fiscal_year=months_in_fiscal_year,annual=True)
+                print("tax_data")
+                print(tax_data)
+                print()
+                
+                net_salary = net_salary - tax_data['monthly_tax']
 
             print("net_salary after tax deduction for the month")
             print(net_salary)
@@ -227,55 +230,43 @@ class PayrollUtils:
     @staticmethod
     def _calculate_working_data(employee, pay_period):
         """Calculate working days, hours, and leave data"""
-        # Get approved leaves
 
-        approved_leaves = LeaveRequest.objects.filter(
+
+        on_leave_records = AttendanceRecord.objects.filter(
             employee=employee,
-            status='Approved',
-            leave_start_date__lte=pay_period.end_date,
-            leave_end_date__gte=pay_period.start_date
+            date__range=[pay_period.start_date, pay_period.end_date],
+            status__in=['on_leave']
         )
-        
-        leave_dates = set()
-        for leave in approved_leaves:
-            current = max(leave.leave_start_date, pay_period.start_date)
-            end = min(leave.leave_end_date, pay_period.end_date)
-            while current <= end:
-                leave_dates.add(current)
-                current += timedelta(days=1)
+
+        absent_records = AttendanceRecord.objects.filter(
+            employee=employee,
+            date__range=[pay_period.start_date, pay_period.end_date],
+            status__in=['absent']
+        )
 
         # Get attendance records
         attendance_records = AttendanceRecord.objects.filter(
             employee=employee,
             date__range=[pay_period.start_date, pay_period.end_date],
             status__in=['present', 'late', 'half day']
-        ).exclude(date__in=leave_dates)
+        )
 
-        attendance_dates = set(attendance_records.values_list('date', flat=True))
-        absent_days = 0
-
+        absent_days = len(absent_records)
+        on_leave_days = len(on_leave_records)
+        worked_days = len(attendance_records)
+        
         # Calculate totals
         totals = attendance_records.aggregate(
             total_workhours=Sum('workhours'),
             total_overtime=Sum('overtime_hours')
         )
-
-        # Calculate working days in period (excluding weekends)
-        current_date = pay_period.start_date
-        total_working_days = 0
-        while current_date <= pay_period.end_date:
-            if not Holiday.is_date_off(employee.employee_company,current_date):
-                if current_date in attendance_dates:
-                    total_working_days += 1
-                else:
-                    absent_days += 1
-            current_date += timedelta(days=1)
+        total_working_days_in_the_month = absent_days + on_leave_days + worked_days
 
         return {
-            'total_working_days': total_working_days,
-            'days_worked':total_working_days,
+            'total_working_days': total_working_days_in_the_month,
+            'days_worked':worked_days,
             'days_absent': absent_days,
-            'days_on_leave': len(leave_dates),
+            'days_on_leave': on_leave_days,
             'total_workhours': totals['total_workhours'] or Decimal('0.00'),
             'total_overtime_hours': totals['total_overtime'] or Decimal('0.00')
         }
@@ -339,7 +330,10 @@ class PayrollUtils:
                     'calculation_type':allowance.allowance_type.calculation_type
                 })
 
+            print("lengtih of salary_structure_allowances")
+            print(len(salary_structure_allowances))
             for allowance in salary_structure_allowances:
+                print("Entering herer")
                 amount = allowance.default_amount
                 total_allowances += amount
                 line_items.append({

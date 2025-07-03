@@ -48,76 +48,47 @@ class TaxCalculationService:
         if payroll_settings.exemption_type == "FIXED":
             return payroll_settings.exemption_amount
         else:
-            return Decimal((payroll_settings.exemption_amount * net_salary)/100)
+            return Decimal((payroll_settings.exemption_amount * net_salary)/100) 
 
     @staticmethod
     def calculate_fiscal_year_amount(company, monthly_salary, employee, pay_period):
-        
         payroll_settings = PayrollSettings.objects.get(company=company)
-        
-        fiscal_start_month = payroll_settings.fiscal_start_month
-        fiscal_end_month = payroll_settings.fiscal_end_month
-        
+
+        fiscal_start = payroll_settings.fiscal_start
+        fiscal_end = payroll_settings.fiscal_end
+
         joining_date = employee.employee_joining_date
         pay_period_date = pay_period.start_date
-        
-        def get_fiscal_year_dates(reference_date):
-            year = reference_date.year
-            
-            # If fiscal year spans across calendar years (e.g., June to July next year)
-            if fiscal_end_month < fiscal_start_month:
-                if reference_date.month >= fiscal_start_month:
-                    # We're in the first part of fiscal year (June to December)
-                    fiscal_start = date(year, fiscal_start_month, 1)
-                    fiscal_end = date(year + 1, fiscal_end_month, 1) - relativedelta(days=1)
-                else:
-                    # We're in the second part of fiscal year (January to July)
-                    fiscal_start = date(year - 1, fiscal_start_month, 1)
-                    fiscal_end = date(year, fiscal_end_month, 1) - relativedelta(days=1)
-            else:
-                # Fiscal year is within the same calendar year
-                fiscal_start = date(year, fiscal_start_month, 1)
-                fiscal_end = date(year, fiscal_end_month, 1) - relativedelta(days=1)
-                
-            return fiscal_start, fiscal_end
-        
-        # Get fiscal year dates for joining date and current pay period
-        joining_fiscal_start, joining_fiscal_end = get_fiscal_year_dates(joining_date)
-        current_fiscal_start, current_fiscal_end = get_fiscal_year_dates(pay_period_date)
-        
-        # Check if current pay period is in the same fiscal year as joining
-        if joining_fiscal_start == current_fiscal_start:
-            # This is the joining fiscal year
-            # Calculate months from joining date to end of fiscal year
-            
-            # Use the actual joining date, not the start of the month
-            start_calculation_date = joining_date
-            end_calculation_date = joining_fiscal_end
-            
-            # Calculate the number of months
-            months_diff = relativedelta(end_calculation_date, start_calculation_date)
-            months_in_fiscal_year = months_diff.months + (months_diff.years * 12)
-            
-            # Add 1 to include the partial month if joining is not on the 1st
-            if joining_date.day > 1:
-                months_in_fiscal_year += 1
-            else:
-                months_in_fiscal_year += 1  # Include the complete month
-                
+
+        # If pay_period_date is beyond fiscal_end (meaning fiscal year ended),
+        # you might want to handle rollover externally, so here we assume fiscal dates are current.
+
+        # Check if joining date falls within current fiscal year
+        if fiscal_start <= joining_date <= fiscal_end:
+            # Prorate from joining month to fiscal_end
+            dynamic_start = date(joining_date.year, joining_date.month, 1)
+            dynamic_end = fiscal_end
+
+            months_diff = relativedelta(dynamic_end, dynamic_start)
+            months_in_fiscal = months_diff.years * 12 + months_diff.months + 1  # inclusive
+            calculation_type = 'joined_in_current_fiscal_year'
+
         else:
-            # This is a subsequent fiscal year, always 12 months
-            months_in_fiscal_year = 12
-        
-        # Calculate the proportional amount
-        fiscal_year_amount = monthly_salary * months_in_fiscal_year
-        
+            # Joining date outside fiscal year → full fiscal year (12 months)
+            dynamic_start = fiscal_start
+            dynamic_end = fiscal_end
+            months_in_fiscal = 12
+            calculation_type = 'joined_before_current_fiscal_year'
+
+        fiscal_year_amount = monthly_salary * months_in_fiscal
+
         return {
-            'months_in_fiscal_year': months_in_fiscal_year,
-            'monthly_salary': monthly_salary,
-            'fiscal_year_amount': fiscal_year_amount,
-            'fiscal_year_start': current_fiscal_start,
-            'fiscal_year_end': current_fiscal_end,
-            'is_joining_year': joining_fiscal_start == current_fiscal_start
+            'months_in_fiscal_year': months_in_fiscal,
+            'fiscal_year_amount': Decimal(fiscal_year_amount),
+            'fiscal_year_start': dynamic_start,
+            'fiscal_year_end': dynamic_end,
+            'joining_date': joining_date,
+            'calculation_type': calculation_type
         }
 
     
