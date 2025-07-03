@@ -209,6 +209,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 include_loans = calc_data.get('include_loans', True)
                 include_advances = calc_data.get('include_advances', True)
                 allowance_taxable = calc_data.get('allowance_taxable', True)
+                overtime_taxable = calc_data.get('overtime_taxable', True)
+                bonus_taxable = calc_data.get('bonus_taxable', True)
                 employee_ids = calc_data.get('employee_ids', [])
 
                 # Get employees to calculate
@@ -247,7 +249,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     try:
                         payroll_record = PayrollUtils._calculate_employee_payroll(
                             payroll_run, employee, include_overtime, include_bonuses,
-                            include_loans, include_advances,allowance_taxable
+                            include_loans, include_advances,allowance_taxable,overtime_taxable,
+                            bonus_taxable
                         )
 
                         if payroll_record:

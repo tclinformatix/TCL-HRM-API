@@ -22,7 +22,7 @@ class PayrollUtils:
     @staticmethod
     def _calculate_employee_payroll(payroll_run, employee, include_overtime=True,
                                    include_bonuses=True, include_loans=True, include_advances=True,
-                                   allowance_taxable=True):
+                                   allowance_taxable=True,overtime_taxable=True,bonus_taxable=True):
         """Calculate payroll for a single employee"""
         try:
             # Get employee's active salary structure
@@ -74,7 +74,8 @@ class PayrollUtils:
 
             # Calculate allowances
             allowance_data = PayrollUtils._calculate_allowances(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_salary,
-                                                        company=payroll_run.company,pay_period=payroll_run.pay_period,allowance_taxable=True,fiscal_year_start=fiscal_start_year,
+                                                        company=payroll_run.company,pay_period=payroll_run.pay_period,allowance_taxable=allowance_taxable,
+                                                        fiscal_year_start=fiscal_start_year,
                                                         fiscal_year_end=fiscal_end_year,months_in_fiscal_year=months_in_fiscal_year,annual=False)
 
             print("allowance_data for the month")
@@ -83,7 +84,7 @@ class PayrollUtils:
             
             # Calculate overtime
             overtime_data = PayrollUtils._calculate_overtime(employee, payroll_run.pay_period,fiscal_start_year,fiscal_end_year,
-                                                             annual=False,overtime_taxable=True) if include_overtime else {
+                                                             annual=False,overtime_taxable=overtime_taxable) if include_overtime else {
                 'total_overtime': Decimal('0.00'),
                 'overtime_hours': Decimal('0.00'),
                 'line_items': []
@@ -95,7 +96,7 @@ class PayrollUtils:
             
             # Calculate bonuses
             bonus_data = PayrollUtils._calculate_bonuses(employee, payroll_run.pay_period,fiscal_start_year,fiscal_end_year,
-                                                         annual=False,bonus_taxable=True) if include_bonuses else {
+                                                         annual=False,bonus_taxable=bonus_taxable) if include_bonuses else {
                 'total_bonuses': Decimal('0.00'),
                 'line_items': []
             }
