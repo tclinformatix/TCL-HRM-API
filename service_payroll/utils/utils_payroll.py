@@ -52,11 +52,11 @@ class PayrollUtils:
             else:
                 #base salary equals monthly salary here otherwise
                 monthly_salary = base_salary
-                if (employee.employee_joining_date.month == payroll_run.pay_period.start_date.month 
-                and employee.employee_joining_date.year == payroll_run.pay_period.start_date.year):
-                    if employee.employee_joining_date.day > 10:
-                        #since after mid month so half monthly salary
-                        monthly_salary = base_salary/2
+                # if (employee.employee_joining_date.month == payroll_run.pay_period.start_date.month 
+                # and employee.employee_joining_date.year == payroll_run.pay_period.start_date.year):
+                #     if employee.employee_joining_date.day > 10:
+                #         #since after mid month so half monthly salary
+                #         monthly_salary = base_salary/2
             
             #fiscal year details
             fiscal_year_details = TaxCalculationService.calculate_fiscal_year_amount(payroll_run.company,monthly_salary,employee,payroll_run.pay_period)
@@ -204,7 +204,10 @@ class PayrollUtils:
                             advance_data['line_items'])
 
             PayrollLineItem.objects.bulk_create([
-                PayrollLineItem(payroll_record=payroll_record, **item_data)
+                PayrollLineItem(
+                    payroll_record=payroll_record,
+                    **{k: v for k, v in item_data.items() if k != 'calculation_type'}
+                )
                 for item_data in all_line_items
             ])
 
@@ -296,7 +299,8 @@ class PayrollUtils:
                     'line_item_type': 'ALLOWANCE',
                     'description': allowance.allowance_type.allowance_name,
                     'amount': amount,
-                    'allowance_type': allowance.allowance_type
+                    'allowance_type': allowance.allowance_type,
+                    'calculation_type':allowance.allowance_type.calculation_type
                 })
 
             for allowance in salary_structure_allowances:
@@ -306,6 +310,7 @@ class PayrollUtils:
                     'line_item_type': 'ALLOWANCE',
                     'description': allowance.allowance_name,
                     'amount': amount,
+                    'calculation_type':allowance.calculation_type
                 })
         else:
             employee_allowances = employee_allowances.filter(effective_from__lte = pay_period.end_date).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=pay_period.start_date))
@@ -318,7 +323,8 @@ class PayrollUtils:
                     'line_item_type': 'ALLOWANCE',
                     'description': allowance.allowance_type.allowance_name,
                     'amount': amount,
-                    'allowance_type': allowance.allowance_type
+                    'allowance_type': allowance.allowance_type,
+                    'calculation_type':allowance.allowance_type.calculation_type
                 })
 
             for allowance in salary_structure_allowances:
@@ -328,6 +334,7 @@ class PayrollUtils:
                     'line_item_type': 'ALLOWANCE',
                     'description': allowance.allowance_name,
                     'amount': amount,
+                    'calculation_type':allowance.calculation_type
                 })
 
         return {
@@ -364,7 +371,8 @@ class PayrollUtils:
                     'line_item_type': 'DEDUCTION',
                     'description': deduction.deduction_type.deduction_name,
                     'amount': amount,
-                    'deduction_type': deduction.deduction_type
+                    'deduction_type': deduction.deduction_type,
+                    'calculation_type':deduction.deduction_type.calculation_type
                 })
 
             for deduction in salary_structure_deduction:
@@ -374,6 +382,7 @@ class PayrollUtils:
                     'line_item_type': 'DEDUCTION',
                     'description': deduction.deduction_name,
                     'amount': amount,
+                    'calculation_type':deduction.calculation_type
                 })
         else:
             employee_deductions = employee_deductions.filter(effective_from__lte = pay_period.end_date).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=pay_period.start_date))
@@ -386,7 +395,8 @@ class PayrollUtils:
                     'line_item_type': 'DEDUCTION',
                     'description': deduction.deduction_type.deduction_name,
                     'amount': amount,
-                    'deduction_type': deduction.deduction_type
+                    'deduction_type': deduction.deduction_type,
+                    'calculation_type':deduction.deduction_type.calculation_type
                 })
 
             for deduction in salary_structure_deduction:
@@ -396,6 +406,7 @@ class PayrollUtils:
                     'line_item_type': 'DEDUCTION',
                     'description': deduction.deduction_name,
                     'amount': amount,
+                    'calculation_type':deduction.calculation_type
                 })
 
         return {
