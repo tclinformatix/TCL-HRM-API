@@ -625,11 +625,11 @@ class PayrollUtils:
         line_items = []
 
         for bonus in bonus_records:
-            total_bonuses += bonus.bonus_amount
+            total_bonuses += bonus.get_bonus_amount()
             line_items.append({
                 'line_item_type': 'BONUS',
                 'description': f"Bonus - {bonus.bonus_type.bonus_name}",
-                'amount': bonus.bonus_amount,
+                'amount': bonus.get_bonus_amount(),
                 'bonus_record': bonus
             })
 

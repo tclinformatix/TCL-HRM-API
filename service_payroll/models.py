@@ -2,10 +2,11 @@ from django.db import models
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.core.exceptions import ValidationError
 from django.utils import timezone
-from decimal import Decimal
-from business_company.models import Company, CompanyLocation, CompanyDepartment, Designation
+from decimal import Decimal,ROUND_HALF_UP
+from business_company.models import Company
 from employee.models import EmployeeBasicInformation
 from .utils.utils_workhours import get_working_hours_per_month
+from datetime import datetime
 
 # Create your models here.
 
@@ -64,8 +65,8 @@ class PayrollSettings(models.Model):
     tax_calculation_enabled = models.BooleanField(default=True)
     auto_calculate_statutory_deductions = models.BooleanField(default=True)
 
-    fiscal_start = models.DateField(default="2025-06-01")
-    fiscal_end = models.DateField(default="2025-07-30")
+    fiscal_start = models.DateField(default=f"{datetime.year}-06-01")
+    fiscal_end = models.DateField(default=f"{datetime.year}-07-30")
     exemption_type  = models.CharField(max_length=20, choices=EXEMPTION_CHOICES, default='FIXED')
     exemption_amount = models.BigIntegerField(default=450000)
     
@@ -633,7 +634,7 @@ class BonusType(models.Model):
     
     is_taxable = models.BooleanField(default=True)
     is_active = models.BooleanField(default=True)
-    
+    is_recurring = models.BooleanField(default=True) #whether this bonus will be given every year.
     description = models.TextField(blank=True)
     
     created_at = models.DateTimeField(auto_now_add=True)
@@ -679,6 +680,13 @@ class BonusRecord(models.Model):
         verbose_name = "Bonus Record"
         verbose_name_plural = "Bonus Records"
         ordering = ['-bonus_date']
+
+    def get_bonus_amount(self):
+
+        if self.bonus_amount:
+            return Decimal(self.bonus_amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        else:
+            return Decimal(self.bonus_type.default_amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
     
     def __str__(self):
         return f"{self.employee.employee_id} - {self.bonus_type.bonus_name} - {self.bonus_amount}"
