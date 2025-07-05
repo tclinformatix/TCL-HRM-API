@@ -65,6 +65,11 @@ class PayrollUtils:
             fiscal_end_year = fiscal_year_details['fiscal_year_end']
             months_in_fiscal_year = fiscal_year_details['months_in_fiscal_year']
 
+            print("NOTES")
+            print(f"fiscal year: {fiscal_start_year}-{fiscal_end_year}")
+            print(f"fiscal months: {months_in_fiscal_year}")
+            print()
+
             print("monthly_salary")
             print(monthly_salary)
             print()
