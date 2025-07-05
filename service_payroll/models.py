@@ -634,7 +634,7 @@ class BonusType(models.Model):
     
     is_taxable = models.BooleanField(default=True)
     is_active = models.BooleanField(default=True)
-    is_recurring = models.BooleanField(default=True) #whether this bonus will be given every year.
+    is_recurring = models.BooleanField(default=False) #whether this bonus will be given every year.
     description = models.TextField(blank=True)
     
     created_at = models.DateTimeField(auto_now_add=True)
