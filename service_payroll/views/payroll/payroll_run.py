@@ -186,6 +186,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=True, methods=['post'])
     def calculate_payroll(self, request, pk=None):
         """Calculate payroll for all employees in the payroll run"""
+
+        '''
+        allowance_taxable, overtime_taxable,bonus_taxable-> if true will include both taxable and non taxable allowances in monthly payroll,
+                            else only non taxable allowance to the payroll
+        '''
         try:
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
 

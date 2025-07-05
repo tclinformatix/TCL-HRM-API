@@ -434,14 +434,23 @@ class PayrollUtils:
                               months_in_fiscal_year,annual=False):
         
         """Calculate employee allowances"""
+
+        if allowance_taxable:
+            tax_filter = Q(allowance_type__is_taxable=True) | Q(allowance_type__is_taxable=False)
+        else:
+            # Include only non-taxable allowances
+            tax_filter = Q(allowance_type__is_taxable=False)
+            
         employee_allowances = EmployeeAllowance.objects.filter(
             employee=employee,
             allowance_type__company=company,
-            is_active=True,
-            allowance_type__is_taxable=allowance_taxable
+            is_active=True
         )
         try:
-            salary_structure_allowances = list(EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.allowances.filter(is_taxable=allowance_taxable).all())
+            if annual:
+                salary_structure_allowances = list(EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.allowances.filter(is_taxable=True).all())
+            else:
+                salary_structure_allowances = list(EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.allowances.filter(tax_filter).all())
         except:
             return Decimal('0.00')
         
@@ -449,7 +458,7 @@ class PayrollUtils:
         line_items = []
 
         if annual:
-            employee_allowances = employee_allowances.filter(effective_from__lte = fiscal_year_end).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=fiscal_year_start))
+            employee_allowances = employee_allowances.filter(effective_from__lte = fiscal_year_end,allowance_type__is_taxable=True).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=fiscal_year_start))
             for allowance in employee_allowances:
                 amount = PayrollCalculationUtils.calculate_annual_allowance_amount(allowance,monthly_salary,months_in_fiscal_year)
                 if allowance.allowance_type in salary_structure_allowances:
@@ -473,7 +482,7 @@ class PayrollUtils:
                     'calculation_type':allowance.calculation_type
                 })
         else:
-            employee_allowances = employee_allowances.filter(effective_from__lte = pay_period.end_date).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=pay_period.start_date))
+            employee_allowances = employee_allowances.filter(effective_from__lte = pay_period.end_date).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=pay_period.start_date)).filter(tax_filter)
             for allowance in employee_allowances:
                 amount = PayrollCalculationUtils.calculate_allowance_amount(allowance,monthly_salary)
                 if allowance.allowance_type in salary_structure_allowances:
@@ -708,12 +717,19 @@ class PayrollUtils:
     @staticmethod
     def _calculate_overtime(employee, pay_period,fiscal_year_start,fiscal_year_end,annual,overtime_taxable):
         """Calculate overtime payments"""
+
+        if overtime_taxable:
+            tax_filter = Q(allowance_type__is_taxable=True) | Q(allowance_type__is_taxable=False)
+        else:
+            # Include only non-taxable allowances
+            tax_filter = Q(allowance_type__is_taxable=False)
+
         if annual:
                 overtime_records = OvertimeRecord.objects.filter(
                 employee=employee,
                 overtime_date__range=[fiscal_year_start, fiscal_year_end],
                 status='PAID',
-                overtime_type__is_taxable = overtime_taxable
+                overtime_type__is_taxable = True
             ).select_related('overtime_type')
         else:
             overtime_records = OvertimeRecord.objects.filter(
@@ -721,7 +737,7 @@ class PayrollUtils:
                 overtime_date__range=[pay_period.start_date, pay_period.end_date],
                 status='PAID',
                 overtime_type__is_taxable = overtime_taxable
-            ).select_related('overtime_type')
+            ).filter(tax_filter).select_related('overtime_type')
 
         total_overtime = Decimal('0.00')
         overtime_hours = Decimal('0.00')
@@ -748,21 +764,26 @@ class PayrollUtils:
     def _calculate_bonuses(employee, pay_period,fiscal_start_year,fiscal_end_year,
                            annual,bonus_taxable):
         """Calculate bonus payments"""
+
+        if bonus_taxable:
+            tax_filter = Q(allowance_type__is_taxable=True) | Q(allowance_type__is_taxable=False)
+        else:
+            # Include only non-taxable allowances
+            tax_filter = Q(allowance_type__is_taxable=False)
         
         if annual:
                 bonus_records = BonusRecord.objects.filter(
                 employee=employee,
                 bonus_date__range=[fiscal_start_year,fiscal_end_year],
                 status='PAID',
-                bonus_type__is_taxable = bonus_taxable
+                bonus_type__is_taxable = True
             ).select_related('bonus_type')
         else:
             bonus_records = BonusRecord.objects.filter(
                 employee=employee,
                 bonus_date__range=[pay_period.start_date, pay_period.end_date],
-                status='PAID',
-                bonus_type__is_taxable = bonus_taxable
-            ).select_related('bonus_type')
+                status='PAID'
+            ).filter(tax_filter).select_related('bonus_type')
 
 
         total_bonuses = Decimal('0.00')
