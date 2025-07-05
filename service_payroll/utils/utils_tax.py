@@ -132,92 +132,70 @@ class TaxCalculationService:
             'termination_last_working_day': termination.last_working_day if termination else None
         }
 
-    
     @staticmethod
-    def calculate_progressive_tax(net_amount,company):
-        
+    def calculate_progressive_tax(net_amount, company):
         bracket_breakdown = []
+
         try:
-            if isinstance(company,int):
+            if isinstance(company, int):
                 company = Company.objects.get(id=company)
-            else:
-                company = company
-        except:
+        except Company.DoesNotExist:
             return {
-            'total_tax': 0,
-            'bracket_breakdown': bracket_breakdown
+                'total_tax': Decimal('0.00'),
+                'bracket_breakdown': bracket_breakdown
             }
-        
-        tax_brackets = TaxBracket.objects.filter(company=company).order_by('pk')
-        prev = 0
-        tax = 0
-        remaining_amount = net_amount
-        i=0
-        while (remaining_amount>0):
-            tax_b = tax_brackets[i]
-            if tax_b.min_amount == 0:
-                range = (tax_b.max_amount - tax_b.min_amount)
+
+        tax_brackets = TaxBracket.objects.filter(company=company).order_by('min_amount')
+        total_tax = Decimal('0.00')
+        remaining_amount = Decimal(str(net_amount))
+        processed_amount = Decimal('0.00')  # Track how much we've processed
+
+        for bracket in tax_brackets:
+            min_amt = Decimal(str(bracket.min_amount))
+            max_amt = Decimal(str(bracket.max_amount)) if bracket.max_amount is not None else None
+            rate = Decimal(str(bracket.tax_rate))
+
+            if remaining_amount <= 0:
+                break
+
+            # Calculate the actual bracket size correctly
+            if max_amt is None:
+                # Unlimited bracket - tax all remaining amount
+                taxable_amount = remaining_amount
             else:
-                range = (tax_b.max_amount - tax_b.min_amount) + 1
-            print()
-            print(f"net amount: {net_amount}")
-            print(f"remaining amount: {remaining_amount}")
-            print(f"tax bracket: {tax_b.bracket_name}")
-            print(f"min amount: {tax_b.min_amount}")
-            print(f"max amount: {tax_b.max_amount}")
-            print(f"taxable amount: {range}")
-            print(f"tax rate: {tax_b.tax_rate}")
-            print()
-            if tax_b.max_amount:
-                if tax_b.min_amount == 0:
-                    range = (tax_b.max_amount - tax_b.min_amount)
-                else:
-                    range = (tax_b.max_amount - tax_b.min_amount) + 1
-                if net_amount > range and (remaining_amount - prev) > 0 :
-                    print(f"Net amount greater than taxable amount: True")
-                    print()
-                    partial_tax = (range * (tax_b.tax_rate / 100)).quantize(Decimal('1.'), rounding=ROUND_CEILING)
-                    tax += partial_tax
-                    remaining_amount -= prev
-                    prev = range
-                    i += 1
-                    bracket_breakdown.append({
-                        'bracket_id': tax_b.id,
-                        'bracket_name': tax_b.bracket_name,
-                        'min_amount': tax_b.min_amount,
-                        'max_amount': tax_b.max_amount,
-                        'tax_rate': tax_b.tax_rate,
-                        'taxable_amount': range,
-                        'tax_amount': partial_tax
-                    })
-                    continue
-                else:
-                    print(f"Net amount greater than taxable amount: False")
-                    print()
-                    print(f"tax to be applied: {tax}")
-                    break
-            else:
-                range = remaining_amount
-                if (remaining_amount - prev)>0:
-                    partial_tax = (range * (tax_b.tax_rate / 100)).quantize(Decimal('1.'), rounding=ROUND_CEILING)
-                    tax += partial_tax
-                    remaining_amount -= prev
-                    bracket_breakdown.append({
-                        'bracket_id': tax_b.id,
-                        'bracket_name': tax_b.bracket_name,
-                        'min_amount': tax_b.min_amount,
-                        'max_amount': tax_b.max_amount,
-                        'tax_rate': tax_b.tax_rate,
-                        'taxable_amount': range,
-                        'tax_amount': partial_tax
-                    })
-                else:
-                    break
+                # Calculate bracket size from the previous processed amount
+                bracket_size = max_amt - processed_amount
+                taxable_amount = min(remaining_amount, bracket_size)
+
+            tax_amount = (taxable_amount * rate / 100).quantize(Decimal('1.'), rounding=ROUND_CEILING)
+            total_tax += tax_amount
+
+            print(f"Bracket: {bracket.bracket_name}")
+            print(f"Processed so far: {processed_amount}")
+            print(f"Bracket size: {bracket_size if max_amt else 'Unlimited'}")
+            print(f"Taxable amount: {taxable_amount}")
+            print(f"Tax amount: {tax_amount}")
+            print(f"Total tax after this slab: {total_tax}")
+            print("---")
+
+            bracket_breakdown.append({
+                'bracket_id': bracket.id,
+                'bracket_name': bracket.bracket_name,
+                'min_amount': processed_amount,  # Use actual processed amount
+                'max_amount': max_amt,
+                'tax_rate': rate,
+                'taxable_amount': taxable_amount,
+                'tax_amount': tax_amount
+            })
+
+            remaining_amount -= taxable_amount
+            processed_amount += taxable_amount
 
         return {
-            'total_tax': tax,
+            'total_tax': total_tax,
             'bracket_breakdown': bracket_breakdown
         }
+
     
     @staticmethod
     def validate_tax_bracket_structure(company, exclude_bracket_id=None):
