@@ -209,13 +209,6 @@ class CompanyDepartmentSerializer(serializers.ModelSerializer):
         model = CompanyDepartment
         fields = '__all__'
         read_only_fields = ['id', 'created_at', 'updated_at']
-    
-    def validate_duplicate_department(self, value):
-        """Ensure no duplicate department names within the same company"""
-        company = self.context['request'].user.company
-        if CompanyDepartment.objects.filter(name=value, company=company).exists():
-            raise serializers.ValidationError("A department with this name already exists in this company.")
-        return value
 
 class DesignationSerializer(serializers.ModelSerializer):
     company_name = serializers.StringRelatedField(source='company', read_only=True)
