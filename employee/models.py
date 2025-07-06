@@ -2,6 +2,7 @@ from django.db import models
 from django_resized import ResizedImageField
 from business_company.models import *
 from attendance.models import WorkShift
+import datetime
 # Create your models here.
 def getEmployeePicturePath(instance, filename):
     return f'employee_photos/{instance.employee_id}/{filename}'
@@ -726,3 +727,93 @@ class EmployeeReportingHierarchy(models.Model):
     
     def __str__(self):
         return f"{self.employee.employee_id} reports to {self.manager.employee_id if self.manager else 'No Manager'} - Hierarchy Level {self.hierarchy_level}"
+
+# Models for employee investments and signatory layers
+def get_fiscal_year_choices():
+    current_year = datetime.datetime.now().year
+    return [(str(year), f"{year}-{year + 1}") for year in range(current_year - 10, current_year + 1)]
+
+def getEmployeeInvestmentsDocumentPath(instance,filename):
+    return f'emloyee_documents/investment_documents/{instance.employee_id}/{filename}'
+class EmployeeInvestments(models.Model):
+    """
+    Model to store employee investment information
+    """
+    INVESTMENT_TYPE_CHOICES = (
+        ('Stocks', 'Stocks (Equities)'),
+        ('Bonds', 'Bonds (Fixed Income)'),
+        ('Mutual Funds', 'Mutual Funds'),
+        ('Real Estate', 'Real Estate'),
+        ('Retirement Accounts', 'Retirement Accounts'),
+        ('Commodities', 'Commodities (e.g., Gold, Silver)'),
+        ('Savings Account', 'Savings Account'),
+        ('Fixed Deposit', 'Fixed Deposit'),
+        ('Other', 'Other'),
+    )
+    
+    DECLARATION_STATUS_CHOICES = (
+        ('Pending', 'Pending'),
+        ('Approved', 'Approved'),
+        ('Rejected', 'Rejected'),
+    )
+        
+    
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='investments')
+    
+    fiscal_year = models.CharField(max_length=15, null=False, blank=False,choices=get_fiscal_year_choices(), verbose_name="Fiscal Year")
+    investment_type = models.CharField(max_length=50,choices=INVESTMENT_TYPE_CHOICES, null=False, blank=False, verbose_name="Investment Type")
+    investment_amount = models.DecimalField(max_digits=10, decimal_places=2, null=False, blank=False, verbose_name="Investment Amount")
+    investment_description = models.TextField(null=True, blank=True, verbose_name="Investment Description")
+    investment_date = models.DateField(null=False, blank=False, verbose_name="Investment Date")
+    maturity_date = models.DateField(null=True, blank=True, verbose_name="Maturity Date")
+    investment_document = models.FileField(upload_to=getEmployeeInvestmentsDocumentPath, null=True, blank=True, verbose_name="Investment Document")
+    
+    declaration_date = models.DateField(auto_now_add=True, verbose_name="Declaration Date")
+    declaration_status= models.CharField(max_length=20, choices=DECLARATION_STATUS_CHOICES, default='Pending', verbose_name="Declaration Status")
+    class Meta:
+        verbose_name = "Employee Investment"
+        verbose_name_plural = "Employee Investments"
+    
+    def __str__(self):
+        return f"{self.employee.employee_id} - {self.investment_type} - {self.investment_amount}"
+
+class InvestmentSignatoryLayer(models.Model):
+    """
+    Signatory layer for investment approvals
+    """
+    company=models.OneToOneField(Company, on_delete=models.CASCADE, related_name="investment_signatory_layers", help_text="Company for which the investment signatory layer is defined")
+    signatory_layer = models.IntegerField(default=1,help_text="Signatory layer for the investment. Higher numbers indicate higher layers.")
+    signatory_employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, related_name="investment_signatories", help_text="Employee who is the signatory for this layer")
+    
+    class Meta:
+        verbose_name = "Investment Signatory Layer"
+        verbose_name_plural = "Investment Signatory Layers"
+        unique_together = ('company', 'signatory_layer')
+    
+    def __str__(self):
+        return f"{self.company.name} - Signatory Layer {self.signatory_layer} -> {self.signatory_employee.employee_full_name() if self.signatory_employee else 'No Signatory'}"
+
+class InvestmentSignatoryApproval(models.Model):
+    """
+    Approval model for investment declarations
+    """
+    APPROVAL_STATUS_CHOICES = (
+        ('pending', 'Pending'),
+        ('approved', 'Approved'),
+        ('rejected', 'Rejected'),
+    )
+    
+    investment = models.ForeignKey(EmployeeInvestments, on_delete=models.CASCADE, related_name="approvals")
+    signatory_layer = models.ForeignKey(InvestmentSignatoryLayer, on_delete=models.CASCADE, related_name="approvals")
+    
+    approval_status = models.CharField(max_length=20, choices=APPROVAL_STATUS_CHOICES, default='pending', verbose_name="Approval Status")
+    approval_date = models.DateTimeField(null=True, blank=True, verbose_name="Approval Date")
+    comments = models.TextField(null=True, blank=True, verbose_name="Comments")
+    
+    class Meta:
+        verbose_name = "Investment Signatory Approval"
+        verbose_name_plural = "Investment Signatory Approvals"
+        unique_together = ('investment', 'signatory_layer')
+    
+    def __str__(self):
+        return f"{self.investment.employee.employee_id} - {self.investment.investment_type} - {self.approval_status} -> Signatory: {self.signatory_layer.signatory_employee.employee_full_name() if self.signatory_layer.signatory_employee else 'No Signatory'} on Layer {self.signatory_layer.signatory_layer}"
