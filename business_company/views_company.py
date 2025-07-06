@@ -1134,6 +1134,13 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                         })
                         continue
                     
+                    if CompanyDepartment.objects.filter(name=dept_data['name'], company=company_obj,location=company_location_obj).exists():
+                        validation_errors.append({
+                            'index': i,
+                            'error': f'Department with name {dept_data["name"]} already exists for company {company_obj.name} and location {company_location_obj.name}'
+                        })
+                        continue
+
                     dept_type_list=[]
                     for j in dept_data.get('department_type', []):
                         try:

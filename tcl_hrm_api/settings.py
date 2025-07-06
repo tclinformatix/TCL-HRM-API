@@ -70,6 +70,7 @@ INSTALLED_APPS = [
     'notification',
     'manage_permissions',
     'service_inventory',
+    'service_recruitment_management',
 ]
 
 MIDDLEWARE = [

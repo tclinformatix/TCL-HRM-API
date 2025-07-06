@@ -31,7 +31,8 @@ urlpatterns = [
     path('api/service_payroll/', include('service_payroll.urls')),
     path('api/service_notification/',include('notification.urls')),
     path('api/service_permission/',include('manage_permissions.urls')),
-    path('api/service_inventory/',include('service_inventory.urls'))
+    path('api/service_inventory/',include('service_inventory.urls')),
+    path('api/service_recruitment_management/', include('service_recruitment_management.urls')),
 ]
 urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
