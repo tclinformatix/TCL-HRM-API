@@ -186,6 +186,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=True, methods=['post'])
     def calculate_payroll(self, request, pk=None):
         """Calculate payroll for all employees in the payroll run"""
+
+        '''
+        allowance_taxable, overtime_taxable,bonus_taxable-> if true will include both taxable and non taxable allowances in monthly payroll,
+                            else only non taxable allowance to the payroll
+        '''
         try:
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
 
@@ -212,6 +217,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 overtime_taxable = calc_data.get('overtime_taxable', True)
                 bonus_taxable = calc_data.get('bonus_taxable', True)
                 employee_ids = calc_data.get('employee_ids', [])
+                generate_excel_file = calc_data.get('generate_excel_file',True)
 
                 # Get employees to calculate
                 employee_filter = Q(
@@ -244,13 +250,22 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'calculation_errors': []
                 }
 
+                calculation_data_list = []
+
                 # Calculate payroll for each employee
                 for employee in employees:
+                    payroll_settings = PayrollSettings.objects.get(company=employee.employee_company)
                     try:
-                        payroll_record = PayrollUtils._calculate_employee_payroll(
-                            payroll_run, employee, include_overtime, include_bonuses,
+
+                        employee_calc_data = {
+                        'employee_id': employee.employee_id,
+                        'employee_name': f"{employee.employee_first_name} {employee.employee_last_name}"
+                        }
+
+                        payroll_record= PayrollUtils._calculate_employee_payroll(
+                            payroll_settings,payroll_run, employee, include_overtime, include_bonuses,
                             include_loans, include_advances,allowance_taxable,overtime_taxable,
-                            bonus_taxable
+                            bonus_taxable,employee_calc_data
                         )
 
                         if payroll_record:
@@ -258,6 +273,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             calculation_summary['total_gross_pay'] += payroll_record.gross_salary
                             calculation_summary['total_deductions'] += payroll_record.total_deductions
                             calculation_summary['total_net_pay'] += payroll_record.net_salary
+
+                            calculation_data_list.append(employee_calc_data)
                         else:
                             calculation_summary['calculation_errors'].append(
                                 f"Failed to calculate payroll for employee {employee.employee_id}: No active salary structure"
@@ -275,6 +292,17 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 payroll_run.status = 'CALCULATED'
                 payroll_run.calculation_completed_at = timezone.now()
                 payroll_run.save()
+
+                if generate_excel_file:
+                    try:
+                        excel_file_path = PayrollUtils.export_payroll_calculations_to_excel(
+                            calculation_data_list, payroll_run
+                        )
+                        if excel_file_path:
+                            print(f"Excel file exported to: {excel_file_path}")
+                    except Exception as e:
+                        print(f"Failed to export Excel file: {str(e)}")
+                        calculation_summary['excel_export_error'] = str(e)
 
                 # Log the action
                 self.log_action(

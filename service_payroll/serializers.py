@@ -40,6 +40,10 @@ class PayrollSettingsSerializer(serializers.ModelSerializer):
             'auto_calculate_statutory_deductions',
             'allow_negative_pay',
             'round_to_nearest_cent',
+            'fiscal_start',
+            'fiscal_end',
+            'exemption_type',
+            'exemption_amount',
             'created_at',
             'updated_at'
         ]
@@ -113,7 +117,19 @@ class PayrollSettingsListSerializer(serializers.ModelSerializer):
             'payroll_frequency',
             'currency',
             'overtime_calculation_enabled',
+            'pay_period_start_day',
+            'pay_period_end_day',
+            'standard_working_hours_per_day',
+            'default_payment_date',
+            'auto_calculate_statutory_deductions',
+            'allow_negative_pay',
+            'round_to_nearest_cent',
             'tax_calculation_enabled',
+            'overtime_multiplier',
+            'fiscal_start',
+            'fiscal_end',
+            'exemption_type',
+            'exemption_amount',
             'created_at',
             'updated_at'
         ]
