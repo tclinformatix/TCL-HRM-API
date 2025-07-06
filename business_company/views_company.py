@@ -1085,48 +1085,103 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
         }
         """
         departments_data = request.data.get('departments', [])
+        company= request.data.get('company')
+        company_location=request.data.get('company_location')
+        
+        if not company or not company_location:
+            return Response({
+                'error': 'Company and Company Location are required'
+            }, status=status.HTTP_400_BAD_REQUEST)
         
         if not departments_data:
             return Response({
-                'error': 'departments list is required and cannot be empty'
+                'error': 'Departments list is required and cannot be empty'
             }, status=status.HTTP_400_BAD_REQUEST)
         
         if not isinstance(departments_data, list):
             return Response({
                 'error': 'departments must be a list'
             }, status=status.HTTP_400_BAD_REQUEST)
+            
+        print(f"Data Recieved:{request.data}")
+        
+        try:
+            company_obj = Company.objects.get(pk=company)
+        except Company.DoesNotExist:
+            return Response({'error': 'No company found'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            company_location_obj = CompanyLocation.objects.get(pk=company_location)
+        except CompanyLocation.DoesNotExist:
+            return Response({'error': 'No company location found'}, status=status.HTTP_404_NOT_FOUND)
         
         try:
             with transaction.atomic():
                 created_departments = []
-                validation_errors = []
+                validation_errors = []                
                 
-                # Validate all departments first
-                for i, dept_data in enumerate(departments_data):
-                    serializer = CompanyDepartmentSerializer(data=dept_data)
+                for i,dept_data in enumerate(departments_data):
+                    # Validate department data
+                    if not isinstance(dept_data, dict):
+                        validation_errors.append({
+                            'index': i,
+                            'error': 'Each department must be a dictionary item'
+                        })
+                        continue
+                    if 'name' not in dept_data or not dept_data['name']:
+                        validation_errors.append({
+                            'index': i,
+                            'error': 'Department name is required'
+                        })
+                        continue
+                    
+                    if CompanyDepartment.objects.filter(name=dept_data['name'], company=company_obj,location=company_location_obj).exists():
+                        validation_errors.append({
+                            'index': i,
+                            'error': f'Department with name {dept_data["name"]} already exists for company {company_obj.name} and location {company_location_obj.name}'
+                        })
+                        continue
+
+                    dept_type_list=[]
+                    for j in dept_data.get('department_type', []):
+                        try:
+                            department_type_obj=DepartmentType.objects.get(department_type=j, company=company_obj)
+                            dept_type_list.append(department_type_obj.pk)
+                            print(f"Department Type:{department_type_obj.department_type}")
+                        except DepartmentType.DoesNotExist:
+                            validation_errors.append({
+                                'index': i,
+                                'error': f'Department type {j} does not exist for company {company_obj.name}'
+                            })
+                            continue
+                    if dept_data['parent_department'] is not None:
+                        try:
+                            parent_department_obj = CompanyDepartment.objects.get(name=dept_data['parent_department'], company=company_obj)
+                        except CompanyDepartment.DoesNotExist:
+                            validation_errors.append({
+                                'index': i,
+                                'error': f'Parent department {dept_data["parent_department"]} does not exist for company {company_obj.name}'
+                            })
+                            continue
+                    print(f"Adding department {i+1}:\nName: {dept_data['name']},\nTypes: {dept_type_list}\nDescription: {dept_data.get('description', '')},\nParent: {parent_department_obj.name if dept_data.get('parent_department') else None},\nPrefix: {dept_data.get('department_id_prefix', '')}")
+                    serialized_data = {
+                        'company': company_obj.pk,
+                        'location': company_location_obj.pk,
+                        'name': dept_data['name'],
+                        'department_type': dept_type_list,
+                        'description': dept_data.get('description', ''),
+                        'parent_department': dept_data.get('parent_department'),
+                        'department_id_prefix': dept_data.get('department_id_prefix', '')
+                    }
+                    serializer= CompanyDepartmentSerializer(data=serialized_data)
                     if not serializer.is_valid():
                         validation_errors.append({
                             'index': i,
-                            'department_name': dept_data.get('name', f'Department {i+1}'),
-                            'errors': serializer.errors
+                            'error': serializer.errors
                         })
-                
-                # If any validation errors, return them without creating anything
-                if validation_errors:
-                    return Response({
-                        'error': 'Validation failed for some departments',
-                        'validation_errors': validation_errors,
-                        'total_requested': len(departments_data),
-                        'failed_validations': len(validation_errors)
-                    }, status=status.HTTP_400_BAD_REQUEST)
-                
-                # Create all departments if validation passes
-                for i, dept_data in enumerate(departments_data):
-                    try:
-                        serializer = CompanyDepartmentSerializer(data=dept_data)
-                        if serializer.is_valid():
-                            instance = serializer.save()
-                            created_departments.append({
+                        continue
+                    else:
+                        instance=serializer.save()
+                        created_departments.append({
                                 'id': instance.id,
                                 'name': instance.name,
                                 'company': instance.company.name,
@@ -1134,70 +1189,54 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                                 'department_id_prefix': instance.department_id_prefix,
                                 'description': instance.description
                             })
-                        else:
-                            # This shouldn't happen since we validated above, but just in case
-                            validation_errors.append({
-                                'index': i,
-                                'department_name': dept_data.get('name', f'Department {i+1}'),
-                                'errors': serializer.errors
-                            })
-                    except IntegrityError as e:
-                        validation_errors.append({
-                            'index': i,
-                            'department_name': dept_data.get('name', f'Department {i+1}'),
-                            'errors': {'integrity_error': str(e)}
-                        })
-                    except Exception as e:
-                        validation_errors.append({
-                            'index': i,
-                            'department_name': dept_data.get('name', f'Department {i+1}'),
-                            'errors': {'unexpected_error': str(e)}
-                        })
-                
-                # If there were any creation errors, rollback the transaction
                 if validation_errors:
-                    raise Exception("Creation errors occurred")
-                
-                # Log the bulk creation action
-                log_changes = {
-                    'operation': 'bulk_create_departments',
-                    'total_requested': len(departments_data),
-                    'successfully_created': len(created_departments),
-                    'departments_created': [dept['name'] for dept in created_departments],
-                    'companies_involved': list(set([dept['company'] for dept in created_departments]))
-                }
-                
-                self.log_action(
-                    request=request,
-                    action='CREATE',
-                    model_name='CompanyDepartment',
-                    record_id=f"Bulk created {len(created_departments)} departments",
-                    changes=log_changes
-                )
-                
-                return Response({
-                    'message': f'Successfully created {len(created_departments)} departments',
-                    'summary': {
-                        'total_requested': len(departments_data),
-                        'successfully_created': len(created_departments),
-                        'failed_creations': 0
-                    },
-                    'created_departments': created_departments
-                }, status=status.HTTP_201_CREATED)
-                
+                    if len(created_departments) == 0:
+                        return Response({
+                            'error': 'No departments were created due to validation errors',
+                            'validation_errors': validation_errors
+                        }, status=status.HTTP_400_BAD_REQUEST)
+                    else:
+                        self.log_action(
+                            request=request,
+                            action='CREATE',
+                            model_name='CompanyDepartment',
+                            record_id=f'Bulk creation of department for company {company_obj.name}',
+                            changes={
+                                'total_created': len(created_departments),
+                                'created_departments': [dept['name'] for dept in created_departments]
+                            },
+                        )
+                        return Response({
+                            'total_created': len(created_departments),
+                            'message': 'Some departments could not be created due to validation errors',
+                            'validation_errors': validation_errors
+                        }, status=status.HTTP_200_OK)
+                else:
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='CompanyDepartment',
+                        record_id=f'Bulk creation of department for company {company_obj.name}',
+                        changes={
+                            'total_created': len(created_departments),
+                            'created_departments': [dept['name'] for dept in created_departments]
+                        },
+                    )
+                    return Response({
+                        'message': 'Departments created successfully',
+                        'total_created': len(created_departments),
+                        'departments': created_departments
+                    }, status=status.HTTP_201_CREATED)
+               
         except Exception as e:
-            # If we reach here, there were creation errors after validation passed
             return Response({
-                'error': 'Bulk creation failed due to creation errors',
-                'message': 'Some departments failed to create after validation passed',
-                'validation_errors': validation_errors,
-                'summary': {
-                    'total_requested': len(departments_data),
-                    'successfully_created': len(created_departments),
-                    'failed_creations': len(validation_errors)
-                },
-                'created_departments': created_departments
-            }, status=status.HTTP_400_BAD_REQUEST)
+                'error': 'Transaction error',
+                'details': str(e)
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+                    
+
+        
+        return Response(status=status.HTTP_501_NOT_IMPLEMENTED)
         
     @action(detail=False, methods=['GET'], url_path='department-analysis', url_name='department-analysis')
     def get_department_analysis(self, request):

@@ -479,3 +479,31 @@ class EmployeeReportingHierarchyAdmin(admin.ModelAdmin):
     
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('employee', 'manager')
+
+@admin.register(EmployeeInvestments)
+class EmployeeInvestmentsAdmin(admin.ModelAdmin):
+    list_display = ('employee', 'investment_type', 'investment_amount', 'investment_date','declaration_status', 'declaration_date')
+    list_filter = ('investment_type', 'investment_date', 'declaration_status')
+    search_fields = ('employee__employee_id', 'employee__employee_first_name', 'investment_type')
+    ordering = ('employee__employee_id', 'investment_date')
+
+@admin.register(InvestmentSignatoryLayer)
+class InvestmentSignatoryLayerAdmin(admin.ModelAdmin):
+    list_display=('company','signatory_layer','signatory_employee')
+    list_filter=('company', 'signatory_layer','signatory_employee')
+    search_fields=('company__name', 'signatory_employee__employee_id', 'signatory_employee__employee_first_name')
+
+@admin.register(InvestmentSignatoryApproval)
+class InvestmentSignatoryApprovalAdmin(admin.ModelAdmin):
+    list_display = (
+        'investment', 'signatory_layer',
+        'approval_status', 'approval_date', 'comments'
+    )
+    list_filter = ('signatory_layer', 'approval_status', 'approval_date')
+    search_fields = (
+        'investment__employee__employee_id',
+        'investment__employee__employee_first_name',
+        'signatory_employee__employee_id',
+        'signatory_employee__employee_first_name'
+    )
+    ordering = ('investment__employee__employee_id',)
