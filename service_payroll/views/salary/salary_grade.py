@@ -3,7 +3,7 @@ from django.db.models import Q, Max, Min
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated,AllowAny
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
@@ -19,13 +19,31 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
     ViewSet for managing salary grades.
     Handles company-specific compensation level management.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all salary grades"""
         queryset = get_queryset()
-        serializer = SalaryGradeListSerializer(queryset, many=True)
+
+        data=[]
+        for queries in queryset:
+            data.append(
+                    {
+                        'id': queries.pk,
+                        'company_pk': queries.company.pk if queries.company else None,
+                        'company_name': queries.company.name if queries.company else None,
+                        'grade_name': queries.grade_name,
+                        'grade_code': queries.grade_code,
+                        'min_salary': queries.min_salary,
+                        'max_salary': queries.max_salary,
+                        'salary_range': f"{queries.min_salary} - {queries.max_salary}",
+                        'description': queries.description,
+                        'is_active': queries.is_active,
+                        'created_at': queries.created_at,
+                        'updated_at': queries.updated_at 
+                    }
+            )
 
         # Log the read action
         self.log_action(
@@ -35,7 +53,7 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
             record_id='all'
         )
 
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        return Response(data, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['get'])
     def fetch_salary_grade(self, request, pk=None):

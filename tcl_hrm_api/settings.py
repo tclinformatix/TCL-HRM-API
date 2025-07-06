@@ -28,10 +28,8 @@ project_environment = os.environ.get('PROJECT_ENVIRONMENT', 'development')
 
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.environ.get('SECRET_KEY')
-
 # SECURITY WARNING: don't run with debug turned on in production!
 if project_environment == 'development':
-    
     DEBUG = True
     ALLOWED_HOSTS = ['*']
     
@@ -72,6 +70,7 @@ INSTALLED_APPS = [
     'notification',
     'manage_permissions',
     'service_inventory',
+    'service_recruitment_management',
 ]
 
 MIDDLEWARE = [
@@ -103,6 +102,7 @@ if project_environment == 'development':
         "http://127.0.0.1:3000",
         "http://127.0.0.1:8000",
         "http://localhost:5173",
+        "http://127.0.0.1:5500"
     ]
 elif project_environment=='test':
     CORS_ALLOWED_ORIGINS = [
@@ -389,3 +389,5 @@ FIREBASE_CONFIG = {
     "auth_provider_x509_cert_url": os.environ.get('AUTH_PROVIDER_X509_CERT_URL'),
     "client_x509_cert_url": os.environ.get('CLIENT_X509_CERT_URL', '')
 }
+
+ALLOWED_HOSTS = ['localhost', '127.0.0.1', '192.168.11.62', '*']

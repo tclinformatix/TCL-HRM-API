@@ -1,18 +1,20 @@
+import os
+
+from django.db import transaction, IntegrityError
+from django.db.models import Q
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from django.db import transaction, IntegrityError
-from django.db.models import Q
-from audit.models import CRUDLog
+
 from .models import (
-    CompanyGroup,CompanyRelationship
+    CompanyGroup, CompanyRelationship
 )
 from .serializers import (
     CompanyGroupSerializer, CompanyRelationshipSerializer
 )
-from .views_company import AuditLogMixin
-import os
+from .utils_audit import AuditLogMixin
+
 
 class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
     queryset = CompanyGroup.objects.all()
@@ -25,7 +27,12 @@ class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
         """
         company_groups = CompanyGroup.objects.all().order_by('-pk')
         serializer = CompanyGroupSerializer(company_groups, many=True,context={'request': request})
-        self.log_action('READ')
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='CompanyGroup',
+            record_id='All',
+        )
         return Response(serializer.data, status=status.HTTP_200_OK)
     
     @action(detail=True, methods=['GET'], url_path='fetch-company-group', url_name='fetch-company-group')
@@ -34,9 +41,14 @@ class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
         Retrieves a single company group by ID.
         """
         try:
-            company_groups = CompanyGroup.objects.get(pk=pk)
-            serializer = CompanyGroupSerializer(company_groups,context={'request': request})
-            self.log_action('READ', company_groups)
+            company_group = CompanyGroup.objects.get(pk=pk)
+            serializer = CompanyGroupSerializer(company_group,context={'request': request})
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='CompanyGroup',
+                record_id=company_group.pk,
+            )
             return Response(serializer.data, status=status.HTTP_200_OK)
         except CompanyGroup.DoesNotExist:
             return Response({'error': 'Company Group not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -51,7 +63,13 @@ class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
             try:
                 with transaction.atomic():
                     instance = serializer.save()
-                    self.log_action('CREATE', instance, serializer.data)
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='CompanyGroup',
+                        record_id=instance.pk,
+                        changes=serializer.data
+                    )
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
             except IntegrityError as e:
                 return Response({'error': 'Duplicate Company Group name exists'}, status=status.HTTP_400_BAD_REQUEST)
@@ -68,9 +86,15 @@ class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
             serializer = CompanyGroupSerializer(company_group, data=request.data,context={'request': request})
             if serializer.is_valid():
                 with transaction.atomic():
-                    changes = self.get_changes_dict(company_group, serializer.validated_data)
                     instance = serializer.save()
-                    self.log_action('UPDATE', instance, changes)
+                    changes = self._get_changes(old_data, serializer.data)
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='CompanyGroup',
+                        record_id=instance.pk,
+                        changes=changes
+                    )
                 return Response(serializer.data, status=status.HTTP_200_OK)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except CompanyGroup.DoesNotExist:
@@ -85,7 +109,13 @@ class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
             company = CompanyGroup.objects.get(pk=pk)
             company_data = CompanyGroupSerializer(company,context={'request': request}).data
             with transaction.atomic():
-                self.log_action('DELETE', company, company_data)
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='CompanyGroup',
+                    record_id=company.pk,
+                    changes=company_data
+                )
                 if company.logo:
                     path = company.logo.path
                     if os.path.isfile(path):
@@ -124,7 +154,15 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
         """
         relationships = CompanyRelationship.objects.all().order_by('-pk')
         serializer = CompanyRelationshipSerializer(relationships, many=True)
-        self.log_action('READ', changes={'count': relationships.count(), 'operation': 'fetch_all'})
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='CompanyRelationship',
+            record_id='All',
+            changes={
+                'operation': 'fetch_all_relationships',
+            }
+        )
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['GET'], url_path='fetch-relationship', url_name='fetch-relationship')
@@ -135,7 +173,12 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
         try:
             relationship = CompanyRelationship.objects.get(pk=pk)
             serializer = CompanyRelationshipSerializer(relationship)
-            self.log_action('READ', relationship)
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='CompanyRelationship',
+                record_id=relationship.pk,
+            )
             return Response(serializer.data, status=status.HTTP_200_OK)
         except CompanyRelationship.DoesNotExist:
             return Response({'error': 'Relationship not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -150,7 +193,13 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
             try:
                 with transaction.atomic():
                     instance = serializer.save()
-                    self.log_action('CREATE', instance, serializer.data)
+                    self.log_action(
+                        request=request,
+                        action='READ',
+                        model_name='CompanyRelationship',
+                        record_id=instance.pk,
+                        changes=serializer.data
+                    )
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
             except IntegrityError as e:
                 return Response({
@@ -169,9 +218,15 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
             serializer = CompanyRelationshipSerializer(relationship, data=request.data)
             if serializer.is_valid():
                 with transaction.atomic():
-                    changes = self.get_changes_dict(relationship, serializer.validated_data)
+                    changes = self._get_changes(CompanyRelationshipSerializer(relationship).data, serializer.data)
                     instance = serializer.save()
-                    self.log_action('UPDATE', instance, changes)
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='CompanyRelationship',
+                        record_id=instance.pk,
+                        changes=changes
+                    )
                 return Response(serializer.data, status=status.HTTP_200_OK)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except CompanyRelationship.DoesNotExist:
@@ -186,7 +241,13 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
             relationship = CompanyRelationship.objects.get(pk=pk)
             relationship_data = CompanyRelationshipSerializer(relationship).data
             with transaction.atomic():
-                self.log_action('DELETE', relationship, relationship_data)
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='CompanyRelationship',
+                    record_id=relationship.pk,
+                    changes=relationship_data
+                )
                 relationship.delete()
             return Response({'message': 'Relationship deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
         except CompanyRelationship.DoesNotExist:
@@ -202,7 +263,12 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
         ).order_by('-created_at')
         
         serializer = CompanyRelationshipSerializer(relationships, many=True)
-        self.log_action('READ', changes={
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='CompanyRelationship',
+            record_id='All',
+            changes={
             'company_id': company_id,
             'count': relationships.count(),
             'operation': 'fetch_by_company'
@@ -219,7 +285,12 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
         ).order_by('-created_at')
         
         serializer = CompanyRelationshipSerializer(relationships, many=True)
-        self.log_action('READ', changes={
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='CompanyRelationship',
+            record_id='All',
+            changes={
             'from_company_id': company_id,
             'count': relationships.count(),
             'operation': 'fetch_from_company'
@@ -236,11 +307,17 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
         ).order_by('-created_at')
         
         serializer = CompanyRelationshipSerializer(relationships, many=True)
-        self.log_action('READ', changes={
-            'to_company_id': company_id,
-            'count': relationships.count(),
-            'operation': 'fetch_to_company'
-        })
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='CompanyRelationship',
+            record_id='All',
+            changes={
+                'to_company_id': company_id,
+                'count': relationships.count(),
+                'operation': 'fetch_to_company'
+            }
+        )
         return Response(serializer.data, status=status.HTTP_200_OK)
     
     @action(detail=False, methods=['GET'], url_path='by-type/(?P<relationship_type>[^/.]+)', url_name='by-type')
@@ -253,7 +330,12 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
         ).order_by('-created_at')
         
         serializer = CompanyRelationshipSerializer(relationships, many=True)
-        self.log_action('READ', changes={
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='CompanyRelationship',
+            record_id='All',
+            changes={
             'relationship_type': relationship_type,
             'count': relationships.count(),
             'operation': 'fetch_by_type'
@@ -284,7 +366,12 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
         
         exists = query.exists()
         
-        self.log_action('READ', changes={
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='CompanyRelationship',
+            record_id='All',
+            changes={
             'from_company_id': from_company_id,
             'to_company_id': to_company_id,
             'relationship_type': relationship_type,

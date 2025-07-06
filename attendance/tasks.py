@@ -300,6 +300,12 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
                 
                 # Calculate expected check-in time with grace period
                 expected_time = datetime.combine(date, workshift.start_time)
+                
+                if timezone.is_aware(record.check_in_time):
+                    expected_time = timezone.make_aware(expected_time)
+                elif timezone.is_aware(expected_time):
+                    expected_time = timezone.make_naive(expected_time)
+
                 grace_time = expected_time + timedelta(minutes=workshift.grace_period_minutes)
                 
                 # Update status if late

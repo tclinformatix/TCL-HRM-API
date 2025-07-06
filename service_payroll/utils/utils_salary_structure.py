@@ -5,70 +5,14 @@ from typing import Dict, List, Optional
 from service_payroll.models import (
     SalaryStructure, 
     AllowanceType,
-    DeductionType
+    DeductionType,
+    EmployeeAllowance,
+    EmployeeDeduction,
 )
 
 
 class SalaryStructureUtils:
     """Utility class for salary structure operations"""
-    
-    @staticmethod
-    @transaction.atomic
-    def copy_salary_structure(
-        source_structure: SalaryStructure, 
-        new_name: str, 
-        company=None,
-        copy_allowances: bool = True, 
-        copy_deductions: bool = True
-    ) -> SalaryStructure:
-        """
-        Copy an existing salary structure with all its allowances and deductions
-        
-        Args:
-            source_structure: The structure to copy from
-            new_name: Name for the new structure
-            company: Company for the new structure (defaults to source company)
-            copy_allowances: Whether to copy allowances
-            copy_deductions: Whether to copy deductions
-            
-        Returns:
-            New SalaryStructure instance
-        """
-
-        # Create new salary structure
-        new_structure = SalaryStructure.objects.create(
-            company=company or source_structure.company,
-            structure_name=new_name,
-            salary_grade=source_structure.salary_grade,
-            base_salary=source_structure.base_salary,
-            is_active=source_structure.is_active,
-            description=f"Copied from {source_structure.structure_name}"
-        )
-        
-        # Copy allowances if requested
-        if copy_allowances:
-            # for allowance in source_structure.salarystructureallowance_set.all():
-            #     SalaryStructureAllowance.objects.create(
-            #         salary_structure=new_structure,
-            #         allowance_type=allowance.allowance_type,
-            #         amount=allowance.amount,
-            #         is_percentage=allowance.is_percentage
-            #     )
-            pass
-        
-        # Copy deductions if requested
-        if copy_deductions:
-            # for deduction in source_structure.salarystructurededuction_set.all():
-            #     SalaryStructureDeduction.objects.create(
-            #         salary_structure=new_structure,
-            #         deduction_type=deduction.deduction_type,
-            #         amount=deduction.amount,
-            #         is_percentage=deduction.is_percentage
-            #     )
-            pass
-        
-        return new_structure
-    
     @staticmethod
     def calculate_total_allowances(structure: SalaryStructure) -> Decimal:
         """
@@ -82,12 +26,12 @@ class SalaryStructureUtils:
         """
         total = Decimal('0.00')
         
-        for allowance in structure.salarystructureallowance_set.all():
-            if allowance.is_percentage:
+        for allowance in structure.allowances.all():
+            if allowance.calculation_type == "PERCENTAGE":
                 # Calculate percentage of base salary
-                amount = (structure.base_salary * allowance.amount) / 100
+                amount = Decimal((structure.salary_amount * allowance.default_amount) / 100)
             else:
-                amount = allowance.amount
+                amount = Decimal(allowance.default_amount)
             total += amount
         
         return total
@@ -169,112 +113,72 @@ class SalaryStructureUtils:
         
         return errors
     
-    # @staticmethod
-    # @transaction.atomic
-    # def bulk_update_allowances(
-    #     structure: SalaryStructure, 
-    #     allowances_data: List[Dict]
-    # ) -> List[SalaryStructureAllowance]:
-    #     """
-    #     Bulk update allowances for a salary structure
-        
-    #     Args:
-    #         structure: SalaryStructure instance
-    #         allowances_data: List of allowance dictionaries
-            
-    #     Returns:
-    #         List of created/updated allowances
-    #     """
-    #     # Remove existing allowances
-    #     structure.salarystructureallowance_set.all().delete()
-        
-    #     # Create new allowances
-    #     allowances = []
-    #     for data in allowances_data:
-    #         allowance = SalaryStructureAllowance.objects.create(
-    #             salary_structure=structure,
-    #             allowance_type_id=data['allowance_type_id'],
-    #             amount=data['amount'],
-    #             is_percentage=data.get('is_percentage', False)
-    #         )
-    #         allowances.append(allowance)
-        
-    #     return allowances
-    
-    # @staticmethod
-    # @transaction.atomic
-    # def bulk_update_deductions(
-    #     structure: SalaryStructure, 
-    #     deductions_data: List[Dict]
-    # ) -> List[SalaryStructureDeduction]:
-    #     """
-    #     Bulk update deductions for a salary structure
-        
-    #     Args:
-    #         structure: SalaryStructure instance
-    #         deductions_data: List of deduction dictionaries
-            
-    #     Returns:
-    #         List of created/updated deductions
-    #     """
-    #     # Remove existing deductions
-    #     structure.salarystructurededuction_set.all().delete()
-        
-    #     # Create new deductions
-    #     deductions = []
-    #     for data in deductions_data:
-    #         deduction = SalaryStructureDeduction.objects.create(
-    #             salary_structure=structure,
-    #             deduction_type_id=data['deduction_type_id'],
-    #             amount=data['amount'],
-    #             is_percentage=data.get('is_percentage', False)
-    #         )
-    #         deductions.append(deduction)
-        
-    #     return deductions
-
 
 class PayrollCalculationUtils:
     """Utility class for payroll calculations"""
     
     @staticmethod
     def calculate_allowance_amount(
-        allowance: AllowanceType, 
-        base_salary: Decimal
+        allowance: EmployeeAllowance, 
+        monthly_salary: Decimal
     ) -> Decimal:
-        """
-        Calculate actual allowance amount based on type
+        if allowance.amount and allowance.amount > 0:
+            print("Allowance over-ridden in EmployeeAllowance for this Allowance Type. Using fixed amount specifed in EmployeeAllowance")
+            return allowance.get_amount() #override amount
+        elif allowance.allowance_type.calculation_type == 'FIXED':
+            return allowance.get_amount()
+        elif allowance.allowance_type.calculation_type == 'PERCENTAGE':
+            return (monthly_salary * (allowance.get_amount())) / 100
         
-        Args:
-            allowance: SalaryStructureAllowance instance
-            base_salary: Employee's base salary
-            
-        Returns:
-            Calculated allowance amount
-        """
-        if allowance.is_percentage:
-            return (base_salary * allowance.amount) / 100
-        return allowance.amount
+    @staticmethod
+    def calculate_annual_allowance_amount(
+        allowance: EmployeeAllowance, 
+        monthly_salary: Decimal,
+        months_in_fiscal_year: int
+    ) -> Decimal:
+        
+        if allowance.amount and allowance.amount > 0:
+            print("Allowance over-ridden in EmployeeAllowance for this Allowance Type. Using fixed amount specifed in EmployeeAllowance and" \
+            " finding annual allowance for this allowance type")
+            return allowance.get_amount() * months_in_fiscal_year
+        elif allowance.allowance_type.calculation_type == 'FIXED':
+            return allowance.get_amount() * months_in_fiscal_year
+        elif allowance.allowance_type.calculation_type == 'PERCENTAGE':
+            one_month_allowance = Decimal((monthly_salary * (allowance.get_amount())) / 100)
+            return one_month_allowance * months_in_fiscal_year
     
     @staticmethod
     def calculate_deduction_amount(
-        deduction: DeductionType, 
-        gross_salary: Decimal
+        deduction: EmployeeDeduction, 
+        monthly_salary: Decimal
     ) -> Decimal:
-        """
-        Calculate actual deduction amount based on type
         
-        Args:
-            deduction: SalaryStructureDeduction instance
-            gross_salary: Employee's gross salary
-            
-        Returns:
-            Calculated deduction amount
-        """
-        if deduction.is_percentage:
-            return (gross_salary * deduction.amount) / 100
-        return deduction.amount
+        if deduction.amount and deduction.amount > 0:
+            print("Dedcution over-ridden in EmployeeDeduction for this Deduction Type. Using fixed amount specifed in EmployeeDedcution")
+            return deduction.get_amount()
+        elif deduction.deduction_type.calculation_type == "FIXED":
+            return deduction.get_amount()
+        elif deduction.deduction_type.calculation_type == "PERCENTAGE":
+            return (monthly_salary * deduction.get_amount()) / 100
+
     
+    @staticmethod
+    def calculate_annual_deduction_amount(
+        deduction: EmployeeDeduction, 
+        monthly_salary: Decimal,
+        months_in_fiscal_year: int
+    ) -> Decimal:
+        
+        if deduction.amount and deduction.amount > 0:
+            print("Deduction over-ridden in EmployeeDeduction for this Deduction Type. Using fixed amount specifed in Employeededuction and" \
+            " finding annual deduction for this deduction type")
+            return Decimal(deduction.get_amount() * months_in_fiscal_year)
+        elif deduction.deduction_type.calculation_type == "FIXED":
+            return deduction.get_amount() * months_in_fiscal_year
+        elif deduction.deduction_type.calculation_type == "PERCENTAGE":
+            one_month_deduction = Decimal(monthly_salary * (deduction.get_amount())) / 100
+            return one_month_deduction * months_in_fiscal_year
+        
     @staticmethod
     def get_salary_breakdown_for_employee(
         structure: SalaryStructure, 

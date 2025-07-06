@@ -77,12 +77,27 @@ class LoginSerializer(serializers.Serializer):
 
 class UserSerializer(serializers.ModelSerializer):
     is_employee = serializers.BooleanField(read_only=True)
+    employee_id = serializers.SerializerMethodField()
+    company_id = serializers.SerializerMethodField()
     
     class Meta:
         model = User
-        fields = ['id', 'username', 'email', 'is_staff', 'is_active', 
+        fields = ['id','employee_id','company_id','username', 'email', 'is_staff', 'is_active', 
                   'is_verified', 'date_joined', 'last_login', 'is_employee']
-        read_only_fields = ['id', 'date_joined', 'last_login', 'is_verified']
+        read_only_fields = ['id', 'employee_id','company_id','date_joined', 'last_login', 'is_verified']
+
+    def get_employee_id(self,obj):
+        
+        if obj.employee_profile:
+            return obj.employee_profile.employee_id
+        return None
+    
+    def get_company_id(self,obj):
+        
+        if obj.employee_profile and obj.employee_profile.employee_company:
+            return obj.employee_profile.employee_company.id
+        return None
+
 
 class PasswordChangeSerializer(serializers.Serializer):
     current_password = serializers.CharField(min_length=8, write_only=True)

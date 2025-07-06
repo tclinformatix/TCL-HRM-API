@@ -2,7 +2,7 @@ from datetime import timedelta
 
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated,AllowAny
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
@@ -13,7 +13,7 @@ class LoanReportingViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for loan reporting and exports.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
 
     @action(detail=False, methods=['get'])
     def detailed_loan_report(self, request):

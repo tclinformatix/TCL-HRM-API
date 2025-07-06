@@ -77,13 +77,13 @@ class CompanyGroup(models.Model):
     def company_count(self):
         return self.companies.count()
     
-    def save(self, *args, **kwargs):
-        """Ensure only one instance of CompanyGroup exists"""
-        if CompanyGroup.objects.exists() and not self.pk:
-            # If an instance already exists and this is a new one (no primary key yet),
-            # don't save it
-            raise ValueError("Only one Company Group instance can exist. Update the existing one instead.")
-        return super().save(*args, **kwargs)
+    # def save(self, *args, **kwargs):
+    #     """Ensure only one instance of CompanyGroup exists"""
+    #     if CompanyGroup.objects.exists() and not self.pk:
+    #         # If an instance already exists and this is a new one (no primary key yet),
+    #         # don't save it
+    #         raise ValueError("Only one Company Group instance can exist. Update the existing one instead.")
+    #     return super().save(*args, **kwargs)
     
     @classmethod
     def get_solo(cls):
@@ -675,6 +675,7 @@ class EmployeeIDCreationSettings(models.Model):
     class Meta:
         verbose_name = "Employee ID Creation Setting"
         verbose_name_plural = "Employee ID Creation Settings"
+        ordering = ['-company__pk']
     
     def clean(self):
         """Validate the model fields"""
@@ -796,7 +797,7 @@ class EmployeeIDCreationSettings(models.Model):
         from employee.models import EmployeeBasicInformation
         
         # Get expected prefix pattern for this specific combination
-        expected_prefix = self._build_expected_prefix(location, department)
+        expected_prefix = self.build_expected_prefix(location, department)
         
         # Get all employees from this company
         existing_employees = EmployeeBasicInformation.objects.filter(
@@ -836,7 +837,7 @@ class EmployeeIDCreationSettings(models.Model):
             'analyzed_details': analyzed_ids
         }
     
-    def _build_expected_prefix(self, location=None, department=None):
+    def build_expected_prefix(self, location=None, department=None):
         """Build the expected prefix for the given location/department combination"""
         company_prefix = self.get_company_prefix()
         location_prefix = self.get_location_prefix(location)

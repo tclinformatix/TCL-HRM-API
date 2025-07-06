@@ -5,7 +5,7 @@ from django.utils import timezone
 from decimal import Decimal
 from business_company.models import Company, CompanyLocation, CompanyDepartment, Designation
 from employee.models import EmployeeBasicInformation
-import uuid
+from .utils.utils_workhours import get_working_hours_per_month
 
 # Create your models here.
 
@@ -34,6 +34,11 @@ class PayrollSettings(models.Model):
         ('CNY', 'Chinese Yuan'),
         ('OTHER', 'Other'),
     ]
+
+    EXEMPTION_CHOICES = [
+        ('FIXED','fixed'),
+        ('PERCENTAGE','percentage')
+    ]
     
     company = models.OneToOneField(Company, on_delete=models.CASCADE, related_name='payroll_settings')
     payroll_frequency = models.CharField(max_length=20, choices=PAYROLL_FREQUENCY_CHOICES, default='MONTHLY')
@@ -58,6 +63,11 @@ class PayrollSettings(models.Model):
     # Tax settings
     tax_calculation_enabled = models.BooleanField(default=True)
     auto_calculate_statutory_deductions = models.BooleanField(default=True)
+
+    fiscal_start_month = models.IntegerField(default=6)
+    fiscal_end_month = models.IntegerField(default=7)
+    exemption_type  = models.CharField(max_length=20, choices=EXEMPTION_CHOICES, default='FIXED')
+    exemption_amount = models.BigIntegerField(default=450000)
     
     # Other settings
     allow_negative_pay = models.BooleanField(default=False)
@@ -65,6 +75,19 @@ class PayrollSettings(models.Model):
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    def clean(self):
+        
+        if self.exemption_type == "PERCENTAGE":
+            if not (0 < self.exemption_amount < 100):
+                raise ValidationError("Exemption rate must be within 0-100 percentage")
+
+
+    def save(self, *args, **kwargs):
+        """Override save to call clean validation"""
+        self.clean()
+        super().save(*args, **kwargs)
+    
     
     class Meta:
         verbose_name = "Payroll Settings"
@@ -131,7 +154,7 @@ class SalaryGrade(models.Model):
         verbose_name = "Salary Grade"
         verbose_name_plural = "Salary Grades"
         unique_together = ('company', 'grade_code')
-        ordering = ['-max_salary']
+        ordering = ['min_salary']
     
     def clean(self):
         if self.max_salary < self.min_salary:
@@ -144,9 +167,7 @@ class AllowanceType(models.Model):
     """Types of allowances that can be given to employees"""
     CALCULATION_TYPE_CHOICES = [
         ('FIXED', 'Fixed Amount'),
-        ('PERCENTAGE', 'Percentage of Base Salary'),
-        ('HOURLY', 'Hourly Rate'),
-        ('VARIABLE', 'Variable Amount'),
+        ('PERCENTAGE', 'Percentage of Base Salary')
     ]
     
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='allowance_types')
@@ -170,6 +191,18 @@ class AllowanceType(models.Model):
         verbose_name_plural = "Allowance Types"
         unique_together = ('company', 'allowance_code')
         ordering = ['allowance_name']
+
+    def clean(self):
+        """Validate that exactly one of base_salary or hourly_rate is provided"""
+        super().clean()
+        if self.calculation_type == "PERCENTAGE" and not (0 < self.default_amount < 100 ):
+            raise ValidationError("allowance amount should be in between 0-100 %")
+        
+        
+    def save(self, *args, **kwargs):
+        """Override save to call clean validation"""
+        self.clean()
+        super().save(*args, **kwargs)
     
     def __str__(self):
         return f"{self.company.name} - {self.allowance_name}"
@@ -178,9 +211,7 @@ class DeductionType(models.Model):
     """Types of deductions that can be applied to employees"""
     CALCULATION_TYPE_CHOICES = [
         ('FIXED', 'Fixed Amount'),
-        ('PERCENTAGE', 'Percentage of Gross Salary'),
-        ('PROGRESSIVE', 'Progressive/Tax Bracket'),
-        ('VARIABLE', 'Variable Amount'),
+        ('PERCENTAGE', 'Percentage of Gross Salary')
     ]
     
     DEDUCTION_CATEGORY_CHOICES = [
@@ -217,6 +248,18 @@ class DeductionType(models.Model):
         verbose_name_plural = "Deduction Types"
         unique_together = ('company', 'deduction_code')
         ordering = ['deduction_name']
+
+    def clean(self):
+        """Validate that exactly one of base_salary or hourly_rate is provided"""
+        super().clean()
+        if self.calculation_type == "PERCENTAGE" and not (0 < self.default_amount < 100 ):
+            raise ValidationError("deduction amount should be in between 0-100 %")
+        
+        
+    def save(self, *args, **kwargs):
+        """Override save to call clean validation"""
+        self.clean()
+        super().save(*args, **kwargs)
     
     def __str__(self):
         return f"{self.company.name} - {self.deduction_name}"
@@ -227,7 +270,8 @@ class SalaryStructure(models.Model):
     structure_name = models.CharField(max_length=100, help_text="e.g., 'Standard Structure', 'Executive Structure'")
     
     salary_grade = models.ForeignKey(SalaryGrade, on_delete=models.SET_NULL, null=True, blank=True)
-    base_salary = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    base_salary = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)],null=True,blank=True)
+    hourly_rate = models.DecimalField(max_digits=10, decimal_places=2,null=True,blank=True)
     
     allowances = models.ManyToManyField(AllowanceType, blank=True)
     deductions = models.ManyToManyField(DeductionType, blank=True)
@@ -242,6 +286,60 @@ class SalaryStructure(models.Model):
         verbose_name = "Salary Structure"
         verbose_name_plural = "Salary Structures"
         ordering = ['structure_name']
+        constraints = [
+            models.CheckConstraint(
+                check=(
+                    models.Q(base_salary__isnull=False, hourly_rate__isnull=True) |
+                    models.Q(base_salary__isnull=True, hourly_rate__isnull=False)
+                ),
+                name='salary_structure_either_base_or_hourly'
+            )
+        ]
+    
+    def clean(self):
+        """Validate that exactly one of base_salary or hourly_rate is provided"""
+        super().clean()
+        
+        if not self.base_salary and not self.hourly_rate:
+            raise ValidationError({
+                '__all__': 'Either base salary or hourly rate must be provided.'
+            })
+        
+        if self.base_salary and self.hourly_rate:
+            raise ValidationError({
+                '__all__': 'Cannot provide both base salary and hourly rate. Choose one.'
+            })
+        
+        if self.base_salary:
+            if not (self.salary_grade.min_salary <= self.base_salary <= self.salary_grade.max_salary):
+                raise ValidationError({
+                    f'Base Salary must be with in {self.salary_grade.min_salary} and {self.salary_grade.max_salary}, according to salary grade.'
+            })
+        elif self.hourly_rate:
+            total_salary = Decimal(get_working_hours_per_month(self.company) * self.hourly_rate)
+            if not (self.salary_grade.min_salary <= total_salary <= self.salary_grade.max_salary):
+                raise ValidationError({
+                    f'Base Salary must be with in {self.salary_grade.min_salary} and {self.salary_grade.max_salary}, according to salary grade. Lower the hour rate'
+            })
+        
+    def save(self, *args, **kwargs):
+        """Override save to call clean validation"""
+        self.clean()
+        super().save(*args, **kwargs)
+
+    @property
+    def salary_type(self):
+        """Return the type of salary structure"""
+        if self.base_salary:
+            return 'BASE_SALARY'
+        elif self.hourly_rate:
+            return 'HOURLY_RATE'
+        return 'NOT_SET'
+    
+    @property
+    def salary_amount(self):
+        """Return the salary amount regardless of type"""
+        return self.base_salary or Decimal(self.hourly_rate * get_working_hours_per_month(self.company))
     
     def __str__(self):
         return f"{self.company.name} - {self.structure_name}"
@@ -254,9 +352,11 @@ class EmployeeSalaryStructure(models.Model):
     effective_from = models.DateField()
     effective_to = models.DateField(null=True, blank=True, help_text="Leave blank if currently active")
     
-    # Override base salary if needed
-    custom_base_salary = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True, 
-                                           validators=[MinValueValidator(0)])
+    # Override base salary if salary structure uses base salary
+    custom_base_salary = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)])
+    
+    # Override hourly rate if salary structure uses hourly rate
+    custom_hourly_rate = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)])
     
     is_active = models.BooleanField(default=True)
     remarks = models.TextField(blank=True)
@@ -270,24 +370,64 @@ class EmployeeSalaryStructure(models.Model):
         ordering = ['-effective_from']
     
     def clean(self):
+        """Validate the employee salary structure assignment"""
+        super().clean()
+        
+        # Check effective dates
         if self.effective_to and self.effective_to < self.effective_from:
             raise ValidationError("Effective to date cannot be before effective from date.")
+        
+        # Validate that both custom values > 0 are not provided
+        if (self.custom_base_salary and self.custom_base_salary > 0 and 
+            self.custom_hourly_rate and self.custom_hourly_rate > 0):
+            raise ValidationError("Cannot provide both custom base salary and custom hourly rate. Choose one.")
+        
+        if EmployeeSalaryStructure.objects.filter(employee = self.employee).exclude(id=self.pk).exists():
+            raise ValidationError("Employee is already assigned with a salary structure")
     
-    @property
-    def actual_base_salary(self):
-        """Returns the actual base salary (custom or from structure)"""
-        return self.custom_base_salary or self.salary_structure.base_salary
+    def save(self, *args, **kwargs):
+        """Override save to call clean validation"""
+        self.clean()
+        super().save(*args, **kwargs)
+    
+    @property  
+    def salary_amount(self):
+        """Returns the effective salary amount"""
+        if self.custom_base_salary and self.custom_base_salary > 0:
+            return Decimal(self.custom_base_salary)
+        elif self.custom_hourly_rate and self.custom_hourly_rate > 0:
+            working_hours_per_month = get_working_hours_per_month(self.employee.employee_company)
+            return Decimal(self.custom_hourly_rate * working_hours_per_month)
+        else:
+            working_hours_per_month = get_working_hours_per_month(self.employee.employee_company)
+            return (Decimal(self.salary_structure.base_salary) or 
+                   Decimal(self.salary_structure.hourly_rate * working_hours_per_month)) if self.salary_structure else None
     
     def __str__(self):
         return f"{self.employee.employee_id} - {self.salary_structure.structure_name}"
+    
+    @property
+    def salary_type(self):
+        if self.custom_base_salary or self.custom_hourly_rate:
+            if self.custom_base_salary:
+                return "BASE_SALARY",Decimal(self.custom_base_salary)
+            else:
+                return  "HOURLY_RATE",Decimal(self.custom_hourly_rate)
+        else:
+            if self.salary_structure.base_salary:
+                return "BASE_SALARY",Decimal(self.salary_structure.base_salary)
+            else:
+                return "HOURLY_RATE",Decimal(self.salary_structure.hourly_rate)
+        
 
 class EmployeeAllowance(models.Model):
     """Individual allowances assigned to employees"""
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='allowances')
     allowance_type = models.ForeignKey(AllowanceType, on_delete=models.CASCADE)
-    
-    amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
-    
+
+    #override default allowance amount
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)],null=True,blank=True)
+        
     effective_from = models.DateField()
     effective_to = models.DateField(null=True, blank=True)
     
@@ -305,19 +445,28 @@ class EmployeeAllowance(models.Model):
     def clean(self):
         if self.effective_to and self.effective_to < self.effective_from:
             raise ValidationError("Effective to date cannot be before effective from date.")
+        
+    def get_amount(self):
+        if self.amount and self.amount>0:
+            return self.amount
+        else:
+            if self.allowance_type:
+                return self.allowance_type.default_amount
     
     def __str__(self):
-        return f"{self.employee.employee_id} - {self.allowance_type.allowance_type.allowance_name}"
+        return f"{self.employee.employee_id} - {self.allowance_type.allowance_name}"
 
 class EmployeeDeduction(models.Model):
     """Individual deductions assigned to employees"""
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='deductions')
     deduction_type = models.ForeignKey(DeductionType, on_delete=models.CASCADE)
-    
-    amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
-    
+        
     effective_from = models.DateField()
     effective_to = models.DateField(null=True, blank=True)
+
+    # Override default deduction amount 
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)],null=True,blank=True)
+    max_deduction_amount = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True,help_text="Override maximum deduction amount")
     
     is_active = models.BooleanField(default=True)
     remarks = models.TextField(blank=True)
@@ -333,9 +482,29 @@ class EmployeeDeduction(models.Model):
     def clean(self):
         if self.effective_to and self.effective_to < self.effective_from:
             raise ValidationError("Effective to date cannot be before effective from date.")
+            
+        # Get effective amounts for validation
+        effective_amount = self.get_amount()
+        effective_max_amount = self.get_max_deduction_amount()
+        
+        if effective_max_amount and effective_amount > effective_max_amount:
+            raise ValidationError("Deduction amount cannot exceed maximum deduction amount.")
+    
+    def get_amount(self):
+        """Returns the effective deduction amount (override or default)"""
+        if self.amount and self.amount > 0:
+            return self.amount
+        return self.deduction_type.default_amount
+    
+    def get_max_deduction_amount(self):
+        """Returns the effective max deduction amount (override or default)"""
+        if self.max_deduction_amount and self.max_deduction_amount > 0:
+            return self.max_deduction_amount
+        return self.deduction_type.max_deduction_amount
     
     def __str__(self):
-        return f"{self.employee.employee_id} - {self.deduction_type.deduction_type.deduction_name}"
+        return f"{self.employee.employee_id} - {self.deduction_type.deduction_name}"
+
 
 class TaxBracket(models.Model):
     """Tax brackets for progressive tax calculation"""
@@ -388,6 +557,7 @@ class OvertimeType(models.Model):
                                         help_text="Multiplier for overtime rate")
     
     is_active = models.BooleanField(default=True)
+    is_taxable = models.BooleanField(default=True)
     description = models.TextField(blank=True)
     
     created_at = models.DateTimeField(auto_now_add=True)
@@ -439,7 +609,7 @@ class OvertimeRecord(models.Model):
     
     def save(self, *args, **kwargs):
         # Calculate total amount
-        self.total_amount = self.hours_worked * self.hourly_rate * self.overtime_type.rate_multiplier
+        self.total_amount = Decimal(self.hours_worked) * Decimal(self.hourly_rate) * Decimal(self.overtime_type.rate_multiplier)
         super().save(*args, **kwargs)
     
     def __str__(self):
@@ -841,7 +1011,7 @@ class PaymentMethod(models.Model):
     updated_at     = models.DateTimeField(auto_now=True)
     
     class Meta:
-        unique_together = [("employee", "is_primary")]
+        #unique_together = [("employee", "is_primary")]
         ordering        = ["-is_primary", "method_type"]
     
     def clean(self):

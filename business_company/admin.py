@@ -53,7 +53,7 @@ class DepartmentTypeAdmin(admin.ModelAdmin):
 
 @admin.register(CompanyDepartment)
 class CompanyDepartmentAdmin(admin.ModelAdmin):
-    list_display = ('company', 'name','created_at')
+    list_display = ('id','company', 'name','created_at')
     search_fields = ('company__name', 'name', 'department_type')
     list_filter = ('department_type', 'created_at')
 

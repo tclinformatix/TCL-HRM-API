@@ -2,7 +2,7 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated,AllowAny
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
@@ -11,7 +11,7 @@ from service_payroll.serializers import *
 
 def get_queryset():
     return EmployeeAllowance.objects.select_related(
-        'employee', 'allowance_type', 'allowance_type__allowance_type__company'
+        'employee', 'allowance_type', 'allowance_type__company'
     ).all()
 
 
@@ -19,7 +19,7 @@ class EmployeeAllowanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing employee allowances.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
