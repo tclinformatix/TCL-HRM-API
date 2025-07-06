@@ -781,7 +781,7 @@ class InvestmentSignatoryLayer(models.Model):
     """
     Signatory layer for investment approvals
     """
-    company=models.OneToOneField(Company, on_delete=models.CASCADE, related_name="investment_signatory_layers", help_text="Company for which the investment signatory layer is defined")
+    company=models.ForeignKey(Company, on_delete=models.CASCADE, related_name="investment_signatory_layers", help_text="Company for which the investment signatory layer is defined")
     signatory_layer = models.IntegerField(default=1,help_text="Signatory layer for the investment. Higher numbers indicate higher layers.")
     signatory_employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, related_name="investment_signatories", help_text="Employee who is the signatory for this layer")
     
