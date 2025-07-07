@@ -787,6 +787,7 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
             'fields': (
                 'tax_calculation_enabled',
                 'auto_calculate_statutory_deductions',
+                'company_tax_percentage'
             )
         }),
         ('Other Settings', {

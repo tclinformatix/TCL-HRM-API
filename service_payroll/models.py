@@ -69,6 +69,7 @@ class PayrollSettings(models.Model):
     fiscal_end = models.DateField(default=f"{datetime.year}-07-30")
     exemption_type  = models.CharField(max_length=20, choices=EXEMPTION_CHOICES, default='FIXED')
     exemption_amount = models.BigIntegerField(default=450000)
+    company_tax_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=100)
     
     # Other settings
     allow_negative_pay = models.BooleanField(default=False)
@@ -82,7 +83,8 @@ class PayrollSettings(models.Model):
         if self.exemption_type == "PERCENTAGE":
             if not (0 < self.exemption_amount < 100):
                 raise ValidationError("Exemption rate must be within 0-100 percentage")
-
+        if self.company_tax_percentage <= 0:
+            raise ValidationError("Company tax percentage must be greater than 0") 
 
     def save(self, *args, **kwargs):
         """Override save to call clean validation"""

@@ -4,11 +4,11 @@ from typing import Dict, List, Tuple
 from django.db.models import Sum, Q, Count
 from django.db import transaction
 from django.utils import timezone
-from employee.models import EmployeeBasicInformation
+from employee.models import EmployeeBasicInformation,EmployeeInvestments
 from service_payroll.models import (
     PayrollRun, PayrollRecord, PayrollLineItem, PaymentMethod,
     PayPeriod, EmployeeLoan, SalaryAdvance, TaxBracket,EmployeeSalaryStructure,EmployeeAllowance,
-    EmployeeDeduction,OvertimeRecord,BonusRecord
+    EmployeeDeduction,OvertimeRecord,BonusRecord,PayrollSettings
 )
 from business_company.models import Holiday
 from datetime import timedelta
@@ -236,6 +236,10 @@ class PayrollUtils:
                     employee_calc_data['total_overtime'] = Decimal('0.00')
                     employee_calc_data['overtime_details'] = []
 
+                    print("Overtime calculation is disabled from payroll settings, so no overtime data")
+                    print(overtime_data)
+                    print()
+
 
                 
                 # Calculate bonuses
@@ -336,6 +340,10 @@ class PayrollUtils:
                     tax_data = {'monthly_tax': Decimal('0.00'), 'line_items': []}
                     employee_calc_data['tax_deductions'] = Decimal('0.00')
                     employee_calc_data['tax_details'] = []
+
+                    print("Tax calculation is disabled from payroll settings, so no tax data")
+                    print(overtime_data)
+                    print()
 
                 print("net_salary after tax deduction for the month")
                 print(net_salary)
@@ -704,22 +712,65 @@ class PayrollUtils:
             })
 
         #3% rebate amount
-        rebate_amount = Decimal((3 * annual_net_salary)/100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-        line_items.append({
-                'line_item_type': 'REBATE AMOUNT',
-                'description': f'3 percentage rebate applied on annual net salary of: {annual_net_salary}',
-                'amount': rebate_amount
-            })
+        investments = False
+        employee_investments = EmployeeInvestments.objects.filter(employee=employee)
+        for _ in employee_investments:
+            if int(_.fiscal_year[0]) <= fiscal_start_year and _.declaration_status == 'Approved':
+                investments = True
+                break
+        
+        rebate_amount = Decimal('0.00')
+        if investments:
+            rebate_amount = Decimal((3 * annual_net_salary)/100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            line_items.append({
+                    'line_item_type': 'REBATE AMOUNT',
+                    'description': f'3 percentage rebate applied on annual net salary of: {annual_net_salary}',
+                    'amount': rebate_amount
+                })
+        else:
+            print(f"no investments found for the employee: {employee.employee_id}, so no rebate amount applied")
+            print()
+            line_items.append({
+                    'line_item_type': 'NO REBATE AMOUNT',
+                    'description': f'No investments found for the employee: {employee.employee_id}, so no rebate amount applied',
+                    'amount': 0
+                })
+
         minimum_tax_payable = total_tax - rebate_amount if (total_tax - rebate_amount) > 0 else 0
         if total_tax  == 0:
             print("minimum payable tax 0 as total tax is 0")
             print()
         line_items.append({
-                'line_item_type': 'MINIMUM PAYABLE TAX',
-                'description': 'minimum tax to be paid',
+                'line_item_type': 'MINIMUM PAYABLE TAX BEFORE COMPANY TAX POLICY',
+                'description': 'minimum tax to be paid before company policy',
                 'amount': minimum_tax_payable
             })
-        monthly_payable_tax = Decimal(minimum_tax_payable / 12).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        
+        payroll_settings = PayrollSettings.objects.filter(company=payroll_run.company).first()
+        company_tax_percentage = payroll_settings.company_tax_percentage
+
+        full_tax_amount = minimum_tax_payable
+        company_tax_amount = (company_tax_percentage * minimum_tax_payable / 100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        line_items.append({
+                'line_item_type': 'MINIMUM PAYABLE TAX AFTER COMPANY TAX POLICY',
+                'description': f'minimum tax to be paid after company policy, percentage of {company_tax_percentage}',
+                'amount': company_tax_amount
+            })
+        remaining_tax_amount = (full_tax_amount - company_tax_amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        line_items.append({
+                'line_item_type': 'REMAINING AMOUNT AFTER COMPANY TAX POLICY',
+                'description': f'remaining amount after company tax policy applied, which is {full_tax_amount} - {company_tax_amount}',
+                'amount': remaining_tax_amount
+            })
+
+        monthly_remaining_tax = Decimal(remaining_tax_amount / 12).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        monthly_payable_tax = Decimal(company_tax_amount / 12).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        monthly_payable_tax = monthly_payable_tax - monthly_remaining_tax
+        line_items.append({
+                'line_item_type': 'MONTHLY PAYABLE TAX',
+                'description': f'monthly tax to be paid, which is {company_tax_amount} / 12 - {remaining_tax_amount} / 12',
+                'amount': monthly_payable_tax
+            })
 
         return {
             'total_tax': total_tax,
