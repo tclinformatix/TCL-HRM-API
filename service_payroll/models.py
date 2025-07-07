@@ -70,6 +70,7 @@ class PayrollSettings(models.Model):
     exemption_type  = models.CharField(max_length=20, choices=EXEMPTION_CHOICES, default='FIXED')
     exemption_amount = models.BigIntegerField(default=450000)
     company_tax_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=100)
+    rebate_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=3)
     
     # Other settings
     allow_negative_pay = models.BooleanField(default=False)
