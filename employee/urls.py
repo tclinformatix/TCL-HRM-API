@@ -11,6 +11,7 @@ from .views.views import (
     EmployeePoliceCaseInformationViewSet,
     EmployeeBankInformationViewSet,
 )
+from .views import employee_export_data_viewset
 from employee.views.employee_reporting_hierarchy_viewset import EmployeeReportingHierarchyViewSet
 from .views_external_operations import ExternalOperationsViewSet
 from .employee_work_schedule_views import EmployeeWorkScheduleViewSet
@@ -172,6 +173,13 @@ external_scripts_routes = [
     path('write-basic-info-in-employee-info/', ExternalOperationsViewSet.as_view({'post': 'write_basic_info_in_Employee_info'}), name='write-basic-info-in-employee-info'),
 ]
 
+employee_export_data_routes =[
+    path('export-formats/', employee_export_data_viewset.EmployeeExportViewSet.as_view({'get': 'export_formats'}), name='employee-export-formats'),
+    path('export-preview/', employee_export_data_viewset.EmployeeExportViewSet.as_view({'get': 'export_preview'}), name='employee-export-preview'),
+    path('export-csv/', employee_export_data_viewset.EmployeeExportViewSet.as_view({'get': 'export_csv'}), name='employee-export-csv'),
+    path('export-excel/', employee_export_data_viewset.EmployeeExportViewSet.as_view({'get': 'export_excel'}), name='employee-export-excel'),
+    path('export-pdf/', employee_export_data_viewset.EmployeeExportViewSet.as_view({'get': 'export_pdf'}), name='employee-export-pdf'),
+]
 
 # Combine all routes under their respective paths
 urlpatterns = [
@@ -191,4 +199,5 @@ urlpatterns = [
     path('termination-signatory/',include(termination_signatory_routes)),
     path('termination-approval/',include(termination_approval_routes)),
     path('employee-hierarchy/',include(employee_hierarchy_routes)),
+    path('employee-export-data/', include(employee_export_data_routes))
 ]
