@@ -733,7 +733,9 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
         'currency', 
         'overtime_calculation_enabled',
         'tax_calculation_enabled',
-        'created_at'
+        'created_at',
+        'fiscal_start',
+        'fiscal_end'
     ]
     
     list_filter = [
@@ -770,6 +772,8 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
                 'pay_period_start_day',
                 'pay_period_end_day',
                 'default_payment_date',
+                'fiscal_start',
+                'fiscal_end'
             )
         }),
         ('Overtime Settings', {
@@ -783,6 +787,7 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
             'fields': (
                 'tax_calculation_enabled',
                 'auto_calculate_statutory_deductions',
+                'company_tax_percentage'
             )
         }),
         ('Other Settings', {

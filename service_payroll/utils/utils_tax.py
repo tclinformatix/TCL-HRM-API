@@ -3,6 +3,7 @@ from django.utils import timezone
 from django.db.models import Q
 from service_payroll.models import TaxBracket,PayrollSettings
 from business_company.models import Company
+from employee.models import CompanyTermination
 from datetime import date
 from dateutil.relativedelta import relativedelta
 
@@ -48,164 +49,153 @@ class TaxCalculationService:
         if payroll_settings.exemption_type == "FIXED":
             return payroll_settings.exemption_amount
         else:
-            return Decimal((payroll_settings.exemption_amount * net_salary)/100)
+            return Decimal((payroll_settings.exemption_amount * net_salary)/100) 
 
     @staticmethod
     def calculate_fiscal_year_amount(company, monthly_salary, employee, pay_period):
-        
         payroll_settings = PayrollSettings.objects.get(company=company)
-        
-        fiscal_start_month = payroll_settings.fiscal_start_month
-        fiscal_end_month = payroll_settings.fiscal_end_month
-        
+
+        fiscal_start = payroll_settings.fiscal_start
+        fiscal_end = payroll_settings.fiscal_end
+
         joining_date = employee.employee_joining_date
         pay_period_date = pay_period.start_date
-        
+
+        # Helper to get fiscal year range (start, end) that contains a given date
         def get_fiscal_year_dates(reference_date):
-            year = reference_date.year
-            
-            # If fiscal year spans across calendar years (e.g., June to July next year)
-            if fiscal_end_month < fiscal_start_month:
-                if reference_date.month >= fiscal_start_month:
-                    # We're in the first part of fiscal year (June to December)
-                    fiscal_start = date(year, fiscal_start_month, 1)
-                    fiscal_end = date(year + 1, fiscal_end_month, 1) - relativedelta(days=1)
-                else:
-                    # We're in the second part of fiscal year (January to July)
-                    fiscal_start = date(year - 1, fiscal_start_month, 1)
-                    fiscal_end = date(year, fiscal_end_month, 1) - relativedelta(days=1)
+            if fiscal_start <= reference_date <= fiscal_end:
+                return fiscal_start, fiscal_end
+            elif reference_date < fiscal_start:
+                prev_year_start = fiscal_start.replace(year=fiscal_start.year - 1)
+                prev_year_end = fiscal_end.replace(year=fiscal_end.year - 1)
+                if prev_year_start <= reference_date <= prev_year_end:
+                    return prev_year_start, prev_year_end
             else:
-                # Fiscal year is within the same calendar year
-                fiscal_start = date(year, fiscal_start_month, 1)
-                fiscal_end = date(year, fiscal_end_month, 1) - relativedelta(days=1)
-                
+                next_year_start = fiscal_start.replace(year=fiscal_start.year + 1)
+                next_year_end = fiscal_end.replace(year=fiscal_end.year + 1)
+                if next_year_start <= reference_date <= next_year_end:
+                    return next_year_start, next_year_end
             return fiscal_start, fiscal_end
-        
-        # Get fiscal year dates for joining date and current pay period
+
+        # Check if employee has approved termination
+        termination = (CompanyTermination.objects
+                    .filter(employee=employee, status='approved')
+                    .order_by('-effective_date')
+                    .first())
+
         joining_fiscal_start, joining_fiscal_end = get_fiscal_year_dates(joining_date)
-        current_fiscal_start, current_fiscal_end = get_fiscal_year_dates(pay_period_date)
-        
-        # Check if current pay period is in the same fiscal year as joining
-        if joining_fiscal_start == current_fiscal_start:
-            # This is the joining fiscal year
-            # Calculate months from joining date to end of fiscal year
-            
-            # Use the actual joining date, not the start of the month
-            start_calculation_date = joining_date
-            end_calculation_date = joining_fiscal_end
-            
-            # Calculate the number of months
-            months_diff = relativedelta(end_calculation_date, start_calculation_date)
-            months_in_fiscal_year = months_diff.months + (months_diff.years * 12)
-            
-            # Add 1 to include the partial month if joining is not on the 1st
-            if joining_date.day > 1:
-                months_in_fiscal_year += 1
+        payperiod_fiscal_start, payperiod_fiscal_end = get_fiscal_year_dates(pay_period_date)
+
+        # Determine fiscal end date to consider (may be adjusted if termination exists)
+        if termination:
+            # Check if pay period fiscal year matches termination fiscal year
+            termination_last_working_day = termination.last_working_day
+
+            termination_fiscal_start, termination_fiscal_end = get_fiscal_year_dates(termination_last_working_day)
+
+            if payperiod_fiscal_start == termination_fiscal_start:
+                # Use last working day as fiscal end for prorating in termination year
+                effective_fiscal_end = termination_last_working_day
             else:
-                months_in_fiscal_year += 1  # Include the complete month
-                
+                # Normal fiscal year end for other years
+                effective_fiscal_end = payperiod_fiscal_end
         else:
-            # This is a subsequent fiscal year, always 12 months
-            months_in_fiscal_year = 12
-        
-        # Calculate the proportional amount
-        fiscal_year_amount = monthly_salary * months_in_fiscal_year
-        
+            # No termination, use normal fiscal year end
+            effective_fiscal_end = payperiod_fiscal_end
+
+        # Fiscal months calculation logic
+        if joining_fiscal_start == payperiod_fiscal_start:
+            dynamic_start = date(joining_date.year, joining_date.month, 1)
+            dynamic_end = effective_fiscal_end
+
+            months_diff = relativedelta(dynamic_end, dynamic_start)
+            months_in_fiscal = months_diff.years * 12 + months_diff.months + 1  # inclusive
+
+            calculation_type = "joined_in_current_fiscal_year_prorated"
+
+        else:
+            dynamic_start = payperiod_fiscal_start
+            dynamic_end = effective_fiscal_end
+            months_in_fiscal = 12
+            calculation_type = "subsequent_fiscal_year_full"
+
+        fiscal_year_amount = monthly_salary * months_in_fiscal
+
         return {
-            'months_in_fiscal_year': months_in_fiscal_year,
-            'monthly_salary': monthly_salary,
-            'fiscal_year_amount': fiscal_year_amount,
-            'fiscal_year_start': current_fiscal_start,
-            'fiscal_year_end': current_fiscal_end,
-            'is_joining_year': joining_fiscal_start == current_fiscal_start
+            'months_in_fiscal_year': months_in_fiscal,
+            'fiscal_year_amount': Decimal(fiscal_year_amount),
+            'fiscal_year_start': dynamic_start,
+            'fiscal_year_end': dynamic_end,
+            'joining_date': joining_date,
+            'calculation_type': calculation_type,
+            'termination_applied': termination is not None,
+            'termination_last_working_day': termination.last_working_day if termination else None
         }
 
-    
     @staticmethod
-    def calculate_progressive_tax(net_amount,company):
-        
+    def calculate_progressive_tax(net_amount, company):
         bracket_breakdown = []
+
         try:
-            if isinstance(company,int):
+            if isinstance(company, int):
                 company = Company.objects.get(id=company)
-            else:
-                company = company
-        except:
+        except Company.DoesNotExist:
             return {
-            'total_tax': 0,
-            'bracket_breakdown': bracket_breakdown
+                'total_tax': Decimal('0.00'),
+                'bracket_breakdown': bracket_breakdown
             }
-        
-        tax_brackets = TaxBracket.objects.filter(company=company).order_by('pk')
-        prev = 0
-        tax = 0
-        remaining_amount = net_amount
-        i=0
-        while (remaining_amount>0):
-            tax_b = tax_brackets[i]
-            if tax_b.min_amount == 0:
-                range = (tax_b.max_amount - tax_b.min_amount)
+
+        tax_brackets = TaxBracket.objects.filter(company=company).order_by('min_amount')
+        total_tax = Decimal('0.00')
+        remaining_amount = Decimal(str(net_amount))
+        processed_amount = Decimal('0.00')  # Track how much we've processed
+
+        for bracket in tax_brackets:
+            min_amt = Decimal(str(bracket.min_amount))
+            max_amt = Decimal(str(bracket.max_amount)) if bracket.max_amount is not None else None
+            rate = Decimal(str(bracket.tax_rate))
+
+            if remaining_amount <= 0:
+                break
+
+            # Calculate the actual bracket size correctly
+            if max_amt is None:
+                # Unlimited bracket - tax all remaining amount
+                taxable_amount = remaining_amount
             else:
-                range = (tax_b.max_amount - tax_b.min_amount) + 1
-            print()
-            print(f"net amount: {net_amount}")
-            print(f"remaining amount: {remaining_amount}")
-            print(f"tax bracket: {tax_b.bracket_name}")
-            print(f"min amount: {tax_b.min_amount}")
-            print(f"max amount: {tax_b.max_amount}")
-            print(f"taxable amount: {range}")
-            print(f"tax rate: {tax_b.tax_rate}")
-            print()
-            if tax_b.max_amount:
-                if tax_b.min_amount == 0:
-                    range = (tax_b.max_amount - tax_b.min_amount)
-                else:
-                    range = (tax_b.max_amount - tax_b.min_amount) + 1
-                if net_amount > range and (remaining_amount - prev) > 0 :
-                    print(f"Net amount greater than taxable amount: True")
-                    print()
-                    partial_tax = (range * (tax_b.tax_rate / 100)).quantize(Decimal('1.'), rounding=ROUND_CEILING)
-                    tax += partial_tax
-                    remaining_amount -= prev
-                    prev = range
-                    i += 1
-                    bracket_breakdown.append({
-                        'bracket_id': tax_b.id,
-                        'bracket_name': tax_b.bracket_name,
-                        'min_amount': tax_b.min_amount,
-                        'max_amount': tax_b.max_amount,
-                        'tax_rate': tax_b.tax_rate,
-                        'taxable_amount': range,
-                        'tax_amount': partial_tax
-                    })
-                    continue
-                else:
-                    print(f"Net amount greater than taxable amount: False")
-                    print()
-                    print(f"tax to be applied: {tax}")
-                    break
-            else:
-                range = remaining_amount
-                if (remaining_amount - prev)>0:
-                    partial_tax = (range * (tax_b.tax_rate / 100)).quantize(Decimal('1.'), rounding=ROUND_CEILING)
-                    tax += partial_tax
-                    remaining_amount -= prev
-                    bracket_breakdown.append({
-                        'bracket_id': tax_b.id,
-                        'bracket_name': tax_b.bracket_name,
-                        'min_amount': tax_b.min_amount,
-                        'max_amount': tax_b.max_amount,
-                        'tax_rate': tax_b.tax_rate,
-                        'taxable_amount': range,
-                        'tax_amount': partial_tax
-                    })
-                else:
-                    break
+                # Calculate bracket size from the previous processed amount
+                bracket_size = max_amt - processed_amount
+                taxable_amount = min(remaining_amount, bracket_size)
+
+            tax_amount = (taxable_amount * rate / 100).quantize(Decimal('1.'), rounding=ROUND_CEILING)
+            total_tax += tax_amount
+
+            print(f"Bracket: {bracket.bracket_name}")
+            print(f"Processed so far: {processed_amount}")
+            print(f"Bracket size: {bracket_size if max_amt else 'Unlimited'}")
+            print(f"Taxable amount: {taxable_amount}")
+            print(f"Tax amount: {tax_amount}")
+            print(f"Total tax after this slab: {total_tax}")
+            print("---")
+
+            bracket_breakdown.append({
+                'bracket_id': bracket.id,
+                'bracket_name': bracket.bracket_name,
+                'min_amount': processed_amount,  # Use actual processed amount
+                'max_amount': max_amt,
+                'tax_rate': rate,
+                'taxable_amount': taxable_amount,
+                'tax_amount': tax_amount
+            })
+
+            remaining_amount -= taxable_amount
+            processed_amount += taxable_amount
 
         return {
-            'total_tax': tax,
+            'total_tax': total_tax,
             'bracket_breakdown': bracket_breakdown
         }
+
     
     @staticmethod
     def validate_tax_bracket_structure(company, exclude_bracket_id=None):
