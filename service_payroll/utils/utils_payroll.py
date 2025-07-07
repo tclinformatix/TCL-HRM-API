@@ -153,14 +153,16 @@ class PayrollUtils:
                     print()
                 else:
                     #base salary equals monthly salary here otherwise
-                    print()
-                    print("for salary type = monthly salary (fixed), but calculations are based on how many hours worked. If hours worked lower than overall total working hour in the month then penalised!")
-                    print()
+                                    # print()
+                                    # print("for salary type = monthly salary (fixed), but calculations are based on how many hours worked. If hours worked lower than overall total working hour in the month then penalised!")
+                                    # print()
+                                    # ground_truth_salary = Decimal(base_salary).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
+                                    # working_hours_per_month = Decimal(get_working_hours_per_month(employee.employee_company)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                                    # monthly_salary = Decimal((ground_truth_salary/working_hours_per_month) * working_data['total_workhours']).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                                    # if monthly_salary > ground_truth_salary:
+                                    #     monthly_salary = Decimal(base_salary)
                     ground_truth_salary = Decimal(base_salary).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
-                    working_hours_per_month = Decimal(get_working_hours_per_month(employee.employee_company)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-                    monthly_salary = Decimal((ground_truth_salary/working_hours_per_month) * working_data['total_workhours']).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-                    if monthly_salary > ground_truth_salary:
-                        monthly_salary = Decimal(base_salary)
+                    monthly_salary = base_salary
                     print()
 
                 employee_calc_data.update({
@@ -692,9 +694,16 @@ class PayrollUtils:
 
         annual_net_salary = annual_net_salary - exemption_amount
         if annual_net_salary <= 0:
+            line_items.append({
+                'line_item_type': 'EXEMPTION AMOUNT MORE',
+                'description': 'net annual salary after exemption amount deducted is 0 or less, so no tax calculation needed',
+                'amount': exemption_amount
+            })
+            print("net annual salary after exemption amount deducted is 0 or less, so no tax calculation needed")
             return {
                 'total_tax':0,
-                'line_item_type': line_items
+                'monthly_tax':0,
+                'line_items': line_items
             }
         
         print("annual net salary after exemption amount deducted")

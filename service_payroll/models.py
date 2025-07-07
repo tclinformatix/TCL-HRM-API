@@ -971,7 +971,7 @@ class PayrollLineItem(models.Model):
     
     payroll_record = models.ForeignKey(PayrollRecord, on_delete=models.CASCADE, related_name='line_items')
     
-    line_item_type = models.CharField(max_length=20, choices=LINE_ITEM_TYPE_CHOICES)
+    line_item_type = models.CharField(max_length=1000, choices=LINE_ITEM_TYPE_CHOICES)
     description = models.CharField(max_length=2000)
     
     amount = models.DecimalField(max_digits=15, decimal_places=2)
