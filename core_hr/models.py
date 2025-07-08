@@ -63,6 +63,9 @@ class DocumentRequest(models.Model):
         verbose_name = "Document Request"
         verbose_name_plural = "Document Requests"
         ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.document_type.document_type_name} - ({self.priority.upper()})"
         
 class DocumentRecieved(models.Model):
     """Model for storing document recieved"""
@@ -83,6 +86,9 @@ class DocumentRecieved(models.Model):
     class Meta:
         verbose_name="Document Recieved"
         verbose_name_plural="Document Recieved"
+
+    def __str__(self):
+        return f"{self.document_request} uploaded by {self.uploaded_by}"
 
 def document_upload_path(instance,filename):
     return f'document_file/documents/{instance.employee_id}/{filename}'
@@ -118,7 +124,7 @@ class DocumentTag(models.Model):
     document_received = models.ForeignKey(DocumentRecieved, on_delete=models.CASCADE, related_name='document_tags')
     employee_work_info = models.ForeignKey(EmployeeWorkExperience, on_delete=models.CASCADE, null=True, blank=True)
     employee_educational_info = models.ForeignKey(EmployeeEducationalInformation, on_delete=models.CASCADE, null=True, blank=True)
-    employee_other_documents=models.ForeignKey(EmployeeAdditionalDocuments,on_delete=models.CASCADE,null=True)
+    employee_other_documents=models.ForeignKey(EmployeeAdditionalDocuments,on_delete=models.CASCADE,null=True,blank=True)
     tagged_by = models.ForeignKey(User, on_delete=models.CASCADE)
     notes = models.TextField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
