@@ -65,11 +65,12 @@ class PayrollSettings(models.Model):
     tax_calculation_enabled = models.BooleanField(default=True)
     auto_calculate_statutory_deductions = models.BooleanField(default=True)
 
-    fiscal_start = models.DateField(default=f"{datetime.year}-06-01")
-    fiscal_end = models.DateField(default=f"{datetime.year}-07-30")
+    fiscal_start = models.DateField(default=f"2024-06-01")
+    fiscal_end = models.DateField(default=f"2025-07-30")
     exemption_type  = models.CharField(max_length=20, choices=EXEMPTION_CHOICES, default='FIXED')
     exemption_amount = models.BigIntegerField(default=450000)
     company_tax_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=100)
+    rebate_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=3)
     
     # Other settings
     allow_negative_pay = models.BooleanField(default=False)
@@ -971,7 +972,7 @@ class PayrollLineItem(models.Model):
     
     payroll_record = models.ForeignKey(PayrollRecord, on_delete=models.CASCADE, related_name='line_items')
     
-    line_item_type = models.CharField(max_length=20, choices=LINE_ITEM_TYPE_CHOICES)
+    line_item_type = models.CharField(max_length=1000, choices=LINE_ITEM_TYPE_CHOICES)
     description = models.CharField(max_length=2000)
     
     amount = models.DecimalField(max_digits=15, decimal_places=2)

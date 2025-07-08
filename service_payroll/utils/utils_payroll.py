@@ -153,15 +153,20 @@ class PayrollUtils:
                     print()
                 else:
                     #base salary equals monthly salary here otherwise
-                    print()
-                    print("for salary type = monthly salary (fixed), but calculations are based on how many hours worked. If hours worked lower than overall total working hour in the month then penalised!")
-                    print()
-                    ground_truth_salary = Decimal(base_salary).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
-                    working_hours_per_month = Decimal(get_working_hours_per_month(employee.employee_company)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-                    monthly_salary = Decimal((ground_truth_salary/working_hours_per_month) * working_data['total_workhours']).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-                    if monthly_salary > ground_truth_salary:
-                        monthly_salary = Decimal(base_salary)
-                    print()
+                    if payroll_settings.allow_negative_pay:
+                        print("Negastive Pay Enabled in Payroll Settings")
+                        print()
+                        print("for salary type = monthly salary (fixed), but calculations are based on how many hours worked. If hours worked lower than overall total working hour in the month then penalised!")
+                        print()
+                        ground_truth_salary = Decimal(base_salary).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
+                        working_hours_per_month = Decimal(get_working_hours_per_month(employee.employee_company)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                        monthly_salary = Decimal((ground_truth_salary/working_hours_per_month) * working_data['total_workhours']).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                        if monthly_salary > ground_truth_salary:
+                            monthly_salary = Decimal(base_salary)
+                    else:
+                        ground_truth_salary = Decimal(base_salary).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
+                        monthly_salary = base_salary
+                        print()
 
                 employee_calc_data.update({
                     'salary_type': salary_type,
@@ -692,9 +697,16 @@ class PayrollUtils:
 
         annual_net_salary = annual_net_salary - exemption_amount
         if annual_net_salary <= 0:
+            line_items.append({
+                'line_item_type': 'EXEMPTION AMOUNT MORE',
+                'description': 'net annual salary after exemption amount deducted is 0 or less, so no tax calculation needed',
+                'amount': exemption_amount
+            })
+            print("net annual salary after exemption amount deducted is 0 or less, so no tax calculation needed")
             return {
                 'total_tax':0,
-                'line_item_type': line_items
+                'monthly_tax':0,
+                'line_items': line_items
             }
         
         print("annual net salary after exemption amount deducted")
@@ -711,6 +723,7 @@ class PayrollUtils:
                 'amount': total_tax
             })
 
+        payroll_settings = PayrollSettings.objects.filter(company=payroll_run.company).first()
         #3% rebate amount
         investments = False
         employee_investments = EmployeeInvestments.objects.filter(employee=employee)
@@ -721,10 +734,10 @@ class PayrollUtils:
         
         rebate_amount = Decimal('0.00')
         if investments:
-            rebate_amount = Decimal((3 * annual_net_salary)/100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            rebate_amount = Decimal((payroll_settings.rebate_percentage * annual_net_salary)/100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
             line_items.append({
                     'line_item_type': 'REBATE AMOUNT',
-                    'description': f'3 percentage rebate applied on annual net salary of: {annual_net_salary}',
+                    'description': f'{payroll_settings.rebate_percentage} percentage rebate applied on annual net salary of: {annual_net_salary}',
                     'amount': rebate_amount
                 })
         else:
@@ -746,7 +759,6 @@ class PayrollUtils:
                 'amount': minimum_tax_payable
             })
         
-        payroll_settings = PayrollSettings.objects.filter(company=payroll_run.company).first()
         company_tax_percentage = payroll_settings.company_tax_percentage
 
         full_tax_amount = minimum_tax_payable
