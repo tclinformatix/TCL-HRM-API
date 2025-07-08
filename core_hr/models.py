@@ -84,8 +84,8 @@ class DocumentRecieved(models.Model):
         verbose_name="Document Recieved"
         verbose_name_plural="Document Recieved"
 
-def document_upload_path(instance, filename):
-    pass
+def document_upload_path(instance,filename):
+    return f'document_file/documents/{instance.employee_id}/{filename}'
 
 class DocumentFile(models.Model):
     """Model for storing document files uploaded by employees"""
