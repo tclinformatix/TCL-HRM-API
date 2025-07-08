@@ -243,6 +243,21 @@ class EmployeeWorkExperience(models.Model):
     def __str__(self):
         return str(self.employee_id.employee_id)
 
+def getEmployeeOtherDocumentPath(instance,filename):
+    return f'emloyee_documents/other_documents/{instance.employee_id}/{filename}'
+class EmployeeAdditionalDocuments(models.Model):
+    """"""
+
+    employee_id=models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
+    document=models.FileField(upload_to=getEmployeeOtherDocumentPath,null=False,verbose_name="Employee Other Documents")
+
+    class Meta:
+        verbose_name='Employee Additional Document'
+        verbose_name_plural='Employee Additional Documents'
+
+    def __str__(self):
+        return f"{self.employee_id.employee_full_name()} - {self.document.path}"
+
 def getEmployeeNationalityDocumentPath(instance,filename):
     return f'emloyee_documents/nationality_documents/{instance.employee_id}/{filename}'
 def getEmployeeNationalIDDocumentPath(instance,filename):
