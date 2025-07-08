@@ -71,6 +71,7 @@ INSTALLED_APPS = [
     'manage_permissions',
     'service_inventory',
     'service_recruitment_management',
+    'core_hr'
 ]
 
 MIDDLEWARE = [
