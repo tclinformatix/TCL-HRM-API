@@ -462,8 +462,8 @@
 #                     }
 #                 }, status=status.HTTP_200_OK)
                 
-#         except Exception as e:
-#             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+        # except Exception as e:
+        #     return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         
 
 # class ItemViewset(AuditLogMixin, viewsets.ViewSet):
@@ -796,14 +796,14 @@
 #                     }
 #                 }, status=status.HTTP_200_OK)
                 
-#         except Exception as e:
-#             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    #     except Exception as e:
+    #         return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
     
-#     @action(detail=False, methods=['get'], url_path='get-by-store')
-#     def fetch_by_store(self, request):
-#         """Fetch all items for a specific store"""
-#         store_id = request.query_params.get('store_id', None)
+    # @action(detail=False, methods=['get'], url_path='get-by-store')
+    # def fetch_by_store(self, request):
+    #     """Fetch all items for a specific store"""
+    #     store_id = request.query_params.get('store_id', None)
         
 #         if not store_id:
 #             return Response({
@@ -1045,16 +1045,16 @@
             
 #             return response
             
-#         except Exception as e:
-#             return Response({
-#                 'error': f'Failed to download QR code: {str(e)}'
-#             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    #     except Exception as e:
+    #         return Response({
+    #             'error': f'Failed to download QR code: {str(e)}'
+    #         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
             
-#     @action(detail=False, methods=['get'], url_path='item-info')
-#     def get_item_info(self, request):
-#         """Get item information by item ID (alternative to QR scan)"""
-#         try:
-#             item_id = request.query_params.get('item_id', None)
+    # @action(detail=False, methods=['get'], url_path='item-info')
+    # def get_item_info(self, request):
+    #     """Get item information by item ID (alternative to QR scan)"""
+    #     try:
+    #         item_id = request.query_params.get('item_id', None)
             
 #             if not item_id:
 #                 return Response({
@@ -1733,11 +1733,3 @@
 #                 }
 #             })
             
-#         except ValueError:
-#             return Response({
-#                 'error': 'Invalid quantity format'
-#             }, status=status.HTTP_400_BAD_REQUEST)
-#         except Exception as e:
-#             return Response({
-#                 'error': f'Failed to return items: {str(e)}'
-#             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

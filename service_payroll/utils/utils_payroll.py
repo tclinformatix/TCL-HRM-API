@@ -723,6 +723,7 @@ class PayrollUtils:
                 'amount': total_tax
             })
 
+        payroll_settings = PayrollSettings.objects.filter(company=payroll_run.company).first()
         #3% rebate amount
         investments = False
         employee_investments = EmployeeInvestments.objects.filter(employee=employee)
@@ -733,10 +734,10 @@ class PayrollUtils:
         
         rebate_amount = Decimal('0.00')
         if investments:
-            rebate_amount = Decimal((3 * annual_net_salary)/100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            rebate_amount = Decimal((payroll_settings.rebate_percentage * annual_net_salary)/100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
             line_items.append({
                     'line_item_type': 'REBATE AMOUNT',
-                    'description': f'3 percentage rebate applied on annual net salary of: {annual_net_salary}',
+                    'description': f'{payroll_settings.rebate_percentage} percentage rebate applied on annual net salary of: {annual_net_salary}',
                     'amount': rebate_amount
                 })
         else:
@@ -758,7 +759,6 @@ class PayrollUtils:
                 'amount': minimum_tax_payable
             })
         
-        payroll_settings = PayrollSettings.objects.filter(company=payroll_run.company).first()
         company_tax_percentage = payroll_settings.company_tax_percentage
 
         full_tax_amount = minimum_tax_payable

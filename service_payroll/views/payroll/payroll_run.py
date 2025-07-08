@@ -204,7 +204,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             with transaction.atomic():
                 # Update status to processing
                 payroll_run.status = 'PROCESSING'
-                payroll_run.calculation_started_at = timezone.now()
+                payroll_run.calculation_started_at = timezone.now() 
                 payroll_run.save()
 
                 # Get calculation parameters

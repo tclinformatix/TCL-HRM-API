@@ -2457,3 +2457,4 @@ class EmployeeIDAnalyticsViewSet(AuditLogMixin, viewsets.ViewSet):
                 {'error': f'Error validating employee ID: {str(e)}'},
                 status=status.HTTP_404_NOT_FOUND
             )
+        
