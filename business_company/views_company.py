@@ -1070,17 +1070,16 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
         Bulk create multiple departments at once.
         Expected payload:
         {
+            "company":9,
+            "company_location": 14,
             "departments": [
                 {
-                    "company": 1,
-                    "location": 2,
-                    "name": "Department Name",
-                    "department_type": [1, 2],
+                    "name": "Department Name 2",
+                    "department_type": ["HR & Admin","Finance and Banking"],
                     "description": "Description",
                     "parent_department": null,
                     "department_id_prefix": "DEPT"
-                },
-                ...
+                }
             ]
         }
         """
