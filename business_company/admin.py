@@ -1,6 +1,12 @@
 from django.contrib import admin
 from .models import *
 from django.utils.html import format_html
+from django.db import transaction
+from django.contrib import messages
+from rest_framework.response import Response
+from django.views.decorators.csrf import csrf_exempt
+from django.utils.decorators import method_decorator
+from django.views import View
 
 # Register your models here.
 @admin.register(Industry)
@@ -41,9 +47,299 @@ class ExternalContactAdmin(admin.ModelAdmin):
 
 @admin.register(CompanyLocation)
 class CompanyLocationAdmin(admin.ModelAdmin):
-    list_display = ('pk','company','name', 'location_type', 'city', 'state_province', 'country', 'postal_code', 'created_at')
-    search_fields = ('company__name', 'location_type', 'city', 'state_province', 'country')
-    list_filter = ('location_type', 'city', 'state_province', 'country', 'created_at')
+    list_display = [
+        'name',
+        'company',
+        'location_type',
+        'location_code_display',
+        'city',
+        'country',
+        'is_active_display',
+        'employee_count',
+        'opening_date',
+        'created_at'
+    ]
+    
+    list_filter = [
+        'location_type',
+        'is_active',
+        'country',
+        'opening_date',
+        'created_at',
+        ('company', admin.RelatedOnlyFieldListFilter),
+    ]
+    
+    search_fields = [
+        'name',
+        'location_code',
+        'city',
+        'address_line1',
+        'company__name',
+        'email',
+        'phone'
+    ]
+    
+    readonly_fields = [
+        'created_at',
+        'updated_at',
+        'full_address_display'
+    ]
+    
+    fieldsets = (
+        ('Basic Information', {
+            'fields': (
+                ('name', 'location_type'),
+                ('company', 'location_id_prefix'),
+                ('location_code'),
+                'is_active',
+                'opening_date'
+            )
+        }),
+        ('Address Information', {
+            'fields': (
+                'address_line1',
+                'address_line2',
+                ('city', 'state_province'),
+                ('postal_code', 'country'),
+                'full_address_display'
+            )
+        }),
+        ('Contact Information', {
+            'fields': (
+                ('phone', 'email'),
+            )
+        }),
+        ('System Information', {
+            'fields': (
+                ('created_at', 'updated_at'),
+            ),
+            'classes': ('collapse',)
+        })
+    )
+    
+    list_per_page = 25
+    ordering = ['company__name', 'name']
+    date_hierarchy = 'created_at'
+    
+    actions = [
+        'regenerate_location_codes',
+        'activate_locations',
+        'deactivate_locations',
+        'export_location_data'
+    ]
+    
+    # Custom display methods
+    def location_code_display(self, obj):
+        """Display location code with copy button"""
+        if obj.location_code:
+            return format_html(
+                '<code style="background: #f8f9fa; padding: 2px 6px; border-radius: 3px; '
+                'font-family: monospace; font-size: 12px;">{}</code>',
+                obj.location_code
+            )
+        return format_html('<em style="color: #6c757d;">Not generated</em>')
+    location_code_display.short_description = 'Location Code'
+    location_code_display.admin_order_field = 'location_code'
+    
+    def is_active_display(self, obj):
+        """Display active status with colored indicator"""
+        if obj.is_active:
+            return format_html(
+                '<span style="color: #28a745; font-weight: bold;">● Active</span>'
+            )
+        return format_html(
+            '<span style="color: #dc3545; font-weight: bold;">● Inactive</span>'
+        )
+    is_active_display.short_description = 'Status'
+    is_active_display.admin_order_field = 'is_active'
+    
+    def employee_count(self, obj):
+        """Display employee count if Employee model is related"""
+        try:
+            # Assuming you have an Employee model with a location field
+            # Adjust this based on your actual Employee model structure
+            count = obj.employees.count() if hasattr(obj, 'employees') else 0
+            if count > 0:
+                return format_html(
+                    '<span style="color: #007bff; font-weight: bold;">{}</span>',
+                    count
+                )
+            return format_html('<span style="color: #6c757d;">0</span>')
+        except:
+            return format_html('<span style="color: #6c757d;">N/A</span>')
+    employee_count.short_description = 'Employees'
+    
+    def full_address_display(self, obj):
+        """Display formatted full address"""
+        address_parts = []
+        if obj.address_line1:
+            address_parts.append(obj.address_line1)
+        if obj.address_line2:
+            address_parts.append(obj.address_line2)
+        if obj.city:
+            address_parts.append(obj.city)
+        if obj.state_province:
+            address_parts.append(obj.state_province)
+        if obj.postal_code:
+            address_parts.append(obj.postal_code)
+        if obj.country:
+            address_parts.append(str(obj.country.name))
+        
+        if address_parts:
+            return format_html('<div style="line-height: 1.4;">{}</div>', '<br>'.join(address_parts))
+        return format_html('<em style="color: #6c757d;">No address specified</em>')
+    full_address_display.short_description = 'Full Address'
+    
+    # Custom admin actions
+    def regenerate_location_codes(self, request, queryset):
+        """Regenerate location codes for selected locations"""
+        success_count = 0
+        error_count = 0
+        errors = []
+        
+        with transaction.atomic():
+            for location in queryset:
+                try:
+                    old_code = location.location_code
+                    location.regenerate_location_code(force=True)
+                    success_count += 1
+                    self.message_user(
+                        request,
+                        f"Regenerated code for '{location.name}': {old_code} → {location.location_code}",
+                        messages.SUCCESS
+                    )
+                except ValidationError as e:
+                    error_count += 1
+                    errors.append(f"{location.name}: {str(e)}")
+        
+        if success_count > 0:
+            self.message_user(
+                request,
+                f"Successfully regenerated {success_count} location code(s).",
+                messages.SUCCESS
+            )
+        
+        if error_count > 0:
+            for error in errors:
+                self.message_user(request, f"Error: {error}", messages.ERROR)
+    
+    regenerate_location_codes.short_description = "Regenerate location codes for selected locations"
+    
+    def activate_locations(self, request, queryset):
+        """Activate selected locations"""
+        updated = queryset.update(is_active=True)
+        self.message_user(
+            request,
+            f"Successfully activated {updated} location(s).",
+            messages.SUCCESS
+        )
+    activate_locations.short_description = "Activate selected locations"
+    
+    def deactivate_locations(self, request, queryset):
+        """Deactivate selected locations"""
+        updated = queryset.update(is_active=False)
+        self.message_user(
+            request,
+            f"Successfully deactivated {updated} location(s).",
+            messages.WARNING
+        )
+    deactivate_locations.short_description = "Deactivate selected locations"
+    
+    def export_location_data(self, request, queryset):
+        """Export location data as CSV"""
+        import csv
+        from django.http import HttpResponse
+        
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="company_locations.csv"'
+        
+        writer = csv.writer(response)
+        writer.writerow([
+            'Location Code', 'Name', 'Company', 'Type', 'City', 'Country',
+            'Address Line 1', 'Address Line 2', 'State/Province', 'Postal Code',
+            'Phone', 'Email', 'Opening Date', 'Is Active', 'Created At'
+        ])
+        
+        for location in queryset:
+            writer.writerow([
+                location.location_code,
+                location.name,
+                location.company.name,
+                location.get_location_type_display(),
+                location.city,
+                location.country.name if location.country else '',
+                location.address_line1,
+                location.address_line2,
+                location.state_province,
+                location.postal_code,
+                str(location.phone) if location.phone else '',
+                location.email,
+                location.opening_date.strftime('%Y-%m-%d') if location.opening_date else '',
+                'Yes' if location.is_active else 'No',
+                location.created_at.strftime('%Y-%m-%d %H:%M:%S')
+            ])
+        
+        return response
+    export_location_data.short_description = "Export selected locations as CSV"
+    
+    # Override methods
+    def get_queryset(self, request):
+        """Optimize queryset with select_related"""
+        return super().get_queryset(request).select_related('company')
+    
+    def save_model(self, request, obj, form, change):
+        """Custom save with user tracking and validation"""
+        try:
+            super().save_model(request, obj, form, change)
+            if not change:  # New object
+                self.message_user(
+                    request,
+                    f"Location '{obj.name}' created successfully with code: {obj.location_code}",
+                    messages.SUCCESS
+                )
+        except ValidationError as e:
+            self.message_user(
+                request,
+                f"Error saving location: {str(e)}",
+                messages.ERROR
+            )
+            raise
+    
+    def delete_model(self, request, obj):
+        """Custom delete with confirmation message"""
+        location_name = obj.name
+        location_code = obj.location_code
+        super().delete_model(request, obj)
+        self.message_user(
+            request,
+            f"Location '{location_name}' (Code: {location_code}) deleted successfully.",
+            messages.WARNING
+        )
+    
+    def get_readonly_fields(self, request, obj=None):
+        """Dynamic readonly fields based on user permissions"""
+        readonly = list(self.readonly_fields)
+        
+        # If user doesn't have change permission, make more fields readonly
+        if not request.user.has_perm('yourapp.change_companylocation'):
+            readonly.extend(['name', 'company', 'location_type'])
+        
+        return readonly
+    
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        """Customize foreign key fields"""
+        if db_field.name == "company":
+            # Optionally filter companies based on user permissions
+            # kwargs["queryset"] = Company.objects.filter(is_active=True)
+            pass
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+    
+    class Media:
+        css = {
+            'all': ()  # No external CSS as requested
+        }
+        js = ()  # No external JS as requested
+
 
 @admin.register(DepartmentType)
 class DepartmentTypeAdmin(admin.ModelAdmin):

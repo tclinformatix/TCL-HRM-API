@@ -322,7 +322,6 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
                 },
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-
 class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for CompanyLocation model providing CRUD operations.
@@ -1538,7 +1537,6 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                 break
         
         return depth
-
 class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for Designation model providing CRUD operations.
