@@ -514,7 +514,7 @@ class CompanyDepartment(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
-    department_code=models.CharField(max_length=20,null=True,blank=True)
+    department_code=models.CharField(max_length=20,null=True,blank=True,unique=True)
 
     
     def _generate_unique_department_code(self,max_attempts=10):
@@ -583,6 +583,7 @@ class CompanyDepartment(models.Model):
         verbose_name="Company Department"
         verbose_name_plural="Company Departments"
         indexes=[
+            models.Index(fields=['department_code']),
             models.Index(fields=['company', 'location']),
         ]
         ordering=['-pk']
