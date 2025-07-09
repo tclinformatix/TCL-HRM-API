@@ -1070,17 +1070,16 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
         Bulk create multiple departments at once.
         Expected payload:
         {
+            "company":9,
+            "company_location": 14,
             "departments": [
                 {
-                    "company": 1,
-                    "location": 2,
-                    "name": "Department Name",
-                    "department_type": [1, 2],
+                    "name": "Department Name 2",
+                    "department_type": ["HR & Admin","Finance and Banking"],
                     "description": "Description",
                     "parent_department": null,
                     "department_id_prefix": "DEPT"
-                },
-                ...
+                }
             ]
         }
         """
@@ -1154,6 +1153,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                             })
                             continue
                     if dept_data['parent_department'] is not None:
+                        print("parent_department:", dept_data['parent_department'])
                         try:
                             parent_department_obj = CompanyDepartment.objects.get(name=dept_data['parent_department'], company=company_obj)
                         except CompanyDepartment.DoesNotExist:
@@ -1169,7 +1169,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                         'name': dept_data['name'],
                         'department_type': dept_type_list,
                         'description': dept_data.get('description', ''),
-                        'parent_department': dept_data.get('parent_department'),
+                        'parent_department': parent_department_obj.pk if dept_data.get('parent_department') else None,
                         'department_id_prefix': dept_data.get('department_id_prefix', '')
                     }
                     serializer= CompanyDepartmentSerializer(data=serialized_data)
