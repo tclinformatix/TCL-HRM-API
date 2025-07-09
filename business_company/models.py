@@ -379,7 +379,7 @@ class CompanyLocation(models.Model):
             ValidationError: If unable to generate unique code after max attempts
         """
         if not self.company_id:
-            raise ValidationError("Company must be set before generating location code")
+            raise ValidationError(message="Company must be set before generating location code")
         
         if not self.name:
             raise ValidationError("Location name must be set before generating location code")
@@ -492,6 +492,13 @@ class DepartmentType(models.Model):
     def __str__(self):
         return f"{self.department_type} - {self.company}"
 
+
+def generate_company_department_code(company_pk,location_pk,department_name):
+    """Generate company department code based on company pk and location pk"""
+    department_prefix=department_name[:3].upper()
+    unique_id = str(uuid.uuid4())[:8].upper()
+    generated_code=f"{department_prefix}-{unique_id}-{company_pk}-{location_pk}"
+    return generated_code
 class CompanyDepartment(models.Model):
     """Company department"""
     
@@ -507,9 +514,78 @@ class CompanyDepartment(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
-    def __str__(self):
-        return f"{self.name} - {self.company.name}"
+    department_code=models.CharField(max_length=20,null=True,blank=True)
 
+    
+    def _generate_unique_department_code(self,max_attempts=10):
+        if not self.company_id:
+            raise ValidationError(message="Company must be set before generating department code")
+        if not self.name:
+            raise ValidationError("Location name must be set before generating department code")
+
+        collision_codes = []  # Track collisions for debugging
+        
+        for attempt in range(max_attempts):
+            try:
+                potential_code=generate_company_department_code(company_pk=self.company.pk,location_pk=self.location.pk,department_name=self.name)
+                existing_query=CompanyDepartment.objects.filter(department_code=potential_code)
+                if self.pk:
+                    existing_query=existing_query.exclude(pk=self.pk)
+                if not existing_query.exists():
+                    return potential_code
+                collision_codes.append(potential_code)
+            except Exception as e:
+                continue
+        
+        # If we've exhausted all attempts, raise a validation error
+        error_msg = (
+            f"Unable to generate unique department code after {max_attempts} attempts. "
+            f"Collision codes: {collision_codes}. "
+            f"Consider increasing max_attempts or reviewing the code generation logic."
+        )
+        raise ValidationError(error_msg)
+
+    def save(self,*args,**kwargs):
+        if not self.department_code:
+            try:
+                self.department_code=self._generate_unique_department_code()
+            except ValidationError as e:
+                raise
+        super().save(*args, **kwargs)
+        
+    def regenerate_department_code(self,max_attempts=10,force=False):
+        if self.department_code and not force:
+            return self.department_code
+        
+        old_code=self.department_code
+        
+        try:
+            self.department_code=self._generate_unique_department_code(max_attempts=max_attempts)
+            self.save()
+            return self.department_code
+        except ValidationError as e:
+            self.department_code=old_code
+            raise
+    
+    def clean(self):
+        super().clean()
+        if not self.department_code and self.company_id and self.name:
+            try:
+                # This is just a test - we don't actually save the generated code here
+                self._generate_unique_department_code(max_attempts=3)
+            except ValidationError as e:
+                raise ValidationError({'department_code':str(e)})
+    
+    def __str__(self):
+        return f"{self.name} - {self.company.name} - {self.location.name}"
+    
+    class Meta:
+        verbose_name="Company Department"
+        verbose_name_plural="Company Departments"
+        indexes=[
+            models.Index(fields=['company', 'location']),
+        ]
+        ordering=['-pk']
 class Designation(models.Model):
     """Job Designation/titles in the company"""
     company = models.ForeignKey(Company, on_delete=models.CASCADE)

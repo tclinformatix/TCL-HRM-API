@@ -133,7 +133,7 @@ class CompanyLocationAdmin(admin.ModelAdmin):
         """Display location code with copy button"""
         if obj.location_code:
             return format_html(
-                '<code style="background: #f8f9fa; padding: 2px 6px; border-radius: 3px; '
+                '<code style="background: #34ebae; padding: 2px 6px; border-radius: 3px; '
                 'font-family: monospace; font-size: 12px;">{}</code>',
                 obj.location_code
             )
@@ -320,10 +320,6 @@ class CompanyLocationAdmin(admin.ModelAdmin):
         """Dynamic readonly fields based on user permissions"""
         readonly = list(self.readonly_fields)
         
-        # If user doesn't have change permission, make more fields readonly
-        if not request.user.has_perm('yourapp.change_companylocation'):
-            readonly.extend(['name', 'company', 'location_type'])
-        
         return readonly
     
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
@@ -336,9 +332,9 @@ class CompanyLocationAdmin(admin.ModelAdmin):
     
     class Media:
         css = {
-            'all': ()  # No external CSS as requested
+            'all': ()
         }
-        js = ()  # No external JS as requested
+        js = ()
 
 
 @admin.register(DepartmentType)
@@ -349,10 +345,149 @@ class DepartmentTypeAdmin(admin.ModelAdmin):
 
 @admin.register(CompanyDepartment)
 class CompanyDepartmentAdmin(admin.ModelAdmin):
-    list_display = ('id','company', 'name','created_at')
-    search_fields = ('company__name', 'name', 'department_type')
-    list_filter = ('department_type', 'created_at')
-
+    list_display=[
+       'company','location','name','parent_department','department_id_prefix','department_code'
+    ]
+    list_filter=[
+        'company','location','department_type'
+    ]
+    search_fields=[
+        'company','location','department_type','department_code','name','parent_department'
+    ]
+    readonly_fields=[
+        'created_at','updated_at'
+    ]
+    
+    list_per_page=25
+    date_hierarchy = 'created_at'
+    actions=[
+        'regenerate_department_codes',
+        'export_department_data'
+    ]
+    
+    def department_code_display(self,obj):
+        if obj.department_code:
+            return format_html(
+                '<code style="background: #f8f9fa; padding: 2px 6px; border-radius: 3px; '
+                'font-family: monospace; font-size: 12px;">{}</code>',
+                obj.department_code
+            )
+        return format_html('<em style="color: #6c757d;">Not generated</em>')
+    department_code_display.short_description = 'Department Code'
+    department_code_display.admin_order_field = 'department_code'
+    
+    def regenerate_department_codes(self,request,queryset):
+        """Regenerate Department Codes for selected departments"""
+        success_count=0
+        error_count=0
+        errors=[]
+        
+        with transaction.atomic():
+            for department in queryset:
+                try:
+                    old_code=department.department_code
+                    department.regenerate_department_code(force=True)
+                    success_count+=1
+                    self.message_user(
+                        request,
+                        f"Regenerated code for '{department.name}': {old_code} → {department.department_code}",
+                        messages.SUCCESS
+                    )
+                except ValidationError as e:
+                    error_count += 1
+                    errors.append(f"{department.name}: {str(e)}")
+        
+        if success_count>0:
+            self.message_user(
+                request,
+                f"Successfully regenerated {success_count} department code(s).",
+                messages.SUCCESS
+            )
+        if error_count > 0:
+            for error in errors:
+                self.message_user(request, f"Error: {error}", messages.ERROR)
+    
+    regenerate_department_codes.short_description = "Regenerate department codes for selected departments"
+    
+    def export_department_data(self,request,queryset):
+        import csv
+        from django.http import HttpResponse
+        
+        response=HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="company_departments.csv"'
+        
+        writer = csv.writer(response)
+        writer.writerow([
+            'Department Code', 'Name', 'Company', 'Company Location','Parent Department','Department ID Prefix','Created At'
+        ])
+        for department in queryset:
+            writer.writerow([
+                department.department_code,
+                department.name,
+                department.company.name,
+                department.location.name,
+                department.parent_department.name if department.parent_department else '',
+                department.department_id_prefix,
+                department.created_at.strftime('%Y-%m-%d %H:%M:%S')
+            ])
+        
+        return response
+    export_department_data.short_description="Export selected Departments as CSV"
+    
+    # Override methods
+    def get_queryset(self, request):
+        """Optimize queryset with select_related"""
+        return super().get_queryset(request).select_related('company')
+    
+    def save_model(self, request, obj, form, change):
+        """Custom save with user tracking and validation"""
+        try:
+            super().save_model(request, obj, form, change)
+            if not change:  # New object
+                self.message_user(
+                    request,
+                    f"Department '{obj.name}' created successfully with code: {obj.department_code}",
+                    messages.SUCCESS
+                )
+        except ValidationError as e:
+            self.message_user(
+                request,
+                f"Error saving department: {str(e)}",
+                messages.ERROR
+            )
+            raise
+    
+    def delete_model(self, request, obj):
+        """Custom delete with confirmation message"""
+        department_name = obj.name
+        department_code = obj.department_code
+        super().delete_model(request, obj)
+        self.message_user(
+            request,
+            f"Department '{department_name}' (Code: {department_code}) deleted successfully.",
+            messages.WARNING
+        )
+    
+    def get_readonly_fields(self, request, obj=None):
+        """Dynamic readonly fields based on user permissions"""
+        readonly = list(self.readonly_fields)
+           
+        return readonly
+    
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        """Customize foreign key fields"""
+        if db_field.name == "company":
+            # Optionally filter companies based on user permissions
+            # kwargs["queryset"] = Company.objects.filter(is_active=True)
+            pass
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+    
+    class Media:
+        css = {
+            'all': ()
+        }
+        js = ()
+                
 @admin.register(Designation)
 class DesignationAdmin(admin.ModelAdmin):
     list_display = ('company', 'title', 'department', 'created_at','designation_weight','is_management','is_executive')
