@@ -1022,17 +1022,24 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
             
             with transaction.atomic():
                 # Try to get existing user permission with same type, or create new one
-                user_permission, created = UserPermission.objects.get_or_create(
-                    user=user,
-                    permission_type=permission_type,
-                    is_active=True,
-                    defaults={
-                        'assigned_by': request.user,
-                        'effective_from': effective_from or timezone.now(),
-                        'effective_to': effective_to,
-                        'reason': reason
-                    }
-                )
+                try:
+                    user_permission = UserPermission.objects.get(user=user)
+                    created = False
+                    print("user permissions")
+                    print(user_permission)
+                except:
+                    print("HEREERERERER")
+                    created = True
+                    user_permission = UserPermission.objects.create(
+                        user=user,
+                        permission_type=permission_type,
+                        is_active=True,
+                        assigned_by= request.user,
+                        effective_from = effective_from or timezone.now(),
+                        effective_to = effective_to,
+                        reason = reason
+
+                    )
                 
                 # Add permissions
                 user_permission.permission.add(*permissions)
@@ -1547,30 +1554,30 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
                         })
         
         # Get role-based permissions
-        user_roles = UserRole.objects.filter(
-            user=user,
-            is_active=True,
-            effective_from__lte=current_time
-        ).filter(
-            Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
-        )
+        # user_roles = UserRole.objects.filter(
+        #     user=user,
+        #     is_active=True,
+        #     effective_from__lte=current_time
+        # ).filter(
+        #     Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+        # )
         
-        for user_role in user_roles:
-            for role in user_role.role.all():
-                role_permissions = RolePermission.objects.filter(role=role)
-                for rp in role_permissions:
-                    for permission in rp.permission.all():
-                        for action in permission.actions.all():
-                            for company in permission.company.all():
-                                permissions.append({
-                                    'feature': permission.feature.name,
-                                    'action': action.name,
-                                    'company': company.name,
-                                    'company_id': company.id,
-                                    'permission_type': 'GRANT',
-                                    'source': 'role',
-                                    'source_detail': f"Role: {role.name}",
-                                    'is_auto_generated': permission.permission_name and permission.permission_name.startswith('[Auto]')
-                                })
+        # for user_role in user_roles:
+        #     for role in user_role.role.all():
+        #         role_permissions = RolePermission.objects.filter(role=role)
+        #         for rp in role_permissions:
+        #             for permission in rp.permission.all():
+        #                 for action in permission.actions.all():
+        #                     for company in permission.company.all():
+        #                         permissions.append({
+        #                             'feature': permission.feature.name,
+        #                             'action': action.name,
+        #                             'company': company.name,
+        #                             'company_id': company.id,
+        #                             'permission_type': 'GRANT',
+        #                             'source': 'role',
+        #                             'source_detail': f"Role: {role.name}",
+        #                             'is_auto_generated': permission.permission_name and permission.permission_name.startswith('[Auto]')
+        #                         })
         
         return permissions

@@ -21,6 +21,7 @@ from .serializers import (
     DepartmentTypeSerializer, CompanySerializer
 )
 from .utils_audit import AuditLogMixin
+from system_manager.utils import PrivateUserData
 
 
 class IndustryViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -148,7 +149,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         from .serializers import CompanySerializer
         
-        companies = Company.objects.all().order_by('-pk')
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
         serializer = CompanySerializer(companies, many=True,context={'request': request})
         self.log_action(
             request=request,
@@ -1695,6 +1696,59 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
                     }
                 }, status=status.HTTP_200_OK)
                 
+        except EmployeeBasicInformation.DoesNotExist:
+            return Response({'error': 'Employee not found'}, status=status.HTTP_404_NOT_FOUND)
+        except Designation.DoesNotExist:
+            return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+    @action(detail=False, methods=['POST'], url_path='remove-employee-designation', url_name='remove-employee')
+    def remove_employee_designation(self, request):
+        """Remove employee designation."""
+        employee_id = request.data.get('employee_id')
+        designation_id = request.data.get('designation_id')
+        
+        if not employee_id or not designation_id:
+            return Response({
+                'error': 'employee_id and designation_id are required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            with transaction.atomic():
+                employee = EmployeeBasicInformation.objects.get(pk=employee_id)
+                designation = Designation.objects.get(pk=designation_id)
+
+                # Validate designation belongs to same company
+                if designation.company != employee.employee_company:
+                    return Response({
+                        'error': 'Designation does not belong to employee company'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+
+                # Update employee designation
+                old_designation = employee.employee_designation
+                employee.employee_designation = None
+                employee.save()
+
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='Designation, Employee Basic Information',
+                    record_id=f"Designation {designation_id}, Employee {employee_id}",
+                    changes={
+                        'old_designation': old_designation,
+                        'new_designation': None
+                    }
+                )
+
+                return Response({
+                    'message': 'Employee designation removed successfully',
+                    'employee': {
+                        'id': employee.employee_id,
+                        'name': employee.employee_full_name(),
+                        'old_designation': old_designation.title if old_designation else None,
+                        'new_designation': None
+                    }
+                }, status=status.HTTP_200_OK)
+
         except EmployeeBasicInformation.DoesNotExist:
             return Response({'error': 'Employee not found'}, status=status.HTTP_404_NOT_FOUND)
         except Designation.DoesNotExist:

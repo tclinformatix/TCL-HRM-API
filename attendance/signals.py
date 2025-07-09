@@ -52,7 +52,8 @@ def workshift_deleted(sender, instance, **kwargs):
     # Update schedules for all companies that were associated with this workshift
     for company in instance.company.all():
         logger.info(f"Updating attendance schedule for {company.name} due to workshift deletion")
-        update_company_attendance_schedule(company.id)
+        disable_company_attendance_schedule(company.id)
+        disable_company_auto_lock_schedule(company.id)
 
 
 @receiver(m2m_changed, sender=WorkShift.company.through)
