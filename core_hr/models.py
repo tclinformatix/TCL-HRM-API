@@ -23,7 +23,7 @@ class DocumentType(models.Model):
     """Models for storing document type like
         eTIN, challan, NID, passport, Educational Certificates
     """
-    document_category=models.ForeignKey(DocumentCategory,on_delete=models.CASCADE)
+    document_category=models.ForeignKey(DocumentCategory,on_delete=models.CASCADE,related_name='document_type_categories')
     document_type_name=models.CharField(max_length=255)
     document_type_description=models.CharField(max_length=255,null=True,blank=True)
     created_at=models.DateTimeField(auto_now_add=True)
@@ -48,8 +48,8 @@ class DocumentRequest(models.Model):
     
 
     requester = models.ForeignKey(User, on_delete=models.CASCADE, related_name='document_requests')
-    document_type = models.ForeignKey(DocumentType, on_delete=models.CASCADE)
-    document_category = models.ForeignKey(DocumentCategory, on_delete=models.CASCADE)
+    document_type = models.ForeignKey(DocumentType, on_delete=models.CASCADE,related_name='request_document_type')
+    document_category = models.ForeignKey(DocumentCategory, on_delete=models.CASCADE,related_name='request_document_type')
     assigned_to = models.ForeignKey(
         EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, related_name='assigned_requests')
     request_description = models.TextField(blank=True, null=True)
@@ -76,7 +76,7 @@ class DocumentRecieved(models.Model):
         ('approved','APPROVED'),
         ('rejected','REJECTED')
     ]
-    document_request=models.ForeignKey(DocumentRequest,on_delete=models.CASCADE)
+    document_request=models.ForeignKey(DocumentRequest,on_delete=models.CASCADE,related_name='document_request_received')
     uploaded_by=models.ForeignKey(User,on_delete=models.CASCADE,related_name='uploaded_documents_received')
     status=models.CharField(max_length=50,choices=STATUS_CHOICES)
     document_upload_date = models.DateTimeField(auto_now_add=True)
