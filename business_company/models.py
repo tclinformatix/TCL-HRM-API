@@ -491,13 +491,17 @@ class DepartmentType(models.Model):
 
     def clean(self):
         super().clean()
-        if self.department_type and DepartmentType.objects.filter(
-            company=self.company, 
-            department_type__iexact=self.department_type
-        ).exists():
-            raise ValidationError(f"A department type with the name '{self.department_type}' already exists for this company.")
+        if self.department_type:
+            qs = DepartmentType.objects.filter(
+                company=self.company, 
+                department_type__iexact=self.department_type
+            )
+            if self.pk:
+                qs = qs.exclude(pk=self.pk)
+            if qs.exists():
+                raise ValidationError(f"A department type with the name '{self.department_type}' already exists for this company.")
 
-    def save(self):
+    def save(self, *args, **kwargs):
         self.clean()
         return super().save()
     
