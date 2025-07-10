@@ -5,7 +5,7 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from employee.models import EmployeeBasicInformation
@@ -140,7 +140,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     
     queryset = Company.objects.all()
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_companies(self, request):
@@ -336,7 +336,7 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         Retrieves all company locations.
         """
-        locations = CompanyLocation.objects.all().order_by('-pk')
+        locations = PrivateUserData._get_user_company_and_location(request)[1]
         serializer = CompanyLocationSerializer(locations, many=True)
         self.log_action(
             request=request,action="READ",record_id="All",model_name='CompanyLocation'
@@ -541,7 +541,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     
     queryset = CompanyDepartment.objects.all()
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_departments(self, request):

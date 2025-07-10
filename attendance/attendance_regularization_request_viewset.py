@@ -12,6 +12,7 @@ from .models import AttendanceRecord,AttendanceRegularizationRequest
 from .serializers import AttendanceRecordSerializer,AttendanceRegularizationRequestSerializer
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
+from business_company.models import Holiday
 
 class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
     """
@@ -437,6 +438,9 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     attendance_record.check_in_time = regularization_request.requested_check_in_time
                     attendance_record.check_out_time = regularization_request.requested_check_out_time
                     attendance_record.is_regularized = True
+
+                    attendance_date = datetime.datetime.strptime(attendance_record.date, '%Y-%m-%d').date()
+                    is_holiday = Holiday.is_date_off(attendance_record.employee.employee_company, attendance_date)
                     
                     # Calculate work hours based on new times
                     if attendance_record.check_in_time and attendance_record.check_out_time:
@@ -474,7 +478,20 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         
                         attendance_record.workhours = working_hours
                         attendance_record.overtime_hours = overtime_hours
-                    
+                        if attendance_record.workhours > 0:
+                            standard_work_duration = (shift_end - shift_start).total_seconds() / 3600
+                            standard_work_hours = max(0, standard_work_duration - (work_shift.break_duration_minutes / 60))
+                            half_day_threshold = standard_work_hours / 2
+                            tolerance = 0.5
+                            if is_holiday:
+                                status = "present"
+                            elif abs(working_hours - half_day_threshold) <= tolerance:
+                                status = "half day"   
+                            elif attendance_record.check_in_time > shift_start + timedelta(minutes=work_shift.grace_period_minutes):
+                                status = "late"
+                            
+                            attendance_record.satus = status
+                            
                     # Add regularization note
                     existing_notes = attendance_record.notes or ''
                     regularization_note = f"Regularized on {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}"
