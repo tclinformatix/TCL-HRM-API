@@ -336,7 +336,8 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         Retrieves all company locations.
         """
-        locations = PrivateUserData._get_user_company_and_location(request)[1]
+        companies = PrivateUserData._get_user_company_and_location(request)[0]
+        locations = CompanyLocation.objects.filter(company__in=companies)
         serializer = CompanyLocationSerializer(locations, many=True)
         self.log_action(
             request=request,action="READ",record_id="All",model_name='CompanyLocation'
@@ -440,7 +441,9 @@ class CompanyDepartmentTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         Retrieves all departments types.
         """
-        department_types = DepartmentType.objects.all().order_by('-pk')
+
+        companies = PrivateUserData._get_user_company_and_location(request)[0]
+        department_types = DepartmentType.objects.filter(company__in=companies).order_by('-pk')
         serializer = DepartmentTypeSerializer(department_types, many=True)
         self.log_action(
             request=request,
@@ -548,7 +551,8 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         Retrieves all departments.
         """
-        departments = CompanyDepartment.objects.all().order_by('-pk')
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        departments = CompanyDepartment.objects.filter(company__in=companies, location__in=locations).order_by('-pk')
         serializer = CompanyDepartmentSerializer(departments, many=True)
         self.log_action(
             request=request,
@@ -864,6 +868,115 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                     }
                 }, status=status.HTTP_200_OK)
                 
+        except EmployeeBasicInformation.DoesNotExist:
+            return Response({'error': 'Employee not found'}, status=status.HTTP_404_NOT_FOUND)
+        except CompanyDepartment.DoesNotExist:
+            return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+    @action(detail=False, methods=['POST'], url_path='remove-employee-from-department', url_name='remove-employee')
+    def remove_employee_from_department(self, request):
+        """Assign or move employee to a department."""
+        employee_id = request.data.get('employee_id')
+        department_id = request.data.get('department_id')
+        designation_id = request.data.get('designation_id')
+        company_id = request.data.get('company_id')  # New company_id parameter
+        
+        if not employee_id or not department_id:
+            return Response({
+                'error': 'employee_id and department_id are required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+
+            with transaction.atomic():
+                employee = EmployeeBasicInformation.objects.get(pk=employee_id)
+                department = CompanyDepartment.objects.get(pk=department_id)
+                
+                # If company_id is provided, validate all entities belong to this company
+                if company_id:
+                    try:
+                        company = Company.objects.get(pk=company_id)
+                        
+                        # Validate employee belongs to specified company
+                        if employee.employee_company != company:
+                            return Response({
+                                'error': f'Employee {employee_id} does not belong to company {company.name}'
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                        
+                        # Validate department belongs to specified company
+                        if department.company != company:
+                            return Response({
+                                'error': f'Department {department.name} does not belong to company {company.name}'
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                            
+                    except Company.DoesNotExist:
+                        return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
+                
+                # Validate department belongs to same company as employee (existing validation)
+                if department.company != employee.employee_company:
+                    return Response({
+                        'error': 'Department does not belong to employee company'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                
+                old_department = employee.employee_department
+                old_designation = employee.employee_designation
+                
+                # Reset department and designation
+                employee.employee_department = None
+                
+                # Optionally reset designation
+                if designation_id:
+                    try:
+                        designation = Designation.objects.get(pk=designation_id)
+                        
+                        # Validate designation belongs to employee's company
+                        if designation.company != employee.employee_company:
+                            return Response({
+                                'error': 'Designation does not belong to employee company'
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                        
+                        # If company_id provided, also validate designation belongs to specified company
+                        if company_id and designation.company.id != int(company_id):
+                            return Response({
+                                'error': f'Designation {designation.title} does not belong to specified company'
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                        
+                        employee.employee_designation = None  # Reset designation
+                        
+                    except Designation.DoesNotExist:
+                        return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
+                
+                employee.save()
+                
+                # Enhanced logging with company information
+                log_changes = {
+                    'operation': 'remove_employee_from_department',
+                    'old_department': old_department.name if old_department else None,
+                    'old_designation': old_designation.title if old_designation else None,
+                    'employee': employee.username,
+                    'company': company.name if company else None
+                }
+
+                if request.user.is_authenticated:
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='CompanyDepartment, EmployeeBasicInformation, Designation',
+                        record_id=f"CompanyDepartment Record: {department.pk}, EmployeeBasicInformation: {employee.employee_id}, Designation: {designation.pk if designation else 'None'}",
+                        changes=log_changes
+                    )
+
+                return Response({
+                    'message': 'Employee removed from department successfully',
+                    'employee': {
+                        'id': employee.employee_id,
+                        'name': employee.employee_full_name(),
+                        'company': employee.employee_company.name if employee.employee_company else None,
+                        'old_department': old_department.name if old_department else None,
+                        'old_designation': old_designation.title if old_designation else None
+                    }
+                }, status=status.HTTP_200_OK)
+
         except EmployeeBasicInformation.DoesNotExist:
             return Response({'error': 'Employee not found'}, status=status.HTTP_404_NOT_FOUND)
         except CompanyDepartment.DoesNotExist:
@@ -1552,7 +1665,9 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         Retrieves all designations.
         """
-        designations = Designation.objects.all().order_by('-pk')
+
+        companies = PrivateUserData._get_user_company_and_location(request)[0]
+        designations = Designation.objects.filter(company__in=companies)
         serializer = DesignationSerializer(designations, many=True)
         self.log_action(
             request=request,
@@ -2112,7 +2227,6 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
             department = None
             if department_id:
                 department = get_object_or_404(CompanyDepartment, pk=department_id)
-            
             # Get settings for the company
             settings = get_object_or_404(EmployeeIDCreationSettings, company=location.company)
             
@@ -2121,7 +2235,7 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
                 location=location,
                 department=department
             )
-            
+
             # Log the action
             self.log_action(
                 request=request,
@@ -2130,7 +2244,7 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
                 record_id=str(settings.id),
                 changes={
                     'location_id': location.pk,
-                    'department_id': department.pk,
+                    'department_id': department.pk if department else None,
                     'generated_employee_id': new_employee_id
                 }
             )

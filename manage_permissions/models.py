@@ -35,6 +35,7 @@ class Action(models.Model):
     Represents actions that can be performed on features
     """
     CHOICE_LIST = (
+        ('assign', 'Assign'),
         ('view', 'View'),
         ('create', 'Create'),
         ('update', 'Update'),

@@ -1217,6 +1217,7 @@ class EmployeeIDCreationSettings(models.Model):
                 })
         
         return stats
+
     
     def __str__(self):
         preview = self.preview_format()
