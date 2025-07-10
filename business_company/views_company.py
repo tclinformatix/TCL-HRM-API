@@ -5,7 +5,7 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from employee.models import EmployeeBasicInformation
@@ -21,6 +21,7 @@ from .serializers import (
     DepartmentTypeSerializer, CompanySerializer
 )
 from .utils_audit import AuditLogMixin
+from system_manager.utils import PrivateUserData
 
 
 class IndustryViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -139,7 +140,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     
     queryset = Company.objects.all()
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_companies(self, request):
@@ -148,7 +149,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         from .serializers import CompanySerializer
         
-        companies = Company.objects.all().order_by('-pk')
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
         serializer = CompanySerializer(companies, many=True,context={'request': request})
         self.log_action(
             request=request,
@@ -322,7 +323,6 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
                 },
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-
 class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for CompanyLocation model providing CRUD operations.
@@ -336,7 +336,7 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         Retrieves all company locations.
         """
-        locations = CompanyLocation.objects.all().order_by('-pk')
+        locations = PrivateUserData._get_user_company_and_location(request)[1]
         serializer = CompanyLocationSerializer(locations, many=True)
         self.log_action(
             request=request,action="READ",record_id="All",model_name='CompanyLocation'
@@ -541,7 +541,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     
     queryset = CompanyDepartment.objects.all()
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_departments(self, request):
@@ -1539,7 +1539,6 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                 break
         
         return depth
-
 class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for Designation model providing CRUD operations.
@@ -1695,6 +1694,59 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
                     }
                 }, status=status.HTTP_200_OK)
                 
+        except EmployeeBasicInformation.DoesNotExist:
+            return Response({'error': 'Employee not found'}, status=status.HTTP_404_NOT_FOUND)
+        except Designation.DoesNotExist:
+            return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+    @action(detail=False, methods=['POST'], url_path='remove-employee-designation', url_name='remove-employee')
+    def remove_employee_designation(self, request):
+        """Remove employee designation."""
+        employee_id = request.data.get('employee_id')
+        designation_id = request.data.get('designation_id')
+        
+        if not employee_id or not designation_id:
+            return Response({
+                'error': 'employee_id and designation_id are required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            with transaction.atomic():
+                employee = EmployeeBasicInformation.objects.get(pk=employee_id)
+                designation = Designation.objects.get(pk=designation_id)
+
+                # Validate designation belongs to same company
+                if designation.company != employee.employee_company:
+                    return Response({
+                        'error': 'Designation does not belong to employee company'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+
+                # Update employee designation
+                old_designation = employee.employee_designation
+                employee.employee_designation = None
+                employee.save()
+
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='Designation, Employee Basic Information',
+                    record_id=f"Designation {designation_id}, Employee {employee_id}",
+                    changes={
+                        'old_designation': old_designation,
+                        'new_designation': None
+                    }
+                )
+
+                return Response({
+                    'message': 'Employee designation removed successfully',
+                    'employee': {
+                        'id': employee.employee_id,
+                        'name': employee.employee_full_name(),
+                        'old_designation': old_designation.title if old_designation else None,
+                        'new_designation': None
+                    }
+                }, status=status.HTTP_200_OK)
+
         except EmployeeBasicInformation.DoesNotExist:
             return Response({'error': 'Employee not found'}, status=status.HTTP_404_NOT_FOUND)
         except Designation.DoesNotExist:

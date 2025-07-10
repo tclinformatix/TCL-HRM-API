@@ -4,7 +4,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django.db import transaction, IntegrityError
-from django.db.models import Q
+from django.db.models import Q,Exists,OuterRef
 from django.utils import timezone
 from datetime import datetime
 from collections import defaultdict
@@ -681,18 +681,82 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
     
     @action(detail=False, methods=['POST'], url_path='assign', url_name='assign')
     def assign_permissions_to_role(self, request):
-        """Assigns permissions to a role with hierarchical logic."""
+
+        # Input validation
         role_id = request.data.get('role_id')
         permission_ids = request.data.get('permission_ids', [])
+        force_override = request.data.get('force_override', False)
         
-        if not role_id or not permission_ids:
+        # Validate required fields
+        if not role_id:
             return Response({
-                'error': 'role_id and permission_ids are required'
+                'error': 'role_id is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        if not permission_ids or not isinstance(permission_ids, list):
+            return Response({
+                'error': 'permission_ids must be a non-empty list'
             }, status=status.HTTP_400_BAD_REQUEST)
         
         try:
-            role = Role.objects.get(pk=role_id)
-            permissions = Permission.objects.filter(pk__in=permission_ids)
+            # Get role with validation
+            try:
+                role = Role.objects.get(pk=role_id, is_active=True)
+            except Role.DoesNotExist:
+                return Response({
+                    'error': 'Role not found',
+                    'details': f'No active role found with ID: {role_id}'
+                }, status=status.HTTP_404_NOT_FOUND)
+            
+            # Check if role is system role (cannot be modified)
+            if getattr(role, 'is_system_role', False):
+                return Response({
+                    'error': 'Cannot modify system role',
+                    'details': f'Role "{role.name}" is a system role and cannot be modified'
+                }, status=status.HTTP_403_FORBIDDEN)
+            
+            # Get permissions with validation and optimization
+            permissions = Permission.objects.filter(
+                pk__in=permission_ids,
+                is_active=True
+            ).select_related('feature').prefetch_related('actions', 'company')
+            
+            if len(permissions) != len(permission_ids):
+                found_ids = [p.id for p in permissions]
+                missing_ids = [pid for pid in permission_ids if pid not in found_ids]
+                return Response({
+                    'error': 'Invalid permissions',
+                    'details': f'Invalid or inactive permission IDs: {missing_ids}'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Check for existing role permission and conflicts
+            try:
+                existing_role_permission = RolePermission.objects.get(role=role)
+                
+                # Check for existing permissions (conflicts)
+                existing_permission_ids = set(
+                    existing_role_permission.permission.values_list('id', flat=True)
+                )
+                new_permission_ids = set(permission_ids)
+                conflicts = existing_permission_ids.intersection(new_permission_ids)
+                
+                if conflicts and not force_override:
+                    conflicting_permissions = Permission.objects.filter(
+                        id__in=conflicts
+                    ).values_list('permission_name', 'feature__name')
+                    
+                    conflict_details = [
+                        f"{name or feature_name}" for name, feature_name in conflicting_permissions
+                    ]
+                    
+                    return Response({
+                        'error': 'Permission conflicts detected',
+                        'conflicts': conflict_details,
+                        'suggestion': 'Use force_override=true to add permissions anyway'
+                    }, status=status.HTTP_409_CONFLICT)
+                    
+            except RolePermission.DoesNotExist:
+                existing_role_permission = None
             
             with transaction.atomic():
                 # Create or get role permission
@@ -701,76 +765,215 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                     defaults={'granted_by': request.user}
                 )
                 
-                # Add main permissions
+                # Add main permissions using bulk operation
                 role_permission.permission.add(*permissions)
                 
-                # Handle hierarchical permissions
+                # Handle hierarchical permissions efficiently
                 auto_assigned_permissions = []
-                for permission in permissions:
-                    # Get companies from the main permission
-                    companies = list(permission.company.all())
-                    if companies:
-                        # Create and assign parent view permissions
-                        parent_permissions = self.assign_parent_permissions_to_role(
-                            role, permission.feature, companies, request.user
-                        )
-                        auto_assigned_permissions.extend(parent_permissions)
                 
+                # Group permissions by feature to minimize database queries
+                feature_companies = {}
+                for permission in permissions:
+                    feature = permission.feature
+                    companies = list(permission.company.all())
+                    
+                    if feature.id not in feature_companies:
+                        feature_companies[feature.id] = {
+                            'feature': feature,
+                            'companies': set()
+                        }
+                    feature_companies[feature.id]['companies'].update(c.id for c in companies)
+                
+                # Process hierarchical permissions efficiently
+                for feature_data in feature_companies.values():
+                    feature = feature_data['feature']
+                    company_ids = list(feature_data['companies'])
+                    
+                    if feature.parent_feature:
+                        # Check if role already has parent view permission
+                        has_parent_permission = role_permission.permission.filter(
+                            feature=feature.parent_feature,
+                            actions__name='view',
+                            company__id__in=company_ids
+                        ).exists()
+                        
+                        if not has_parent_permission:
+                            try:
+                                # Create auto parent permissions efficiently
+                                parent_perms = self.assign_parent_permissions_to_role(
+                                    role, feature, Company.objects.filter(id__in=company_ids), 
+                                    request.user
+                                )
+                                auto_assigned_permissions.extend(parent_perms)
+                            except Exception as e:
+                                # Log but don't fail the main operation
+                                import logging
+                                logger = logging.getLogger(__name__)
+                                logger.warning(f"Failed to create auto parent permission for role: {str(e)}")
+                
+                # Log the operation
                 self.log_action('CREATE' if created else 'UPDATE', role_permission, {
                     'role_id': role_id,
+                    'role_name': role.name,
                     'permission_ids': permission_ids,
+                    'permissions_count': len(permissions),
                     'auto_assigned_permissions': len(auto_assigned_permissions),
-                    'operation': 'assign_permissions_with_hierarchy'
+                    'conflicts_resolved': force_override and existing_role_permission is not None,
+                    'operation': 'assign_permissions_to_role_optimized'
                 })
             
             return Response({
-                'message': 'Permissions assigned successfully',
-                'role_permission': RolePermissionSerializer(role_permission).data,
-                'auto_assigned_parent_permissions': len(auto_assigned_permissions)
+                'success': True,
+                'message': 'Permissions assigned to role successfully',
+                'data': {
+                    'role_permission_id': role_permission.id,
+                    'role': {
+                        'id': role.id,
+                        'name': role.name
+                    },
+                    'permissions_assigned': len(permissions),
+                    'permission_details': [
+                        {
+                            'id': p.id,
+                            'name': p.permission_name or f"{p.feature.name}",
+                            'feature': p.feature.name,
+                            'actions': [a.get_name_display() for a in p.actions.all()],
+                            'companies': [c.name for c in p.company.all()]
+                        } for p in permissions
+                    ],
+                    'auto_assigned_parent_permissions': len(auto_assigned_permissions),
+                    'created': created
+                }
             }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
             
-        except Role.DoesNotExist:
-            return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Role permission assignment failed for role {role_id}: {str(e)}", exc_info=True)
+            
+            return Response({
+                'error': 'Internal server error',
+                'message': 'Role permission assignment failed. Please try again.'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
     @action(detail=False, methods=['POST'], url_path='remove', url_name='remove')
     def remove_permissions_from_role(self, request):
-        """Removes permissions from a role. If permission contains parent feature, removes all child feature permissions too."""
+        """Optimized version: Removes permissions from a role with efficient child feature handling."""
+        # Input validation
         role_id = request.data.get('role_id')
         permission_ids = request.data.get('permission_ids', [])
         
-        if not role_id or not permission_ids:
+        if not role_id:
             return Response({
-                'error': 'role_id and permission_ids are required'
+                'error': 'role_id is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        if not permission_ids or not isinstance(permission_ids, list):
+            return Response({
+                'error': 'permission_ids must be a non-empty list'
             }, status=status.HTTP_400_BAD_REQUEST)
         
         try:
-            role_permission = RolePermission.objects.get(role_id=role_id)
-            permissions_to_remove = Permission.objects.filter(pk__in=permission_ids)
+            # Get role with validation
+            try:
+                role = Role.objects.get(pk=role_id, is_active=True)
+            except Role.DoesNotExist:
+                return Response({
+                    'error': 'Role not found',
+                    'details': f'No active role found with ID: {role_id}'
+                }, status=status.HTTP_404_NOT_FOUND)
+            
+            # Check if role is system role (cannot be modified)
+            if getattr(role, 'is_system_role', False):
+                return Response({
+                    'error': 'Cannot modify system role',
+                    'details': f'Role "{role.name}" is a system role and cannot be modified'
+                }, status=status.HTTP_403_FORBIDDEN)
+            
+            # Get role permission with validation
+            try:
+                role_permission = RolePermission.objects.get(role=role)
+            except RolePermission.DoesNotExist:
+                return Response({
+                    'error': 'Role permission not found',
+                    'details': f'No permissions assigned to role: {role.name}'
+                }, status=status.HTTP_404_NOT_FOUND)
+            
+            # Validate permissions to remove
+            permissions_to_remove = Permission.objects.filter(
+                pk__in=permission_ids
+            ).select_related('feature').prefetch_related('actions')
+            
+            if len(permissions_to_remove) != len(permission_ids):
+                found_ids = [p.id for p in permissions_to_remove]
+                missing_ids = [pid for pid in permission_ids if pid not in found_ids]
+                return Response({
+                    'error': 'Invalid permissions',
+                    'details': f'Permission IDs not found: {missing_ids}'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Check if role actually has these permissions
+            existing_permission_ids = set(role_permission.permission.values_list('id', flat=True))
+            requested_permission_ids = set(permission_ids)
+            not_assigned = requested_permission_ids - existing_permission_ids
+            
+            if not_assigned:
+                return Response({
+                    'error': 'Permissions not assigned to role',
+                    'details': f'Permission IDs not assigned to role: {list(not_assigned)}'
+                }, status=status.HTTP_400_BAD_REQUEST)
             
             with transaction.atomic():
-                # Keep track of all permissions to remove (original + children)
+                # Collect all permissions to remove (original + children) efficiently
                 all_permissions_to_remove = set(permissions_to_remove)
                 child_permissions_removed = []
                 
-                # For each permission being removed, check if its feature has child features
-                for permission in permissions_to_remove:
-                    parent_feature = permission.feature
+                # Get all parent feature IDs for efficient child feature lookup
+                parent_feature_ids = [p.feature.id for p in permissions_to_remove]
+                
+                # Build child features map efficiently using iterative approach
+                child_features_map = {}
+                features_to_process = list(Feature.objects.filter(id__in=parent_feature_ids))
+                processed_feature_ids = set()
+                
+                while features_to_process:
+                    current_features = []
+                    # Process in batches to avoid memory issues
+                    for _ in range(min(100, len(features_to_process))):
+                        if features_to_process:
+                            feature = features_to_process.pop(0)
+                            if feature.id not in processed_feature_ids:
+                                current_features.append(feature)
+                                processed_feature_ids.add(feature.id)
                     
-                    # Check if this feature has child features
-                    child_features = self.get_all_child_features(parent_feature)
+                    if not current_features:
+                        break
+                    
+                    # Get direct children for current batch
+                    children = Feature.objects.filter(
+                        parent_feature__in=current_features
+                    ).select_related('parent_feature')
+                    
+                    for child in children:
+                        parent_id = child.parent_feature.id
+                        if parent_id not in child_features_map:
+                            child_features_map[parent_id] = []
+                        child_features_map[parent_id].append(child)
+                        features_to_process.append(child)  # Add for next iteration
+                
+                # Find child permissions to remove efficiently
+                for permission in permissions_to_remove:
+                    parent_feature_id = permission.feature.id
+                    child_features = child_features_map.get(parent_feature_id, [])
                     
                     if child_features:
-                        # Get all child feature IDs
-                        child_feature_ids = [child.id for child in child_features]
+                        child_feature_ids = [cf.id for cf in child_features]
                         
-                        # Find all permissions for child features that are assigned to this role
+                        # Get child permissions assigned to this role in single query
                         child_permissions = role_permission.permission.filter(
                             feature_id__in=child_feature_ids
-                        )
+                        ).select_related('feature').prefetch_related('actions')
                         
-                        # Add child permissions to removal set
                         for child_perm in child_permissions:
                             if child_perm not in all_permissions_to_remove:
                                 all_permissions_to_remove.add(child_perm)
@@ -778,37 +981,70 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                                     'permission_id': child_perm.id,
                                     'permission_name': child_perm.permission_name or f"{child_perm.feature.name}",
                                     'feature_name': child_perm.feature.name,
-                                    'parent_feature': parent_feature.name,
+                                    'parent_feature': permission.feature.name,
                                     'actions': [action.get_name_display() for action in child_perm.actions.all()]
                                 })
                 
-                # Convert set back to list for removal
+                # Remove all permissions (original + children) using bulk operation
                 all_permissions_list = list(all_permissions_to_remove)
-                
-                # Remove all permissions (original + children)
                 role_permission.permission.remove(*all_permissions_list)
                 
-                self.log_action('UPDATE', role_permission, {
+                # Check if role permission should be deleted (no permissions left)
+                remaining_permissions_count = role_permission.permission.count()
+                role_permission_deleted = False
+                
+                if remaining_permissions_count == 0:
+                    role_permission_id = role_permission.id
+                    role_permission.delete()
+                    role_permission_deleted = True
+                
+                # Log the operation
+                log_data = {
                     'role_id': role_id,
+                    'role_name': role.name,
                     'permission_ids': permission_ids,
                     'total_permissions_removed': len(all_permissions_list),
                     'child_permissions_removed': len(child_permissions_removed),
-                    'child_permissions_detail': child_permissions_removed,
-                    'operation': 'remove_permissions_with_children'
-                })
+                    'role_permission_deleted': role_permission_deleted,
+                    'remaining_permissions': remaining_permissions_count,
+                    'operation': 'remove_permissions_from_role_optimized'
+                }
+                
+                if not role_permission_deleted:
+                    self.log_action('UPDATE', role_permission, log_data)
+                else:
+                    # Log deletion separately since role_permission is deleted
+                    self.log_action('DELETE', None, {
+                        **log_data,
+                        'role_permission_id': role_permission_id
+                    })
             
             return Response({
-                'message': 'Permissions removed successfully',
-                'total_permissions_removed': len(all_permissions_list),
-                'original_permissions_removed': len(permissions_to_remove),
-                'child_permissions_removed': len(child_permissions_removed),
+                'success': True,
+                'message': 'Permissions removed from role successfully',
+                'data': {
+                    'role': {
+                        'id': role.id,
+                        'name': role.name
+                    },
+                    'total_permissions_removed': len(all_permissions_list),
+                    'original_permissions_removed': len(permissions_to_remove),
+                    'child_permissions_removed': len(child_permissions_removed),
+                    'role_permission_deleted': role_permission_deleted,
+                    'remaining_permissions': remaining_permissions_count
+                },
                 'child_permissions_detail': child_permissions_removed
             }, status=status.HTTP_200_OK)
             
-        except RolePermission.DoesNotExist:
-            return Response({'error': 'Role permission not found'}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Role permission removal failed for role {role_id}: {str(e)}", exc_info=True)
+            
+            return Response({
+                'error': 'Internal server error',
+                'message': 'Role permission removal failed. Please try again.'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewSet):
@@ -1002,77 +1238,207 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
     
     @action(detail=False, methods=['POST'], url_path='assign', url_name='assign')
     def assign_direct_permission(self, request):
-        """Assigns direct permission to a user with hierarchical logic."""
+        """Optimized version: Assigns direct permission to a user with hierarchical logic."""
+        # Input validation
         user_id = request.data.get('user_id')
         permission_ids = request.data.get('permission_ids', [])
         permission_type = request.data.get('permission_type', 'GRANT')
-        reason = request.data.get('reason', '')
+        reason = request.data.get('reason', '').strip()
         effective_from = request.data.get('effective_from')
         effective_to = request.data.get('effective_to')
+        force_override = request.data.get('force_override', False)
         
+        # Validate required fields
         if not user_id or not permission_ids:
             return Response({
                 'error': 'user_id and permission_ids are required'
             }, status=status.HTTP_400_BAD_REQUEST)
         
+        if not isinstance(permission_ids, list) or len(permission_ids) == 0:
+            return Response({
+                'error': 'permission_ids must be a non-empty list'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        if permission_type not in ['GRANT', 'DENY']:
+            return Response({
+                'error': 'permission_type must be either GRANT or DENY'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
         try:
             from authentication.models import HRMUser
-            user = HRMUser.objects.get(employee_profile__employee_id=user_id)
-            permissions = Permission.objects.filter(pk__in=permission_ids)
+            
+            # Get user with optimized query
+            try:
+                user = HRMUser.objects.select_related('employee_profile').get(
+                    employee_profile__employee_id=user_id
+                )
+            except HRMUser.DoesNotExist:
+                return Response({
+                    'error': 'User not found',
+                    'details': f'No user found with employee ID: {user_id}'
+                }, status=status.HTTP_404_NOT_FOUND)
+            
+            # Get permissions with optimized query and validation
+            permissions = Permission.objects.filter(
+                pk__in=permission_ids,
+                is_active=True
+            ).select_related('feature').prefetch_related('actions', 'company')
+            
+            if len(permissions) != len(permission_ids):
+                found_ids = [p.id for p in permissions]
+                missing_ids = [pid for pid in permission_ids if pid not in found_ids]
+                return Response({
+                    'error': 'Invalid permissions',
+                    'details': f'Invalid or inactive permission IDs: {missing_ids}'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Handle date validation
+            current_time = timezone.now()
+            
+            if effective_from:
+                try:
+                    if isinstance(effective_from, str):
+                        effective_from = datetime.fromisoformat(effective_from.replace('Z', '+00:00'))
+                except (ValueError, TypeError):
+                    return Response({
+                        'error': 'Invalid effective_from date format'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+            else:
+                effective_from = current_time
+            
+            if effective_to:
+                try:
+                    if isinstance(effective_to, str):
+                        effective_to = datetime.fromisoformat(effective_to.replace('Z', '+00:00'))
+                    if effective_to <= effective_from:
+                        return Response({
+                            'error': 'effective_to must be after effective_from'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+                except (ValueError, TypeError):
+                    return Response({
+                        'error': 'Invalid effective_to date format'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Check for existing conflicting permissions
+            existing_conflicts = UserPermission.objects.filter(
+                user=user,
+                is_active=True,
+                effective_from__lte=current_time,
+                permission__in=permissions
+            ).filter(
+                Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+            ).exists()
+            
+            if existing_conflicts and not force_override:
+                return Response({
+                    'error': 'User already has some of these permissions',
+                    'suggestion': 'Use force_override=true to resolve conflicts'
+                }, status=status.HTTP_409_CONFLICT)
             
             with transaction.atomic():
-                # Try to get existing user permission with same type, or create new one
-                user_permission, created = UserPermission.objects.get_or_create(
+                # Handle conflicts if force_override is true
+                if existing_conflicts and force_override:
+                    UserPermission.objects.filter(
+                        user=user,
+                        is_active=True,
+                        permission__in=permissions
+                    ).update(is_active=False, effective_to=current_time)
+                
+                # Always create new UserPermission record for better tracking
+                user_permission = UserPermission.objects.create(
                     user=user,
                     permission_type=permission_type,
                     is_active=True,
-                    defaults={
-                        'assigned_by': request.user,
-                        'effective_from': effective_from or timezone.now(),
-                        'effective_to': effective_to,
-                        'reason': reason
-                    }
+                    assigned_by=request.user,
+                    effective_from=effective_from,
+                    effective_to=effective_to,
+                    reason=reason
                 )
                 
-                # Add permissions
+                # Add permissions using bulk operation
                 user_permission.permission.add(*permissions)
                 
-                # Handle hierarchical permissions (only for GRANT type)
+                # Handle hierarchical permissions efficiently (only for GRANT type)
                 auto_assigned_permissions = []
                 if permission_type == 'GRANT':
+                    # Group permissions by feature and collect companies
+                    feature_companies = {}
                     for permission in permissions:
-                        # Get companies from the permission
+                        feature = permission.feature
                         companies = list(permission.company.all())
-                        if companies:
-                            # Assign parent view permissions
-                            parent_perms = self.assign_parent_permissions_to_user(
-                                user, permission.feature, companies, 
-                                request.user, effective_from, effective_to
-                            )
-                            auto_assigned_permissions.extend(parent_perms)
+                        
+                        if feature.id not in feature_companies:
+                            feature_companies[feature.id] = {
+                                'feature': feature,
+                                'companies': set()
+                            }
+                        feature_companies[feature.id]['companies'].update(c.id for c in companies)
+                    
+                    # Process hierarchical permissions efficiently
+                    for feature_data in feature_companies.values():
+                        feature = feature_data['feature']
+                        company_ids = list(feature_data['companies'])
+                        
+                        if feature.parent_feature:
+                            # Check if user already has parent view permission
+                            has_parent_permission = UserPermission.objects.filter(
+                                user=user,
+                                is_active=True,
+                                permission_type='GRANT',
+                                permission__feature=feature.parent_feature,
+                                permission__actions__name='view',
+                                permission__company__id__in=company_ids
+                            ).exists()
+                            
+                            if not has_parent_permission:
+                                try:
+                                    # Create auto parent permissions efficiently
+                                    parent_perms = self.assign_parent_permissions_to_user(
+                                        user, feature, Company.objects.filter(id__in=company_ids),
+                                        request.user, effective_from, effective_to
+                                    )
+                                    auto_assigned_permissions.extend(parent_perms)
+                                except Exception as e:
+                                    # Log but don't fail the main operation
+                                    import logging
+                                    logger = logging.getLogger(__name__)
+                                    logger.warning(f"Failed to create auto parent permission: {str(e)}")
                 
-                self.log_action('CREATE' if created else 'UPDATE', user_permission, {
+                # Log the operation
+                self.log_action('CREATE', user_permission, {
                     'user_id': user_id,
                     'permission_ids': permission_ids,
                     'permission_type': permission_type,
                     'auto_assigned_permissions': len(auto_assigned_permissions),
-                    'operation': 'assign_direct_permission_with_hierarchy'
+                    'conflicts_resolved': existing_conflicts and force_override,
+                    'operation': 'assign_direct_permission_optimized'
                 })
             
             return Response({
+                'success': True,
                 'message': 'Direct permission assigned successfully',
-                'user_permission': UserPermissionSerializer(user_permission).data,
-                'auto_assigned_parent_permissions': len(auto_assigned_permissions)
-            }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+                'data': {
+                    'user_permission_id': user_permission.id,
+                    'permissions_assigned': len(permissions),
+                    'auto_assigned_parent_permissions': len(auto_assigned_permissions),
+                    'conflicts_resolved': existing_conflicts and force_override
+                }
+            }, status=status.HTTP_201_CREATED)
             
-        except HRMUser.DoesNotExist:
-            return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Permission assignment failed for user {user_id}: {str(e)}", exc_info=True)
+            
+            return Response({
+                'error': 'Internal server error',
+                'message': 'Permission assignment failed. Please try again.'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
     @action(detail=False, methods=['POST'], url_path='remove', url_name='remove')
     def remove_permissions_from_user(self, request):
-        """Removes permissions from a user. If permission contains parent feature, removes all child feature permissions too."""
+        """Optimized version: Removes permissions from a user with efficient child feature handling."""
+        # Input validation
         user_id = request.data.get('user_id')
         permission_ids = request.data.get('permission_ids', [])
         
@@ -1081,86 +1447,157 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                 'error': 'user_id and permission_ids are required'
             }, status=status.HTTP_400_BAD_REQUEST)
         
+        if not isinstance(permission_ids, list) or len(permission_ids) == 0:
+            return Response({
+                'error': 'permission_ids must be a non-empty list'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
         try:
             from authentication.models import HRMUser
-            user = HRMUser.objects.get(employee_profile__employee_id=user_id)
             
-            # Get all user permission records for this user
-            user_permissions = UserPermission.objects.filter(user=user, is_active=True)
+            # Get user with optimized query
+            try:
+                user = HRMUser.objects.select_related('employee_profile').get(
+                    employee_profile__employee_id=user_id
+                )
+            except HRMUser.DoesNotExist:
+                return Response({
+                    'error': 'User not found',
+                    'details': f'No user found with employee ID: {user_id}'
+                }, status=status.HTTP_404_NOT_FOUND)
+            
+            # Get active user permissions efficiently
+            user_permissions = UserPermission.objects.filter(
+                user=user,
+                is_active=True
+            ).prefetch_related('permission__feature')
             
             if not user_permissions.exists():
-                return Response({'error': 'No active permissions found for user'}, status=status.HTTP_404_NOT_FOUND)
+                return Response({
+                    'error': 'No active permissions found for user'
+                }, status=status.HTTP_404_NOT_FOUND)
             
-            permissions_to_remove = Permission.objects.filter(pk__in=permission_ids)
+            # Get permissions to remove with validation
+            permissions_to_remove = Permission.objects.filter(
+                pk__in=permission_ids
+            ).select_related('feature')
+            
+            if len(permissions_to_remove) != len(permission_ids):
+                found_ids = [p.id for p in permissions_to_remove]
+                missing_ids = [pid for pid in permission_ids if pid not in found_ids]
+                return Response({
+                    'error': 'Invalid permissions',
+                    'details': f'Permission IDs not found: {missing_ids}'
+                }, status=status.HTTP_400_BAD_REQUEST)
             
             with transaction.atomic():
-                # Keep track of all permissions to remove (original + children)
+                # Collect all permissions to remove (original + children) efficiently
                 all_permissions_to_remove = set(permissions_to_remove)
                 child_permissions_removed = []
                 
-                # For each permission being removed, check if its feature has child features
-                for permission in permissions_to_remove:
-                    parent_feature = permission.feature
+                # Get all child feature IDs for parent features in one query
+                parent_feature_ids = [p.feature.id for p in permissions_to_remove]
+                
+                # Use recursive CTE or iterative approach to get all child features efficiently
+                child_features_map = {}
+                features_to_process = list(Feature.objects.filter(id__in=parent_feature_ids))
+                
+                while features_to_process:
+                    current_features = features_to_process[:100]  # Process in batches
+                    features_to_process = features_to_process[100:]
                     
-                    # Check if this feature has child features
-                    child_features = self.get_all_child_features(parent_feature)
+                    # Get direct children for current batch
+                    children = Feature.objects.filter(
+                        parent_feature__in=current_features
+                    ).select_related('parent_feature')
+                    
+                    for child in children:
+                        parent_id = child.parent_feature.id
+                        if parent_id not in child_features_map:
+                            child_features_map[parent_id] = []
+                        child_features_map[parent_id].append(child)
+                        features_to_process.append(child)  # Add for next iteration
+                
+                # Find child permissions to remove efficiently
+                for permission in permissions_to_remove:
+                    parent_feature_id = permission.feature.id
+                    child_features = child_features_map.get(parent_feature_id, [])
                     
                     if child_features:
-                        # Get all child feature IDs
-                        child_feature_ids = [child.id for child in child_features]
+                        child_feature_ids = [cf.id for cf in child_features]
                         
-                        # Find all permissions for child features that are assigned to this user
-                        for user_permission in user_permissions:
-                            child_permissions = user_permission.permission.filter(
-                                feature_id__in=child_feature_ids
-                            )
-                            
-                            # Add child permissions to removal set
-                            for child_perm in child_permissions:
-                                if child_perm not in all_permissions_to_remove:
-                                    all_permissions_to_remove.add(child_perm)
-                                    child_permissions_removed.append({
-                                        'permission_id': child_perm.id,
-                                        'permission_name': child_perm.permission_name or f"{child_perm.feature.name}",
-                                        'feature_name': child_perm.feature.name,
-                                        'parent_feature': parent_feature.name,
-                                        'actions': [action.get_name_display() for action in child_perm.actions.all()]
-                                    })
+                        # Get child permissions in single query
+                        child_permissions = Permission.objects.filter(
+                            feature_id__in=child_feature_ids
+                        ).filter(
+                            # Check if any user permission contains these
+                            id__in=user_permissions.values_list('permission__id', flat=True)
+                        ).select_related('feature').prefetch_related('actions')
+                        
+                        for child_perm in child_permissions:
+                            if child_perm not in all_permissions_to_remove:
+                                all_permissions_to_remove.add(child_perm)
+                                child_permissions_removed.append({
+                                    'permission_id': child_perm.id,
+                                    'permission_name': child_perm.permission_name or f"{child_perm.feature.name}",
+                                    'feature_name': child_perm.feature.name,
+                                    'parent_feature': permission.feature.name,
+                                    'actions': [action.get_name_display() for action in child_perm.actions.all()]
+                                })
                 
-                # Convert set back to list for removal
-                all_permissions_list = list(all_permissions_to_remove)
+                # Remove permissions efficiently using bulk operations
+                all_permission_ids = [p.id for p in all_permissions_to_remove]
                 
-                # Remove permissions from all relevant UserPermission records
+                # Update user permissions to remove the specified permissions
                 removed_count = 0
                 for user_permission in user_permissions:
-                    # Check which permissions this user_permission record has
-                    permissions_in_record = user_permission.permission.filter(id__in=[p.id for p in all_permissions_list])
+                    # Get permissions to remove from this user_permission record
+                    permissions_in_record = user_permission.permission.filter(
+                        id__in=all_permission_ids
+                    )
+                    
                     if permissions_in_record.exists():
+                        # Remove permissions in bulk
                         user_permission.permission.remove(*permissions_in_record)
                         removed_count += permissions_in_record.count()
+                        
+                        # If no permissions left, deactivate the user_permission record
+                        if not user_permission.permission.exists():
+                            user_permission.is_active = False
+                            user_permission.effective_to = timezone.now()
+                            user_permission.save()
                 
-                # Log the action for the first user_permission record (or create a general log)
+                # Log the operation
                 self.log_action('UPDATE', user_permissions.first(), {
                     'user_id': user_id,
                     'permission_ids': permission_ids,
-                    'total_permissions_removed': len(all_permissions_list),
+                    'total_permissions_removed': len(all_permissions_to_remove),
                     'child_permissions_removed': len(child_permissions_removed),
-                    'child_permissions_detail': child_permissions_removed,
-                    'operation': 'remove_permissions_with_children'
+                    'removed_count': removed_count,
+                    'operation': 'remove_permissions_optimized'
                 })
             
             return Response({
+                'success': True,
                 'message': 'Permissions removed successfully',
-                'total_permissions_removed': len(all_permissions_list),
-                'original_permissions_removed': len(permissions_to_remove),
-                'child_permissions_removed': len(child_permissions_removed),
+                'data': {
+                    'total_permissions_removed': len(all_permissions_to_remove),
+                    'original_permissions_removed': len(permissions_to_remove),
+                    'child_permissions_removed': len(child_permissions_removed),
+                    'actual_removed_count': removed_count
+                },
                 'child_permissions_detail': child_permissions_removed
             }, status=status.HTTP_200_OK)
             
-        except HRMUser.DoesNotExist:
-            return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Permission removal failed for user {user_id}: {str(e)}", exc_info=True)
+            
+            return Response({
+                'error': 'Internal server error',
+                'message': 'Permission removal failed. Please try again.'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
     @action(detail=False, methods=['GET'], url_path='by-user/(?P<user_id>[^/.]+)', url_name='by-user')
     def fetch_user_permissions(self, request, user_id=None):
@@ -1345,49 +1782,115 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
             
         except HRMUser.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
-        
+    
     @action(detail=False, methods=['GET'], url_path='feature-permissions', url_name='feature-permissions')
-    def get_feature_permissions(self,request):
+    def get_feature_permissions(self, request):
+
         try:
-
-            from authentication.models import HRMUser
+            # Input validation
             user_id = request.query_params.get('user_id')
-            try:
-                user = HRMUser.objects.get(employee_profile_employee_id=user_id)
-            except:
-                #admin
-                user = HRMUser.objects.get(username = user_id)
+            if not user_id:
+                return Response({
+                    'error': 'Missing required parameter: user_id'
+                }, status=status.HTTP_400_BAD_REQUEST)
 
-            features_name = []
-
-            if user.is_superuser:
-                return Response({'feature_permissions':self.get_feature_hierarchy(super_user=True,features_name=features_name)}, status=status.HTTP_200_OK)
-
-            user_role = UserRole.objects.filter(user=user, is_active=True).first()
+            # Optimized user lookup with single query
+            from authentication.models import HRMUser
             
-            #get all user_role permissions
+            user = None
             try:
-                role_permissions = RolePermission.objects.filter(role__in=user_role.role.all())
-                for permission in role_permissions:
-                    for perm in permission.permission.all():
-                        features_name.append(perm.feature.name)
-            except:
-                print("user has no user role")
-                pass
+                # Try employee_profile lookup first
+                user = HRMUser.objects.select_related('employee_profile').get(
+                    employee_profile__employee_id=user_id
+                )
+            except HRMUser.DoesNotExist:
+                try:
+                    # Fallback to username lookup
+                    user = HRMUser.objects.get(username=user_id)
+                except HRMUser.DoesNotExist:
+                    return Response({
+                        'error': 'User not found',
+                        'details': f'No user found with ID or username: {user_id}'
+                    }, status=status.HTTP_404_NOT_FOUND)
 
-            user_permissions = UserPermission.objects.filter(user=user, is_active=True).filter( (Q(effective_from = None) | Q(effective_from__lte = datetime.now())) & (Q(effective_to = None) | Q(effective_to__gte = datetime.now())))
-            for user_permission in user_permissions:
-                for perm in user_permission.permission.all():
-                    if perm.feature.name not in features_name:
-                        features_name.append(perm.feature.name)
+            # Handle superuser case
+            if user.is_superuser:
+                return Response({
+                    'feature_permissions': self.get_feature_hierarchy(super_user=True, features_name=[])
+                }, status=status.HTTP_200_OK)
 
-            return Response({'feature_permissions': self.get_feature_hierarchy(features_name=features_name)}, status=status.HTTP_200_OK)
+            # Get current time for effective date filtering
+            current_time = timezone.now()
+            
+            # Collect all feature names efficiently using set for deduplication
+            feature_names = set()
 
-        except HRMUser.DoesNotExist:
-            return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
-        
+            # Get role-based feature names with single optimized query
+            role_feature_names = UserRole.objects.filter(
+                user=user,
+                is_active=True,
+                effective_from__lte=current_time
+            ).filter(
+                Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+            ).values_list(
+                'role__role_permissions__permission__feature__name',
+                flat=True
+            ).distinct()
+
+            # Add role feature names to set (filters out None values automatically)
+            feature_names.update(name for name in role_feature_names if name)
+
+            # Get direct permission feature names with single optimized query
+            direct_feature_names = UserPermission.objects.filter(
+                user=user,
+                is_active=True,
+                effective_from__lte=current_time,
+                permission_type='GRANT'  # Only include GRANT permissions for feature access
+            ).filter(
+                Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+            ).values_list(
+                'permission__feature__name',
+                flat=True
+            ).distinct()
+
+            # Add direct feature names to set
+            feature_names.update(name for name in direct_feature_names if name)
+
+            # Convert set back to list for the hierarchy function
+            features_list = list(feature_names)
+
+            # Log the operation for audit purposes
+            self.log_action('READ', changes={
+                'user_id': user_id,
+                'username': user.username,
+                'features_count': len(features_list),
+                'is_superuser': user.is_superuser,
+                'operation': 'get_feature_permissions'
+            })
+
+            return Response({
+                'feature_permissions': self.get_feature_hierarchy(features_name=features_list),
+                'user_info': {
+                    'id': user.id,
+                    'username': user.username,
+                    'is_superuser': user.is_superuser,
+                    'total_features': len(features_list)
+                }
+            }, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            # Log the error for debugging
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Failed to get feature permissions for user {user_id}: {str(e)}", exc_info=True)
+            
+            return Response({
+                'error': 'Internal server error',
+                'message': 'Failed to retrieve feature permissions. Please try again.'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+      
     def _check_user_permission_with_hierarchy(self, user, feature_name, action_name, company_id=None):
-        """Internal method to check if user has specific permission with hierarchical support."""
+        """Optimized method to check if user has specific permission with hierarchical support."""
         current_time = timezone.now()
         
         # Build company filter
@@ -1395,7 +1898,7 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
         if company_id:
             company_filter = Q(permission__company__id=company_id)
         
-        # Check direct user permissions first (they override role permissions)
+        # Single optimized query for direct permissions with proper ordering
         direct_permissions = UserPermission.objects.filter(
             user=user,
             is_active=True,
@@ -1404,85 +1907,110 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
             permission__actions__name=action_name
         ).filter(
             Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
-        ).filter(company_filter)
+        ).filter(company_filter).select_related('assigned_by').order_by('permission_type')
         
-        # Check for DENY permissions (they take precedence)
-        deny_permission = direct_permissions.filter(permission_type='DENY').first()
-        if deny_permission:
-            return False, {
-                'source': 'direct_deny',
-                'reason': deny_permission.reason,
-                'assigned_by': deny_permission.assigned_by.username if deny_permission.assigned_by else None
-            }
+        # Process direct permissions (DENY first due to ordering, then GRANT)
+        for up in direct_permissions:
+            if up.permission_type == 'DENY':
+                return False, {
+                    'source': 'direct_deny',
+                    'reason': up.reason,
+                    'assigned_by': up.assigned_by.username if up.assigned_by else None
+                }
+            elif up.permission_type == 'GRANT':
+                return True, {
+                    'source': 'direct_grant',
+                    'reason': up.reason,
+                    'assigned_by': up.assigned_by.username if up.assigned_by else None
+                }
         
-        # Check for GRANT permissions
-        grant_permission = direct_permissions.filter(permission_type='GRANT').first()
-        if grant_permission:
-            return True, {
-                'source': 'direct_grant',
-                'reason': grant_permission.reason,
-                'assigned_by': grant_permission.assigned_by.username if grant_permission.assigned_by else None
-            }
-        
-        # Check role-based permissions
-        user_roles = UserRole.objects.filter(
+        # Optimized role permissions check using EXISTS subquery
+        role_permission_exists = UserRole.objects.filter(
             user=user,
             is_active=True,
             effective_from__lte=current_time
         ).filter(
             Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
-        )
+        ).filter(
+            Exists(
+                RolePermission.objects.filter(
+                    role__in=OuterRef('role'),
+                    permission__feature__name=feature_name,
+                    permission__actions__name=action_name
+                ).filter(company_filter)
+            )
+        ).exists()
         
-        for user_role in user_roles:
-            for role in user_role.role.all():
-                role_permissions = RolePermission.objects.filter(role=role)
-                for rp in role_permissions:
-                    for permission in rp.permission.all():
-                        # Check company match if specified
-                        if company_id and not permission.company.filter(id=company_id).exists():
-                            continue
-                            
-                        if (permission.feature.name == feature_name and 
-                            permission.actions.filter(name=action_name).exists()):
-                            return True, {
-                                'source': 'role',
-                                'role_name': role.name,
-                                'permission_name': permission.permission_name
-                            }
+        if role_permission_exists:
+            # Get role details efficiently only when needed
+            role_info = UserRole.objects.filter(
+                user=user,
+                is_active=True,
+                effective_from__lte=current_time
+            ).filter(
+                Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+            ).filter(
+                Exists(
+                    RolePermission.objects.filter(
+                        role__in=OuterRef('role'),
+                        permission__feature__name=feature_name,
+                        permission__actions__name=action_name
+                    ).filter(company_filter)
+                )
+            ).values(
+                'role__name',
+                'role__role_permissions__permission__permission_name'
+            ).first()
+            
+            return True, {
+                'source': 'role',
+                'role_name': role_info['role__name'] if role_info else 'Unknown',
+                'permission_name': role_info['role__role_permissions__permission__permission_name'] if role_info else None
+            }
         
-        # Check hierarchical permissions (if looking for 'view' action on child features)
+        # Optimized hierarchical permissions check (only for 'view' action)
         if action_name == 'view':
-            # Find if this feature is a child and user has permissions on it
-            try:
-                feature = Feature.objects.get(name=feature_name)
-                if feature.parent_feature:
-                    # Check if user has any permission on this child feature
-                    child_permissions = self._get_user_feature_permissions(user, feature_name, company_id)
-                    if child_permissions:
-                        return True, {
-                            'source': 'hierarchical',
-                            'reason': f'User has permissions on child feature {feature_name}, auto-granted view on parent'
-                        }
-            except Feature.DoesNotExist:
-                pass
+            # Single query to check feature hierarchy and permissions
+            hierarchical_exists = Feature.objects.filter(
+                name=feature_name,
+                parent_feature__isnull=False
+            ).filter(
+                Exists(
+                    UserPermission.objects.filter(
+                        user=user,
+                        is_active=True,
+                        effective_from__lte=current_time,
+                        permission__feature__name=feature_name,
+                        permission_type='GRANT'
+                    ).filter(
+                        Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+                    ).filter(company_filter)
+                )
+            ).exists()
+            
+            if hierarchical_exists:
+                return True, {
+                    'source': 'hierarchical',
+                    'reason': f'User has permissions on child feature {feature_name}, auto-granted view on parent'
+                }
         
         return False, {
             'source': 'none',
             'reason': 'No matching permissions found'
         }
-    
+
+
     def _get_user_feature_permissions(self, user, feature_name, company_id=None):
-        """Get all permissions user has on a specific feature"""
+        """Optimized method to get all permissions user has on a specific feature"""
         current_time = timezone.now()
-        permissions = []
         
         # Build company filter
         company_filter = Q()
         if company_id:
-            company_filter = Q(permission__company__id=company_id)
+            company_filter = Q(company__id=company_id)
         
-        # Direct permissions
-        direct_permissions = UserPermission.objects.filter(
+        # Get direct permission IDs efficiently
+        direct_perm_ids = UserPermission.objects.filter(
             user=user,
             is_active=True,
             effective_from__lte=current_time,
@@ -1490,87 +2018,135 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
             permission_type='GRANT'
         ).filter(
             Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
-        ).filter(company_filter)
+        ).values_list('permission__id', flat=True)
         
-        for up in direct_permissions:
-            permissions.extend(up.permission.all())
-        
-        # Role permissions
-        user_roles = UserRole.objects.filter(
+        # Get role permission IDs efficiently
+        role_perm_ids = UserRole.objects.filter(
             user=user,
             is_active=True,
             effective_from__lte=current_time
         ).filter(
             Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+        ).values_list(
+            'role__role_permissions__permission__id',
+            flat=True
+        ).filter(
+            role__role_permissions__permission__feature__name=feature_name
         )
         
-        for user_role in user_roles:
-            for role in user_role.role.all():
-                role_permissions = RolePermission.objects.filter(role=role)
-                for rp in role_permissions:
-                    for permission in rp.permission.all():
-                        if permission.feature.name == feature_name:
-                            # Check company match if specified
-                            if company_id and not permission.company.filter(id=company_id).exists():
-                                continue
-                            permissions.append(permission)
+        # Combine permission IDs and remove duplicates/None values
+        all_perm_ids = set(list(direct_perm_ids) + list(role_perm_ids)) - {None}
         
-        return permissions
-    
+        if not all_perm_ids:
+            return []
+        
+        # Get Permission objects with company filtering and prefetching
+        permissions = Permission.objects.filter(
+            id__in=all_perm_ids,
+            feature__name=feature_name
+        ).filter(company_filter).select_related('feature').prefetch_related(
+            'actions', 'company'
+        ).distinct()
+        
+        return list(permissions)
+    # def _get_all_user_permissions_with_hierarchy(self, user):
+    #     """Internal method to get all effective permissions for a user with hierarchy info."""
+    #     current_time = timezone.now()
+    #     permissions = []
+        
+    #     # Get direct permissions
+    #     direct_permissions = UserPermission.objects.filter(
+    #         user=user,
+    #         is_active=True,
+    #         effective_from__lte=current_time
+    #     ).filter(
+    #         Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+    #     )
+        
+    #     for up in direct_permissions:
+    #         for permission in up.permission.all():
+    #             for action in permission.actions.all():
+    #                 for company in permission.company.all():
+    #                     permissions.append({
+    #                         'feature': permission.feature.name,
+    #                         'action': action.name,
+    #                         'company': company.name,
+    #                         'company_id': company.id,
+    #                         'permission_type': up.permission_type,
+    #                         'source': 'direct',
+    #                         'source_detail': f"Direct assignment - {up.reason}" if up.reason else "Direct assignment",
+    #                         'is_auto_generated': permission.permission_name and permission.permission_name.startswith('[Auto]')
+    #                     })
+        
+    #     # Get role-based permissions
+    #     # user_roles = UserRole.objects.filter(
+    #     #     user=user,
+    #     #     is_active=True,
+    #     #     effective_from__lte=current_time
+    #     # ).filter(
+    #     #     Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+    #     # )
+        
+    #     # for user_role in user_roles:
+    #     #     for role in user_role.role.all():
+    #     #         role_permissions = RolePermission.objects.filter(role=role)
+    #     #         for rp in role_permissions:
+    #     #             for permission in rp.permission.all():
+    #     #                 for action in permission.actions.all():
+    #     #                     for company in permission.company.all():
+    #     #                         permissions.append({
+    #     #                             'feature': permission.feature.name,
+    #     #                             'action': action.name,
+    #     #                             'company': company.name,
+    #     #                             'company_id': company.id,
+    #     #                             'permission_type': 'GRANT',
+    #     #                             'source': 'role',
+    #     #                             'source_detail': f"Role: {role.name}",
+    #     #                             'is_auto_generated': permission.permission_name and permission.permission_name.startswith('[Auto]')
+    #     #                         })
+        
+    #     return permissions
+
     def _get_all_user_permissions_with_hierarchy(self, user):
-        """Internal method to get all effective permissions for a user with hierarchy info."""
+
         current_time = timezone.now()
+        
+        # Single query that joins all tables and returns flat data
+        permission_data = UserPermission.objects.filter(
+            user=user,
+            is_active=True,
+            effective_from__lte=current_time
+        ).filter(
+            Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+        ).values(
+            'permission_type',
+            'reason',
+            'permission__feature__name',
+            'permission__permission_name',
+            'permission__actions__name',
+            'permission__company__name',
+            'permission__company__id'
+        ).distinct()
+        
         permissions = []
-        
-        # Get direct permissions
-        direct_permissions = UserPermission.objects.filter(
-            user=user,
-            is_active=True,
-            effective_from__lte=current_time
-        ).filter(
-            Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
-        )
-        
-        for up in direct_permissions:
-            for permission in up.permission.all():
-                for action in permission.actions.all():
-                    for company in permission.company.all():
-                        permissions.append({
-                            'feature': permission.feature.name,
-                            'action': action.name,
-                            'company': company.name,
-                            'company_id': company.id,
-                            'permission_type': up.permission_type,
-                            'source': 'direct',
-                            'source_detail': f"Direct assignment - {up.reason}" if up.reason else "Direct assignment",
-                            'is_auto_generated': permission.permission_name and permission.permission_name.startswith('[Auto]')
-                        })
-        
-        # Get role-based permissions
-        user_roles = UserRole.objects.filter(
-            user=user,
-            is_active=True,
-            effective_from__lte=current_time
-        ).filter(
-            Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
-        )
-        
-        for user_role in user_roles:
-            for role in user_role.role.all():
-                role_permissions = RolePermission.objects.filter(role=role)
-                for rp in role_permissions:
-                    for permission in rp.permission.all():
-                        for action in permission.actions.all():
-                            for company in permission.company.all():
-                                permissions.append({
-                                    'feature': permission.feature.name,
-                                    'action': action.name,
-                                    'company': company.name,
-                                    'company_id': company.id,
-                                    'permission_type': 'GRANT',
-                                    'source': 'role',
-                                    'source_detail': f"Role: {role.name}",
-                                    'is_auto_generated': permission.permission_name and permission.permission_name.startswith('[Auto]')
-                                })
+        for data in permission_data:
+            # Skip if no action (shouldn't happen with proper data)
+            if not data['permission__actions__name']:
+                continue
+                
+            source_detail = f"Direct assignment - {data['reason']}" if data['reason'] else "Direct assignment"
+            is_auto_generated = (data['permission__permission_name'] and 
+                            data['permission__permission_name'].startswith('[Auto]'))
+            
+            permissions.append({
+                'feature': data['permission__feature__name'],
+                'action': data['permission__actions__name'],
+                'company': data['permission__company__name'],
+                'company_id': data['permission__company__id'],
+                'permission_type': data['permission_type'],
+                'source': 'direct',
+                'source_detail': source_detail,
+                'is_auto_generated': is_auto_generated
+            })
         
         return permissions

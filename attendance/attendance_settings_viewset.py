@@ -4,12 +4,13 @@ from rest_framework.decorators import action
 from django.db import transaction
 from django.utils import timezone
 import uuid
-from .models import AttendanceSettings
+from .models import AttendanceSettings,WorkShift
 from audit.models import CRUDLog
 from .serializers import AttendanceSettingsSerializer
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import IsAuthenticated
 from decimal import Decimal
 from business_company.models import Company
+from system_manager.utils import PrivateUserData
 
 class AttendanceSettingsViewSet(viewsets.ModelViewSet):
     """
@@ -18,7 +19,7 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
     """
     queryset = AttendanceSettings.objects.all()
     serializer_class = AttendanceSettingsSerializer
-    permission_classes=[AllowAny]
+    permission_classes=[IsAuthenticated]
     
     def get_client_info(self, request):
         """Get client IP and user agent for logging."""
@@ -55,13 +56,24 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
         except Exception as e:
             # Don't fail if logging fails - just print to console
             print(f"Error creating CRUD log: {str(e)}")
+
+    def get_queryset(self,request):
+        """Return the queryset for attendance settings."""
+        # Get user company and location
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
+        print(companies)
+        if companies:
+            # Filter by company and location
+            return AttendanceSettings.objects.filter(company__in=companies)
+        return AttendanceSettings.objects.none()
+
     
     @action(detail=False, methods=['get'], url_path='get-attendance-settings')
     def get_attendance_settings(self, request):
         """List all work schedule settings."""
         try:
             # Get all work schedules
-            queryset = self.get_queryset()
+            queryset = self.get_queryset(request)
             
             serializer = self.get_serializer(queryset, many=True)
             
@@ -267,6 +279,9 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
             
             with transaction.atomic():
                 # Delete the instance
+                workshifts_of_this_attendace_settings = WorkShift.objects.filter(company=instance.company)
+                for workshift in workshifts_of_this_attendace_settings:
+                    workshift.delete()
                 instance.delete()
                 
                 # Log the delete action - Fix JSON serialization issue

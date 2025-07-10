@@ -92,53 +92,13 @@ class WorkShift(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
-        company_names = self.company.all().values_list('name', flat=True)
-        company_display = ', '.join(company_names) if company_names else 'No Company'
-        
-        department_names = self.department.all().values_list('name', flat=True)
-        department_display = ', '.join(department_names) if department_names else 'No Department'
-        
-        return f"WorkShift: {self.name} - {company_display} - {department_display}"
-    
-    def clean(self):
-        """
-        Validate:
-        - That work shift duration (minus break) matches the company's standard work hours
-        """
-        super().clean()
-        
-        for company in self.company.all():
-            try:
-                attendance_settings = company.attendance_settings
-            except AttendanceSettings.DoesNotExist:
-                raise ValidationError(f"AttendanceSettings not found for company: {company.name}")
-
-            # Calculate shift duration in hours
-            start_dt = datetime.combine(datetime.today(), self.start_time)
-            end_dt = datetime.combine(datetime.today(), self.end_time)
-
-            # Handle overnight shifts
-            if self.end_time <= self.start_time:
-                end_dt += timedelta(days=1)
-
-            total_duration = (end_dt - start_dt).total_seconds() / 3600  # in hours
-            total_duration -= self.break_duration_minutes / 60.0  # subtract break
-
-            # Compare with standard work hours
-            standard_hours = float(attendance_settings.standard_work_hours)
-
-            if round(total_duration, 2) != round(standard_hours, 2):
-                raise ValidationError(
-                    f"Shift duration for company '{company.name}' is {round(total_duration, 2)} hours, "
-                    f"but standard working hours in AttendanceSettings is {standard_hours} hours."
-            )
-
-        
-    def save(self, *args, **kwargs):
-        """Override save to call clean validation"""
-        self.clean()
-        super().save(*args, **kwargs)
-    
+        try:
+            company_names = list(self.company.values_list('name', flat=True))
+            department_names = list(self.department.values_list('name', flat=True))
+            return f"WorkShift: {self.name} - {', '.join(company_names)} - {', '.join(department_names)}"
+        except:
+            return f"WorkShift: {self.name}"
+         
     class Meta:
         verbose_name="WorkShift"
         verbose_name_plural="WorkShifts"

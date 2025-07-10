@@ -12,6 +12,8 @@ from .models import AttendanceRecord,AttendanceRegularizationRequest
 from .serializers import AttendanceRecordSerializer,AttendanceRegularizationRequestSerializer
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
+from business_company.models import Holiday
+from system_manager.utils import PrivateUserData
 
 class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
     """
@@ -116,11 +118,11 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         {"detail": "Invalid date format. Use YYYY-MM-DD."},
                         status=status.HTTP_400_BAD_REQUEST
                     )
-                
+                print(requested_check_in_str)
                 # Parse and validate datetime fields
                 try:
-                    requested_check_in = datetime.strptime(requested_check_in_str, '%Y-%m-%d %H:%M:%S')
-                    requested_check_out = datetime.strptime(requested_check_out_str, '%Y-%m-%d %H:%M:%S')
+                    requested_check_in = datetime.fromisoformat(requested_check_in_str)
+                    requested_check_out = datetime.fromisoformat(requested_check_out_str)
                 except ValueError:
                     return Response(
                         {"detail": "Invalid datetime format. Use YYYY-MM-DD HH:MM:SS."},
@@ -437,6 +439,9 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     attendance_record.check_in_time = regularization_request.requested_check_in_time
                     attendance_record.check_out_time = regularization_request.requested_check_out_time
                     attendance_record.is_regularized = True
+
+                    attendance_date = datetime.strptime(str(attendance_record.date), '%Y-%m-%d').date()
+                    is_holiday = Holiday.is_date_off(attendance_record.employee.employee_company, attendance_date)
                     
                     # Calculate work hours based on new times
                     if attendance_record.check_in_time and attendance_record.check_out_time:
@@ -467,14 +472,30 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
 
                             overtime_hours = overtime_minutes / 60
                             working_hours = net_working_minutes / 60
+                            if working_hours > 0:
+                                standard_work_duration = (shift_end - shift_start).total_seconds() / 3600
+                                standard_work_hours = max(0, standard_work_duration - (work_shift.break_duration_minutes / 60))
+                                half_day_threshold = standard_work_hours / 2
+                                tolerance = 0.5
+                                if is_holiday:
+                                    attendance_status = "present"
+                                elif abs(working_hours - half_day_threshold) <= tolerance:
+                                    attendance_status = "half day"   
+                                elif attendance_record.check_in_time > shift_start + timedelta(minutes=work_shift.grace_period_minutes):
+                                    attendance_status = "late"
+                                
+                                
                         except:
                             print("No work schedule found for employee, using default calculation.")
                             overtime_hours = 0
                             working_hours = total_minutes / 60
+                            attendance_status = "present"
                         
                         attendance_record.workhours = working_hours
                         attendance_record.overtime_hours = overtime_hours
-                    
+                        attendance_record.status = attendance_status
+                        
+                            
                     # Add regularization note
                     existing_notes = attendance_record.notes or ''
                     regularization_note = f"Regularized on {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}"
@@ -565,8 +586,11 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
             
             # FIXED: Check for both null AND empty string reviewer_comments
             from django.db.models import Q
+            companies,locations = PrivateUserData._get_user_company_and_location(request)
             queryset = AttendanceRegularizationRequest.objects.filter(
-                Q(status='pending')
+                status='pending',
+                employee__employee_company__in=companies,
+                employee__employee_working_location__in=locations
             ).select_related('employee', 'attendance_record')
             
             
@@ -660,9 +684,11 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
             date_to = request.query_params.get('date_to')
             
             # Start with all requests
-            queryset = AttendanceRegularizationRequest.objects.select_related(
-                'employee', 'attendance_record'
-            )
+            companies,locations = PrivateUserData._get_user_company_and_location(request)
+            queryset = AttendanceRegularizationRequest.objects.filter(
+                employee__employee_company__in=companies,
+                employee__employee_working_location__in=locations
+            ).select_related('employee', 'attendance_record')
             
             # Apply filters
             if employee_id:
