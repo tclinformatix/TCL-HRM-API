@@ -12,6 +12,7 @@ from .views.views import (
     EmployeeBankInformationViewSet,
 )
 from .views import employee_export_data_viewset
+from .views.bulk_employee_add import BulkEmployeeAddViewset
 from employee.views.employee_reporting_hierarchy_viewset import EmployeeReportingHierarchyViewSet
 from .views_external_operations import ExternalOperationsViewSet
 from .employee_work_schedule_views import EmployeeWorkScheduleViewSet
@@ -181,6 +182,10 @@ employee_export_data_routes =[
     path('export-pdf/', employee_export_data_viewset.EmployeeExportViewSet.as_view({'get': 'export_pdf'}), name='employee-export-pdf'),
 ]
 
+bulk_employee_add_routes=[
+    path('download-bulk-employee-add-template/',BulkEmployeeAddViewset.as_view({'get':'download_template_file'}),name='download-employee-add-template')
+]
+
 # Combine all routes under their respective paths
 urlpatterns = [
     path('external-scripts/', include(external_scripts_routes)),
@@ -199,5 +204,7 @@ urlpatterns = [
     path('termination-signatory/',include(termination_signatory_routes)),
     path('termination-approval/',include(termination_approval_routes)),
     path('employee-hierarchy/',include(employee_hierarchy_routes)),
-    path('employee-export-data/', include(employee_export_data_routes))
+    path('employee-export-data/', include(employee_export_data_routes)),
+    path('employee-bulk-operations/',include(arg=bulk_employee_add_routes)),
+    
 ]
