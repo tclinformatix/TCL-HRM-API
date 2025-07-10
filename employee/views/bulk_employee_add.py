@@ -81,3 +81,15 @@ class BulkEmployeeAddViewset(AuditLogMixin,viewsets.ViewSet):
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         
         return response
+    
+    @action(detail=False,methods=['post'])
+    def bulk_add_employee(self,request):
+        
+        
+        return Response(
+            data={
+                'msg':"yes"
+            },status=status.HTTP_200_OK
+        )
+
+        

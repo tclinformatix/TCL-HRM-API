@@ -183,7 +183,8 @@ employee_export_data_routes =[
 ]
 
 bulk_employee_add_routes=[
-    path('download-bulk-employee-add-template/',BulkEmployeeAddViewset.as_view({'get':'download_template_file'}),name='download-employee-add-template')
+    path('download-bulk-employee-add-template/',BulkEmployeeAddViewset.as_view({'get':'download_template_file'}),name='download-employee-add-template'),
+    path('bulk-add-employee/',BulkEmployeeAddViewset.as_view({'post':'bulk_add_employee'}),name='bulk-add-employee'),
 ]
 
 # Combine all routes under their respective paths
