@@ -13,6 +13,7 @@ from .serializers import AttendanceRecordSerializer,AttendanceRegularizationRequ
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
 from business_company.models import Holiday
+from system_manager.utils import PrivateUserData
 
 class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
     """
@@ -117,11 +118,11 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         {"detail": "Invalid date format. Use YYYY-MM-DD."},
                         status=status.HTTP_400_BAD_REQUEST
                     )
-                
+                print(requested_check_in_str)
                 # Parse and validate datetime fields
                 try:
-                    requested_check_in = datetime.strptime(requested_check_in_str, '%Y-%m-%d %H:%M:%S')
-                    requested_check_out = datetime.strptime(requested_check_out_str, '%Y-%m-%d %H:%M:%S')
+                    requested_check_in = datetime.fromisoformat(requested_check_in_str)
+                    requested_check_out = datetime.fromisoformat(requested_check_out_str)
                 except ValueError:
                     return Response(
                         {"detail": "Invalid datetime format. Use YYYY-MM-DD HH:MM:SS."},
@@ -439,7 +440,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     attendance_record.check_out_time = regularization_request.requested_check_out_time
                     attendance_record.is_regularized = True
 
-                    attendance_date = datetime.datetime.strptime(attendance_record.date, '%Y-%m-%d').date()
+                    attendance_date = datetime.strptime(str(attendance_record.date), '%Y-%m-%d').date()
                     is_holiday = Holiday.is_date_off(attendance_record.employee.employee_company, attendance_date)
                     
                     # Calculate work hours based on new times
@@ -484,13 +485,13 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                             half_day_threshold = standard_work_hours / 2
                             tolerance = 0.5
                             if is_holiday:
-                                status = "present"
+                                attendance_status = "present"
                             elif abs(working_hours - half_day_threshold) <= tolerance:
-                                status = "half day"   
+                                attendance_status = "half day"   
                             elif attendance_record.check_in_time > shift_start + timedelta(minutes=work_shift.grace_period_minutes):
-                                status = "late"
+                                attendance_status = "late"
                             
-                            attendance_record.satus = status
+                            attendance_record.status = attendance_status
                             
                     # Add regularization note
                     existing_notes = attendance_record.notes or ''
@@ -582,8 +583,11 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
             
             # FIXED: Check for both null AND empty string reviewer_comments
             from django.db.models import Q
+            companies,locations = PrivateUserData._get_user_company_and_location(request)
             queryset = AttendanceRegularizationRequest.objects.filter(
-                Q(status='pending')
+                status='pending',
+                employee__employee_company__in=companies,
+                employee__employee_working_location__in=locations
             ).select_related('employee', 'attendance_record')
             
             
@@ -677,9 +681,11 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
             date_to = request.query_params.get('date_to')
             
             # Start with all requests
-            queryset = AttendanceRegularizationRequest.objects.select_related(
-                'employee', 'attendance_record'
-            )
+            companies,locations = PrivateUserData._get_user_company_and_location(request)
+            queryset = AttendanceRegularizationRequest.objects.filter(
+                employee__employee_company__in=companies,
+                employee__employee_working_location__in=locations
+            ).select_related('employee', 'attendance_record')
             
             # Apply filters
             if employee_id:
