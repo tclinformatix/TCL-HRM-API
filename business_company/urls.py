@@ -20,4 +20,5 @@ router.register(r'holidays',HolidayViewset,basename='holidays')
 
 urlpatterns = [
     path('', include(router.urls)),
+
 ]

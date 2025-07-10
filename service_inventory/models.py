@@ -1,6 +1,6 @@
 
 from django.db import models
-from business_company.models import Company, CompanyLocation
+from business_company.models import Company, CompanyLocation,CompanyDepartment
 from django.core.validators import MinValueValidator
 from employee.models import EmployeeBasicInformation
 from django.conf import settings
