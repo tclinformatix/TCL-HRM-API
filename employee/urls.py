@@ -16,6 +16,7 @@ from employee.views.employee_reporting_hierarchy_viewset import EmployeeReportin
 from .views_external_operations import ExternalOperationsViewSet
 from .employee_work_schedule_views import EmployeeWorkScheduleViewSet
 from .employee_resignation_viewset import EmployeeResignationViewset,CompanyTerminationViewset,TerminationSignatoryLayerViewSet,TerminationApprovalViewSet
+from .employee_document_file_upload_viewset import EmployeeDocumentFileViewset
 # Create the URL patterns for each viewset
 
 # Employee Basic Information routes
@@ -181,6 +182,10 @@ employee_export_data_routes =[
     path('export-pdf/', employee_export_data_viewset.EmployeeExportViewSet.as_view({'get': 'export_pdf'}), name='employee-export-pdf'),
 ]
 
+employee_document_routes=[
+    path('upload-documents/',EmployeeDocumentFileViewset.as_view({'post':'upload_documents'}),name='employee-upload-documents')
+]
+
 # Combine all routes under their respective paths
 urlpatterns = [
     path('external-scripts/', include(external_scripts_routes)),
@@ -199,5 +204,6 @@ urlpatterns = [
     path('termination-signatory/',include(termination_signatory_routes)),
     path('termination-approval/',include(termination_approval_routes)),
     path('employee-hierarchy/',include(employee_hierarchy_routes)),
-    path('employee-export-data/', include(employee_export_data_routes))
+    path('employee-export-data/', include(employee_export_data_routes)),
+    path('employee-document-uploads/',include(employee_document_routes))
 ]

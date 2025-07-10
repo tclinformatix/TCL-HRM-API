@@ -81,7 +81,7 @@ class DocumentRecieved(models.Model):
     status=models.CharField(max_length=50,choices=STATUS_CHOICES)
     document_upload_date = models.DateTimeField(auto_now_add=True)
     approved_at = models.DateTimeField(null=True, blank=True)
-    approved_by=models.ForeignKey(User,on_delete=models.CASCADE, related_name='approved_documents_received',)
+    approved_by=models.ForeignKey(User,on_delete=models.CASCADE, related_name='approved_documents_received',null=True,blank=True)
 
     class Meta:
         verbose_name="Document Recieved"
@@ -90,8 +90,9 @@ class DocumentRecieved(models.Model):
     def __str__(self):
         return f"{self.document_request} uploaded by {self.uploaded_by}"
 
-def document_upload_path(instance,filename):
-    return f'document_file/documents/{instance.employee_id}/{filename}'
+def document_upload_path(instance, filename):
+    """Generate upload path for document files"""
+    return f'document_file/documents/{instance.uploaded_by.id}/{filename}'
 
 class DocumentFile(models.Model):
     """Model for storing document files uploaded by employees"""
@@ -121,7 +122,9 @@ class DocumentFile(models.Model):
 class DocumentTag(models.Model):
     """Model for tagging documents to employee information models"""
     
-    document_received = models.ForeignKey(DocumentRecieved, on_delete=models.CASCADE, related_name='document_tags')
+    document_recieved=models.ForeignKey(DocumentRecieved,on_delete=models.CASCADE,null=True,blank=True)
+    document_file=models.ForeignKey(DocumentFile,on_delete=models.CASCADE,null=True,blank=True)
+    employee_id=models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE,null=True,blank=True)
     employee_work_info = models.ForeignKey(EmployeeWorkExperience, on_delete=models.CASCADE, null=True, blank=True)
     employee_educational_info = models.ForeignKey(EmployeeEducationalInformation, on_delete=models.CASCADE, null=True, blank=True)
     employee_other_documents=models.ForeignKey(EmployeeAdditionalDocuments,on_delete=models.CASCADE,null=True,blank=True)
@@ -135,7 +138,7 @@ class DocumentTag(models.Model):
     
     def __str__(self):
         if self.employee_work_info:
-            return f"{self.document_received} tagged to Work Info"
+            return f"{self.document_file} tagged to Work Info"
         elif self.employee_educational_info:
-            return f"{self.document_received} tagged to Educational Info"
-        return f"{self.document_received} - No tag"
+            return f"{self.document_file} tagged to Educational Info"
+        return f"{self.document_file} - No tag"

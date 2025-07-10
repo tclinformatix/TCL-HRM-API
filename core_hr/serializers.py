@@ -64,66 +64,6 @@ class DocumentRequestSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
     
-    def to_representation(self, instance):
-        """Customize the serialized representation"""
-        representation = super().to_representation(instance)
-        
-        # Add email notification fields if they exist on the instance
-        if hasattr(instance, 'email_notification_sent'):
-            representation['email_notification_sent'] = instance.email_notification_sent
-        else:
-            representation['email_notification_sent'] = False
-            
-        if hasattr(instance, 'email_message'):
-            representation['email_message'] = instance.email_message
-        else:
-            representation['email_message'] = ""
-        
-        return representation
-    
-    def validate_assigned_to(self, value):
-        """Validate that assigned employee exists"""
-        if value:
-            try:
-                EmployeeBasicInformation.objects.get(employee_id=value.employee_id)
-            except EmployeeBasicInformation.DoesNotExist:
-                raise serializers.ValidationError(
-                    _("Employee does not exist.")
-                )
-        return value
-    
-    def validate_document_type(self, value):
-        """Validate that document type exists"""
-        if value:
-            try:
-                DocumentType.objects.get(id=value.id)
-            except DocumentType.DoesNotExist:
-                raise serializers.ValidationError(
-                    _("Document type does not exist.")
-                )
-        return value
-    
-    def validate_document_category(self, value):
-        """Validate that document category exists"""
-        if value:
-            try:
-                DocumentCategory.objects.get(id=value.id)
-            except DocumentCategory.DoesNotExist:
-                raise serializers.ValidationError(
-                    _("Document category does not exist.")
-                )
-        return value
-    
-    def validate_requester(self, value):
-        """Validate that requester exists"""
-        if value:
-            try:
-                HRMUser.objects.get(id=value.id)
-            except HRMUser.DoesNotExist:
-                raise serializers.ValidationError(
-                    _("Requester does not exist.")
-                )
-        return value
 class DocumentRecievedSerializer(serializers.ModelSerializer):
 
     class Meta:
@@ -144,7 +84,7 @@ class DocumentTagSerializer(serializers.ModelSerializer):
 
     class Meta:
         model=DocumentTag
-        fields=['id','document_received','employee_work_info','employee_educational_info',
+        fields=['id','document_file','employee_work_info','employee_educational_info',
                 'employee_other_documents','tagged_by','notes']
         read_only_fields=['id','created_at']
 

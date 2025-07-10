@@ -1,7 +1,7 @@
 from rest_framework import viewsets, status, filters
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated,AllowAny
 from rest_framework.parsers import MultiPartParser, FormParser
 from django.shortcuts import get_object_or_404
 from django.http import HttpResponse, Http404
@@ -18,7 +18,7 @@ class DocumentFileViewSet(viewsets.ModelViewSet):
     
     queryset = DocumentFile.objects.all()
     serializer_class = DocumentFileSerializer
-    
+    permission_classes=[AllowAny]
     def perform_create(self, serializer):
         """Set uploaded_by to current user"""
         serializer.save(uploaded_by=self.request.user)
