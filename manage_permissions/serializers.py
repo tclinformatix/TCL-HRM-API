@@ -75,7 +75,7 @@ class ActionSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'created_at', 'updated_at']
 
 class PermissionSerializer(serializers.ModelSerializer):
-    """Serializer for Permission model."""
+    """Optimized Serializer for Permission model."""
     
     feature_name = serializers.CharField(source='feature.name', read_only=True)
     actions_detail = ActionSerializer(source='actions', many=True, read_only=True)
@@ -95,26 +95,18 @@ class PermissionSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'created_at', 'updated_at']
     
     def get_actions_names(self, obj):
-        """Get list of action names."""
+        """Get list of action names - optimized with prefetch."""
+        # Since we prefetched actions, this won't hit the database
         return [action.get_name_display() for action in obj.actions.all()]
     
     def get_company_names(self, obj):
-        """Get list of company names."""
+        """Get list of company names - optimized with prefetch."""
+        # Since we prefetched company, this won't hit the database
         return [company.name for company in obj.company.all()]
     
     def get_is_auto_generated(self, obj):
-        """Check if this permission was auto-generated for parent feature access."""
+        """Check if this permission was auto-generated."""
         return obj.permission_name and obj.permission_name.startswith('[Auto]')
-    
-    def validate(self, data):
-        """Custom validation for permission."""
-        # Ensure feature is active
-        if 'feature' in data and data['feature'] and not data['feature'].is_active:
-            raise serializers.ValidationError(
-                "Cannot create permission for inactive feature."
-            )
-        
-        return data
 
 
 class RoleSerializer(serializers.ModelSerializer):

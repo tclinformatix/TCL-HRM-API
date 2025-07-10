@@ -461,8 +461,14 @@ class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_permissions(self, request):
-        """Retrieves all permissions."""
-        permissions = Permission.objects.filter(is_active=True).order_by('feature__name', 'permission_name')
+        """Retrieves all permissions with optimized queries."""
+        permissions = Permission.objects.filter(is_active=True).select_related(
+            'feature' 
+        ).prefetch_related(
+            'actions', 
+            'company'  
+        ).order_by('feature__name', 'permission_name')
+        
         serializer = PermissionSerializer(permissions, many=True)
         self.log_action('READ', changes={'count': permissions.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
