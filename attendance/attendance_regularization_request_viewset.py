@@ -472,26 +472,29 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
 
                             overtime_hours = overtime_minutes / 60
                             working_hours = net_working_minutes / 60
+                            if working_hours > 0:
+                                standard_work_duration = (shift_end - shift_start).total_seconds() / 3600
+                                standard_work_hours = max(0, standard_work_duration - (work_shift.break_duration_minutes / 60))
+                                half_day_threshold = standard_work_hours / 2
+                                tolerance = 0.5
+                                if is_holiday:
+                                    attendance_status = "present"
+                                elif abs(working_hours - half_day_threshold) <= tolerance:
+                                    attendance_status = "half day"   
+                                elif attendance_record.check_in_time > shift_start + timedelta(minutes=work_shift.grace_period_minutes):
+                                    attendance_status = "late"
+                                
+                                
                         except:
                             print("No work schedule found for employee, using default calculation.")
                             overtime_hours = 0
                             working_hours = total_minutes / 60
+                            attendance_status = "present"
                         
                         attendance_record.workhours = working_hours
                         attendance_record.overtime_hours = overtime_hours
-                        if attendance_record.workhours > 0:
-                            standard_work_duration = (shift_end - shift_start).total_seconds() / 3600
-                            standard_work_hours = max(0, standard_work_duration - (work_shift.break_duration_minutes / 60))
-                            half_day_threshold = standard_work_hours / 2
-                            tolerance = 0.5
-                            if is_holiday:
-                                attendance_status = "present"
-                            elif abs(working_hours - half_day_threshold) <= tolerance:
-                                attendance_status = "half day"   
-                            elif attendance_record.check_in_time > shift_start + timedelta(minutes=work_shift.grace_period_minutes):
-                                attendance_status = "late"
-                            
-                            attendance_record.status = attendance_status
+                        attendance_record.status = attendance_status
+                        
                             
                     # Add regularization note
                     existing_notes = attendance_record.notes or ''
