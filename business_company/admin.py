@@ -368,7 +368,7 @@ class CompanyDepartmentAdmin(admin.ModelAdmin):
     def department_code_display(self,obj):
         if obj.department_code:
             return format_html(
-                '<code style="background: #f8f9fa; padding: 2px 6px; border-radius: 3px; '
+                '<code style="background: #34ebae; padding: 2px 6px; border-radius: 3px; '
                 'font-family: monospace; font-size: 12px;">{}</code>',
                 obj.department_code
             )
@@ -490,9 +490,143 @@ class CompanyDepartmentAdmin(admin.ModelAdmin):
                 
 @admin.register(Designation)
 class DesignationAdmin(admin.ModelAdmin):
-    list_display = ('company', 'title', 'department', 'created_at','designation_weight','is_management','is_executive')
-    search_fields = ('company__name', 'name', 'department__name')
-    list_filter = ('department__name', 'created_at','is_management','is_executive')
+    list_display = ['company', 'title', 'department', 'designation_code' ,'designation_weight','created_at','is_management','is_executive']
+    search_fields = ['company__name', 'name', 'department__name','designation_code']
+    list_filter = ['department__name', 'created_at','is_management','is_executive']
+    readonly_fields=[
+        'designation_code','created_at','updated_at'
+    ]
+    list_per_page=25
+    date_hierarchy='created_at'
+    actions=[
+        'regenerate_designation_codes',
+        'export_designation_data',
+    ]
+    
+    def designation_code_display(self,obj):
+        if obj.designation_code:
+            return format_html(
+                '<code style="background: #34ebae; padding: 2px 6px; border-radius: 3px; '
+                'font-family: monospace; font-size: 12px;">{}</code>',
+                obj.designation_code
+            )
+        return format_html('<em style="color: #6c757d;">Not generated</em>')
+    designation_code_display.short_description = 'Designation Code'
+    designation_code_display.admin_order_field = 'designation_code' 
+    
+    def regenerate_designation_codes(self,request,queryset):
+        """Regenerate Designation Codes for selected departments"""
+        success_count=0
+        error_count=0
+        errors=[]
+        
+        with transaction.atomic():
+            for designation in queryset:
+                try:
+                    old_code=designation.designation_code
+                    designation.regenerate_designation_code(force=True)
+                    success_count+=1
+                    self.message_user(
+                        request,
+                        f"Regenerated code for '{designation.title}': {old_code} → {designation.designation_code}",
+                        messages.SUCCESS
+                    )
+                except ValidationError as e:
+                    error_count += 1
+                    errors.append(f"{designation.title}: {str(e)}")
+        
+        if success_count>0:
+            self.message_user(
+                request,
+                f"Successfully regenerated {success_count} designation code(s).",
+                messages.SUCCESS
+            )
+        if error_count > 0:
+            for error in errors:
+                self.message_user(request, f"Error: {error}", messages.ERROR)
+    
+    regenerate_designation_codes.short_description = "Regenerate Designation codes for selected designation"
+    
+    def export_designation_data(self,request,queryset):
+        import csv
+        from django.http import HttpResponse
+        
+        response=HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="company_designations.csv"'
+        
+        writer = csv.writer(response)
+        writer.writerow([
+            'Designation Code', 'Designation Title', 'Company', 'Department','Designation Weight','Is Management','Is Executive' ,'Created At'
+        ])
+        for designation in queryset:
+            writer.writerow([
+                designation.designation_code,
+                designation.title,
+                designation.company.name,
+                designation.department.name,
+                designation.designation_weight,
+                designation.is_management,
+                designation.is_executive,
+                designation.created_at.strftime('%Y-%m-%d %H:%M:%S')
+            ])
+        
+        return response
+    export_designation_data.short_description="Export selected Designations as CSV"
+    
+    # Override methods
+    def get_queryset(self, request):
+        """Optimize queryset with select_related"""
+        return super().get_queryset(request).select_related('company')
+    
+    def save_model(self, request, obj, form, change):
+        """Custom save with user tracking and validation"""
+        try:
+            super().save_model(request, obj, form, change)
+            if not change:  # New object
+                self.message_user(
+                    request,
+                    f"Designation '{obj.title}' created successfully with code: {obj.designation_code}",
+                    messages.SUCCESS
+                )
+        except ValidationError as e:
+            self.message_user(
+                request,
+                f"Error saving designation: {str(e)}",
+                messages.ERROR
+            )
+            raise
+    
+    def delete_model(self, request, obj):
+        """Custom delete with confirmation message"""
+        designation_title = obj.title
+        designation_code = obj.designation_code
+        super().delete_model(request, obj)
+        self.message_user(
+            request,
+            f"Designation '{designation_title}' (Code: {designation_code}) deleted successfully.",
+            messages.WARNING
+        )
+    
+    def get_readonly_fields(self, request, obj=None):
+        """Dynamic readonly fields based on user permissions"""
+        readonly = list(self.readonly_fields)
+           
+        return readonly
+    
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        """Customize foreign key fields"""
+        if db_field.name == "company":
+            # Optionally filter companies based on user permissions
+            # kwargs["queryset"] = Company.objects.filter(is_active=True)
+            pass
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+    
+    class Media:
+        css = {
+            'all': ()
+        }
+        js = ()
+    
 
 @admin.register(Holiday)
 class HolidayAdmin(admin.ModelAdmin):

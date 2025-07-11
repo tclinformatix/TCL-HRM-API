@@ -603,6 +603,20 @@ class CompanyDepartment(models.Model):
             models.Index(fields=['company', 'location']),
         ]
         ordering=['-pk']
+
+def generate_designation_code(company_pk,department_pk,designation_title):
+    """Generate a unique designation code"""
+    # Take first 3 characters of location name (uppercase)
+    designation_prefix = designation_title[:3].upper()
+    
+    # Generate a shorter unique identifier using uuid4 (first 8 characters)
+    unique_id = str(uuid.uuid4())[:8].upper()
+    
+    # Combine with company primary key
+    generated_code = f"{designation_prefix}-{unique_id}-{company_pk}-{department_pk}"
+    
+    return generated_code
+
 class Designation(models.Model):
     """Job Designation/titles in the company"""
     company = models.ForeignKey(Company, on_delete=models.CASCADE)
@@ -617,12 +631,118 @@ class Designation(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
-    class Meta:
-        verbose_name_plural = "Designations"
-        ordering=['designation_weight']
+    designation_code=models.CharField(max_length=20,unique=True,null=True,blank=True)
     
+    def _generate_unique_designation_code(self, max_attempts=10):
+        """
+        Generate a unique designation code with retry logic
+        
+        Args:
+            max_attempts (int): Maximum number of attempts to generate unique code
+            
+        Returns:
+            str: Unique location code
+            
+        Raises:
+            ValidationError: If unable to generate unique code after max attempts
+        """
+        if not self.company_id:
+            raise ValidationError(message="Company must be set before generating designation code")
+        if not self.department.pk:
+            raise ValidationError(message="Department must be set before generating designation code")
+        if not self.title:
+            raise ValidationError("Designation title must be set before generating designation code")
+        
+        collision_codes = []  # Track collisions for debugging
+        
+        for attempt in range(max_attempts):
+            try:
+                potential_code = generate_designation_code(
+                    company_pk=self.company.pk, department_pk=self.department.pk,
+                    designation_title=self.title
+                )
+                
+                # Check if this code already exists (excluding current instance if updating)
+                existing_query = Designation.objects.filter(designation_code=potential_code)
+                if self.pk:  # If updating existing record, exclude self
+                    existing_query = existing_query.exclude(pk=self.pk)
+                
+                if not existing_query.exists():
+                    return potential_code
+                
+                # Code collision detected
+                collision_codes.append(potential_code)
+                
+            except Exception as e:
+                continue
+        
+        # If we've exhausted all attempts, raise a validation error
+        error_msg = (
+            f"Unable to generate unique designation code after {max_attempts} attempts. "
+            f"Collision codes: {collision_codes}. "
+            f"Consider increasing max_attempts or reviewing the code generation logic."
+        )
+        raise ValidationError(error_msg)
+    
+    def save(self, *args, **kwargs):
+        # Generate designation code if it doesn't exist
+        if not self.designation_code:
+            try:
+                self.designation_code = self._generate_unique_designation_code()
+            except ValidationError as e:
+                raise
+        super().save(*args, **kwargs)
+    
+    def regenerate_designation_code(self, max_attempts=10, force=False):
+        """
+        Method to regenerate designation code if needed
+        
+        Args:
+            max_attempts (int): Maximum number of attempts to generate unique code
+            force (bool): Whether to regenerate even if designation_code already exists
+            
+        Returns:
+            str: The new designation code
+            
+        Raises:
+            ValidationError: If unable to generate unique code
+        """
+        if self.designation_code and not force:
+            return self.designation_code
+        
+        old_code = self.designation_code
+        try:
+            self.designation_code = self._generate_unique_designation_code(max_attempts=max_attempts)
+            self.save()
+                
+            return self.designation_code
+            
+        except ValidationError as e:
+            # Restore old code if regeneration failed
+            self.designation_code = old_code
+            raise
+    
+    def clean(self):
+        """Custom validation"""
+        super().clean()
+        
+        # Validate that we can generate a location code
+        if not self.designation_code and self.company.pk and self.title:
+            try:
+                # This is just a test - we don't actually save the generated code here
+                self._generate_unique_designation_code(max_attempts=3)
+            except ValidationError as e:
+                raise ValidationError({'location_code': str(e)})
+            
+    class Meta:
+        verbose_name_plural = "Company Designations"
+        ordering=['-designation_weight']
+        indexes=[
+            models.Index(fields=['designation_code'])
+        ]
+        
     def __str__(self):
-        return f"{self.title} ({self.company.name})"
+        return f"{self.title} -{self.department.name}-({self.company.name})"
     
 
 class Holiday(models.Model):
