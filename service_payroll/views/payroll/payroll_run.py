@@ -217,7 +217,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 overtime_taxable = calc_data.get('overtime_taxable', True)
                 bonus_taxable = calc_data.get('bonus_taxable', True)
                 employee_ids = calc_data.get('employee_ids', [])
-                generate_excel_file = calc_data.get('generate_excel_file',True)
+
+                #Dont show this in frontend
+                generate_excel_file = calc_data.get('generate_excel_file',False)
 
                 # Get employees to calculate
                 employee_filter = Q(
