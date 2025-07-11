@@ -81,37 +81,46 @@ class AuditLogMixin:
 class HierarchicalPermissionMixin:
     """Mixin to handle hierarchical permission logic"""
 
-    def get_feature_hierarchy(self,super_user=False,features_name = []):
+    def get_feature_hierarchy(self, super_user=False, features_name=[]):
         """Get the hierarchy of features starting from a given feature"""
         hierarchy = {}
-        
         all_features = Feature.objects.filter(is_active=True)
+        
         for feature in all_features:
+            has_permission = super_user or feature.name in features_name
+
             if feature.parent_feature is None:
-                # This is a root feature
-                hierarchy[feature.name] = {
-                    'id': feature.id,
-                    'label': feature.description,
-                    'has_permission':True if (super_user or feature.name in features_name) else False,
-                    'children': [],
-                }
-            else:
-                # This is a child feature
-                parent_name = feature.parent_feature.name
-                if parent_name not in hierarchy:
-                    hierarchy[parent_name] = {
-                        'id': feature.parent_feature.id,
-                        'label': feature.parent_feature.description,
-                        'has_permission':True if (super_user or feature.name in features_name) else False,
+                # Root feature
+                if feature.name not in hierarchy:
+                    hierarchy[feature.name] = {
+                        'id': feature.id,
+                        'label': feature.description,
+                        'has_permission': has_permission,
                         'children': [],
                     }
+            else:
+                parent_name = feature.parent_feature.name
+                parent_id = feature.parent_feature.id
+                parent_label = feature.parent_feature.description
+                parent_permission = super_user or parent_name in features_name
+
+                # Create parent if not already in hierarchy
+                if parent_name not in hierarchy:
+                    hierarchy[parent_name] = {
+                        'id': parent_id,
+                        'label': parent_label,
+                        'has_permission': parent_permission,
+                        'children': [],
+                    }
+
+                # Append the current feature as child
                 hierarchy[parent_name]['children'].append({
                     'id': feature.id,
                     'name': feature.name,
-                    'has_permission':True if (super_user or feature.name in features_name) else False,
+                    'has_permission': has_permission,
                     'label': feature.description,
                 })
-        
+
         return hierarchy
     
     def get_parent_features(self, feature):
