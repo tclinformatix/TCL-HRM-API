@@ -4,7 +4,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django.db import transaction, IntegrityError
-from django.db.models import Q,Exists,OuterRef
+from django.db.models import Q,Exists,OuterRef,Prefetch
 from django.utils import timezone
 from datetime import datetime
 from collections import defaultdict
@@ -20,7 +20,7 @@ from .serializers import (
 )
 from business_company.models import Company
 from audit.models import CRUDLog
-
+from system_manager.utils import PrivateUserData
 
 class AuditLogMixin:
     """Mixin to add audit logging functionality to viewsets"""
@@ -247,7 +247,7 @@ class FeatureViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     
     queryset = Feature.objects.all()
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [IsAuthenticated]
 
     @staticmethod
     def create_feature_bulk(name, label, parent=None):
@@ -322,7 +322,7 @@ class FeatureViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({'error': 'Feature name must be unique'}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
-    @action(detail=False,methods=['POST'],url_name='bulk-create',url_path='bulk-create')
+    @action(detail=False,methods=['POST'],url_name='bulk-create',url_path='bulk-create',permission_classes=[permissions.AllowAny])
     def bulk_create(self,request):
         feature_data = request.data
         if feature_data:
@@ -385,7 +385,7 @@ class ActionViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     
     queryset = Action.objects.all()
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_actions(self, request):
@@ -457,12 +457,13 @@ class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     
     queryset = Permission.objects.all()
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_permissions(self, request):
         """Retrieves all permissions with optimized queries."""
-        permissions = Permission.objects.filter(is_active=True).select_related(
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        permissions = Permission.objects.filter(is_active=True,company__in=companies).select_related(
             'feature' 
         ).prefetch_related(
             'actions', 
@@ -577,7 +578,7 @@ class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     
     queryset = Role.objects.all()
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_roles(self, request):
@@ -647,23 +648,33 @@ class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
         except Role.DoesNotExist:
             return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
     
+   # Optimized API View Method
     @action(detail=True, methods=['GET'], url_path='permissions', url_name='permissions')
     def get_role_permissions(self, request, pk=None):
-        """Gets all permissions for a specific role."""
+        """Gets all permissions for a specific role - OPTIMIZED VERSION."""
         try:
-            role = Role.objects.get(pk=pk)
-            role_permissions = RolePermission.objects.filter(role=role)
+            role = Role.objects.select_related().prefetch_related(
+                Prefetch(
+                    'role_permissions__permission',
+                    queryset=Permission.objects.select_related('feature').prefetch_related(
+                        'actions',
+                        'company'
+                    )
+                )
+            ).get(pk=pk)
             
-            permissions_data = []
-            for rp in role_permissions:
-                for permission in rp.permission.all():
-                    permissions_data.append(PermissionSerializer(permission).data)
+            permissions = []
+            for rp in role.role_permissions.all():
+                permissions.extend(rp.permission.all())
+            
+            permissions_data = PermissionSerializer(permissions, many=True).data
             
             self.log_action('read', role, changes={'operation': 'get_permissions'})
             return Response({
                 'role': RoleSerializer(role).data,
                 'permissions': permissions_data
             }, status=status.HTTP_200_OK)
+            
         except Role.DoesNotExist:
             return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -675,7 +686,7 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
     """
     
     queryset = RolePermission.objects.all()
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_role_permissions(self, request):
@@ -1060,7 +1071,7 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
     """
     
     queryset = UserRole.objects.all()
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_user_roles(self, request):
@@ -1632,7 +1643,7 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
     Provides comprehensive permission checking functionality with hierarchical support.
     """
     
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['POST'], url_path='check-permission', url_name='check-permission')
     def check_user_permission(self, request):
