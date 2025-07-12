@@ -30,6 +30,7 @@ from ..serializers import (
 from ..audit_utils import AuditLogMixin
 import json,os
 from business_company.models import Company
+from system_manager.utils import PrivateUserData
 
 
 class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -38,13 +39,13 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self):
-        return EmployeeBasicInformation.objects.all()
-    
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return EmployeeBasicInformation.objects.filter(employee_company__in=companies,employee_working_location__in=locations)
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employees"""
-        queryset = self.get_queryset()
+        queryset = self.get_queryset(request)
         company_id = request.query_params.get('company_id')
 
         if company_id:
@@ -162,7 +163,10 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         """Delete an employee"""
         try:
             employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
-            
+            logged_in_user = request.user
+            print(logged_in_user.employee_id)
+            if employee.employee_id == logged_in_user.employee_id:
+                return Response({"error": "You cannot delete your own account."}, status=status.HTTP_403_FORBIDDEN)
             # Get data for logging before deleting
             employee_data = EmployeeBasicInformationSerializer(employee,context={'request': request}).data
             
@@ -251,13 +255,14 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self):
-        return EmployeePersonalInformation.objects.all()
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return EmployeePersonalInformation.objects.filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
     
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee personal information"""
-        queryset = self.get_queryset()
+        queryset = self.get_queryset(request)
         serializer = EmployeePersonalInformationSerializer(queryset, many=True)
         
         # Log the read action
@@ -374,13 +379,14 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self):
-        return EmployeeEducationalInformation.objects.all()
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return EmployeeEducationalInformation.objects.filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
     
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee educational information"""
-        queryset = self.get_queryset()
+        queryset = self.get_queryset(request)
         serializer = EmployeeEducationalInformationSerializer(queryset, many=True,context={'request': request})
         
         # Log the read action
@@ -526,13 +532,14 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self):
-        return EmployeeWorkExperience.objects.all()
-    
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return EmployeeWorkExperience.objects.filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
+
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee work experience information"""
-        queryset = self.get_queryset()
+        queryset = self.get_queryset(request)
         serializer = EmployeeWorkExperienceSerializer(queryset, many=True,context={'request': request})
         
         # Log the read action
@@ -654,14 +661,15 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     ViewSet for managing employee nationality information.
     """
     permission_classes = [IsAuthenticated]
-    
-    def get_queryset(self):
-        return EmployeeNationalityInformation.objects.all()
-    
+
+    def get_queryset(self, request):
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
+        return EmployeeNationalityInformation.objects.filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
+
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee nationality information"""
-        queryset = self.get_queryset()
+        queryset = self.get_queryset(request)
         serializer = EmployeeNationalityInformationSerializer(queryset, many=True,context={'request': request})
         
         # Log the read action
@@ -794,13 +802,14 @@ class EmployeeContactInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self):
-        return EmployeeContactInformation.objects.all()
-    
+    def get_queryset(self, request):
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
+        return EmployeeContactInformation.objects.filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
+
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee contact information"""
-        queryset = self.get_queryset()
+        queryset = self.get_queryset(request)
         serializer = EmployeeContactInformationSerializer(queryset, many=True)
         
         # Log the read action
@@ -915,14 +924,15 @@ class EmployeeMedicalHistoryViewSet(AuditLogMixin, viewsets.ViewSet):
     ViewSet for managing employee medical history.
     """
     permission_classes = [IsAuthenticated]
-    
-    def get_queryset(self):
-        return EmployeeMedicalHistory.objects.all()
-    
+
+    def get_queryset(self, request):
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
+        return EmployeeMedicalHistory.objects.filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
+
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee medical history"""
-        queryset = self.get_queryset()
+        queryset = self.get_queryset(request)
         serializer = EmployeeMedicalHistorySerializer(queryset, many=True)
         
         # Log the read action
@@ -1038,14 +1048,15 @@ class EmployeePoliceCaseInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     ViewSet for managing employee police case information.
     """
     permission_classes = [IsAuthenticated]
-    
-    def get_queryset(self):
-        return EmployeePoliceCaseInformation.objects.all()
-    
+
+    def get_queryset(self, request):
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
+        return EmployeePoliceCaseInformation.objects.filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
+
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee police case information"""
-        queryset = self.get_queryset()
+        queryset = self.get_queryset(request)
         serializer = EmployeePoliceCaseInformationSerializer(queryset, many=True)
         
         # Log the read action
@@ -1161,14 +1172,15 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     ViewSet for managing employee bank information.
     """
     permission_classes = [IsAuthenticated]
-    
-    def get_queryset(self):
-        return EmployeeBankInformation.objects.all()
-    
+
+    def get_queryset(self, request):
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
+        return EmployeeBankInformation.objects.filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
+
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee bank information"""
-        queryset = self.get_queryset()
+        queryset = self.get_queryset(request)
         serializer = EmployeeBankInformationSerializer(queryset, many=True)
         
         # Log the read action
