@@ -19,7 +19,7 @@ class BulkEmployeeAddViewset(AuditLogMixin,viewsets.ViewSet):
     
     def get_queryset(self):
         return EmployeeBasicInformation.objects.select_related(
-            'employee_company','employee_appointment_location','employee_working_location','employee_working_location','employee_designation'
+            'employee_company','employee_appointment_location','employee_working_location','employee_designation','employee_department'
         )
     
     @action(detail=False,methods=['get'])
