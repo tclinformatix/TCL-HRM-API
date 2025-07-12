@@ -25,6 +25,7 @@ from .serializers import (
     EmployeeLeaveBalanceSerializer
 )
 from .audit_utils import AuditLogMixin
+from system_manager.utils import PrivateUserData
 
 class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -32,13 +33,14 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self):
-        return CompanyLeavePolicy.objects.all()
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return CompanyLeavePolicy.objects.filter(company__in=companies)
     
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave policies"""
-        queryset = self.get_queryset()
+        queryset = self.get_queryset(request)
         
         # Filter by company if provided
         company_id = request.query_params.get('company_id', None)
@@ -160,13 +162,14 @@ class CompanyLeaveSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self):
-        return CompanyLeaveSignatoryLayer.objects.all()
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return CompanyLeaveSignatoryLayer.objects.filter(company_leave_policy__company__in=companies)
     
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all signatory layers"""
-        queryset = self.get_queryset()
+        queryset = self.get_queryset(request)
         
         # Filter by policy if provided
         policy_id = request.query_params.get('policy_id', None)
@@ -288,13 +291,14 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self):
-        return LeaveRequest.objects.all()
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return LeaveRequest.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations)
     
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave requests"""
-        queryset = self.get_queryset()
+        queryset = self.get_queryset(request)
         
         # Support various filters
         company_id = request.query_params.get('company_id', None)
@@ -561,13 +565,14 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self):
-        return LeaveRequestApproval.objects.all()
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return LeaveRequestApproval.objects.filter(leave_request__employee__employee_company__in=companies,leave_request__employee__employee_working_location__in=locations)
     
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave approvals"""
-        queryset = self.get_queryset()
+        queryset = self.get_queryset(request)
         
         # Filter by request if provided
         request_id = request.query_params.get('request_id', None)
@@ -793,13 +798,14 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self):
-        return EmployeeLeaveBalance.objects.all()
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return EmployeeLeaveBalance.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations)
     
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave balances (admin function)"""
-        queryset = self.get_queryset()
+        queryset = self.get_queryset(request)
         
         # Filter options
         employee_id = request.query_params.get('employee_id', None)
