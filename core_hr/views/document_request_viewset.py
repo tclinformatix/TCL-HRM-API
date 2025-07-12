@@ -9,6 +9,9 @@ from datetime import timedelta
 from django.db import transaction
 from audit.utils import AuditLogMixin
 from rest_framework.permissions import AllowAny
+from notification.service import NotificationService
+from notification.models import Notification
+
 
 
 class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
@@ -36,6 +39,21 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
                     record_id=str(document_request.id),
                     changes=serializer.data
                 )
+
+
+                notification = Notification.objects.create(
+                        title=f"New Document Request: {document_request.document_type}",
+                        description=f"A new document request has been created by {document_request.requester}",
+                        notification_type='info'
+                    )
+                service=NotificationService()
+                try:
+
+                    if document_request.assigned_to:
+                        service.send_to_user(notification, document_request.assigned_to)
+                        return Response(f"Creation notification sent to assigned user for document request {document_request.id}")       
+                except Exception as e:
+                    return Response(f"Failed to send notification for document request {document_request.id}: {e}")
                 
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
