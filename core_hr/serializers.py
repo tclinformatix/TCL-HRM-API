@@ -51,16 +51,14 @@ class DocumentTypeSerializer(serializers.ModelSerializer):
 
 
 class DocumentRequestSerializer(serializers.ModelSerializer):
-    email_notification_sent = serializers.BooleanField(read_only=True, default=False)
-    email_message = serializers.CharField(read_only=True, default="")
+
     
     class Meta:
         model = DocumentRequest
         fields = [
             'id', 'requester', 'document_type', 'document_category',
             'assigned_to', 'request_description', 'purpose',
-            'priority', 'submission_deadline', 'created_at', 'updated_at',
-            'email_notification_sent', 'email_message'
+            'priority', 'submission_deadline', 'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
     

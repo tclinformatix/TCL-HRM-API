@@ -1,7 +1,7 @@
 from django.db import models
 from employee.models import EmployeeBasicInformation,EmployeeEducationalInformation,EmployeeWorkExperience,EmployeeAdditionalDocuments
 from django.contrib.auth import get_user_model
-
+from authentication.models import HRMUser
 User=get_user_model()
 
 class DocumentCategory(models.Model):
@@ -51,7 +51,7 @@ class DocumentRequest(models.Model):
     document_type = models.ForeignKey(DocumentType, on_delete=models.CASCADE,related_name='request_document_type')
     document_category = models.ForeignKey(DocumentCategory, on_delete=models.CASCADE,related_name='request_document_type')
     assigned_to = models.ForeignKey(
-        EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, related_name='assigned_requests')
+        HRMUser, on_delete=models.SET_NULL, null=True, blank=True, related_name='assigned_requests')
     request_description = models.TextField(blank=True, null=True)
     purpose = models.CharField(max_length=255, help_text="Purpose of the document request")
     priority = models.CharField(max_length=10, choices=PRIORITY_CHOICES, default='medium')

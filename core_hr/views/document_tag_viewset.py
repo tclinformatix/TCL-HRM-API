@@ -34,7 +34,7 @@ class DocumentTagViewSet(viewsets.ModelViewSet):
             # Create new EmployeeAdditionalDocuments record
             employee_additional_doc = EmployeeAdditionalDocuments.objects.create(
                 employee_id=employee,
-                document=document_file.document_file  # Assuming DocumentFile has a file field
+                document=document_file.document_file  
             )
 
             tagged_by_user = request.user if request.user.is_authenticated else None
@@ -111,19 +111,18 @@ class DocumentTagViewSet(viewsets.ModelViewSet):
     def tag_to_educational_info(self, request):
         """Tag document(s) to employee educational information certificate fields"""
         document_file_ids = request.data.get('document_file_ids', [])
-        document_file_id = request.data.get('document_file_id')  # Support single document too
+        document_file_id = request.data.get('document_file_id')  
         employee_id = request.data.get('employee_id')
-        certificate_types = request.data.get('certificate_types', [])  # ['ssc', 'hsc', 'bachelor']
-        certificate_type = request.data.get('certificate_type')  # 'bachelor' for single
+        certificate_types = request.data.get('certificate_types', [])  
+        certificate_type = request.data.get('certificate_type') 
         institution_name = request.data.get('institution_name', 'Default Institution')
         highest_degree = request.data.get('highest_degree', 'Bachelor')
         notes = request.data.get('notes', '')
 
-        # Handle both single document and multiple documents
+
         if document_file_id and not document_file_ids:
             document_file_ids = [document_file_id]
         
-        # Handle both single certificate_type and multiple certificate_types
         if certificate_type and not certificate_types:
             certificate_types = [certificate_type]
 
@@ -133,16 +132,13 @@ class DocumentTagViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # If no certificate types specified, return error
         if not certificate_types:
             return Response(
                 {'error': 'certificate_types (or certificate_type) is required'}, 
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # Ensure we have certificate_type for each document
         if len(certificate_types) < len(document_file_ids):
-            # Extend certificate_types by repeating the last one
             last_cert_type = certificate_types[-1] if certificate_types else 'bachelor'
             certificate_types.extend([last_cert_type] * (len(document_file_ids) - len(certificate_types)))
 
@@ -161,15 +157,12 @@ class DocumentTagViewSet(viewsets.ModelViewSet):
         field_updates = {}
 
         with transaction.atomic():
-            # Get tagged_by user for all documents
             tagged_by_user = request.user if request.user.is_authenticated else None
             if not tagged_by_user:
-                # For testing - get any HRMUser or create one
                 from django.contrib.auth import get_user_model
                 User = get_user_model()
                 tagged_by_user = User.objects.first()
 
-            # Get or create EmployeeEducationalInformation record
             employee_edu_info, created = EmployeeEducationalInformation.objects.get_or_create(
                 employee_id=employee,
                 defaults={
@@ -178,7 +171,6 @@ class DocumentTagViewSet(viewsets.ModelViewSet):
                 }
             )
 
-            # Process each document and create tags
             for index, doc_file_id in enumerate(document_file_ids):
                 document_file = get_object_or_404(DocumentFile, id=doc_file_id)
                 cert_type = certificate_types[index].lower()
