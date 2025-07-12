@@ -4,7 +4,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django.db import transaction, IntegrityError
-from django.db.models import Q,Exists,OuterRef
+from django.db.models import Q,Exists,OuterRef,Prefetch
 from django.utils import timezone
 from datetime import datetime
 from collections import defaultdict
@@ -20,7 +20,7 @@ from .serializers import (
 )
 from business_company.models import Company
 from audit.models import CRUDLog
-
+from system_manager.utils import PrivateUserData
 
 class AuditLogMixin:
     """Mixin to add audit logging functionality to viewsets"""
@@ -81,37 +81,46 @@ class AuditLogMixin:
 class HierarchicalPermissionMixin:
     """Mixin to handle hierarchical permission logic"""
 
-    def get_feature_hierarchy(self,super_user=False,features_name = []):
+    def get_feature_hierarchy(self, super_user=False, features_name=[]):
         """Get the hierarchy of features starting from a given feature"""
         hierarchy = {}
-        
         all_features = Feature.objects.filter(is_active=True)
+        
         for feature in all_features:
+            has_permission = super_user or feature.name in features_name
+
             if feature.parent_feature is None:
-                # This is a root feature
-                hierarchy[feature.name] = {
-                    'id': feature.id,
-                    'label': feature.description,
-                    'has_permission':True if (super_user or feature.name in features_name) else False,
-                    'children': [],
-                }
-            else:
-                # This is a child feature
-                parent_name = feature.parent_feature.name
-                if parent_name not in hierarchy:
-                    hierarchy[parent_name] = {
-                        'id': feature.parent_feature.id,
-                        'label': feature.parent_feature.description,
-                        'has_permission':True if (super_user or feature.name in features_name) else False,
+                # Root feature
+                if feature.name not in hierarchy:
+                    hierarchy[feature.name] = {
+                        'id': feature.id,
+                        'label': feature.description,
+                        'has_permission': has_permission,
                         'children': [],
                     }
+            else:
+                parent_name = feature.parent_feature.name
+                parent_id = feature.parent_feature.id
+                parent_label = feature.parent_feature.description
+                parent_permission = super_user or parent_name in features_name
+
+                # Create parent if not already in hierarchy
+                if parent_name not in hierarchy:
+                    hierarchy[parent_name] = {
+                        'id': parent_id,
+                        'label': parent_label,
+                        'has_permission': parent_permission,
+                        'children': [],
+                    }
+
+                # Append the current feature as child
                 hierarchy[parent_name]['children'].append({
                     'id': feature.id,
                     'name': feature.name,
-                    'has_permission':True if (super_user or feature.name in features_name) else False,
+                    'has_permission': has_permission,
                     'label': feature.description,
                 })
-        
+
         return hierarchy
     
     def get_parent_features(self, feature):
@@ -247,7 +256,7 @@ class FeatureViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     
     queryset = Feature.objects.all()
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [IsAuthenticated]
 
     @staticmethod
     def create_feature_bulk(name, label, parent=None):
@@ -322,7 +331,7 @@ class FeatureViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({'error': 'Feature name must be unique'}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
-    @action(detail=False,methods=['POST'],url_name='bulk-create',url_path='bulk-create')
+    @action(detail=False,methods=['POST'],url_name='bulk-create',url_path='bulk-create',permission_classes=[permissions.AllowAny])
     def bulk_create(self,request):
         feature_data = request.data
         if feature_data:
@@ -385,7 +394,7 @@ class ActionViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     
     queryset = Action.objects.all()
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_actions(self, request):
@@ -457,12 +466,19 @@ class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     
     queryset = Permission.objects.all()
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_permissions(self, request):
-        """Retrieves all permissions."""
-        permissions = Permission.objects.filter(is_active=True).order_by('feature__name', 'permission_name')
+        """Retrieves all permissions with optimized queries."""
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        permissions = Permission.objects.filter(is_active=True,company__in=companies).select_related(
+            'feature' 
+        ).prefetch_related(
+            'actions', 
+            'company'  
+        ).order_by('feature__name', 'permission_name')
+        
         serializer = PermissionSerializer(permissions, many=True)
         self.log_action('READ', changes={'count': permissions.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -571,7 +587,7 @@ class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     
     queryset = Role.objects.all()
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_roles(self, request):
@@ -641,25 +657,141 @@ class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
         except Role.DoesNotExist:
             return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
     
+   
     @action(detail=True, methods=['GET'], url_path='permissions', url_name='permissions')
     def get_role_permissions(self, request, pk=None):
-        """Gets all permissions for a specific role."""
         try:
-            role = Role.objects.get(pk=pk)
-            role_permissions = RolePermission.objects.filter(role=role)
+            # Single optimized query to get role data
+            role_data = Role.objects.filter(pk=pk).values(
+                'id', 'name', 'description', 'is_active', 'is_system_role',
+                'created_at', 'updated_at'
+            ).first()
             
-            permissions_data = []
-            for rp in role_permissions:
-                for permission in rp.permission.all():
-                    permissions_data.append(PermissionSerializer(permission).data)
+            if not role_data:
+                return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
             
-            self.log_action('read', role, changes={'operation': 'get_permissions'})
+            # Single optimized query to get all permission data for the role
+            # This replaces the double loop and eliminates N+1 queries
+            permissions_query = Permission.objects.filter(
+                role_permissions__role_id=pk,
+                is_active=True
+            ).select_related('feature').values(
+                'id',
+                'permission_name', 
+                'description',
+                'is_active',
+                'created_at',
+                'updated_at',
+                'feature__id',
+                'feature__name',
+                'feature__description',
+                'feature__parent_feature__id',
+                'feature__parent_feature__name',
+                'feature__is_active'
+            ).distinct()
+            
+            permissions_list = list(permissions_query)
+            
+            if not permissions_list:
+                self.log_action('read', changes={
+                    'role_id': pk,
+                    'permissions_count': 0,
+                    'operation': 'get_permissions_optimized'
+                })
+                
+                return Response({
+                    'role': role_data,
+                    'permissions': []
+                }, status=status.HTTP_200_OK)
+            
+            permission_ids = [p['id'] for p in permissions_list]
+            
+            # Get actions for all permissions in two efficient queries
+            # Using separate queries to avoid cartesian product performance issues
+            actions_query = Permission.objects.filter(
+                id__in=permission_ids
+            ).values(
+                'id', 'actions__id', 'actions__name'
+            ).exclude(actions__isnull=True).order_by('id', 'actions__name')
+            
+            companies_query = Permission.objects.filter(
+                id__in=permission_ids
+            ).values(
+                'id', 'company__id', 'company__name'
+            ).exclude(company__isnull=True).order_by('id', 'company__name')
+            
+            # Build efficient lookup dictionaries using defaultdict for better performance
+            from collections import defaultdict
+            
+            actions_lookup = defaultdict(list)
+            for action in actions_query:
+                actions_lookup[action['id']].append({
+                    'id': action['actions__id'],
+                    'name': action['actions__name'],
+                    'display_name': dict(Action.CHOICE_LIST).get(action['actions__name'], action['actions__name'])
+                })
+            
+            companies_lookup = defaultdict(list)
+            for company in companies_query:
+                companies_lookup[company['id']].append({
+                    'id': company['company__id'],
+                    'name': company['company__name']
+                })
+            
+            # Assemble final response data efficiently
+            permissions_response = []
+            for perm in permissions_list:
+                perm_id = perm['id']
+                
+                # Build parent feature data if exists
+                parent_feature = None
+                if perm['feature__parent_feature__id']:
+                    parent_feature = {
+                        'id': perm['feature__parent_feature__id'],
+                        'name': perm['feature__parent_feature__name']
+                    }
+                
+                permissions_response.append({
+                    'id': perm_id,
+                    'permission_name': perm['permission_name'],
+                    'description': perm['description'],
+                    'is_active': perm['is_active'],
+                    'created_at': perm['created_at'],
+                    'updated_at': perm['updated_at'],
+                    'feature': {
+                        'id': perm['feature__id'],
+                        'name': perm['feature__name'],
+                        'description': perm['feature__description'],
+                        'is_active': perm['feature__is_active'],
+                        'parent_feature': parent_feature
+                    },
+                    'actions': actions_lookup[perm_id],
+                    'company': companies_lookup[perm_id]
+                })
+            
+            # Log the operation
+            self.log_action('read', changes={
+                'role_id': pk,
+                'role_name': role_data['name'],
+                'permissions_count': len(permissions_response),
+                'operation': 'get_permissions_highly_optimized'
+            })
+            
             return Response({
-                'role': RoleSerializer(role).data,
-                'permissions': permissions_data
+                'role': role_data,
+                'permissions': permissions_response,
+                'total_permissions': len(permissions_response)
             }, status=status.HTTP_200_OK)
-        except Role.DoesNotExist:
-            return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
+            
+        except Exception as e:
+            # Log error for debugging
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Failed to get role permissions for role {pk}: {str(e)}", exc_info=True)
+            
+            return Response({
+                'error': 'Role not found or internal error occurred'
+            }, status=status.HTTP_404_NOT_FOUND)
 
 
 class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewSet):
@@ -669,7 +801,7 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
     """
     
     queryset = RolePermission.objects.all()
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_role_permissions(self, request):
@@ -685,7 +817,6 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
         # Input validation
         role_id = request.data.get('role_id')
         permission_ids = request.data.get('permission_ids', [])
-        force_override = request.data.get('force_override', False)
         
         # Validate required fields
         if not role_id:
@@ -728,42 +859,17 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                     'error': 'Invalid permissions',
                     'details': f'Invalid or inactive permission IDs: {missing_ids}'
                 }, status=status.HTTP_400_BAD_REQUEST)
-            
-            # Check for existing role permission and conflicts
-            try:
-                existing_role_permission = RolePermission.objects.get(role=role)
-                
-                # Check for existing permissions (conflicts)
-                existing_permission_ids = set(
-                    existing_role_permission.permission.values_list('id', flat=True)
-                )
-                new_permission_ids = set(permission_ids)
-                conflicts = existing_permission_ids.intersection(new_permission_ids)
-                
-                if conflicts and not force_override:
-                    conflicting_permissions = Permission.objects.filter(
-                        id__in=conflicts
-                    ).values_list('permission_name', 'feature__name')
-                    
-                    conflict_details = [
-                        f"{name or feature_name}" for name, feature_name in conflicting_permissions
-                    ]
-                    
-                    return Response({
-                        'error': 'Permission conflicts detected',
-                        'conflicts': conflict_details,
-                        'suggestion': 'Use force_override=true to add permissions anyway'
-                    }, status=status.HTTP_409_CONFLICT)
-                    
-            except RolePermission.DoesNotExist:
-                existing_role_permission = None
+        
             
             with transaction.atomic():
-                # Create or get role permission
-                role_permission, created = RolePermission.objects.get_or_create(
-                    role=role,
-                    defaults={'granted_by': request.user}
-                )
+                # Create or get role 
+                try:
+                    role_permission = RolePermission.objects.get(role=role)
+                except:
+                    role_permission = RolePermission.objects.create(
+                        role=role,
+                        granted_by=request.user
+                    )
                 
                 # Add main permissions using bulk operation
                 role_permission.permission.add(*permissions)
@@ -812,14 +918,13 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                                 logger.warning(f"Failed to create auto parent permission for role: {str(e)}")
                 
                 # Log the operation
-                self.log_action('CREATE' if created else 'UPDATE', role_permission, {
+                self.log_action('CREATE', role_permission, {
                     'role_id': role_id,
                     'role_name': role.name,
                     'permission_ids': permission_ids,
                     'permissions_count': len(permissions),
                     'auto_assigned_permissions': len(auto_assigned_permissions),
-                    'conflicts_resolved': force_override and existing_role_permission is not None,
-                    'operation': 'assign_permissions_to_role_optimized'
+                    'operation': 'assign_permissions_to_role'
                 })
             
             return Response({
@@ -842,9 +947,8 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                         } for p in permissions
                     ],
                     'auto_assigned_parent_permissions': len(auto_assigned_permissions),
-                    'created': created
                 }
-            }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+            }, status=status.HTTP_200_OK)
             
         except Exception as e:
             import logging
@@ -1054,7 +1158,7 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
     """
     
     queryset = UserRole.objects.all()
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_user_roles(self, request):
@@ -1246,7 +1350,6 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
         reason = request.data.get('reason', '').strip()
         effective_from = request.data.get('effective_from')
         effective_to = request.data.get('effective_to')
-        force_override = request.data.get('force_override', False)
         
         # Validate required fields
         if not user_id or not permission_ids:
@@ -1305,55 +1408,25 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                     }, status=status.HTTP_400_BAD_REQUEST)
             else:
                 effective_from = current_time
-            
-            if effective_to:
-                try:
-                    if isinstance(effective_to, str):
-                        effective_to = datetime.fromisoformat(effective_to.replace('Z', '+00:00'))
-                    if effective_to <= effective_from:
-                        return Response({
-                            'error': 'effective_to must be after effective_from'
-                        }, status=status.HTTP_400_BAD_REQUEST)
-                except (ValueError, TypeError):
-                    return Response({
-                        'error': 'Invalid effective_to date format'
-                    }, status=status.HTTP_400_BAD_REQUEST)
-            
-            # Check for existing conflicting permissions
-            existing_conflicts = UserPermission.objects.filter(
-                user=user,
-                is_active=True,
-                effective_from__lte=current_time,
-                permission__in=permissions
-            ).filter(
-                Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
-            ).exists()
-            
-            if existing_conflicts and not force_override:
-                return Response({
-                    'error': 'User already has some of these permissions',
-                    'suggestion': 'Use force_override=true to resolve conflicts'
-                }, status=status.HTTP_409_CONFLICT)
+
             
             with transaction.atomic():
-                # Handle conflicts if force_override is true
-                if existing_conflicts and force_override:
-                    UserPermission.objects.filter(
+                try:
+                    user_permission = UserPermission.objects.get(
                         user=user,
                         is_active=True,
-                        permission__in=permissions
-                    ).update(is_active=False, effective_to=current_time)
-                
-                # Always create new UserPermission record for better tracking
-                user_permission = UserPermission.objects.create(
-                    user=user,
-                    permission_type=permission_type,
-                    is_active=True,
-                    assigned_by=request.user,
-                    effective_from=effective_from,
-                    effective_to=effective_to,
-                    reason=reason
-                )
+                        permission_type=permission_type
+                    )
+                except:
+                    user_permission = UserPermission.objects.create(
+                        user=user,
+                        permission_type=permission_type,
+                        is_active=True,
+                        assigned_by=request.user,
+                        effective_from=effective_from,
+                        effective_to=effective_to,
+                        reason=reason
+                    )
                 
                 # Add permissions using bulk operation
                 user_permission.permission.add(*permissions)
@@ -1410,7 +1483,6 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                     'permission_ids': permission_ids,
                     'permission_type': permission_type,
                     'auto_assigned_permissions': len(auto_assigned_permissions),
-                    'conflicts_resolved': existing_conflicts and force_override,
                     'operation': 'assign_direct_permission_optimized'
                 })
             
@@ -1421,7 +1493,6 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                     'user_permission_id': user_permission.id,
                     'permissions_assigned': len(permissions),
                     'auto_assigned_parent_permissions': len(auto_assigned_permissions),
-                    'conflicts_resolved': existing_conflicts and force_override
                 }
             }, status=status.HTTP_201_CREATED)
             
@@ -1626,7 +1697,7 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
     Provides comprehensive permission checking functionality with hierarchical support.
     """
     
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['POST'], url_path='check-permission', url_name='check-permission')
     def check_user_permission(self, request):

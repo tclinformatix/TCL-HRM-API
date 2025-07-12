@@ -14,7 +14,7 @@ from .serializers import (
     CompanyGroupSerializer, CompanyRelationshipSerializer
 )
 from .utils_audit import AuditLogMixin
-
+from system_manager.utils import PrivateUserData
 
 class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
     queryset = CompanyGroup.objects.all()
@@ -152,7 +152,9 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
         """
         Retrieves all company relationships.
         """
-        relationships = CompanyRelationship.objects.all().order_by('-pk')
+
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        relationships = CompanyRelationship.objects.filter(Q(from_company__in=companies) | Q(to_company__in=companies))
         serializer = CompanyRelationshipSerializer(relationships, many=True)
         self.log_action(
             request=request,
