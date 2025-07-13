@@ -4,29 +4,29 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-
-
-def get_queryset():
-    return EmployeeSalaryStructure.objects.select_related(
-        'employee', 'salary_structure', 'salary_structure__company', 'salary_structure__salary_grade'
-    ).all()
-
+from system_manager.utils import PrivateUserData
 
 class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing employee salary structure assignments.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return EmployeeSalaryStructure.objects.filter(employee__employee_company=companies,employee__employee_working_location__in=locations).select_related(
+            'employee', 'salary_structure', 'salary_structure__company', 'salary_structure__salary_grade'
+        ).all()
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee salary structure assignments"""
-        queryset = get_queryset()
+        queryset = self.get_queryset(request)
         serializer = EmployeeSalaryStructureSerializer(queryset, many=True)
 
         # Log the read action
@@ -67,7 +67,7 @@ class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
                             status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            queryset = get_queryset().filter(employee_id=employee_id)
+            queryset = self.get_queryset(request).filter(employee_id=employee_id)
             serializer = EmployeeSalaryStructureSerializer(queryset, many=True)
 
             # Log the read action
@@ -92,7 +92,7 @@ class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
 
         try:
             today = timezone.now().date()
-            assignment = get_queryset().filter(
+            assignment = self.get_queryset(request).filter(
                 employee_id=employee_id,
                 effective_from__lte=today,
                 is_active=True
@@ -303,7 +303,7 @@ class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
                             status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            assignments = get_queryset().filter(
+            assignments = self.get_queryset(request).filter(
                 employee_id=employee_id
             ).order_by('-effective_from')
 

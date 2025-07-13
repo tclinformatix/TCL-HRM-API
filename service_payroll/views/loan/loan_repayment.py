@@ -2,27 +2,28 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-
-
-def get_queryset():
-    return LoanRepayment.objects.select_related('loan', 'loan__employee', 'loan__loan_type')
+from system_manager.utils import PrivateUserData
 
 
 class LoanRepaymentViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing loan repayments.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return LoanRepayment.objects.filter(loan__employee__employee_company__in=companies,loan__employee__employee_working_location__in=locations).select_related('loan', 'loan__employee', 'loan__loan_type')
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all loan repayments"""
-        queryset = get_queryset()
+        queryset = self.get_queryset(request)
         serializer = LoanRepaymentSerializer(queryset, many=True)
 
         # Log the read action
@@ -39,7 +40,7 @@ class LoanRepaymentViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_repayment(self, request, pk=None):
         """Fetch a single loan repayment"""
         try:
-            repayment = get_object_or_404(get_queryset(), pk=pk)
+            repayment = get_object_or_404(self.get_queryset(request), pk=pk)
             serializer = LoanRepaymentSerializer(repayment)
 
             # Log the read action
@@ -65,7 +66,7 @@ class LoanRepaymentViewSet(AuditLogMixin, viewsets.ViewSet):
             )
 
         try:
-            queryset = get_queryset().filter(loan_id=loan_id)
+            queryset = self.get_queryset(request).filter(loan_id=loan_id)
             serializer = LoanRepaymentSerializer(queryset, many=True)
 
             # Log the read action

@@ -3,27 +3,28 @@ from django.db.models import Sum
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-
-
-def get_queryset():
-    return EmployeeLoan.objects.select_related('employee', 'loan_type', 'approved_by')
+from system_manager.utils import PrivateUserData
 
 
 class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing employee loans.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return EmployeeLoan.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related('employee', 'loan_type', 'approved_by')
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee loans"""
-        queryset = get_queryset()
+        queryset = self.get_queryset(request)
         serializer = EmployeeLoanSerializer(queryset, many=True)
 
         # Log the read action
@@ -40,7 +41,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_loan(self, request, pk=None):
         """Fetch a single employee loan"""
         try:
-            loan = get_object_or_404(get_queryset(), pk=pk)
+            loan = get_object_or_404(self.get_queryset(request), pk=pk)
             serializer = EmployeeLoanSerializer(loan)
 
             # Log the read action
@@ -60,7 +61,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch detailed employee loan with repayment history"""
         try:
             loan = get_object_or_404(
-                get_queryset().prefetch_related('repayments'),
+                self.get_queryset(request).prefetch_related('repayments'),
                 pk=pk
             )
             serializer = EmployeeLoanDetailSerializer(loan)
@@ -88,7 +89,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             )
 
         try:
-            queryset = get_queryset().filter(employee_id=employee_id)
+            queryset = self.get_queryset(request).filter(employee_id=employee_id)
             serializer = EmployeeLoanSerializer(queryset, many=True)
 
             # Log the read action
@@ -114,7 +115,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             )
 
         try:
-            queryset = get_queryset().filter(status=loan_status)
+            queryset = self.get_queryset(request).filter(status=loan_status)
             serializer = EmployeeLoanSerializer(queryset, many=True)
 
             # Log the read action
@@ -344,7 +345,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         """Get loan summary statistics"""
         try:
             company_id = request.query_params.get('company_id')
-            queryset = get_queryset()
+            queryset = self.get_queryset(request)
 
             if company_id:
                 queryset = queryset.filter(loan_type__company_id=company_id)
