@@ -2,15 +2,12 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-
-
-def get_queryset():
-    return PayrollSettings.objects.select_related('company').all()
+from system_manager.utils import PrivateUserData
 
 
 class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -18,12 +15,16 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
     ViewSet for managing payroll settings.
     Handles company-specific payroll configurations.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return PayrollSettings.objects.filter(company__in=companies).select_related('company')
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll settings"""
-        queryset = get_queryset()
+        queryset = self.get_queryset(request)
         serializer = PayrollSettingsListSerializer(queryset, many=True)
 
         # Log the read action

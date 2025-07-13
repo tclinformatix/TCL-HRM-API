@@ -6,32 +6,32 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from django.db.models import Q
 from ...utils.utils_payroll import PayrollUtils
-
-
-
-def get_queryset():
-    return PayrollRun.objects.all().select_related(
-        'company', 'pay_period', 'approved_by'
-    ).prefetch_related('payroll_records')
+from system_manager.utils import PrivateUserData
 
 
 class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing payroll runs with full CRUD operations and audit logging.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return PayrollRun.objects.filter(company__in=companies).select_related(
+            'company', 'pay_period', 'approved_by'
+        ).prefetch_related('payroll_records')
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll runs"""
         try:
-            queryset = get_queryset()
+            queryset = self.get_queryset(request)
 
             # Filter by company if provided
             company_id = request.query_params.get('company_id')

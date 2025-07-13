@@ -7,12 +7,7 @@ from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-
-
-def get_queryset():
-    return PayrollRecord.objects.all().select_related(
-        'payroll_run', 'employee'
-    ).prefetch_related('line_items')
+from system_manager.utils import PrivateUserData
 
 
 class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -21,11 +16,17 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
 
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return PayrollRecord.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related(
+            'payroll_run', 'employee'
+        ).prefetch_related('line_items')
+
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll records"""
         try:
-            queryset = get_queryset()
+            queryset = self.get_queryset(request)
 
             # Filter by payroll run if provided
             payroll_run_id = request.query_params.get('payroll_run_id')
