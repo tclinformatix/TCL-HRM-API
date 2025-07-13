@@ -210,5 +210,6 @@ urlpatterns = [
     path('termination-signatory/',include(termination_signatory_routes)),
     path('termination-approval/',include(termination_approval_routes)),
     path('employee-hierarchy/',include(employee_hierarchy_routes)),
-    path('employee-export-data/', include(employee_export_data_routes))
+    path('employee-export-data/', include(employee_export_data_routes)),
+    path('employee-document-uploads/',include(employee_document_routes))
 ]

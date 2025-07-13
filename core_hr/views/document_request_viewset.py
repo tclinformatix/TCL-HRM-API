@@ -29,6 +29,34 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
     @action(detail=False, methods=['post'], url_path='create-document-request')
     def create_document_request(self, request):
         """Create document request"""
+
+        """
+          For single employee
+            {
+                "requester": 0c21cb0c-9d28-47c9-9dcf-c1d0460864d1,
+                "document_type": 1,
+                "document_category": 2,
+                "assigned_to": "TCL10097",
+                "request_description": "Generate monthly sales report",
+                "purpose": "Management review",
+                "priority": "medium",
+                "submission_deadline": "2025-07-18T12:00:00Z"
+            }
+        """
+
+        """
+         For multiple users, expects a list
+         {
+                "requester": 0c21cb0c-9d28-47c9-9dcf-c1d0460864d1,
+                "document_type": 1,
+                "document_category": 2,
+                "assigned_to": ["TCL10097","TCL10033"],
+                "request_description": "Generate monthly sales report",
+                "purpose": "Management review",
+                "priority": "medium",
+                "submission_deadline": "2025-07-18T12:00:00Z"
+            }
+        """
         serializer = DocumentRequestSerializer(data=request.data)
 
         if serializer.is_valid():
@@ -50,48 +78,82 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
                     notification_type='info'
                 )
                 
-                # Send notification and email
+                # Send notification and email to assignees
                 service = NotificationService()
-                try:
-                    if document_request.assigned_to and document_request.assigned_to.user_account:
-                        assigned_user = document_request.assigned_to.user_account
-                        
-                        # Send in-app notification
-                        service.send_to_user(notification, assigned_user)
-                        
-                        # Send email notification
+                
+                # Get assigned employees from the serializer
+                assigned_employees = getattr(document_request, '_assigned_employees', [])
+                assigned_employee_ids = getattr(document_request, '_assigned_employee_ids', [])
+                
+                # If no multiple assignments but single assignment exists, handle it
+                if not assigned_employees and document_request.assigned_to:
+                    assigned_employees = [document_request.assigned_to]
+                    assigned_employee_ids = [document_request.assigned_to.employee_id]
+                
+                if assigned_employees:
+                    # Ensure we have matching employees and IDs
+                    if len(assigned_employees) != len(assigned_employee_ids):
+                        logging.getLogger('document_request').warning(
+                            f"Mismatch between assigned employees and IDs for document request {document_request.id}"
+                        )
+                        # Use the shorter list to avoid index errors
+                        min_length = min(len(assigned_employees), len(assigned_employee_ids))
+                        assigned_employees = assigned_employees[:min_length]
+                        assigned_employee_ids = assigned_employee_ids[:min_length]
+                    
+                    for i, assigned_user in enumerate(assigned_employees):
+                        assigned_user_id = assigned_employee_ids[i]
                         try:
-                            contact_info = EmployeeContactInformation.objects.get(employee_id=document_request.assigned_to)
-                            emails_to_send = []
-                            
-                            # Add personal email (required field)
-                            if contact_info.employee_personal_email:
-                                emails_to_send.append(contact_info.employee_personal_email)
-                            
-                            # Add office email if exists (optional field)
-                            if contact_info.employee_office_email:
-                                emails_to_send.append(contact_info.employee_office_email)
+                            if assigned_user.user_account:
+                                # Send in-app notification
+                                service.send_to_user(notification, assigned_user.user_account)
                                 
-                        except EmployeeContactInformation.DoesNotExist:
-                            emails_to_send = []
-                            
-                        if emails_to_send:
-                            email_context = {
-                                'assigned_user_name': document_request.assigned_to.employee_first_name,
-                                'requester_name': document_request.requester.username,
-                                'document_type': document_request.document_type.document_type_name,
-                                'priority': document_request.priority,
-                                'purpose': document_request.purpose,
-                                'request_description': document_request.request_description or 'No description provided',
-                                'submission_deadline': document_request.submission_deadline,
-                                'request_id': document_request.id
-                            }
-                            
-                            success, message, log_id = AutomatedEmailService.send_email(
-                                to_emails=emails_to_send,
-                                subject=f"New Document Request Assigned: {document_request.document_type}",
-                                text_content=f"""
-                                                Hello {document_request.assigned_to.employee_first_name},
+                                # Send email notification
+                                try:
+                                    contact_info = EmployeeContactInformation.objects.get(employee_id=assigned_user)
+                                    emails_to_send = []
+                                    
+                                    # Add personal email (required field)
+                                    if contact_info.employee_personal_email:
+                                        emails_to_send.append(contact_info.employee_personal_email)
+                                    
+                                    # Add office email if exists (optional field)
+                                    if contact_info.employee_office_email:
+                                        emails_to_send.append(contact_info.employee_office_email)
+                                        
+                                except EmployeeContactInformation.DoesNotExist:
+                                    emails_to_send = []
+                                    logging.getLogger('document_request').warning(
+                                        f"Contact information not found for employee {assigned_user_id}"
+                                    )
+                                    
+                                if emails_to_send:
+                                    # Create assignee names list for email context
+                                    all_assignee_names = [emp.employee_first_name for emp in assigned_employees]
+                                    
+                                    email_context = {
+                                        'assigned_user_name': assigned_user.employee_first_name,
+                                        'requester_name': document_request.requester.username,
+                                        'document_type': document_request.document_type.document_type_name,
+                                        'priority': document_request.priority,
+                                        'purpose': document_request.purpose,
+                                        'request_description': document_request.request_description or 'No description provided',
+                                        'submission_deadline': document_request.submission_deadline,
+                                        'request_id': document_request.id,
+                                        'all_assignees': ', '.join(all_assignee_names),
+                                        'is_multiple_assignees': len(assigned_employees) > 1
+                                    }
+                                    
+                                    # Adjust email content for multiple assignees
+                                    if len(assigned_employees) > 1:
+                                        email_subject = f"New Document Request Assigned (Team Assignment): {document_request.document_type}"
+                                        team_info = f"\n\nThis request has been assigned to multiple team members: {', '.join(all_assignee_names)}"
+                                    else:
+                                        email_subject = f"New Document Request Assigned: {document_request.document_type}"
+                                        team_info = ""
+                                    
+                                    text_content = f"""
+                                                Hello {assigned_user.employee_first_name},
 
                                                 A new document request has been assigned to you.
 
@@ -101,31 +163,53 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
                                                 - Priority: {document_request.priority.upper()}
                                                 - Purpose: {document_request.purpose}
                                                 - Description: {document_request.request_description or 'No description provided'}
-                                                - Deadline: {document_request.submission_deadline or 'Not specified'}
+                                                - Deadline: {document_request.submission_deadline or 'Not specified'}{team_info}
 
                                                 Please log in to the system to review and process this request.
-                                                                                """,
-                                purpose='notification',
-                                template_name='document_request_email_notifications',
-                                context_data=email_context
+    """
+                                    
+                                    success, message, log_id = AutomatedEmailService.send_email(
+                                        to_emails=emails_to_send,
+                                        subject=email_subject,
+                                        text_content=text_content,
+                                        purpose='notification',
+                                        template_name='document_request_email_notifications',
+                                        context_data=email_context
+                                    )
+                                    
+                                    if not success:
+                                        # Log email failure but don't fail the whole request
+                                        logging.getLogger('document_request').warning(
+                                            f"Failed to send email to {assigned_user_id} for document request {document_request.id}: {message}"
+                                        )
+                                    else:
+                                        logging.getLogger('document_request').info(
+                                            f"Email sent successfully to {assigned_user_id} for document request {document_request.id}"
+                                        )
+                                else:
+                                    logging.getLogger('document_request').warning(
+                                        f"No email addresses found for employee {assigned_user_id}"
+                                    )
+                                    
+                        except Exception as e:
+                            # Log error but continue with other assignees
+                            logging.getLogger('document_request').error(
+                                f"Failed to send notification to {assigned_user_id} for document request {document_request.id}: {e}"
                             )
+                            continue
                             
-                            if not success:
-                                # Log email failure but don't fail the whole request
-                                logging.getLogger('document_request').warning(
-                                    f"Failed to send email for document request {document_request.id}: {message}"
-                                )
-                        
-                        return Response(serializer.data, status=status.HTTP_201_CREATED)
-                        
-                except Exception as e:
-                    # Log error but don't fail the request creation
-                    logging.getLogger('document_request').error(
-                        f"Failed to send notification for document request {document_request.id}: {e}"
+                else:
+                    # Handle case where no assignees are provided
+                    logging.getLogger('document_request').info(
+                        f"Document request {document_request.id} created without assignees"
                     )
                 
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
-    
+            
+        else:
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        
+
     @action(detail=True, methods=['patch'], url_path='update-document-request')
     def update_document_request(self, request, pk=None):
         """Update an existing document request"""

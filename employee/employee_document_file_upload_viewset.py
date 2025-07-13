@@ -19,14 +19,12 @@ class EmployeeDocumentFileViewset(viewsets.ModelViewSet):
     
     queryset = DocumentRecieved.objects.all()
     serializer_class = DocumentRecievedSerializer
-    permission_classes = [AllowAny]  # Commented for testing
+    permission_classes = [IsAuthenticated]
     parser_classes = (MultiPartParser, FormParser)
 
     def get_queryset(self):
         """Filter documents for current user"""
-        if self.request.user.is_authenticated:
-            return DocumentRecieved.objects.filter(uploaded_by=self.request.user)
-        return DocumentRecieved.objects.all()  # For testing without auth
+        return DocumentRecieved.objects.filter(uploaded_by=self.request.user)
 
     @action(detail=False, methods=['post'], url_path='upload')
     def upload_documents(self, request):
@@ -73,20 +71,10 @@ class EmployeeDocumentFileViewset(viewsets.ModelViewSet):
                         status=status.HTTP_404_NOT_FOUND
                     )
                 
-                
-                # For testing - use a default user if not authenticated
-                user = request.user if request.user.is_authenticated else None
-                if not user:
-                    # Get first user for testing purposes
-                    from django.contrib.auth import get_user_model
-                    User = get_user_model()
-                    # For testing purpose its getting the first user
-                    user = User.objects.first()
-                
                 # Create DocumentRecieved instance
                 document_received = DocumentRecieved.objects.create(
                     document_request=document_request,
-                    uploaded_by=user,
+                    uploaded_by=request.user,
                     status='pending'
                 )
 
@@ -96,7 +84,7 @@ class EmployeeDocumentFileViewset(viewsets.ModelViewSet):
                     document_file = DocumentFile.objects.create(
                         document_recieved=document_received,
                         document_file=file,
-                        uploaded_by=user
+                        uploaded_by=request.user
                     )
                     document_files.append(document_file)
 
