@@ -10,7 +10,7 @@ from employee.models import *
 
 class DocumentTagViewSet(viewsets.ModelViewSet):
     queryset = DocumentTag.objects.all()
-    serializer_class = DocumentTagSerializer  # You'll need to create this
+    serializer_class = DocumentTagSerializer 
     permission_classes = [IsAuthenticated]
 
     @action(detail=False, methods=['post'], url_path='tag-to-additional-documents')
