@@ -10,6 +10,7 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.db import transaction
 from django.utils import timezone
+from system_manager.utils import PrivateUserData
 
 
 class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
@@ -384,27 +385,24 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
                 }, status=status.HTTP_400_BAD_REQUEST)
 
             # Preserve old data for audit logging
-            old_data = self.get_serializer(termination).data
+            old_data = self.get_serializer(termination).data    
 
             serializer = CompanyTerminationSerializer(termination, data=request.data, partial=True)
             if serializer.is_valid():
                 updated_termination = serializer.save()
 
-                # Compare changes
-                changes = {
-                    'old_data': old_data,
-                    'new_data': request.data
-                }
-
+                # # Compare changes
+                # changes = {
+                #     'old_data': old_data,
+                #     'new_data': request.data
+                # }
                 # Audit log
                 self.log_action(
                     request,
                     'UPDATE',
                     'CompanyTermination',
-                    updated_termination.id,
-                    changes
+                    pk,
                 )
-
                 return Response({
                     'success': True,
                     'message': 'Company termination request updated successfully',
@@ -460,7 +458,8 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
     def fetch_all_company_resignation_requests(self, request):
         """Fetches company termination requests with filtering"""
         try:
-            queryset = CompanyTermination.objects.select_related('employee', 'initiated_by_user').all()
+            companies,locations = PrivateUserData._get_user_company_and_location(request)
+            queryset = CompanyTermination.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related('employee', 'initiated_by_user').all()
 
             # Apply filters
             status_filter = request.query_params.get('status')
@@ -608,14 +607,15 @@ class TerminationSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self):
-        return TerminationSignatoryLayer.objects.select_related('signatory', 'signatory_department').all()
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return TerminationSignatoryLayer.objects.filter(signatory_department__company__in=companies,signatory_department__location__in=locations).select_related('signatory', 'signatory_department').all()
     
     @action(detail=False, methods=['get'], url_path='fetch-all-signatory-layer')
     def fetch_all(self, request):
         """Fetch all termination signatory layers with filtering"""
         try:
-            queryset = self.get_queryset()
+            queryset = self.get_queryset(request)
             
             # Apply filters based on query parameters
             signatory_layer = request.query_params.get('signatory_layer')
@@ -830,7 +830,7 @@ class TerminationSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
                     'message': 'Department ID is required'
                 }, status=status.HTTP_400_BAD_REQUEST)
             
-            queryset = self.get_queryset().filter(signatory_department_id=department_id)
+            queryset = self.get_queryset(request).filter(signatory_department_id=department_id)
             serializer = TerminationSignatoryLayerSerializer(queryset, many=True)
             
             return Response({
@@ -852,12 +852,14 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self):
-        return TerminationApproval.objects.select_related(
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return TerminationApproval.objects.filter(employee_resignation__employee__employee_company__in=companies,employee_resignation__employee__employee_working_location__in=locations,
+                                                  company_termination__employee__employee_company__in=companies,company_termination__employee__employee_working_location__in=locations).select_related(
             'employee_resignation__employee',
             'company_termination__employee',
             'approved_by'
-        ).all()
+        )
     
     @action(detail=False, methods=['post'], url_path='create-approval-workflow')
     def create_approval_workflow(self, request):
@@ -1188,7 +1190,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_all_approvals(self, request):
         """Fetch all termination approvals with filtering"""
         try:
-            queryset = self.get_queryset()
+            queryset = self.get_queryset(request)
             
             # Apply filters
             approval_status = request.query_params.get('approval_status')
@@ -1255,7 +1257,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     def get_pending_approvals(self, request):
         """Get pending approvals"""
         try:
-            queryset = self.get_queryset().filter(approval_status='pending')
+            queryset = self.get_queryset(request).filter(approval_status='pending')
             
             # Apply additional filters
             approval_type = request.query_params.get('approval_type')
@@ -1299,7 +1301,8 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         """Get all pending employee resignation requests"""
         try:
             # Get all resignation requests that are pending approval
-            queryset = EmployeeResignation.objects.select_related('employee').filter(
+            companies,locations = PrivateUserData._get_user_company_and_location(request)
+            queryset = EmployeeResignation.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related('employee').filter(
                 status__in=['initiated', 'pending_approval']
             )
             
@@ -1348,7 +1351,8 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         """Get all pending company termination requests"""
         try:
             # Get all company termination requests that are pending approval
-            queryset = CompanyTermination.objects.select_related('employee').filter(
+            companies,locations = PrivateUserData._get_user_company_and_location(request)
+            queryset = CompanyTermination.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related('employee').filter(
                 status__in=['initiated', 'pending_approval']
             )
             
@@ -1397,22 +1401,27 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         """Get statistics for termination approvals"""
         try:
             # Get resignation statistics
-            total_resignations = EmployeeResignation.objects.count()
-            pending_resignations = EmployeeResignation.objects.filter(status__in=['initiated', 'pending_approval']).count()
-            approved_resignations = EmployeeResignation.objects.filter(status='approved').count()
-            rejected_resignations = EmployeeResignation.objects.filter(status='rejected').count()
+            companies,locations = PrivateUserData._get_user_company_and_location(request)
+            total_resignations = EmployeeResignation.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).count()
+            pending_resignations = EmployeeResignation.objects.filter(status__in=['initiated', 'pending_approval'],employee__employee_company__in=companies,employee__employee_working_location__in=locations).count()
+            approved_resignations = EmployeeResignation.objects.filter(status='approved',employee__employee_company__in=companies,employee__employee_working_location__in=locations).count()
+            rejected_resignations = EmployeeResignation.objects.filter(status='rejected',employee__employee_company__in=companies,employee__employee_working_location__in=locations).count()
             
             # Get company termination statistics
-            total_terminations = CompanyTermination.objects.count()
-            pending_terminations = CompanyTermination.objects.filter(status__in=['initiated', 'pending_approval']).count()
-            approved_terminations = CompanyTermination.objects.filter(status='approved').count()
-            rejected_terminations = CompanyTermination.objects.filter(status='rejected').count()
+            total_terminations = CompanyTermination.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).count()
+            pending_terminations = CompanyTermination.objects.filter(status__in=['initiated', 'pending_approval'],employee__employee_company__in=companies,employee__employee_working_location__in=locations).count()
+            approved_terminations = CompanyTermination.objects.filter(status='approved',employee__employee_company__in=companies,employee__employee_working_location__in=locations).count()
+            rejected_terminations = CompanyTermination.objects.filter(status='rejected',employee__employee_company__in=companies,employee__employee_working_location__in=locations).count()
             
             # Get approval workflow statistics
-            total_approvals = TerminationApproval.objects.count()
-            pending_approvals = TerminationApproval.objects.filter(approval_status='pending').count()
-            approved_approvals = TerminationApproval.objects.filter(approval_status='approved').count()
-            rejected_approvals = TerminationApproval.objects.filter(approval_status='rejected').count()
+            total_approvals = TerminationApproval.objects.filter(employee_resignation__employee__employee_company__in=companies,employee_resignation__employee__employee_working_location__in=locations,
+                                                  company_termination__employee__employee_company__in=companies,company_termination__employee__employee_working_location__in=locations).count()
+            pending_approvals = TerminationApproval.objects.filter(approval_status='pending',employee_resignation__employee__employee_company__in=companies,employee_resignation__employee__employee_working_location__in=locations,
+                                                  company_termination__employee__employee_company__in=companies,company_termination__employee__employee_working_location__in=locations).count()
+            approved_approvals = TerminationApproval.objects.filter(approval_status='approved',employee_resignation__employee__employee_company__in=companies,employee_resignation__employee__employee_working_location__in=locations,
+                                                  company_termination__employee__employee_company__in=companies,company_termination__employee__employee_working_location__in=locations).count()
+            rejected_approvals = TerminationApproval.objects.filter(approval_status='rejected',employee_resignation__employee__employee_company__in=companies,employee_resignation__employee__employee_working_location__in=locations,
+                                                  company_termination__employee__employee_company__in=companies,company_termination__employee__employee_working_location__in=locations).count()
             
             statistics = {
                 'resignations': {

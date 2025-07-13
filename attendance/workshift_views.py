@@ -1,7 +1,7 @@
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated
 from django.db import transaction
 from django.utils import timezone
 import uuid
@@ -12,6 +12,8 @@ from audit.models import CRUDLog
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from employee.serializers import EmployeeBasicInformationSerializer,EmployeeWorkScheduleSerializer
 import datetime
+from system_manager.utils import PrivateUserData
+from .signals import disable_company_attendance_schedule,disable_company_auto_lock_schedule
 
 class WorkShiftViewSet(viewsets.GenericViewSet):
     """
@@ -20,7 +22,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
     """
     queryset = WorkShift.objects.all()
     serializer_class = WorkShiftSerializer
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
     
     def get_client_info(self, request):
         """Get client IP and user agent for logging."""
@@ -57,6 +59,16 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
         except Exception as e:
             # Don't fail if logging fails - just print to console
             print(f"Error creating CRUD log: {str(e)}")
+
+    def get_queryset(self):
+        """Return the queryset for attendance settings."""
+        # Get user company and location
+        request = self.request
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
+        print(companies)
+        if companies and locations:
+            return WorkShift.objects.filter(company__in=companies,location__in=locations)
+        return WorkShift.objects.none()
     
     @action(detail=False, methods=['get'], url_path='get-workshifts')
     def list_workshifts(self, request):
@@ -68,7 +80,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
             location_id = request.query_params.get('location')
             is_night_shift = request.query_params.get('is_night_shift')
             
-            # Start with all workshifts
+            # Start with workshifts
             queryset = self.get_queryset()
             
             # Apply filters if provided
@@ -195,7 +207,11 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
             
             # Delete the work shift in a transaction
             with transaction.atomic():
+                companies = list(workshift.company.all()) 
                 workshift.delete()
+                for company in companies:
+                    disable_company_attendance_schedule(company.id)
+                    disable_company_auto_lock_schedule(company.id)
                 
                 # Log the delete action
                 self.create_log(

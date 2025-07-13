@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from audit.utils import AuditLogMixin
 from service_inventory.models import Store
 from service_inventory.serializers import StoreSerializer,StoreListSerializer
+from system_manager.utils import PrivateUserData
 
 class StoreViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -16,14 +17,15 @@ class StoreViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self):
-        return Store.objects.all().select_related('company', 'location')
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return Store.objects.filter(company__in=companies, location__in=locations).select_related('company', 'location')
     
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all stores"""
         try:
-            queryset = self.get_queryset()
+            queryset = self.get_queryset(request)
             serializer = StoreListSerializer(queryset, many=True)
             
             # Log the read action
@@ -74,7 +76,7 @@ class StoreViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            queryset = self.get_queryset().filter(company_id=company_id)
+            queryset = self.get_queryset(request).filter(company_id=company_id)
             serializer = StoreListSerializer(queryset, many=True)
             
             # Log the read action
@@ -104,7 +106,7 @@ class StoreViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            queryset = self.get_queryset().filter(location_id=location_id)
+            queryset = self.get_queryset(request).filter(location_id=location_id)
             serializer = StoreListSerializer(queryset, many=True)
             
             # Log the read action

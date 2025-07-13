@@ -235,12 +235,16 @@ def disable_company_attendance_schedule(company_id):
         late_check_tasks = PeriodicTask.objects.filter(
             name__startswith=f"late_check_{company_id}_"
         )
+        end_of_the_day_tasks = PeriodicTask.objects.filter(
+            name__startswith=f"end_of_the_day_attendance_{company_id}_"
+        )
         
         # Disable and delete them
-        total_tasks = attendance_tasks.count() + late_check_tasks.count()
+        total_tasks = attendance_tasks.count() + late_check_tasks.count() + end_of_the_day_tasks.count()
         
         attendance_tasks.delete()
         late_check_tasks.delete()
+        end_of_the_day_tasks.delete()
         
         logger.info(f"Disabled and deleted {total_tasks} attendance tasks for company {company_id}")
         return True

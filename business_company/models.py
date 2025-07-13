@@ -480,7 +480,7 @@ class CompanyLocation(models.Model):
 class DepartmentType(models.Model):
     """Department types (e.g. Sales, Marketing, IT, etc.)"""
     company = models.ForeignKey(Company, on_delete=models.CASCADE)
-    department_type = models.CharField(max_length=50, unique=True, help_text="Enter the name of the department type")
+    department_type = models.CharField(max_length=50, unique=False, help_text="Enter the name of the department type")
     description = models.TextField(blank=True, help_text="Enter a description of the department type")
 
     created_at = models.DateTimeField(auto_now_add=True)
@@ -488,6 +488,22 @@ class DepartmentType(models.Model):
     
     class Meta:
         verbose_name_plural = "Department Types"
+
+    def clean(self):
+        super().clean()
+        if self.department_type:
+            qs = DepartmentType.objects.filter(
+                company=self.company, 
+                department_type__iexact=self.department_type
+            )
+            if self.pk:
+                qs = qs.exclude(pk=self.pk)
+            if qs.exists():
+                raise ValidationError(f"A department type with the name '{self.department_type}' already exists for this company.")
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        return super().save()
     
     def __str__(self):
         return f"{self.department_type} - {self.company}"
@@ -1321,6 +1337,7 @@ class EmployeeIDCreationSettings(models.Model):
                 })
         
         return stats
+
     
     def __str__(self):
         preview = self.preview_format()

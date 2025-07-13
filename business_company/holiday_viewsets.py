@@ -10,6 +10,7 @@ from . serializers import HolidaySerializer
 from . models import Holiday
 from audit.models import CRUDLog
 from . models import Company
+from system_manager.utils import PrivateUserData
 
 class HolidayViewset(viewsets.ModelViewSet):
     """
@@ -53,13 +54,21 @@ class HolidayViewset(viewsets.ModelViewSet):
             )
         except Exception as e:
             print(f"Error creating CRUD log: {str(e)}")
+
+    def get_queryset(self,request):
+        """Return the queryset for attendance settings."""
+        # Get user company and location
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
+        if companies and locations:
+            return Holiday.objects.filter(company__in=companies,location__in=locations)
+        return Holiday.objects.none()
     
     @action(detail=False,methods=['get'],url_path='get-holidays')
     def get_holidays(self, request):
         """
         List holidays with optional filtering
         """
-        queryset = self.filter_queryset(self.get_queryset())
+        queryset = self.filter_queryset(self.get_queryset(request))
         
         # Filter by company
         company_id = request.query_params.get('company')

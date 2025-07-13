@@ -2,7 +2,7 @@
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.permissions import IsAuthenticated
 from django.utils import timezone
 from django.db.models import Q
 from datetime import datetime, date, timedelta
@@ -26,7 +26,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
     """
     queryset = AttendanceRecord.objects.all()
     serializer_class = AttendanceRecordSerializer
-    permission_classes = [AllowAny] 
+    permission_classes = [IsAuthenticated] 
     
     def get_client_info(self, request):
         """Get client IP and user agent for logging."""
