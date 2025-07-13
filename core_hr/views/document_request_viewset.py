@@ -166,7 +166,7 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
                                                 - Deadline: {document_request.submission_deadline or 'Not specified'}{team_info}
 
                                                 Please log in to the system to review and process this request.
-    """
+                                        """
                                     
                                     success, message, log_id = AutomatedEmailService.send_email(
                                         to_emails=emails_to_send,
@@ -178,7 +178,6 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
                                     )
                                     
                                     if not success:
-                                        # Log email failure but don't fail the whole request
                                         logging.getLogger('document_request').warning(
                                             f"Failed to send email to {assigned_user_id} for document request {document_request.id}: {message}"
                                         )
@@ -192,14 +191,12 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
                                     )
                                     
                         except Exception as e:
-                            # Log error but continue with other assignees
                             logging.getLogger('document_request').error(
                                 f"Failed to send notification to {assigned_user_id} for document request {document_request.id}: {e}"
                             )
                             continue
                             
                 else:
-                    # Handle case where no assignees are provided
                     logging.getLogger('document_request').info(
                         f"Document request {document_request.id} created without assignees"
                     )

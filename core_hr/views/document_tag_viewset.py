@@ -11,7 +11,7 @@ from employee.models import *
 class DocumentTagViewSet(viewsets.ModelViewSet):
     queryset = DocumentTag.objects.all()
     serializer_class = DocumentTagSerializer  # You'll need to create this
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
 
     @action(detail=False, methods=['post'], url_path='tag-to-additional-documents')
     def tag_to_additional_documents(self, request):
@@ -37,12 +37,8 @@ class DocumentTagViewSet(viewsets.ModelViewSet):
                 document=document_file.document_file  
             )
 
-            tagged_by_user = request.user if request.user.is_authenticated else None
-            if not tagged_by_user:
-                # For testing - get any HRMUser or create one
-                from django.contrib.auth import get_user_model
-                User = get_user_model()
-                tagged_by_user = User.objects.first()
+            # Use the authenticated user
+            tagged_by_user = request.user
                 
             document_tag = DocumentTag.objects.create(
                 document_file=document_file,
@@ -64,6 +60,7 @@ class DocumentTagViewSet(viewsets.ModelViewSet):
         document_file_id = request.data.get('document_file_id')
         employee_id = request.data.get('employee_id')
         notes = request.data.get('notes', '')
+        
         if not document_file_id or not employee_id:
             return Response(
                 {'error': 'document_file_id and employee_id are required'}, 
@@ -86,12 +83,8 @@ class DocumentTagViewSet(viewsets.ModelViewSet):
                 employee_previous_organization_experience_certificate=document_file.document_file
             )
 
-            # Create the tag
-            tagged_by_user = request.user if request.user.is_authenticated else None
-            if not tagged_by_user:
-                from django.contrib.auth import get_user_model
-                User = get_user_model()
-                tagged_by_user = User.objects.first()
+            # Use the authenticated user
+            tagged_by_user = request.user
                 
             document_tag = DocumentTag.objects.create(
                 document_file=document_file,
@@ -118,7 +111,6 @@ class DocumentTagViewSet(viewsets.ModelViewSet):
         institution_name = request.data.get('institution_name', 'Default Institution')
         highest_degree = request.data.get('highest_degree', 'Bachelor')
         notes = request.data.get('notes', '')
-
 
         if document_file_id and not document_file_ids:
             document_file_ids = [document_file_id]
@@ -157,11 +149,8 @@ class DocumentTagViewSet(viewsets.ModelViewSet):
         field_updates = {}
 
         with transaction.atomic():
-            tagged_by_user = request.user if request.user.is_authenticated else None
-            if not tagged_by_user:
-                from django.contrib.auth import get_user_model
-                User = get_user_model()
-                tagged_by_user = User.objects.first()
+            # Use the authenticated user
+            tagged_by_user = request.user
 
             employee_edu_info, created = EmployeeEducationalInformation.objects.get_or_create(
                 employee_id=employee,
