@@ -174,6 +174,9 @@ class BulkEmployeeAddViewset(AuditLogMixin,viewsets.ViewSet):
                 employee_hiring_date=employee_hiring_date,
                 employee_joining_date=employee_joining_date
             )
+            if EmployeeBasicInformation.objects.filter(employee_id=employee_id).exists():
+                errors.append(f"Row {index}: Employee with ID '{employee_id}' already exists.")
+                continue
             employees_to_create.append(employee)
             
         # Bulk Create Employees
