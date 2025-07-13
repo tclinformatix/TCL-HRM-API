@@ -31,6 +31,7 @@ from ..audit_utils import AuditLogMixin
 import json,os
 from business_company.models import Company
 from system_manager.utils import PrivateUserData
+from authentication.models import HRMUser
 
 
 class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -164,9 +165,12 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
             logged_in_user = request.user
-            print(logged_in_user.employee_id)
-            if employee.employee_id == logged_in_user.employee_id:
-                return Response({"error": "You cannot delete your own account."}, status=status.HTTP_403_FORBIDDEN)
+            try:
+                print(logged_in_user.employee_profile.employee_id)
+                if employee.employee_id == logged_in_user.employee_profile.employee_id:
+                    return Response({"error": "You cannot delete your own account."}, status=status.HTTP_403_FORBIDDEN)
+            except:
+                print("Super user deleted the ID")
             # Get data for logging before deleting
             employee_data = EmployeeBasicInformationSerializer(employee,context={'request': request}).data
             
@@ -232,7 +236,12 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                         path = nationality_info.employee_other_nationality_document.path
                         if os.path.isfile(path):
                             os.remove(path)  
-   
+
+                try:
+                    hrm_user = HRMUser.objects.get(employee_profile=employee)
+                    hrm_user.delete()
+                except:
+                    print("HRMUser for this employee not found.")
                 employee.delete()
                 
                 # Log the delete action
