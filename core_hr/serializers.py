@@ -61,7 +61,7 @@ class DocumentRequestSerializer(serializers.ModelSerializer):
             'priority', 'submission_deadline', 'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
-    
+
 class DocumentRecievedSerializer(serializers.ModelSerializer):
 
     class Meta:
