@@ -117,25 +117,25 @@ class DocumentRecievedViewset(AuditLogMixin,viewsets.ModelViewSet):
                         success, message, log_id = AutomatedEmailService.send_email(
                             to_emails=emails_to_send,
                             subject=f"Document Approved: {document_recieved.document_request.document_type}",
-                            text_content=f"""
-                                Hello {employee.employee_first_name},
+                            # text_content=f"""
+                            #     Hello {employee.employee_first_name},
 
-                                Great news! Your uploaded document has been approved.
+                            #     Great news! Your uploaded document has been approved.
 
-                                Document Details:
-                                - Document Type: {document_recieved.document_request.document_type.document_type_name}
-                                - Request ID: {document_recieved.document_request.id}
-                                - Purpose: {document_recieved.document_request.purpose}
-                                - Approved by: {request.user.username}
-                                - Approved on: {document_recieved.approved_at.strftime('%Y-%m-%d at %H:%M')}
+                            #     Document Details:
+                            #     - Document Type: {document_recieved.document_request.document_type.document_type_name}
+                            #     - Request ID: {document_recieved.document_request.id}
+                            #     - Purpose: {document_recieved.document_request.purpose}
+                            #     - Approved by: {request.user.username}
+                            #     - Approved on: {document_recieved.approved_at.strftime('%Y-%m-%d at %H:%M')}
 
-                                Your document upload has been successfully processed and approved. No further action is required from your side.
+                            #     Your document upload has been successfully processed and approved. No further action is required from your side.
 
-                                If you have any questions, please contact the HR department.
+                            #     If you have any questions, please contact the HR department.
 
-                                Best regards,
-                                HRM System
-                            """,
+                            #     Best regards,
+                            #     HRM System
+                            # """,
                             purpose='notification',
                             template_name='document_approval',
                             context_data=email_context

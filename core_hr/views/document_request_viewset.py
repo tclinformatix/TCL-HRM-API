@@ -152,26 +152,26 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
                                         email_subject = f"New Document Request Assigned: {document_request.document_type}"
                                         team_info = ""
                                     
-                                    text_content = f"""
-                                                Hello {assigned_user.employee_first_name},
+                                    # text_content = f"""
+                                    #             Hello {assigned_user.employee_first_name},
 
-                                                A new document request has been assigned to you.
+                                    #             A new document request has been assigned to you.
 
-                                                Details:
-                                                - Requested by: {document_request.requester.username}
-                                                - Document Type: {document_request.document_type.document_type_name}
-                                                - Priority: {document_request.priority.upper()}
-                                                - Purpose: {document_request.purpose}
-                                                - Description: {document_request.request_description or 'No description provided'}
-                                                - Deadline: {document_request.submission_deadline or 'Not specified'}{team_info}
+                                    #             Details:
+                                    #             - Requested by: {document_request.requester.username}
+                                    #             - Document Type: {document_request.document_type.document_type_name}
+                                    #             - Priority: {document_request.priority.upper()}
+                                    #             - Purpose: {document_request.purpose}
+                                    #             - Description: {document_request.request_description or 'No description provided'}
+                                    #             - Deadline: {document_request.submission_deadline or 'Not specified'}{team_info}
 
-                                                Please log in to the system to review and process this request.
-                                        """
+                                    #             Please log in to the system to review and process this request.
+                                    #     """
                                     
                                     success, message, log_id = AutomatedEmailService.send_email(
                                         to_emails=emails_to_send,
                                         subject=email_subject,
-                                        text_content=text_content,
+                                        # text_content=text_content,
                                         purpose='notification',
                                         template_name='document_request_email_notifications',
                                         context_data=email_context
@@ -281,23 +281,23 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
                                     success, message, log_id = AutomatedEmailService.send_email(
                                         to_emails=emails_to_send,
                                         subject=f"Document Request Updated: {document_request.document_type}",
-                                        text_content=f"""
-                                            Hello {document_request.assigned_to.employee_first_name},
+                                        # text_content=f"""
+                                        #     Hello {document_request.assigned_to.employee_first_name},
 
-                                            A document request assigned to you has been updated. Please review the changes below:
+                                        #     A document request assigned to you has been updated. Please review the changes below:
 
-                                            Current Details:
-                                            - Requested by: {document_request.requester.username}
-                                            - Document Type: {document_request.document_type.document_type_name}
-                                            - Priority: {document_request.priority.upper()}
-                                            - Purpose: {document_request.purpose}
-                                            - Description: {document_request.request_description or 'No description provided'}
-                                            - Deadline: {document_request.submission_deadline or 'Not specified'}
+                                        #     Current Details:
+                                        #     - Requested by: {document_request.requester.username}
+                                        #     - Document Type: {document_request.document_type.document_type_name}
+                                        #     - Priority: {document_request.priority.upper()}
+                                        #     - Purpose: {document_request.purpose}
+                                        #     - Description: {document_request.request_description or 'No description provided'}
+                                        #     - Deadline: {document_request.submission_deadline or 'Not specified'}
 
-                                            Please log in to the system to review the updated request.
+                                        #     Please log in to the system to review the updated request.
 
 
-                                        """,
+                                        # """,
                                         purpose='notification',
                                         template_name='update_document_request_email_notifications',
                                         context_data=email_context
