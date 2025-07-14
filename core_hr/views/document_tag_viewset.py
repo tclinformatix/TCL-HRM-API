@@ -15,91 +15,122 @@ class DocumentTagViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['post'], url_path='tag-to-additional-documents')
     def tag_to_additional_documents(self, request):
-        """Create EmployeeAdditionalDocuments record and tag document to it"""
+        """Create EmployeeAdditionalDocuments record(s) and tag document(s) to it"""
+        document_file_ids = request.data.get('document_file_ids', [])
         document_file_id = request.data.get('document_file_id')
         employee_id = request.data.get('employee_id')
         notes = request.data.get('notes', '')
 
-        if not document_file_id or not employee_id:
+        # Convert single document_file_id to list format
+        if document_file_id and not document_file_ids:
+            document_file_ids = [document_file_id]
+
+        if not document_file_ids or not employee_id:
             return Response(
-                {'error': 'document_file_id and employee_id are required'}, 
+                {'error': 'document_file_ids (or document_file_id) and employee_id are required'}, 
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # Get the related objects
-        document_file = get_object_or_404(DocumentFile, id=document_file_id)
+        # Get the employee object
         employee = get_object_or_404(EmployeeBasicInformation, employee_id=employee_id)
 
-        with transaction.atomic():
-            # Create new EmployeeAdditionalDocuments record
-            employee_additional_doc = EmployeeAdditionalDocuments.objects.create(
-                employee_id=employee,
-                document=document_file.document_file  
-            )
+        created_additional_docs = []
+        created_tags = []
 
+        with transaction.atomic():
             # Use the authenticated user
             tagged_by_user = request.user
+
+            for index, doc_file_id in enumerate(document_file_ids):
+                document_file = get_object_or_404(DocumentFile, id=doc_file_id)
                 
-            document_tag = DocumentTag.objects.create(
-                document_file=document_file,
-                employee_id=employee,
-                employee_other_documents=employee_additional_doc,
-                tagged_by=tagged_by_user,
-                notes=notes
-            )
+                # Create new EmployeeAdditionalDocuments record for each document
+                employee_additional_doc = EmployeeAdditionalDocuments.objects.create(
+                    employee_id=employee,
+                    document=document_file.document_file  
+                )
+                created_additional_docs.append(employee_additional_doc.id)
+                    
+                # Create the tag for each document
+                document_tag = DocumentTag.objects.create(
+                    document_file=document_file,
+                    employee_id=employee,
+                    employee_other_documents=employee_additional_doc,
+                    tagged_by=tagged_by_user,
+                    notes=f"{notes} - Additional document {index + 1}" if notes else f"Additional document {index + 1}"
+                )
+                created_tags.append(document_tag.id)
 
         return Response({
-            'message': 'Employee additional document created and tagged successfully',
-            'additional_document_id': employee_additional_doc.id,
-            'tag_id': document_tag.id
+            'message': f'{len(document_file_ids)} Employee additional document(s) created and tagged successfully',
+            'additional_document_ids': created_additional_docs,
+            'tag_ids': created_tags,
+            'total_processed': len(document_file_ids)
         }, status=status.HTTP_201_CREATED)
-    
+
     @action(detail=False, methods=['post'], url_path='tag-to-work-experience')
     def tag_to_work_experience(self, request):
-        """Create EmployeeWorkExperience record and tag document to it"""
+        """Create EmployeeWorkExperience record and tag document(s) to it"""
+        document_file_ids = request.data.get('document_file_ids', [])
         document_file_id = request.data.get('document_file_id')
         employee_id = request.data.get('employee_id')
         notes = request.data.get('notes', '')
         
-        if not document_file_id or not employee_id:
+        # Convert single document_file_id to list format
+        if document_file_id and not document_file_ids:
+            document_file_ids = [document_file_id]
+        
+        if not document_file_ids or not employee_id:
             return Response(
-                {'error': 'document_file_id and employee_id are required'}, 
+                {'error': 'document_file_ids (or document_file_id) and employee_id are required'}, 
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        document_file = get_object_or_404(DocumentFile, id=document_file_id)
         employee = get_object_or_404(EmployeeBasicInformation, employee_id=employee_id)
 
-        if EmployeeWorkExperience.objects.filter(employee_id=employee).exists():
-            return Response(
-                {'error': 'Work experience record already exists for this employee'}, 
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        created_tags = []
+        certificate_set = False
 
         with transaction.atomic():
-            # Create new EmployeeWorkExperience record
-            employee_work_exp = EmployeeWorkExperience.objects.create(
-                employee_id=employee,
-                employee_previous_organization_experience_certificate=document_file.document_file
-            )
-
             # Use the authenticated user
             tagged_by_user = request.user
-                
-            document_tag = DocumentTag.objects.create(
-                document_file=document_file,
+
+            # Get or create EmployeeWorkExperience record (unique per employee)
+            employee_work_exp, created = EmployeeWorkExperience.objects.get_or_create(
                 employee_id=employee,
-                employee_work_info=employee_work_exp,
-                tagged_by=tagged_by_user,
-                notes=notes
+                defaults={}
             )
 
+            for index, doc_file_id in enumerate(document_file_ids):
+                document_file = get_object_or_404(DocumentFile, id=doc_file_id)
+                
+                # Set the certificate field for the first document if it's currently empty
+                if index == 0 and not employee_work_exp.employee_previous_organization_experience_certificate:
+                    employee_work_exp.employee_previous_organization_experience_certificate = document_file.document_file
+                    certificate_set = True
+                
+                # Create the tag for each document (this is how ALL documents are stored/tracked)
+                document_tag = DocumentTag.objects.create(
+                    document_file=document_file,
+                    employee_id=employee,
+                    employee_work_info=employee_work_exp,
+                    tagged_by=tagged_by_user,
+                    notes=f"{notes} - Work experience document {index + 1}" if notes else f"Work experience document {index + 1}"
+                )
+                created_tags.append(document_tag.id)
+
+            # Save the work experience record with updated certificate field (if applicable)
+            employee_work_exp.save()
+
         return Response({
-            'message': 'Employee work experience created and tagged successfully',
+            'message': f'Employee work experience {"created" if created else "updated"} and {len(document_file_ids)} document(s) tagged successfully',
             'work_experience_id': employee_work_exp.id,
-            'tag_id': document_tag.id
+            'tag_ids': created_tags,
+            'total_processed': len(document_file_ids),
+            'certificate_field_set': certificate_set,
+            'record_created': created,
+            'note': 'Only first document is stored in certificate field. All documents are accessible via tags.'
         }, status=status.HTTP_201_CREATED)
-    
     @action(detail=False, methods=['post'], url_path='tag-to-educational-info')
     def tag_to_educational_info(self, request):
         """Tag document(s) to employee educational information certificate fields"""

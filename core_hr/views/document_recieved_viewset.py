@@ -325,3 +325,4 @@ class DocumentRecievedViewset(AuditLogMixin,viewsets.ModelViewSet):
         except Exception as e:
             return Response({"error": "An error occurred while reversing the document status"},
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        

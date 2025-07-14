@@ -55,7 +55,7 @@ class DocumentRequest(models.Model):
     request_description = models.TextField(blank=True, null=True)
     purpose = models.CharField(max_length=255, help_text="Purpose of the document request")
     priority = models.CharField(max_length=10, choices=PRIORITY_CHOICES, default='medium')
-    submission_deadline = models.DateField(blank=True, null=True)
+    submission_deadline = models.DateTimeField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
