@@ -471,8 +471,8 @@ class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_permissions(self, request):
         """Retrieves all permissions with optimized queries."""
-        companies,locations = PrivateUserData._get_user_company_and_location(request)
-        permissions = Permission.objects.filter(is_active=True,company__in=companies).select_related(
+        # companies,locations = PrivateUserData._get_user_company_and_location(request)
+        permissions = Permission.objects.filter(is_active=True).select_related(
             'feature' 
         ).prefetch_related(
             'actions', 

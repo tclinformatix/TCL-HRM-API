@@ -265,6 +265,8 @@ class LeaveRequestApproval(models.Model):
         highest_layer = all_layers.last()
         is_highest_layer = (self.signatory == highest_layer)
         
+        print("self.signatory:", self.signatory)
+        
         # Highest layer can always act
         if is_highest_layer:
             return True
