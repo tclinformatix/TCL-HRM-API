@@ -567,7 +567,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return LeaveRequestApproval.objects.filter(leave_request__employee__employee_company__in=companies,leave_request__employee__employee_working_location__in=locations)
+        return LeaveRequestApproval.objects.filter(leave_request__employee__employee_company__in=companies,leave_request__employee__employee_working_location__in=locations).order_by()
     
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
