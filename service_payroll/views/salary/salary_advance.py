@@ -3,29 +3,30 @@ from django.db.models import Sum
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-
-
-def get_queryset():
-    return SalaryAdvance.objects.select_related(
-        'employee', 'recovery_start_period', 'approved_by'
-    ).all()
+from system_manager.utils import PrivateUserData
 
 
 class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing salary advances with full CRUD operations and audit logging.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return SalaryAdvance.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related(
+            'employee', 'recovery_start_period', 'approved_by'
+        ).all()
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all salary advances with optional filtering"""
-        queryset = get_queryset()
+        queryset = self.get_queryset(request)
 
         # Apply filters
         status_filter = request.query_params.get('status')
@@ -91,7 +92,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
 
         try:
             employee = get_object_or_404(EmployeeBasicInformation, employee_id=employee_id)
-            queryset = get_queryset().filter(employee=employee)
+            queryset = self.get_queryset(request).filter(employee=employee)
             serializer = SalaryAdvanceListSerializer(queryset, many=True)
 
             # Log the read action

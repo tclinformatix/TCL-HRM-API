@@ -2,27 +2,28 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-
-
-def get_queryset():
-    return SalaryStructure.objects.select_related('company', 'salary_grade').all()
+from system_manager.utils import PrivateUserData
 
 
 class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing salary structures.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return SalaryStructure.objects.filter(company__in=companies).select_related('company', 'salary_grade').all()
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all salary structures"""
-        queryset = get_queryset()
+        queryset = self.get_queryset(request)
         serializer = SalaryStructureSerializer(queryset, many=True)
 
         # Log the read action

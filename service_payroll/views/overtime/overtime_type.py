@@ -8,10 +8,7 @@ from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-
-
-def get_queryset():
-    return OvertimeType.objects.all()
+from system_manager.utils import PrivateUserData
 
 
 class OvertimeTypeViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -20,10 +17,14 @@ class OvertimeTypeViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
 
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return OvertimeType.objects.filter(company__in=companies)
+
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all overtime types"""
-        queryset = get_queryset()
+        queryset = self.get_queryset(request)
 
         # Filter by company if provided
         company_id = request.query_params.get('company_id')

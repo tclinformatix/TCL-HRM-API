@@ -948,12 +948,6 @@ class PayrollRecord(models.Model):
         unique_together = ('payroll_run', 'employee')
         ordering = ['employee']
     
-    def save(self, *args, **kwargs):
-        # Calculate gross and net salary
-        self.gross_salary = self.base_salary + self.total_allowances + self.total_overtime + self.total_bonuses
-        self.net_salary = self.gross_salary - self.total_deductions
-        super().save(*args, **kwargs)
-    
     def __str__(self):
         return f"{self.employee.employee_id} - {self.payroll_run.run_name}"
 

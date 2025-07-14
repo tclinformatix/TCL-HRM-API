@@ -2,29 +2,30 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-
-
-def get_queryset():
-    return OvertimeRecord.objects.select_related(
-        'employee', 'overtime_type', 'pay_period', 'approved_by'
-    ).all()
+from system_manager.utils import PrivateUserData
 
 
 class OvertimeRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing overtime records.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return OvertimeRecord.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related(
+            'employee', 'overtime_type', 'pay_period', 'approved_by'
+        ).all()
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all overtime records with filtering options"""
-        queryset = get_queryset()
+        queryset = self.get_queryset(request)
 
         # Filter by employee
         employee_id = request.query_params.get('employee_id')
@@ -81,7 +82,7 @@ class OvertimeRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch a single overtime record"""
         try:
             overtime_record = get_object_or_404(
-                get_queryset(),
+                self.get_queryset(request),
                 pk=pk
             )
             serializer = OvertimeRecordSerializer(overtime_record)
@@ -232,7 +233,7 @@ class OvertimeRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def pending_approvals(self, request):
         """Get overtime records pending approval"""
-        queryset = get_queryset().filter(status='PENDING')
+        queryset = self.get_queryset(request).filter(status='PENDING')
 
         # Filter by company if user has company context
         company_id = request.query_params.get('company_id')
@@ -261,7 +262,7 @@ class OvertimeRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        queryset = get_queryset().filter(employee__employee_id=employee_id)
+        queryset = self.get_queryset(request).filter(employee__employee_id=employee_id)
 
         # Filter by date range if provided
         start_date = request.query_params.get('start_date')

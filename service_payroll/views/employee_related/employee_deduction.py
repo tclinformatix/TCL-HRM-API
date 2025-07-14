@@ -2,29 +2,30 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-
-
-def get_queryset():
-    return EmployeeDeduction.objects.select_related(
-        'employee', 'deduction_type', 'deduction_type__company'
-    ).all()
+from system_manager.utils import PrivateUserData
 
 
 class EmployeeDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing employee deductions.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return EmployeeDeduction.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related(
+            'employee', 'deduction_type', 'deduction_type__company'
+        ).all()
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee deductions"""
-        queryset = get_queryset()
+        queryset = self.get_queryset(request)
         serializer = EmployeeDeductionSerializer(queryset, many=True)
 
         # Log the read action
@@ -67,7 +68,7 @@ class EmployeeDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
                             status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            queryset = get_queryset().filter(employee_id=employee_id)
+            queryset = self.get_queryset(request).filter(employee_id=employee_id)
 
             if active_only:
                 today = timezone.now().date()

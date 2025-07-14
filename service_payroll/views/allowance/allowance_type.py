@@ -2,29 +2,29 @@ from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-
-
-def get_queryset():
-    return AllowanceType.objects.all().select_related('company')
-
+from system_manager.utils import PrivateUserData
 
 class AllowanceTypeViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing allowance types.
     Provides CRUD operations with audit logging.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return AllowanceType.objects.filter(company__in=companies).select_related('company')
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all allowance types"""
         try:
-            queryset = get_queryset()
+            queryset = self.get_queryset(request)
             serializer = AllowanceTypeSerializer(queryset, many=True)
 
             # Log the read action
@@ -75,7 +75,7 @@ class AllowanceTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            queryset = get_queryset().filter(company_id=company_id)
+            queryset = self.get_queryset(request).filter(company_id=company_id)
             serializer = AllowanceTypeSerializer(queryset, many=True)
 
             # Log the read action
@@ -97,7 +97,7 @@ class AllowanceTypeViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_active(self, request):
         """Fetch only active allowance types"""
         try:
-            queryset = get_queryset().filter(is_active=True)
+            queryset = self.get_queryset(request).filter(is_active=True)
             serializer = AllowanceTypeSerializer(queryset, many=True)
 
             # Log the read action
