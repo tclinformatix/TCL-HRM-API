@@ -150,13 +150,12 @@ class TaxCalculationService:
         remaining_amount = Decimal(str(net_amount))
         processed_amount = Decimal('0.00')  # Track how much we've processed
 
-        for bracket in tax_brackets:
+        i = 0
+        while remaining_amount > 0:
+            bracket = tax_brackets[i]
             min_amt = Decimal(str(bracket.min_amount))
             max_amt = Decimal(str(bracket.max_amount)) if bracket.max_amount is not None else None
             rate = Decimal(str(bracket.tax_rate))
-
-            if remaining_amount <= 0:
-                break
 
             # Calculate the actual bracket size correctly
             if max_amt is None:
@@ -190,6 +189,7 @@ class TaxCalculationService:
 
             remaining_amount -= taxable_amount
             processed_amount += taxable_amount
+            i += 1
 
         return {
             'total_tax': total_tax,
