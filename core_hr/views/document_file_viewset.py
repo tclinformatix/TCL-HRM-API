@@ -56,37 +56,37 @@ class DocumentFileViewSet(viewsets.ModelViewSet):
             return Response({"error": "An error occurred while downloading the file"},
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
-    @action(detail=True, methods=['delete'], url_path='delete-file')
-    def delete_file(self, request, pk=None):
-        """Delete document file"""
-        try:
-            document_file = get_object_or_404(DocumentFile, pk=pk)
-            if document_file.document_file:
-                document_file.document_file.delete(save=False)
-            document_file.delete()
+    # @action(detail=True, methods=['delete'], url_path='delete-file')
+    # def delete_file(self, request, pk=None):
+    #     """Delete document file"""
+    #     try:
+    #         document_file = get_object_or_404(DocumentFile, pk=pk)
+    #         if document_file.document_file:
+    #             document_file.document_file.delete(save=False)
+    #         document_file.delete()
             
-            return Response({"message": "File deleted successfully"},
-                            status=status.HTTP_204_NO_CONTENT)
+    #         return Response({"message": "File deleted successfully"},
+    #                         status=status.HTTP_204_NO_CONTENT)
             
-        except Exception as e:
-            return Response({"error": "An error occurred while deleting the file"},
-                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    #     except Exception as e:
+    #         return Response({"error": "An error occurred while deleting the file"},
+    #                         status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
-    @action(detail=False, methods=['get'], url_path='by-document/(?P<document_id>[^/.]+)')
-    def files_by_document(self, request, pk=None):
-        """Get all files for a specific document"""
-        try:
-            document_recieved = get_object_or_404(DocumentRecieved, pk=pk)
-            files = self.get_queryset().filter(document_recieved=document_recieved)
+    # @action(detail=False, methods=['get'], url_path='by-document/(?P<document_id>[^/.]+)')
+    # def files_by_document(self, request, pk=None):
+    #     """Get all files for a specific document"""
+    #     try:
+    #         document_recieved = get_object_or_404(DocumentRecieved, pk=pk)
+    #         files = self.get_queryset().filter(document_recieved=document_recieved)
             
-            serializer = self.get_serializer(files, many=True)
-            return Response({
-                "document_id": document_id,
-                "files_count": files.count(),
-                "files": serializer.data
-            })
+    #         serializer = self.get_serializer(files, many=True)
+    #         return Response({
+    #             "document_id": document_id,
+    #             "files_count": files.count(),
+    #             "files": serializer.data
+    #         })
             
-        except Exception as e:
-            return Response({"error": "An error occurred while fetching files"},
-                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    #     except Exception as e:
+    #         return Response({"error": "An error occurred while fetching files"},
+    #                         status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
