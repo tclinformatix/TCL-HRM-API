@@ -55,27 +55,67 @@ class TaxCalculationService:
     def calculate_fiscal_year_amount(company, monthly_salary, employee, pay_period):
         payroll_settings = PayrollSettings.objects.get(company=company)
 
-        fiscal_start = payroll_settings.fiscal_start
-        fiscal_end = payroll_settings.fiscal_end
+        # These are the fiscal year boundary definitions
+        fiscal_start_template = payroll_settings.fiscal_start  # June 1
+        fiscal_end_template = payroll_settings.fiscal_end      # July 31 (next year)
 
         joining_date = employee.employee_joining_date
+        print("employee joining date")
+        print(joining_date)
         pay_period_date = pay_period.start_date
 
-        # Helper to get fiscal year range (start, end) that contains a given date
-        def get_fiscal_year_dates(reference_date):
-            if fiscal_start <= reference_date <= fiscal_end:
-                return fiscal_start, fiscal_end
-            elif reference_date < fiscal_start:
-                prev_year_start = fiscal_start.replace(year=fiscal_start.year - 1)
-                prev_year_end = fiscal_end.replace(year=fiscal_end.year - 1)
-                if prev_year_start <= reference_date <= prev_year_end:
-                    return prev_year_start, prev_year_end
+        def get_current_fiscal_year():
+            """
+            Get the current fiscal year from settings
+            Returns the actual fiscal year dates from payroll settings
+            """
+            return fiscal_start_template, fiscal_end_template
+
+        def is_date_in_current_fiscal_year(reference_date):
+            """
+            Check if a date falls within the current fiscal year from settings
+            """
+            current_fy_start, current_fy_end = get_current_fiscal_year()
+            return current_fy_start <= reference_date <= current_fy_end
+
+        def get_fiscal_year_for_joining_date(joining_date):
+            """
+            Determine fiscal year for joining date
+            If joining date is in current fiscal year, return current fiscal year
+            Otherwise, calculate the fiscal year it belongs to
+            """
+            if is_date_in_current_fiscal_year(joining_date):
+                return get_current_fiscal_year()
+            
+            # For dates outside current fiscal year, calculate dynamically
+            ref_year = joining_date.year
+            ref_month = joining_date.month
+            
+            fiscal_start_month = fiscal_start_template.month  # 6 (June)
+            fiscal_start_day = fiscal_start_template.day      # 1
+            fiscal_end_month = fiscal_end_template.month      # 7 (July) 
+            fiscal_end_day = fiscal_end_template.day          # 31
+            
+            if ref_month >= fiscal_start_month:
+                fy_start = date(ref_year, fiscal_start_month, fiscal_start_day)
+                fy_end = date(ref_year + 1, fiscal_end_month, fiscal_end_day)
             else:
-                next_year_start = fiscal_start.replace(year=fiscal_start.year + 1)
-                next_year_end = fiscal_end.replace(year=fiscal_end.year + 1)
-                if next_year_start <= reference_date <= next_year_end:
-                    return next_year_start, next_year_end
-            return fiscal_start, fiscal_end
+                fy_start = date(ref_year - 1, fiscal_start_month, fiscal_start_day)
+                fy_end = date(ref_year, fiscal_end_month, fiscal_end_day)
+            
+            return fy_start, fy_end
+
+        def get_active_payroll_period(fiscal_year_start, fiscal_year_end):
+            """
+            Get the active payroll period (August 1 to July 31 = 12 months)
+            For fiscal year June 1, 2024 to July 31, 2025:
+            Active period is August 1, 2024 to July 31, 2025
+            """
+            # Active period starts on August 1 of the fiscal year's start year
+            active_start = date(fiscal_year_start.year, 8, 1)  # August 1
+            active_end = fiscal_year_end  # July 31 (next year)
+            
+            return active_start, active_end
 
         # Check if employee has approved termination
         termination = (CompanyTermination.objects
@@ -83,53 +123,85 @@ class TaxCalculationService:
                     .order_by('-effective_date')
                     .first())
 
-        joining_fiscal_start, joining_fiscal_end = get_fiscal_year_dates(joining_date)
-        payperiod_fiscal_start, payperiod_fiscal_end = get_fiscal_year_dates(pay_period_date)
+        # Get current fiscal year from settings
+        current_fiscal_start, current_fiscal_end = get_current_fiscal_year()
+        
+        # Get fiscal year for joining date
+        joining_fiscal_start, joining_fiscal_end = get_fiscal_year_for_joining_date(joining_date)
+        
+        # For pay period, always use current fiscal year (since we're calculating for current payroll)
+        payperiod_fiscal_start, payperiod_fiscal_end = current_fiscal_start, current_fiscal_end
 
-        # Determine fiscal end date to consider (may be adjusted if termination exists)
-        if termination:
-            # Check if pay period fiscal year matches termination fiscal year
-            termination_last_working_day = termination.last_working_day
+        print(f"Current fiscal year (settings): {current_fiscal_start} to {current_fiscal_end}")
+        print(f"Joining fiscal year: {joining_fiscal_start} to {joining_fiscal_end}")
+        print(f"Pay period fiscal year: {payperiod_fiscal_start} to {payperiod_fiscal_end}")
 
-            termination_fiscal_start, termination_fiscal_end = get_fiscal_year_dates(termination_last_working_day)
+        # Get active payroll periods (always based on current fiscal year)
+        payperiod_active_start, payperiod_active_end = get_active_payroll_period(payperiod_fiscal_start, payperiod_fiscal_end)
 
-            if payperiod_fiscal_start == termination_fiscal_start:
-                # Use last working day as fiscal end for prorating in termination year
-                effective_fiscal_end = termination_last_working_day
-            else:
-                # Normal fiscal year end for other years
-                effective_fiscal_end = payperiod_fiscal_end
-        else:
-            # No termination, use normal fiscal year end
-            effective_fiscal_end = payperiod_fiscal_end
-
-        # Fiscal months calculation logic
+        # Determine the calculation period and months
         if joining_fiscal_start == payperiod_fiscal_start:
-            dynamic_start = date(joining_date.year, joining_date.month, 1)
-            dynamic_end = effective_fiscal_end
-
-            months_diff = relativedelta(dynamic_end, dynamic_start)
-            months_in_fiscal = months_diff.years * 12 + months_diff.months + 1  # inclusive
-
+            # Employee joined in the same fiscal year as current pay period
+            # Calculate prorated amount from joining month to end of fiscal year
+            
+            period_start = date(joining_date.year, joining_date.month, 1)  # First day of joining month
+            period_end = payperiod_fiscal_end  # July 31 (end of fiscal year)
+            
+            # Handle termination
+            if termination:
+                if is_date_in_current_fiscal_year(termination.last_working_day):
+                    # Termination in current fiscal year - use earlier of termination date or fiscal year end
+                    period_end = min(termination.last_working_day, payperiod_fiscal_end)
+            
             calculation_type = "joined_in_current_fiscal_year_prorated"
-
+            
         else:
-            dynamic_start = payperiod_fiscal_start
-            dynamic_end = effective_fiscal_end
-            months_in_fiscal = 12
+            # Employee joined in a previous fiscal year
+            # Use full current active payroll period (August 1 to July 31 = 12 months)
+            
+            period_start = payperiod_active_start  # August 1
+            period_end = payperiod_active_end      # July 31
+            
+            # Handle termination
+            if termination:
+                if is_date_in_current_fiscal_year(termination.last_working_day):
+                    # Termination in current fiscal year - prorate to termination date
+                    period_end = min(termination.last_working_day, payperiod_active_end)
+            
             calculation_type = "subsequent_fiscal_year_full"
+
+        # Calculate months between period start and end
+        months_diff = relativedelta(period_end, period_start)
+        
+        # Calculate total months (inclusive)
+        total_months = months_diff.years * 12 + months_diff.months
+        
+        # Add 1 for inclusive counting if end day is >= start day
+        if period_end.day >= period_start.day:
+            total_months += 1
+        
+        months_in_fiscal = total_months
 
         fiscal_year_amount = monthly_salary * months_in_fiscal
 
         return {
             'months_in_fiscal_year': months_in_fiscal,
             'fiscal_year_amount': Decimal(fiscal_year_amount),
-            'fiscal_year_start': dynamic_start,
-            'fiscal_year_end': dynamic_end,
+            'fiscal_year_start': period_start,
+            'fiscal_year_end': period_end,
             'joining_date': joining_date,
             'calculation_type': calculation_type,
             'termination_applied': termination is not None,
-            'termination_last_working_day': termination.last_working_day if termination else None
+            'termination_last_working_day': termination.last_working_day if termination else None,
+            'payperiod_fiscal_year': f"{payperiod_fiscal_start} to {payperiod_fiscal_end}",
+            'joining_fiscal_year': f"{joining_fiscal_start} to {joining_fiscal_end}",
+            'payperiod_active_period': f"{payperiod_active_start} to {payperiod_active_end}",
+            'debug_info': {
+                'period_calculation': f"{period_start} to {period_end}",
+                'same_fiscal_year': joining_fiscal_start == payperiod_fiscal_start,
+                'fiscal_template': f"{fiscal_start_template} to {fiscal_end_template}",
+                'active_vs_fiscal': f"Fiscal: {payperiod_fiscal_start} to {payperiod_fiscal_end}, Active: {payperiod_active_start} to {payperiod_active_end}"
+            }
         }
 
     @staticmethod
@@ -150,13 +222,14 @@ class TaxCalculationService:
         remaining_amount = Decimal(str(net_amount))
         processed_amount = Decimal('0.00')  # Track how much we've processed
 
-        for bracket in tax_brackets:
+        i = 0
+        while remaining_amount > 0:
+            bracket = tax_brackets[i]
             min_amt = Decimal(str(bracket.min_amount))
+            if i == 0:
+                min_amt += Decimal('1.00')
             max_amt = Decimal(str(bracket.max_amount)) if bracket.max_amount is not None else None
             rate = Decimal(str(bracket.tax_rate))
-
-            if remaining_amount <= 0:
-                break
 
             # Calculate the actual bracket size correctly
             if max_amt is None:
@@ -164,8 +237,11 @@ class TaxCalculationService:
                 taxable_amount = remaining_amount
             else:
                 # Calculate bracket size from the previous processed amount
-                bracket_size = max_amt - processed_amount
-                taxable_amount = min(remaining_amount, bracket_size)
+                bracket_size = (max_amt - min_amt) + Decimal('1.00')
+                if remaining_amount > bracket_size:
+                    taxable_amount = bracket_size
+                else:
+                    taxable_amount = remaining_amount
 
             tax_amount = (taxable_amount * rate / 100).quantize(Decimal('1.'), rounding=ROUND_CEILING)
             total_tax += tax_amount
@@ -190,6 +266,15 @@ class TaxCalculationService:
 
             remaining_amount -= taxable_amount
             processed_amount += taxable_amount
+
+            print("Tax")
+            print(tax_amount)
+            print()
+            print("Remaining Amount")
+            print(remaining_amount)
+            print()
+            if max_amt:
+                i += 1
 
         return {
             'total_tax': total_tax,

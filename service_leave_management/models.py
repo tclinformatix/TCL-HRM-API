@@ -41,6 +41,13 @@ class CompanyLeaveSignatoryLayer(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    def is_highest_layer(self):
+        max_layer = CompanyLeaveSignatoryLayer.objects.filter(
+            company_leave_policy=self.company_leave_policy
+        ).aggregate(models.Max('signatory_layer'))['signatory_layer__max']
+        
+        return self.signatory_layer == max_layer
+
     def __str__(self):
         return f"{self.company_leave_policy.company.name} - {self.company_leave_policy.leave_type} - Layer {self.signatory_layer}"
     
