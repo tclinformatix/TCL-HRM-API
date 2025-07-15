@@ -16,6 +16,7 @@ from authentication.models import HRMUser
 from utils.services.email.automated_email_service import AutomatedEmailService
 import logging
 from employee.models import EmployeeContactInformation
+from core_hr.tasks import send_reminder_for_specific_request
 
 class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
     """Viewsets for HR to create, read, update, delete document requests"""
@@ -25,6 +26,43 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
         return DocumentRequest.objects.select_related(
             'requester', 'document_type', 'document_category', 'assigned_to'
         ).prefetch_related('document_request_received')
+
+    def schedule_automatic_reminder(self, document_request):
+        """
+        Automatically schedule reminder task for 1 day before deadline
+        """
+        try:
+            if not document_request.submission_deadline or not document_request.assigned_to:
+                logging.getLogger('document_request').info(
+                    f"Skipping reminder scheduling for request {document_request.id} - missing deadline or assignee"
+                )
+                return
+            
+            current_time = timezone.now()
+            deadline = document_request.submission_deadline
+            
+            # Calculate when to send reminder (1 day before)
+            one_day_before = deadline - timedelta(days=1)
+            
+            # Only schedule if the reminder time is in the future
+            if one_day_before > current_time:
+                # Schedule reminder task to run 1 day before deadline
+                send_reminder_for_specific_request.apply_async(
+                    args=[document_request.id],
+                    eta=one_day_before
+                )
+                logging.getLogger('document_request').info(
+                    f"✅ Automatic reminder scheduled for request {document_request.id} at {one_day_before}"
+                )
+            else:
+                logging.getLogger('document_request').info(
+                    f"⚠️ Reminder not scheduled for request {document_request.id} - deadline is less than 1 day away"
+                )
+                
+        except Exception as e:
+            logging.getLogger('document_request').error(
+                f"❌ Failed to schedule automatic reminder for request {document_request.id}: {e}"
+            )
 
     @action(detail=False, methods=['post'], url_path='create-document-request')
     def create_document_request(self, request):
@@ -147,31 +185,12 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
                                     # Adjust email content for multiple assignees
                                     if len(assigned_employees) > 1:
                                         email_subject = f"New Document Request Assigned (Team Assignment): {document_request.document_type}"
-                                        team_info = f"\n\nThis request has been assigned to multiple team members: {', '.join(all_assignee_names)}"
                                     else:
                                         email_subject = f"New Document Request Assigned: {document_request.document_type}"
-                                        team_info = ""
-                                    
-                                    # text_content = f"""
-                                    #             Hello {assigned_user.employee_first_name},
-
-                                    #             A new document request has been assigned to you.
-
-                                    #             Details:
-                                    #             - Requested by: {document_request.requester.username}
-                                    #             - Document Type: {document_request.document_type.document_type_name}
-                                    #             - Priority: {document_request.priority.upper()}
-                                    #             - Purpose: {document_request.purpose}
-                                    #             - Description: {document_request.request_description or 'No description provided'}
-                                    #             - Deadline: {document_request.submission_deadline or 'Not specified'}{team_info}
-
-                                    #             Please log in to the system to review and process this request.
-                                    #     """
                                     
                                     success, message, log_id = AutomatedEmailService.send_email(
                                         to_emails=emails_to_send,
                                         subject=email_subject,
-                                        # text_content=text_content,
                                         purpose='notification',
                                         template_name='document_request_email_notifications',
                                         context_data=email_context
@@ -200,6 +219,7 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
                     logging.getLogger('document_request').info(
                         f"Document request {document_request.id} created without assignees"
                     )
+                self.schedule_automatic_reminder(document_request)
                 
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
             
@@ -214,6 +234,7 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
             document_request = get_object_or_404(DocumentRequest, pk=pk)
             old_data = DocumentRequestSerializer(document_request).data
             old_assigned_to = document_request.assigned_to
+            old_deadline = document_request.submission_deadline
             
             serializer = DocumentRequestSerializer(document_request, data=request.data, partial=True)
 
@@ -281,23 +302,6 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
                                     success, message, log_id = AutomatedEmailService.send_email(
                                         to_emails=emails_to_send,
                                         subject=f"Document Request Updated: {document_request.document_type}",
-                                        # text_content=f"""
-                                        #     Hello {document_request.assigned_to.employee_first_name},
-
-                                        #     A document request assigned to you has been updated. Please review the changes below:
-
-                                        #     Current Details:
-                                        #     - Requested by: {document_request.requester.username}
-                                        #     - Document Type: {document_request.document_type.document_type_name}
-                                        #     - Priority: {document_request.priority.upper()}
-                                        #     - Purpose: {document_request.purpose}
-                                        #     - Description: {document_request.request_description or 'No description provided'}
-                                        #     - Deadline: {document_request.submission_deadline or 'Not specified'}
-
-                                        #     Please log in to the system to review the updated request.
-
-
-                                        # """,
                                         purpose='notification',
                                         template_name='update_document_request_email_notifications',
                                         context_data=email_context
@@ -312,6 +316,15 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
                             logging.getLogger('document_request').error(
                                 f"Failed to send notification for updated document request {document_request.id}: {e}"
                             )
+                    
+                    # 🎯 IF DEADLINE OR ASSIGNEE CHANGED, RESCHEDULE REMINDER
+                    if (document_request.submission_deadline != old_deadline or 
+                        document_request.assigned_to != old_assigned_to):
+                        
+                        logging.getLogger('document_request').info(
+                            f"Deadline or assignee changed for request {document_request.id}, rescheduling automatic reminder"
+                        )
+                        self.schedule_automatic_reminder(document_request)
                     
                     return Response(serializer.data, status=status.HTTP_200_OK)
                     
@@ -395,5 +408,3 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
                 {"error": f"Document Request not found: {str(e)}"},
                 status=status.HTTP_404_NOT_FOUND
             )
-
-   
