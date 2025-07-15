@@ -323,12 +323,10 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def get_active_periods(self, request):
         """Get active (OPEN) pay periods"""
-        company_id = request.query_params.get('company_id')
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
 
         queryset = PayPeriod.objects.filter(status='OPEN').select_related('company')
-
-        if company_id:
-            queryset = queryset.filter(company_id=company_id)
+        queryset = queryset.filter(company__in=companies)
 
         serializer = PayPeriodListSerializer(queryset, many=True)
 
@@ -337,7 +335,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
             request=request,
             action='READ',
             model_name='PayPeriod',
-            record_id='active_periods' + (f"_company_{company_id}" if company_id else "")
+            record_id='active_periods'
         )
 
         return Response(serializer.data, status=status.HTTP_200_OK)
