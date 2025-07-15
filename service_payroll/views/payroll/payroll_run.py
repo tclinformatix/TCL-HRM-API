@@ -543,6 +543,38 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     payment_date=payment_date
                 )
 
+                # Update overtime records status to PAID
+                overtime_line_items = PayrollLineItem.objects.filter(
+                    payroll_record__payroll_run=payroll_run,
+                    line_item_type='OVERTIME',
+                    overtime_record__isnull=False
+                ).select_related('overtime_record')
+                
+                overtime_records = []
+                for item in overtime_line_items:
+                    if item.overtime_record and item.overtime_record.status != 'PAID':
+                        item.overtime_record.status = 'PAID'
+                        overtime_records.append(item.overtime_record)
+                
+                if overtime_records:
+                    OvertimeRecord.objects.bulk_update(overtime_records, ['status'])
+
+                # Update bonus records status to PAID
+                bonus_line_items = PayrollLineItem.objects.filter(
+                    payroll_record__payroll_run=payroll_run,
+                    line_item_type='BONUS',
+                    bonus_record__isnull=False
+                ).select_related('bonus_record')
+                
+                bonus_records = []
+                for item in bonus_line_items:
+                    if item.bonus_record and item.bonus_record.status != 'PAID':
+                        item.bonus_record.status = 'PAID'
+                        bonus_records.append(item.bonus_record)
+                
+                if bonus_records:
+                    BonusRecord.objects.bulk_update(bonus_records, ['status'])
+
                 # Log the action
                 self.log_action(
                     request=request,
@@ -551,14 +583,18 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     record_id=str(pk),
                     changes={
                         'action': 'MARK_AS_PAID',
-                        'payment_date': str(payment_date)
+                        'payment_date': str(payment_date),
+                        'overtime_records_updated': len(overtime_records),
+                        'bonus_records_updated': len(bonus_records)
                     }
                 )
 
                 return Response({
                     'message': 'Payroll run marked as paid successfully',
                     'status': payroll_run.status,
-                    'payment_date': payment_date
+                    'payment_date': payment_date,
+                    'overtime_records_updated': len(overtime_records),
+                    'bonus_records_updated': len(bonus_records)
                 }, status=status.HTTP_200_OK)
 
         except Exception as e:

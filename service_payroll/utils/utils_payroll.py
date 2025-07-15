@@ -804,14 +804,14 @@ class PayrollUtils:
                 overtime_records = OvertimeRecord.objects.filter(
                 employee=employee,
                 overtime_date__range=[fiscal_year_start, fiscal_year_end],
-                status='PAID',
+                status='APPROVED',
                 overtime_type__is_taxable = True
             ).select_related('overtime_type')
         else:
             overtime_records = OvertimeRecord.objects.filter(
                 employee=employee,
                 overtime_date__range=[pay_period.start_date, pay_period.end_date],
-                status='PAID'
+                status='APPROVED'
             ).filter(tax_filter).select_related('overtime_type')
 
         total_overtime = Decimal('0.00')
@@ -850,14 +850,14 @@ class PayrollUtils:
                 bonus_records = BonusRecord.objects.filter(
                 employee=employee,
                 bonus_date__range=[fiscal_start_year,fiscal_end_year],
-                status='PAID',
+                status='APPROVED',
                 bonus_type__is_taxable = True
             ).select_related('bonus_type')
         else:
             bonus_records = BonusRecord.objects.filter(
                 employee=employee,
                 bonus_date__range=[pay_period.start_date, pay_period.end_date],
-                status='PAID'
+                status='APPROVED'
             ).filter(tax_filter).select_related('bonus_type')
 
 
