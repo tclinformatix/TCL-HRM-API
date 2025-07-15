@@ -218,5 +218,6 @@ urlpatterns = [
     path('employee-bulk-operations/',include(arg=bulk_employee_add_routes)),
     path('employee-document-uploads/',include(employee_document_routes)),
     path('employee-information-download/', include(employee_information_download_routes)),
+    path('employee-document-uploads/',include(employee_document_routes))
     
 ]
