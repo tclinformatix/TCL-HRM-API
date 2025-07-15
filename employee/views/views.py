@@ -13,7 +13,7 @@ from ..models import (
     EmployeeContactInformation,
     EmployeeMedicalHistory,
     EmployeePoliceCaseInformation,
-    EmployeeBankInformation
+    EmployeeBankInformation,EmployeeAdditionalDocuments
 )
 from ..serializers import (
     EmployeeBasicInformationSerializer,
@@ -25,7 +25,7 @@ from ..serializers import (
     EmployeeMedicalHistorySerializer,
     EmployeePoliceCaseInformationSerializer,
     EmployeeBankInformationSerializer,
-    EmployeeDetailSerializer
+    EmployeeDetailSerializer,EmployeeAdditionalDocumentsSerializer
 )
 from ..audit_utils import AuditLogMixin
 import json,os

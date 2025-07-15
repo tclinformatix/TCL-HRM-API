@@ -57,7 +57,7 @@ class AutomatedEmailService:
             return template_content  # Return original content as fallback
     
     @classmethod
-    def send_email(cls, to_emails, subject, text_content, html_content=None, purpose='default', 
+    def send_email(cls, to_emails, subject, text_content=None, html_content=None, purpose='default', 
                 template_name=None, context_data=None, from_email=None, reply_to=None, 
                 attachments=None, track=True, retry_failed=False):
         """

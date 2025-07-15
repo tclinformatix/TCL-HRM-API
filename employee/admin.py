@@ -254,6 +254,15 @@ class EmployeeWorkScheduleAdmin(admin.ModelAdmin):
     ]
 
 
+@admin.register(EmployeeAdditionalDocuments)
+class EmployeeAdditionalDocumentsAdmin(admin.ModelAdmin):
+    list_display = ('employee_id', 'get_employee_name', 'document')
+    search_fields = ('employee_id__employee_code', 'employee_id__first_name', 'employee_id__last_name')
+
+    def get_employee_name(self, obj):
+        return obj.employee_id.employee_full_name()
+    get_employee_name.short_description = 'Employee Name'
+
 @admin.register(EmployeeResignation)
 class EmployeeResignationAdmin(admin.ModelAdmin):
     list_display = (
