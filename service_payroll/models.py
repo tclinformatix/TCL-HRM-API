@@ -899,7 +899,6 @@ class PayrollRun(models.Model):
     class Meta:
         verbose_name = "Payroll Run"
         verbose_name_plural = "Payroll Runs"
-        unique_together = ('company', 'pay_period')
         ordering = ['-created_at']
     
     def __str__(self):

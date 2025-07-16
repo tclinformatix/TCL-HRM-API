@@ -2459,7 +2459,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
 
     def get_location_names(self, obj):
         """Get comma-separated location names"""
-        return ", ".join([loc.location_name for loc in obj.location.all()])
+        return ", ".join([loc.name for loc in obj.location.all()])
 
     def validate(self, data):
         company = data.get('company')
@@ -2468,10 +2468,61 @@ class PayrollRunSerializer(serializers.ModelSerializer):
 
         # Validate unique constraint
         if self.instance is None:  # Creating new record
-            if PayrollRun.objects.filter(company=company, pay_period=pay_period).exists():
-                raise serializers.ValidationError(
-                    "A payroll run already exists for this company and pay period."
-                )
+            existing_payroll_runs = PayrollRun.objects.filter(
+                company=company, 
+                pay_period=pay_period
+            ).prefetch_related('location')
+            
+            if existing_payroll_runs.exists():
+                # Get the location IDs from the new payroll run
+                new_location_ids = set(loc.id for loc in locations)
+                
+                # Check each existing payroll run for location overlap
+                for existing_run in existing_payroll_runs:
+                    existing_location_ids = set(existing_run.location.values_list('id', flat=True))
+                    
+                    # Check if there's any overlap in locations
+                    if new_location_ids.intersection(existing_location_ids):
+                        overlapping_locations = []
+                        for loc in locations:
+                            if loc.id in existing_location_ids:
+                                overlapping_locations.append(loc.name)
+                        
+                        raise serializers.ValidationError({
+                            "location": [
+                                f"A payroll run already exists for this company and pay period "
+                                f"with overlapping locations: {', '.join(overlapping_locations)}. "
+                                f"Existing payroll run: '{existing_run.run_name}'"
+                            ]
+                        })
+        else:  # Updating existing record
+            # When updating, exclude the current instance from the check
+            existing_payroll_runs = PayrollRun.objects.filter(
+                company=company, 
+                pay_period=pay_period
+            ).exclude(id=self.instance.id).prefetch_related('location')
+            
+            if existing_payroll_runs.exists():
+                new_location_ids = set(loc.id for loc in locations)
+                
+                # Check each existing payroll run for location overlap
+                for existing_run in existing_payroll_runs:
+                    existing_location_ids = set(existing_run.location.values_list('id', flat=True))
+                    
+                    # Check if there's any overlap in locations
+                    if new_location_ids.intersection(existing_location_ids):
+                        overlapping_locations = []
+                        for loc in locations:
+                            if loc.id in existing_location_ids:
+                                overlapping_locations.append(loc.name)
+                        
+                        raise serializers.ValidationError({
+                            "location": [
+                                f"Another payroll run already exists for this company and pay period "
+                                f"with overlapping locations: {', '.join(overlapping_locations)}. "
+                                f"Existing payroll run: '{existing_run.run_name}'"
+                            ]
+                        })
 
         # Validate pay period status
         if pay_period and pay_period.status not in ['OPEN', 'PROCESSING']:
@@ -2484,7 +2535,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             invalid_locations = []
             for location in locations:
                 if location.company != company:
-                    invalid_locations.append(location.location_name)
+                    invalid_locations.append(location.name)
             
             if invalid_locations:
                 raise serializers.ValidationError(
@@ -2552,12 +2603,14 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
 
     employee_name = serializers.SerializerMethodField()
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
+    employee_working_location = serializers.CharField(source='employee.employee_working_location', read_only=True)
     line_items = PayrollLineItemSerializer(many=True, read_only=True)
 
     class Meta:
         model = PayrollRecord
         fields = [
             'id', 'payroll_run', 'employee', 'employee_name', 'employee_id_display',
+            'employee_working_location',
             'base_salary', 'total_allowances', 'total_overtime', 'total_bonuses',
             'gross_salary', 'total_deductions', 'tax_deductions', 'loan_deductions',
             'advance_deductions', 'net_salary', 'total_working_days', 'days_worked',
@@ -2570,6 +2623,9 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
 
     def get_employee_name(self, obj):
         return f"{obj.employee.employee_first_name} {obj.employee.employee_last_name}"
+    
+    def get_employee_working_location(self, obj):
+        return f"{obj.employee.employee_working_location}"
 
     def validate(self, data):
         payroll_run = data.get('payroll_run', getattr(self.instance, 'payroll_run', None))
@@ -2705,8 +2761,8 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
         """Get comma-separated location names"""
         locations = obj.location.all()
         if locations.count() > 2:
-            return f"{locations.first().location_name} +{locations.count()-1} more"
-        return ", ".join([loc.location_name for loc in locations])
+            return f"{locations.first().name} +{locations.count()-1} more"
+        return ", ".join([loc.name for loc in locations])
 
     def get_location_count(self, obj):
         """Get count of locations"""

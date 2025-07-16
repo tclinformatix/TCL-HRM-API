@@ -24,8 +24,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     def get_queryset(self, request):
         companies, locations = PrivateUserData._get_user_company_and_location(request)
         return PayrollRun.objects.filter(
-            company__in=companies,
-            location__in=locations
+            company__in=companies
         ).select_related(
             'company', 'pay_period', 'approved_by'
         ).prefetch_related(
@@ -140,17 +139,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
 
             old_data = PayrollRunSerializer(payroll_run).data
-            serializer = PayrollRunSerializer(payroll_run, data=request.data)
+            serializer = PayrollRunSerializer(payroll_run, data=request.data, partial=True)
 
             if serializer.is_valid():
                 with transaction.atomic():
-                    # Extract locations before saving
-                    locations = serializer.validated_data.pop('location', None)
+                    # Don't pop locations here - let the serializer handle it
+                    # locations = serializer.validated_data.pop('location', None)
                     
-                    # Update the payroll run
+                    # Get locations from validated data before saving
+                    locations = serializer.validated_data.get('location', None)
+                    
+                    # Update the payroll run (this will handle all fields except ManyToMany)
                     updated_payroll_run = serializer.save()
                     
-                    # Update locations if provided
+                    # Handle ManyToMany location field manually
                     if locations is not None:
                         updated_payroll_run.location.set(locations)
 
@@ -234,6 +236,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 payroll_run.calculation_started_at = timezone.now() 
                 payroll_run.save()
 
+                payroll_locations = payroll_run.location.all()
+
                 # Get calculation parameters
                 calc_data = request.data
                 include_overtime = calc_data.get('include_overtime', True)
@@ -251,6 +255,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Get employees to calculate
                 employee_filter = Q(
                     employee_company=payroll_run.company,
+                    employee_working_location__in=payroll_locations,
                     employee_status='Active'
                 )
                 
