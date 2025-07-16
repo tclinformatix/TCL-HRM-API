@@ -927,6 +927,7 @@ class PayrollRecord(models.Model):
     
     # Working days information
     total_working_days = models.IntegerField(default=0)
+    total_days_in_the_month = models.IntegerField(default=0)
     days_worked = models.IntegerField(default=0)
     days_absent = models.IntegerField(default=0)
     days_on_leave = models.IntegerField(default=0)
@@ -960,7 +961,7 @@ class PayrollRecord(models.Model):
     
     def calculate_net_salary(self):
         """Calculate net salary after deductions"""
-        self.net_salary = self.gross_salary - self.total_deductions
+        self.net_salary = self.gross_salary - self.total_deductions - self.tax_deductions
     
     def recalculate_totals(self):
         """Recalculate gross and net salary"""

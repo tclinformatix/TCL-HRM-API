@@ -2439,7 +2439,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     class Meta:
         model = PayrollRun
         fields = [
-            'id', 'company', 'company_name', 'location', 'location_names', 
+            'id', 'company', 'company_name', 'location', 'location_names',
             'pay_period', 'pay_period_name', 'run_name', 'total_employees', 
             'total_gross_pay', 'total_deductions', 'total_net_pay', 'status', 
             'calculation_started_at', 'calculation_completed_at', 'approved_at', 
@@ -2447,9 +2447,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             'created_at', 'updated_at'
         ]
         read_only_fields = [
-            'id', 'total_employees', 'total_gross_pay', 'total_deductions',
-            'total_net_pay', 'calculation_started_at', 'calculation_completed_at',
-            'approved_at', 'finalized_at', 'created_at', 'updated_at'
+            'id'
         ]
 
     def get_approved_by_name(self, obj):
@@ -2610,7 +2608,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         model = PayrollRecord
         fields = [
             'id', 'payroll_run', 'employee', 'employee_name', 'employee_id_display',
-            'employee_working_location',
+            'employee_working_location','total_days_in_the_month',
             'base_salary', 'total_allowances', 'total_overtime', 'total_bonuses',
             'gross_salary', 'total_deductions', 'tax_deductions', 'loan_deductions',
             'advance_deductions', 'net_salary', 'total_working_days', 'days_worked',
@@ -2649,6 +2647,11 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         days_worked = data.get('days_worked', getattr(self.instance, 'days_worked', 0))
         days_absent = data.get('days_absent', getattr(self.instance, 'days_absent', 0))
         days_on_leave = data.get('days_on_leave', getattr(self.instance, 'days_on_leave', 0))
+
+        print(days_worked)
+        print(days_absent)
+        print(days_on_leave)
+        print(total_working_days)
 
         if days_worked + days_absent + days_on_leave > total_working_days:
             raise serializers.ValidationError(

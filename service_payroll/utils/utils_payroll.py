@@ -370,6 +370,7 @@ class PayrollUtils:
                     loan_deductions=loan_data['loan_deductions'],
                     advance_deductions=advance_data['advance_deductions'],
                     net_salary=max(0,net_salary),
+                    total_days_in_the_month = working_data['total_days_in_the_month'],
                     total_working_days=working_data['total_working_days'],
                     days_worked=working_data['days_worked'],
                     days_absent=working_data['days_absent'],
@@ -430,9 +431,11 @@ class PayrollUtils:
             total_overtime=Sum('overtime_hours')
         )
         total_working_days_in_the_month = absent_days + on_leave_days + worked_days
+        total_days_in_the_month = (pay_period.end_date - pay_period.start_date).days + 1
 
         return {
             'total_working_days': total_working_days_in_the_month,
+            'total_days_in_the_month':total_days_in_the_month,
             'days_worked':worked_days,
             'days_absent': absent_days,
             'days_on_leave': on_leave_days,

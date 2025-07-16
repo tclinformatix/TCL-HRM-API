@@ -404,7 +404,8 @@ payroll_record_routes = [
     # Basic CRUD operations
     path('fetch-all/', PayrollRecordViewSet.as_view({'get': 'fetch_all'}), name='payroll-record-fetch-all'),
     path('<int:pk>/fetch-payroll-record/', PayrollRecordViewSet.as_view({'get': 'fetch_payroll_record'}),name='payroll-record-fetch'),
-    path('<int:pk>/update/', PayrollRecordViewSet.as_view({'put': 'update_payroll_record'}),name='payroll-record-update'),
+    path('update/', PayrollRecordViewSet.as_view({'put': 'update_payroll_record'}),name='payroll-record-update'),
+    path('<int:pk>/update/individual/', PayrollRecordViewSet.as_view({'put': 'update_payroll_record_individual'}),name='update_payroll_record_individual'),
 ]
 
 # PaymentMethod routes
