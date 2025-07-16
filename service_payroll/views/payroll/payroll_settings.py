@@ -2,15 +2,13 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-
-
-def get_queryset():
-    return PayrollSettings.objects.select_related('company').all()
+from system_manager.utils import PrivateUserData
+from django_celery_beat.models import PeriodicTask, CrontabSchedule
 
 
 class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -18,12 +16,16 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
     ViewSet for managing payroll settings.
     Handles company-specific payroll configurations.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return PayrollSettings.objects.filter(company__in=companies).select_related('company')
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll settings"""
-        queryset = get_queryset()
+        queryset = self.get_queryset(request)
         serializer = PayrollSettingsListSerializer(queryset, many=True)
 
         # Log the read action
@@ -168,6 +170,12 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
             with transaction.atomic():
                 payroll_settings.delete()
 
+                fiscal_tasks = PeriodicTask.objects.filter(
+                    name__startswith=f"fiscal_year_update_{payroll_settings.company.pk}_"
+                )
+
+                fiscal_tasks.delete()
+
                 # Log the delete action
                 self.log_action(
                     request=request,
@@ -224,11 +232,16 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def get_companies_without_settings(self, request):
         """Get companies that don't have payroll settings configured"""
-        companies_with_settings = PayrollSettings.objects.values_list('company_id', flat=True)
-        companies_without_settings = Company.objects.exclude(
-            id__in=companies_with_settings
-        ).values('id', 'name', 'short_name')
-
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        company_ids= [id.pk for id in companies]
+        if request.user.is_superuser:
+            companies_with_settings = PayrollSettings.objects.values_list('company_id', flat=True)
+            companies_without_settings = Company.objects.exclude(
+                id__in=companies_with_settings
+            ).values('id', 'name', 'short_name')
+        else:
+            companies_without_settings = Company.objects.filter(id__in=company_ids).values('id','name','short_name')
+             
         # Log the read action
         self.log_action(
             request=request,

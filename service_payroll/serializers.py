@@ -2434,15 +2434,17 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)
     pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
     approved_by_name = serializers.SerializerMethodField()
+    location_names = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = PayrollRun
         fields = [
-            'id', 'company', 'company_name', 'pay_period', 'pay_period_name',
-            'run_name', 'total_employees', 'total_gross_pay', 'total_deductions',
-            'total_net_pay', 'status', 'calculation_started_at',
-            'calculation_completed_at', 'approved_at', 'finalized_at',
-            'approved_by', 'approved_by_name', 'notes', 'created_at', 'updated_at'
+            'id', 'company', 'company_name', 'location', 'location_names', 
+            'pay_period', 'pay_period_name', 'run_name', 'total_employees', 
+            'total_gross_pay', 'total_deductions', 'total_net_pay', 'status', 
+            'calculation_started_at', 'calculation_completed_at', 'approved_at', 
+            'finalized_at', 'approved_by', 'approved_by_name', 'notes', 
+            'created_at', 'updated_at'
         ]
         read_only_fields = [
             'id', 'total_employees', 'total_gross_pay', 'total_deductions',
@@ -2455,9 +2457,14 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             return f"{obj.approved_by.employee_first_name} {obj.approved_by.employee_last_name}"
         return None
 
+    def get_location_names(self, obj):
+        """Get comma-separated location names"""
+        return ", ".join([loc.location_name for loc in obj.location.all()])
+
     def validate(self, data):
         company = data.get('company')
         pay_period = data.get('pay_period')
+        locations = data.get('location', [])
 
         # Validate unique constraint
         if self.instance is None:  # Creating new record
@@ -2471,6 +2478,18 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "Cannot create payroll run for closed or finalized pay period."
             )
+
+        # Validate that locations belong to the company
+        if company and locations:
+            invalid_locations = []
+            for location in locations:
+                if location.company != company:
+                    invalid_locations.append(location.location_name)
+            
+            if invalid_locations:
+                raise serializers.ValidationError(
+                    f"Locations {', '.join(invalid_locations)} do not belong to the selected company."
+                )
 
         return data
 
@@ -2546,7 +2565,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'payment_date', 'remarks', 'line_items', 'created_at', 'updated_at'
         ]
         read_only_fields = [
-            'id', 'gross_salary', 'net_salary', 'created_at', 'updated_at'
+            'id', 'created_at', 'updated_at'
         ]
 
     def get_employee_name(self, obj):
@@ -2570,10 +2589,10 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             )
 
         # Validate working days
-        total_working_days = data.get('total_working_days', 0)
-        days_worked = data.get('days_worked', 0)
-        days_absent = data.get('days_absent', 0)
-        days_on_leave = data.get('days_on_leave', 0)
+        total_working_days = data.get('total_working_days', getattr(self.instance, 'total_working_days', 0))
+        days_worked = data.get('days_worked', getattr(self.instance, 'days_worked', 0))
+        days_absent = data.get('days_absent', getattr(self.instance, 'days_absent', 0))
+        days_on_leave = data.get('days_on_leave', getattr(self.instance, 'days_on_leave', 0))
 
         if days_worked + days_absent + days_on_leave > total_working_days:
             raise serializers.ValidationError(
@@ -2581,6 +2600,14 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             )
 
         return data
+
+    def update(self, instance, validated_data):
+        """Custom update to handle calculated fields"""
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+
+        instance.save()
+        return instance
 
 
 class PayrollRecordDetailSerializer(PayrollRecordSerializer):
@@ -2662,14 +2689,28 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)
     pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
+    location_names = serializers.SerializerMethodField(read_only=True)
+    location_count = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = PayrollRun
         fields = [
-            'id', 'company', 'company_name', 'pay_period', 'pay_period_name',
-            'run_name', 'status', 'status_display', 'total_employees',
-            'total_net_pay', 'created_at'
+            'id', 'company', 'company_name', 'location', 'location_names', 
+            'location_count', 'pay_period', 'pay_period_name', 'run_name', 
+            'status', 'status_display', 'total_employees', 'total_net_pay', 
+            'created_at'
         ]
+
+    def get_location_names(self, obj):
+        """Get comma-separated location names"""
+        locations = obj.location.all()
+        if locations.count() > 2:
+            return f"{locations.first().location_name} +{locations.count()-1} more"
+        return ", ".join([loc.location_name for loc in locations])
+
+    def get_location_count(self, obj):
+        """Get count of locations"""
+        return obj.location.count()
 
 
 class PayrollCalculationSerializer(serializers.Serializer):

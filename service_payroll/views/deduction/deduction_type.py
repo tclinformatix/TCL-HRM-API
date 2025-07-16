@@ -2,15 +2,12 @@ from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-
-
-def get_queryset():
-    return DeductionType.objects.all().select_related('company')
+from system_manager.utils import PrivateUserData
 
 
 class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -18,13 +15,17 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
     ViewSet for managing deduction types.
     Provides CRUD operations with audit logging.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return DeductionType.objects.filter(company__in=companies).select_related('company')
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all deduction types"""
         try:
-            queryset = get_queryset()
+            queryset = self.get_queryset(request)
             serializer = DeductionTypeSerializer(queryset, many=True)
 
             # Log the read action
@@ -75,7 +76,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            queryset = get_queryset().filter(company_id=company_id)
+            queryset = self.get_queryset(request).filter(company_id=company_id)
             serializer = DeductionTypeSerializer(queryset, many=True)
 
             # Log the read action
@@ -97,7 +98,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_active(self, request):
         """Fetch only active deduction types"""
         try:
-            queryset = get_queryset().filter(is_active=True)
+            queryset = self.get_queryset(request).filter(is_active=True)
             serializer = DeductionTypeSerializer(queryset, many=True)
 
             # Log the read action
@@ -126,7 +127,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            queryset = get_queryset().filter(category=category)
+            queryset = self.get_queryset(request).filter(category=category)
             serializer = DeductionTypeSerializer(queryset, many=True)
 
             # Log the read action
@@ -148,7 +149,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_mandatory(self, request):
         """Fetch only mandatory deduction types"""
         try:
-            queryset = get_queryset().filter(is_mandatory=True)
+            queryset = self.get_queryset(request).filter(is_mandatory=True)
             serializer = DeductionTypeSerializer(queryset, many=True)
 
             # Log the read action

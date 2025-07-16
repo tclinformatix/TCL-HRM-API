@@ -2,16 +2,12 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-
-
-def get_queryset():
-    """Get base queryset for tax brackets"""
-    return TaxBracket.objects.select_related('company').all()
+from system_manager.utils import PrivateUserData
 
 
 class TaxBracketViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -21,7 +17,12 @@ class TaxBracketViewSet(AuditLogMixin, viewsets.ViewSet):
     Tax brackets are used for progressive tax calculation and are company-specific.
     All operations are logged for compliance and audit purposes.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self,request):
+        """Get base queryset for tax brackets"""
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return TaxBracket.objects.filter(company__in=companies).select_related('company').all()
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
@@ -34,7 +35,7 @@ class TaxBracketViewSet(AuditLogMixin, viewsets.ViewSet):
         - effective_date: Filter by effective date (YYYY-MM-DD)
         """
         try:
-            queryset = get_queryset()
+            queryset = self.get_queryset(request)
 
             # Apply filters
             company_id = request.query_params.get('company')

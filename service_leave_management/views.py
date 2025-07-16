@@ -567,13 +567,31 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return LeaveRequestApproval.objects.filter(leave_request__employee__employee_company__in=companies,leave_request__employee__employee_working_location__in=locations)
+        return LeaveRequestApproval.objects.filter(leave_request__employee__employee_company__in=companies,leave_request__employee__employee_working_location__in=locations).order_by()
     
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave approvals"""
-        queryset = self.get_queryset(request)
-        
+
+        #logged in user
+        user = request.user
+        try:
+            employee = EmployeeBasicInformation.objects.get(employee_id=user.username)
+        except:
+            employee = None
+        try:
+            user_signatory_layer = CompanyLeaveSignatoryLayer.objects.get(signatory=employee)
+        except:
+            user_signatory_layer = None
+        if user_signatory_layer:
+            if user_signatory_layer.is_highest_layer() or user.is_superuser:
+                queryset =  self.get_queryset(request)
+            queryset = self.get_queryset(request).filter(signatory__signatory=employee)
+        else:
+            queryset = self.get_queryset(request).none()
+
+        print(queryset)
+
         # Filter by request if provided
         request_id = request.query_params.get('request_id', None)
         if request_id:

@@ -2,27 +2,28 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-
-
-def get_queryset():
-    return BonusRecord.objects.all()
+from system_manager.utils import PrivateUserData
 
 
 class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing bonus records.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return BonusRecord.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations)
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all bonus records"""
-        queryset = get_queryset().select_related('employee', 'bonus_type', 'bonus_type__company')
+        queryset = self.get_queryset(request).select_related('employee', 'bonus_type', 'bonus_type__company')
         serializer = BonusRecordListSerializer(queryset, many=True)
 
         # Log the read action

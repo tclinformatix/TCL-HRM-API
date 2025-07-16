@@ -2,15 +2,12 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-
-
-def get_queryset():
-    return PayPeriod.objects.select_related('company').all()
+from system_manager.utils import PrivateUserData
 
 
 class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -18,12 +15,16 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
     ViewSet for managing pay periods.
     Handles payroll period management and processing.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return PayPeriod.objects.filter(company__in=companies).select_related('company')
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all pay periods"""
-        queryset = get_queryset()
+        queryset = self.get_queryset(request)
         serializer = PayPeriodListSerializer(queryset, many=True)
 
         # Log the read action
@@ -322,12 +323,10 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def get_active_periods(self, request):
         """Get active (OPEN) pay periods"""
-        company_id = request.query_params.get('company_id')
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
 
         queryset = PayPeriod.objects.filter(status='OPEN').select_related('company')
-
-        if company_id:
-            queryset = queryset.filter(company_id=company_id)
+        queryset = queryset.filter(company__in=companies)
 
         serializer = PayPeriodListSerializer(queryset, many=True)
 
@@ -336,7 +335,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
             request=request,
             action='READ',
             model_name='PayPeriod',
-            record_id='active_periods' + (f"_company_{company_id}" if company_id else "")
+            record_id='active_periods'
         )
 
         return Response(serializer.data, status=status.HTTP_200_OK)

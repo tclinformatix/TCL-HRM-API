@@ -246,7 +246,6 @@ class EmployeeWorkExperience(models.Model):
 def getEmployeeOtherDocumentPath(instance,filename):
     return f'emloyee_documents/other_documents/{instance.employee_id}/{filename}'
 class EmployeeAdditionalDocuments(models.Model):
-    """"""
 
     employee_id=models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
     document=models.FileField(upload_to=getEmployeeOtherDocumentPath,null=False,verbose_name="Employee Other Documents")

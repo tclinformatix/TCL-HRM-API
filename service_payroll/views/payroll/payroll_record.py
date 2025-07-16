@@ -7,12 +7,7 @@ from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-
-
-def get_queryset():
-    return PayrollRecord.objects.all().select_related(
-        'payroll_run', 'employee'
-    ).prefetch_related('line_items')
+from system_manager.utils import PrivateUserData
 
 
 class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -21,11 +16,17 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
 
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return PayrollRecord.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related(
+            'payroll_run', 'employee'
+        ).prefetch_related('line_items')
+
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll records"""
         try:
-            queryset = get_queryset()
+            queryset = self.get_queryset(request)
 
             # Filter by payroll run if provided
             payroll_run_id = request.query_params.get('payroll_run_id')
@@ -78,7 +79,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
     @action(detail=True, methods=['put'])
     def update_payroll_record(self, request, pk=None):
-        """Update a payroll record"""
+        """Update a payroll record and adjust PayrollRun totals"""
         try:
             payroll_record = get_object_or_404(PayrollRecord, pk=pk)
 
@@ -89,15 +90,34 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
+            # Capture old values before update
             old_data = PayrollRecordSerializer(payroll_record).data
+            old_gross_salary = payroll_record.gross_salary
+            old_total_deductions = payroll_record.total_deductions
+            old_net_salary = payroll_record.net_salary
+            
             serializer = PayrollRecordSerializer(payroll_record, data=request.data, partial=True)
 
             if serializer.is_valid():
                 with transaction.atomic():
-                    serializer.save()
+                    # Save the updated record (this will automatically recalculate totals)
+                    updated_record = serializer.save()
+                    
+                    # Calculate differences for PayrollRun adjustment
+                    gross_diff = updated_record.gross_salary - old_gross_salary
+                    deductions_diff = updated_record.total_deductions - old_total_deductions
+                    net_diff = updated_record.net_salary - old_net_salary
+                    
+                    # Update PayrollRun totals if there are changes
+                    if gross_diff != 0 or deductions_diff != 0 or net_diff != 0:
+                        payroll_run = updated_record.payroll_run
+                        payroll_run.total_gross_pay += gross_diff
+                        payroll_run.total_deductions += deductions_diff
+                        payroll_run.total_net_pay += net_diff
+                        payroll_run.save(update_fields=['total_gross_pay', 'total_deductions', 'total_net_pay'])
 
                     # Get new data and compare for changes
-                    new_data = PayrollRecordSerializer(payroll_record).data
+                    new_data = PayrollRecordSerializer(updated_record).data
                     changes = self._get_changes(old_data, new_data)
 
                     # Log the update action
@@ -109,9 +129,16 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         changes=changes
                     )
 
-                    return Response(serializer.data, status=status.HTTP_200_OK)
+                    return Response(new_data, status=status.HTTP_200_OK)
+            
+            print("Serializer errors:")
+            print(serializer.errors)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
         except Exception as e:
+            print(f"Exception occurred: {str(e)}")
+            import traceback
+            traceback.print_exc()
             return Response(
                 {"error": f"Failed to update payroll record: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR

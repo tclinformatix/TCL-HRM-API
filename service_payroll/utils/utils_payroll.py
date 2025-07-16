@@ -360,16 +360,16 @@ class PayrollUtils:
                 payroll_record = PayrollRecord.objects.create(
                     payroll_run=payroll_run,
                     employee=employee,
-                    base_salary=base_salary,
+                    base_salary=max(0,base_salary),
                     total_allowances=allowance_data['total_allowances'],
                     total_overtime=overtime_data['total_overtime'],
                     total_bonuses=bonus_data['total_bonuses'],
-                    gross_salary=monthly_gross_salary,
+                    gross_salary=max(0,monthly_gross_salary),
                     total_deductions=total_deductions,
                     tax_deductions=tax_data['monthly_tax'],
                     loan_deductions=loan_data['loan_deductions'],
                     advance_deductions=advance_data['advance_deductions'],
-                    net_salary=net_salary,
+                    net_salary=max(0,net_salary),
                     total_working_days=working_data['total_working_days'],
                     days_worked=working_data['days_worked'],
                     days_absent=working_data['days_absent'],
@@ -804,14 +804,14 @@ class PayrollUtils:
                 overtime_records = OvertimeRecord.objects.filter(
                 employee=employee,
                 overtime_date__range=[fiscal_year_start, fiscal_year_end],
-                status='PAID',
+                status='APPROVED',
                 overtime_type__is_taxable = True
             ).select_related('overtime_type')
         else:
             overtime_records = OvertimeRecord.objects.filter(
                 employee=employee,
                 overtime_date__range=[pay_period.start_date, pay_period.end_date],
-                status='PAID'
+                status='APPROVED'
             ).filter(tax_filter).select_related('overtime_type')
 
         total_overtime = Decimal('0.00')
@@ -850,14 +850,14 @@ class PayrollUtils:
                 bonus_records = BonusRecord.objects.filter(
                 employee=employee,
                 bonus_date__range=[fiscal_start_year,fiscal_end_year],
-                status='PAID',
+                status='APPROVED',
                 bonus_type__is_taxable = True
             ).select_related('bonus_type')
         else:
             bonus_records = BonusRecord.objects.filter(
                 employee=employee,
                 bonus_date__range=[pay_period.start_date, pay_period.end_date],
-                status='PAID'
+                status='APPROVED'
             ).filter(tax_filter).select_related('bonus_type')
 
 

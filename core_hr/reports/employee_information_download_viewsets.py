@@ -40,7 +40,7 @@ class EmployeeAllInformationDownloadViewSet(AuditLogMixin, viewsets.ViewSet):
         company_obj = Company.objects.get(pk=company_pk)
         
         # Fetch all employees of the company
-        employees = self.get_queryset().filter(employee_company=company_obj)
+        employees = self.get_queryset().filter(employee_company=company_obj).order_by('employee_id')
         
         # If Employee Status is provided, filter employees by status
         employee_status = request.query_params.get('employee_status')
@@ -121,14 +121,14 @@ class EmployeeAllInformationDownloadViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee.employee_working_location.name if employee.employee_working_location else '',
                 DateConversion.convert_to_date(employee.employee_hiring_date) if employee.employee_hiring_date else '',
                 DateConversion.convert_to_date(employee.employee_joining_date) if employee.employee_joining_date else '',
-                employee.get_employee_status_display()
+                employee.employee_status if employee.employee_status else ''
             ])
         # Save in-memory buffer
         output = io.BytesIO()
         wb.save(output)
         output.seek(0)
         
-        filename = f"employee_information_{company_obj.name}_{datetime.now}.xlsx"
+        filename = f"Employee Information - {company_obj.name} - {datetime.now().date()}.xlsx"
         
         response=HttpResponse(output,content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
