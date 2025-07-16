@@ -58,6 +58,8 @@ class DocumentRequest(models.Model):
     submission_deadline = models.DateTimeField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    reminder_sent = models.BooleanField(default=False)
+    reminder_sent_at = models.DateTimeField(null=True, blank=True)
     
     class Meta:
         verbose_name = "Document Request"
