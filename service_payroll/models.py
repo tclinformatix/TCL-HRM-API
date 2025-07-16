@@ -7,7 +7,7 @@ from business_company.models import Company
 from employee.models import EmployeeBasicInformation
 from .utils.utils_workhours import get_working_hours_per_month
 from datetime import datetime
-
+from business_company.models import CompanyLocation
 # Create your models here.
 
 class PayrollSettings(models.Model):
@@ -868,6 +868,8 @@ class PayrollRun(models.Model):
     ]
     
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='payroll_runs')
+    location = models.ManyToManyField(CompanyLocation)
+    
     pay_period = models.ForeignKey(PayPeriod, on_delete=models.CASCADE)
     
     run_name = models.CharField(max_length=100, help_text="e.g., 'Regular Payroll - Jan 2025'")
@@ -947,6 +949,29 @@ class PayrollRecord(models.Model):
         verbose_name_plural = "Payroll Records"
         unique_together = ('payroll_run', 'employee')
         ordering = ['employee']
+
+    def calculate_gross_salary(self):
+        """Calculate gross salary from components"""
+        self.gross_salary = (
+            self.base_salary + 
+            self.total_allowances + 
+            self.total_overtime + 
+            self.total_bonuses
+        )
+    
+    def calculate_net_salary(self):
+        """Calculate net salary after deductions"""
+        self.net_salary = self.gross_salary - self.total_deductions
+    
+    def recalculate_totals(self):
+        """Recalculate gross and net salary"""
+        self.calculate_gross_salary()
+        self.calculate_net_salary()
+    
+    def save(self, *args, **kwargs):
+        """Override save to recalculate totals"""
+        self.recalculate_totals()
+        super().save(*args, **kwargs)
     
     def __str__(self):
         return f"{self.employee.employee_id} - {self.payroll_run.run_name}"

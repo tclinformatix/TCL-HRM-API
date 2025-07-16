@@ -21,11 +21,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
 
-    def get_queryset(self,request):
-        companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return PayrollRun.objects.filter(company__in=companies).select_related(
+    def get_queryset(self, request):
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
+        return PayrollRun.objects.filter(
+            company__in=companies,
+            location__in=locations
+        ).select_related(
             'company', 'pay_period', 'approved_by'
-        ).prefetch_related('payroll_records')
+        ).prefetch_related(
+            'payroll_records', 'location' 
+        )
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
@@ -37,6 +42,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             company_id = request.query_params.get('company_id')
             if company_id:
                 queryset = queryset.filter(company_id=company_id)
+
+            # Filter by location if provided
+            location_id = request.query_params.get('location_id')
+            if location_id:
+                queryset = queryset.filter(location__id=location_id)
 
             # Filter by status if provided
             status_filter = request.query_params.get('status')
@@ -89,7 +99,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             serializer = PayrollRunSerializer(data=request.data)
             if serializer.is_valid():
                 with transaction.atomic():
+                    # Extract locations before saving
+                    locations = serializer.validated_data.pop('location', [])
+                    
+                    # Create the payroll run
                     payroll_run = serializer.save()
+                    
+                    # Set the locations (ManyToMany relationship)
+                    if locations:
+                        payroll_run.location.set(locations)
 
                     # Log the create action
                     self.log_action(
@@ -97,10 +115,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         action='CREATE',
                         model_name='PayrollRun',
                         record_id=str(payroll_run.id),
-                        changes=serializer.data
+                        changes=PayrollRunSerializer(payroll_run).data
                     )
 
-                    return Response(serializer.data, status=status.HTTP_201_CREATED)
+                    return Response(PayrollRunSerializer(payroll_run).data, status=status.HTTP_201_CREATED)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response(
@@ -126,10 +144,18 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
             if serializer.is_valid():
                 with transaction.atomic():
-                    serializer.save()
+                    # Extract locations before saving
+                    locations = serializer.validated_data.pop('location', None)
+                    
+                    # Update the payroll run
+                    updated_payroll_run = serializer.save()
+                    
+                    # Update locations if provided
+                    if locations is not None:
+                        updated_payroll_run.location.set(locations)
 
                     # Get new data and compare for changes
-                    new_data = serializer.data
+                    new_data = PayrollRunSerializer(updated_payroll_run).data
                     changes = self._get_changes(old_data, new_data)
 
                     # Log the update action
@@ -141,7 +167,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         changes=changes
                     )
 
-                    return Response(serializer.data, status=status.HTTP_200_OK)
+                    return Response(PayrollRunSerializer(updated_payroll_run).data, status=status.HTTP_200_OK)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response(
@@ -200,7 +226,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     {"error": "Payroll run must be in DRAFT or PROCESSING status to calculate"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
-
+            
+            errors = []
             with transaction.atomic():
                 # Update status to processing
                 payroll_run.status = 'PROCESSING'
@@ -281,6 +308,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             calculation_summary['calculation_errors'].append(
                                 f"Failed to calculate payroll for employee {employee.employee_id}: No active salary structure"
                             )
+                            errors.append(f"No salary Structure for employee : {employee.employee_id}")
                     except Exception as e:
                         calculation_summary['calculation_errors'].append(
                             f"Error calculating payroll for employee {employee.employee_id}: {str(e)}"
@@ -321,7 +349,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 return Response({
                     'message': 'Payroll calculated successfully',
-                    **calculation_summary
+                    'errors':errors,
+                    **calculation_summary,
+                    
                 }, status=status.HTTP_200_OK)
 
         except Exception as e:
