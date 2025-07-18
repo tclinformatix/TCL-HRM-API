@@ -19,7 +19,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return PayrollRecord.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related(
+        return PayrollRecord.objects.filter(employee__employee_company__in=companies).select_related(
             'payroll_run', 'employee'
         ).prefetch_related('line_items')
 
