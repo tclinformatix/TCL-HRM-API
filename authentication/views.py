@@ -17,8 +17,7 @@ from utils.crud_logging import log_crud_operation
 from business_company.utils_audit import AuditLogMixin
 from rest_framework.permissions import IsAuthenticated
 from employee.models import EmployeeBasicInformation
-from employee.serializers import EmployeeBasicInformationSerializer
-
+from employee.serializers import EmployeeDetailSerializer
 User=get_user_model()
 
 class SignupView(views.APIView):
@@ -1032,7 +1031,7 @@ class AuthenticatedUser(AuditLogMixin, viewsets.ViewSet):
                 })
             
             employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
-            serializer = EmployeeBasicInformationSerializer(employee)
+            serializer = EmployeeDetailSerializer(employee)
             return Response(serializer.data)
 
         else:
