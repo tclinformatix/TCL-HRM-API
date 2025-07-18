@@ -1,19 +1,23 @@
 import random
 import string
-
+from rest_framework.decorators import action
 from rest_framework import status, views, permissions
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth import get_user_model, authenticate
 from django.utils import timezone
 from datetime import timedelta
-
+from rest_framework import viewsets
 from .serializers import PasswordResetRequestSerializer, SignupSerializer, LoginSerializer, VerifyEmailSerializer, UserSerializer,PasswordResetConfirmSerializer
 from .models import VerificationCode, AuthenticationLog
 from employee.models import EmployeeContactInformation
 from utils.services.email.automated_email_service import AutomatedEmailService
 from system_manager.utils import PrivateUserData
 from utils.crud_logging import log_crud_operation
+from business_company.utils_audit import AuditLogMixin
+from rest_framework.permissions import IsAuthenticated
+from employee.models import EmployeeBasicInformation
+from employee.serializers import EmployeeBasicInformationSerializer
 
 User=get_user_model()
 
@@ -1009,3 +1013,27 @@ class LogoutView(views.APIView):
             user_agent=user_agent,
             details=details
         )
+
+class AuthenticatedUser(AuditLogMixin, viewsets.ViewSet):
+
+    permission_classes = [IsAuthenticated]
+
+    @action(detail=False,methods=['GET'])
+    def get_user_details(self,request):
+        
+
+        if request.user.is_authenticated:
+
+            if request.user.is_superuser:
+
+                return Response({
+                    'user': UserSerializer(request.user).data,
+                    'super_user': request.user.is_superuser
+                })
+            
+            employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+            serializer = EmployeeBasicInformationSerializer(employee)
+            return Response(serializer.data)
+
+        else:
+            return Response({'error':'User not authenticated'},status=status.HTTP_403_FORBIDDEN)
