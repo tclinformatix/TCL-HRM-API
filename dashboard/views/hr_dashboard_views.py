@@ -14,7 +14,7 @@ from employee.models import EmployeeBasicInformation
 from system_manager.utils import PrivateUserData
 
 
-class DashboardViewSet(AuditLogMixin, viewsets.ViewSet):
+class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
 

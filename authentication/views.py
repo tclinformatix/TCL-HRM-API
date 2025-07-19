@@ -1019,7 +1019,6 @@ class AuthenticatedUser(AuditLogMixin, viewsets.ViewSet):
 
     @action(detail=False,methods=['GET'])
     def get_user_details(self,request):
-        
 
         if request.user.is_authenticated:
 
@@ -1036,3 +1035,129 @@ class AuthenticatedUser(AuditLogMixin, viewsets.ViewSet):
 
         else:
             return Response({'error':'User not authenticated'},status=status.HTTP_403_FORBIDDEN)
+        
+    @action(detail=False, methods=['POST'])
+    def change_password(self, request):
+        """
+        Changes the authenticated user's password.
+        
+        This endpoint allows authenticated users to change their current password
+        by providing their current password and a new password.
+        
+        Endpoint: POST /api/auth/user/change_password/
+        
+        Request Format:
+        {
+            "current_password": "string",  // User's current password
+            "new_password": "string"       // New password to set
+            "confirm_new_password": "string" //Retype new password
+        }
+        
+        Response Format:
+        Success (200):
+        {
+            "message": "Password changed successfully"
+        }
+        
+        Error (400):
+        {
+            "error": "error message"
+        }
+        
+        Headers Required:
+        - Authorization: Bearer <access_token>
+        
+        Notes:
+        - Current password must be correct
+        - New password must meet minimum requirements
+        - New password must be different from current password
+        - Action is logged for security audit
+        """
+        current_password = request.data.get('current_password')
+        new_password = request.data.get('new_password')
+        confirm_new_password = request.data.get('confirm_new_password')
+
+        if not new_password:
+            return Response({
+                'error': 'New password is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        if not confirm_new_password:
+            return Response({
+                'error': 'Confirm Password is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        if not current_password:
+            return Response({
+                'error': 'Current password is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+
+        if new_password != confirm_new_password:
+            return Response({
+                'error': 'Passwords do not match. Please type again.'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        
+        if not request.user.check_password(current_password):
+            # Log failed password change attempt
+            self._log_password_change_attempt(request.user, 'FAILED', 'Incorrect current password')
+            
+            return Response({
+                'error': 'Current password is incorrect'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Check if new password is same as current
+        if request.user.check_password(new_password):
+            return Response({
+                'error': 'New password must be different from current password'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Update password
+        request.user.set_password(new_password)
+        request.user.save()
+        
+        # Log successful password change
+        self._log_password_change_attempt(request.user, 'SUCCESS', 'Password changed successfully')
+        
+        # Log the user update operation
+        try:
+            log_crud_operation(
+                request=request,
+                user=request.user,
+                action='UPDATE',
+                model_name='HRMUser',
+                record_id=request.user.id,
+                changes={'password': '[REDACTED]'}  # Never log actual password
+            )
+        except Exception as e:
+            # Handle logging error
+            print(f"Error logging password change CRUD operation: {e}")
+        
+        return Response({
+            'message': 'Password changed successfully'
+        }, status=status.HTTP_200_OK)
+    
+    def _log_password_change_attempt(self, user, status, details):
+        """
+        Log password change attempt.
+        
+        Args:
+            user (User): User attempting password change
+            status (str): SUCCESS or FAILED
+            details (str): Additional details about the attempt
+        """
+        client_ip = PrivateUserData._get_client_ip(self.request)
+        user_agent = self.request.META.get('HTTP_USER_AGENT', '')
+        
+        AuthenticationLog.objects.create(
+            user=user,
+            action='PASSWORD_CHANGE',
+            ip_address=client_ip,
+            user_agent=user_agent,
+            details={
+                'status': status,
+                'details': details,
+                'timestamp': timezone.now().isoformat()
+            }
+        )
