@@ -440,5 +440,59 @@ class NoticeReadStatus(models.Model):
     def __str__(self):
         return f"{self.notice.reference_number} - {self.user.username} - {'Read' if self.is_read else 'Unread'}"
 
+class NoticeStatistics(models.Model):
+    """
+    Denormalized statistics model for better performance on large datasets
+    """
+    notice = models.OneToOneField(Notice, on_delete=models.CASCADE, related_name='statistics')
+    
+    total_recipients = models.PositiveIntegerField(default=0)
+    total_read = models.PositiveIntegerField(default=0)
+    total_unread = models.PositiveIntegerField(default=0)
+    read_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=0.00)
+    
+    # Recipient breakdown
+    company_count = models.PositiveIntegerField(default=0)
+    department_count = models.PositiveIntegerField(default=0)
+    location_count = models.PositiveIntegerField(default=0)
+    individual_user_count = models.PositiveIntegerField(default=0)
+    
+    last_updated = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Notice Statistics"
+        verbose_name_plural = "Notice Statistics"
+    
+    def update_statistics(self):
+        """Update statistics for this notice"""
+        read_statuses = self.notice.read_statuses.all()
+        
+        self.total_recipients = read_statuses.count()
+        self.total_read = read_statuses.filter(is_read=True).count()
+        self.total_unread = self.total_recipients - self.total_read
+        self.read_percentage = (self.total_read / self.total_recipients * 100) if self.total_recipients > 0 else 0
+        
+        # Count different recipient types
+        self.company_count = 0
+        self.department_count = 0
+        self.location_count = 0
+        self.individual_user_count = 0
+        
+        for recipient in self.notice.recipients.all():
+            if recipient.recipient_type == 'COMPANY':
+                self.company_count += recipient.recipient_company.count()
+            elif recipient.recipient_type == 'DEPARTMENT':
+                self.department_count += recipient.recipient_department.count()
+            elif recipient.recipient_type == 'LOCATION':
+                self.location_count += recipient.recipient_company_location.count()
+            elif recipient.recipient_type == 'SELECTIVE':
+                self.individual_user_count += recipient.employee.count()
+        
+        self.save()
+    
+    def __str__(self):
+        return f"{self.notice.reference_number} - Stats"
+
+
 
     
