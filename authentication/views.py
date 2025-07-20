@@ -18,6 +18,7 @@ from business_company.utils_audit import AuditLogMixin
 from rest_framework.permissions import IsAuthenticated
 from employee.models import EmployeeBasicInformation
 from employee.serializers import EmployeeDetailSerializer
+import os
 User=get_user_model()
 
 class SignupView(views.APIView):
@@ -1137,6 +1138,39 @@ class AuthenticatedUser(AuditLogMixin, viewsets.ViewSet):
         return Response({
             'message': 'Password changed successfully'
         }, status=status.HTTP_200_OK)
+    
+    @action(detail=False,methods=['POST'])
+    def update_profile(self,request):
+
+        employee_id = request.data.get('employee_id')
+        employee_first_name = request.data.get('employee_first_name','')
+        employee_middle_name = request.data.get('employee_middle_name','')
+        employee_last_name = request.data.get('employee_last_name','')
+        employee_profile_picture = request.FILES.get('employee_profile_picture','')
+
+        if not employee_id:
+            return Response({'error':'Employee Id is required'},status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+        except:
+            return Response({'error':'Employee with this ID does not exists'},status=status.HTTP_400_BAD_REQUEST)
+
+        if employee_first_name:
+            employee.employee_first_name = employee_first_name
+        if employee_middle_name:
+            employee.employee_middle_name = employee_middle_name
+        if employee_last_name:
+            employee.employee_last_name  =employee_last_name
+        if employee_profile_picture:
+            if employee.employee_photo:
+                if os.path.isfile(employee.employee_photo.path):
+                    os.remove(employee.employee_photo.path)
+            employee.employee_photo = employee_profile_picture
+        
+        employee.save()
+        serializer  = EmployeeDetailSerializer(employee).data
+        return Response(serializer,status=status.HTTP_200_OK)
     
     def _log_password_change_attempt(self, user, status, details):
         """

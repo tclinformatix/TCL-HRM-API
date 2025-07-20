@@ -763,8 +763,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @action(detail=False, methods=['get'])
-    def export_payroll(self, request):
+    @action(detail=False,methods=['get'])
+    def export_payroll_run(self, request):
         """
         Export payroll data in CSV, Excel, or PDF format
         

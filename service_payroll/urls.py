@@ -396,9 +396,7 @@ payroll_run_routes = [
 
     # Bulk operations
     path('bulk-action/', PayrollRunViewSet.as_view({'post': 'bulk_action'}), name='payroll-run-bulk-action'),
-
-    #export payroll
-    path('export-payroll/',PayrollRunViewSet.as_view({'get':'export_payroll'}),name='export_payroll')
+    path('export-payroll/',PayrollRunViewSet.as_view({'get':'export_payroll_run'}),name='export_payroll_run'),
 ]
 
 # PayrollRecord routes
