@@ -1,0 +1,215 @@
+from django.db import transaction
+from django.db.models import Q, Count, Avg, Prefetch
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework import viewsets, status
+from rest_framework.decorators import action
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+
+
+from core_hr.models import Notice, NoticeRecipient, NoticeAttachment, NoticeReadStatus, NoticeStatistics
+from core_hr.serializers import (
+    NoticeSerializer, NoticeCreateSerializer, NoticeListSerializer,
+    NoticeUpdateSerializer, NoticePublishSerializer, NoticeAttachmentSerializer,
+    NoticeRecipientSerializer, NoticeReadStatusSerializer, NoticeStatsSerializer, 
+    NoticePDFExportSerializer, NoticeRecipientSummarySerializer, NoticeBulkActionSerializer,
+    NoticeRecipientUpdateSerializer
+)
+from audit.utils import AuditLogMixin
+from business_company.models import Company, CompanyDepartment, CompanyLocation
+from authentication.models import HRMUser
+
+class NoticeViewSet(AuditLogMixin, viewsets.ModelViewSet):
+    """
+    ViewSet for managing notices with comprehensive CRUD operations and audit logging.
+    Aligned with the provided model structure.
+    """
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+    serializer_class = NoticeSerializer
+
+    def get_queryset(self):
+        """Get optimized queryset with prefetched relations"""
+        return Notice.objects.select_related(
+            'company', 'department', 'created_by', 'published_by', 'statistics'
+        ).prefetch_related(
+            'recipients',
+            'recipients__recipient_company',
+            'recipients__recipient_department', 
+            'recipients__recipient_company_location',
+            'recipients__employee',
+            'attachments',
+            Prefetch('read_statuses', queryset=NoticeReadStatus.objects.select_related('user'))
+        )
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all_notices(self, request):
+        """Fetch all notices with filtering and pagination"""
+        try:
+            queryset = self.get_queryset()
+            
+            # Filter by company
+            company_id = request.query_params.get('company_id')
+            if company_id:
+                queryset = queryset.filter(company_id=company_id)
+            
+            # Filter by department
+            department_id = request.query_params.get('department_id')
+            if department_id:
+                queryset = queryset.filter(
+                    Q(department_id=department_id) |
+                    Q(recipients__recipient_department=department_id)
+                ).distinct()
+            
+            # Filter by location
+            location_id = request.query_params.get('location_id')
+            if location_id:
+                queryset = queryset.filter(
+                    recipients__recipient_company_location=location_id
+                ).distinct()
+            
+            # Filter by status
+            status_filter = request.query_params.get('status')
+            if status_filter:
+                queryset = queryset.filter(status=status_filter)
+            
+            # Filter by recipient type
+            recipient_type = request.query_params.get('recipient_type')
+            if recipient_type:
+                queryset = queryset.filter(recipients__recipient_type=recipient_type).distinct()
+            
+            # Filter by date range
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+            if start_date:
+                queryset = queryset.filter(created_at__date__gte=start_date)
+            if end_date:
+                queryset = queryset.filter(created_at__date__lte=end_date)
+            
+            # Search functionality
+            search = request.query_params.get('search')
+            if search:
+                queryset = queryset.filter(
+                    Q(title__icontains=search) |
+                    Q(content__icontains=search) |
+                    Q(reference_number__icontains=search)
+                )
+            
+            # Ordering
+            ordering = request.query_params.get('ordering', '-created_at')
+            queryset = queryset.order_by(ordering)
+            
+            # Add annotation for counts (for performance)
+            queryset = queryset.annotate(
+                attachment_count=Count('attachments'),
+                recipient_count=Count('read_statuses')
+            )
+            
+            # Pagination
+            page = int(request.query_params.get('page', 1))
+            page_size = int(request.query_params.get('page_size', 20))
+            start = (page - 1) * page_size
+            end = start + page_size
+            
+            total_count = queryset.count()
+            notices = queryset[start:end]
+            
+            serializer = NoticeListSerializer(notices, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                model_name='Notice',
+                action='READ',
+                record_id='list',
+                operation='Fetched all notices based on filters',
+            )
+            
+            return Response({
+                'results': serializer.data,
+                'count': total_count,
+                'page': page,
+                'page_size': page_size,
+                'total_pages': (total_count + page_size - 1) // page_size
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch notices: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=True, methods=['get'])
+    def fetch_notice(self, request, pk=None):
+        """Fetch a single notice with all details"""
+        try:
+            notice = get_object_or_404(self.get_queryset(), pk=pk)
+            serializer = NoticeSerializer(notice)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='Notice',
+                record_id=str(pk)
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Notice not found: {str(e)}"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=False, methods=['post'])
+    def create_notice(self, request):
+        """Create a new notice with recipients and attachments"""
+        
+        try:
+            with transaction.atomic():
+                serializer=NoticeCreateSerializer(
+                    data=request.data,
+                    context={'request': request}
+                )
+                
+                if serializer.is_valid():
+                    # set created_by
+                    serializer.validated_data['created_by'] = request.user
+                    notice = serializer.save()
+                    
+                    # Create read statuses for all affected users if published
+                    if notice.status == 'PUBLISHED':
+                        self._create_read_statuses(notice)
+                    
+                    # Log the create action
+                    try:
+                        self.log_action(
+                            request=request,
+                            model_name='Notice',
+                            action='CREATE',
+                            record_id=str(notice.id),
+                            changes={
+                                **NoticeSerializer(notice).data,
+                                'recipients_summary': notice.get_recipient_summary()
+                            },
+                            operation='Created a new notice'
+                        )
+                    except Exception as e:
+                        print(f"Failed to log create action: {str(e)}")
+                        pass
+                    
+                    return Response(
+                        NoticeSerializer(notice).data,
+                        status=status.HTTP_201_CREATED
+                    )
+                
+                return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to create notice: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )

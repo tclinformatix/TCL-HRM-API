@@ -290,6 +290,7 @@ class Notice(models.Model):
         for recipient in self.recipients.all():
             if recipient.recipient_type == 'COMPANY':
                 companies = recipient.recipient_company.all()
+                print(companies)
                 if companies.count() == 1:
                     summary_parts.append(f"Company: {companies.first().name}")
                 else:

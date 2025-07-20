@@ -5,6 +5,7 @@ from core_hr.views.document_request_viewset import DocumentRequestViewset
 from core_hr.views.document_recieved_viewset import DocumentRecievedViewset
 from core_hr.views.document_file_viewset import DocumentFileViewSet
 from core_hr.views.document_tag_viewset import DocumentTagViewSet
+from core_hr.views.notice_viewset_creator_side import NoticeViewSet
 
 
 app_name = 'core_hr'
@@ -17,6 +18,16 @@ router.register(r'document-recieved',DocumentRecievedViewset,basename='document-
 router.register(r'document-file',DocumentFileViewSet,basename='document-file')
 router.register(r'document-tag',DocumentTagViewSet,basename='document-tag')
 
+notice_routes=[
+    # Basic CRUD operations
+    path('fetch-all/', NoticeViewSet.as_view({'get': 'fetch_all_notices'}), name='notice-fetch-all'),
+    path('<uuid:pk>/fetch-notice/', NoticeViewSet.as_view({'get': 'fetch_notice'}), name='notice-fetch'),
+    path('create/', NoticeViewSet.as_view({'post': 'create_notice'}), name='notice-create'),
+
+]
+
+
 urlpatterns = [
     path('', include(router.urls)),
+    path('notices/', include(notice_routes)),
 ]

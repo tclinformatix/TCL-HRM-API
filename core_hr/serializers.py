@@ -259,7 +259,7 @@ class HRMUserBasicSerializer(serializers.ModelSerializer):
     
     class Meta:
         model = HRMUser
-        fields = ['id', 'username', 'first_name', 'last_name', 'full_name', 'email','employee_profile']
+        fields = ['id', 'username', 'full_name', 'email','employee_profile']
     
     def get_full_name(self, obj):
         return obj.employee_profile.get_full_name() if obj.employee_profile.first_name or obj.employee_profile.last_name else obj.username
@@ -394,6 +394,14 @@ class NoticeSerializer(serializers.ModelSerializer):
 class NoticeCreateSerializer(serializers.ModelSerializer):
     """Serializer for creating notices with recipients"""
     
+    department=serializers.SlugRelatedField(
+        slug_field='department_code',
+        queryset=CompanyDepartment.objects.all(),
+        required=True,
+        allow_null=False,
+        help_text="Department Code for the notice"
+    )
+    
     recipients_data = serializers.ListField(
         child=serializers.DictField(),
         write_only=True,
@@ -434,7 +442,7 @@ class NoticeCreateSerializer(serializers.ModelSerializer):
                     raise serializers.ValidationError("company_ids is required for COMPANY recipient type")
             elif recipient_type == 'DEPARTMENT':
                 if not recipient_data.get('department_ids'):
-                    raise serializers.ValidationError("department_ids is required for DEPARTMENT recipient type")
+                    raise serializers.ValidationError("department_code is required for DEPARTMENT recipient type")
             elif recipient_type == 'LOCATION':
                 if not recipient_data.get('location_ids'):
                     raise serializers.ValidationError("location_ids is required for LOCATION recipient type")
