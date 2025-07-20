@@ -48,6 +48,7 @@ class ExternalContactAdmin(admin.ModelAdmin):
 @admin.register(CompanyLocation)
 class CompanyLocationAdmin(admin.ModelAdmin):
     list_display = [
+        'id',
         'name',
         'company',
         'location_type',
@@ -346,7 +347,7 @@ class DepartmentTypeAdmin(admin.ModelAdmin):
 @admin.register(CompanyDepartment)
 class CompanyDepartmentAdmin(admin.ModelAdmin):
     list_display=[
-       'company','location','name','parent_department','department_id_prefix','department_code'
+       'id','company','location','name','parent_department','department_id_prefix','department_code'
     ]
     list_filter=[
         'company','location','department_type'
