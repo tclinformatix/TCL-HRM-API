@@ -19,25 +19,31 @@ logger = logging.getLogger(__name__)
 def send_document_reminders():
     """
     Send reminders for document requests due in exactly 2 days.
+    Only sends reminders for requests that haven't been submitted yet.
     """
     
     now = timezone.now()
     
     # Look for documents due in exactly 2 days (48 hours)
     two_days_from_now = now + timedelta(days=2)
-    # Use a 2-hour window to catch documents (more reasonable than 10 seconds)
     two_days_end = two_days_from_now + timedelta(hours=2)
     
     # Debug logging
     logger.info(f"Current time: {now}")
     logger.info(f"Looking for documents due between {two_days_from_now} and {two_days_end}")
     
+    # Filter out document requests that already have submitted documents
+    # Option 1: Exclude if ANY document has been submitted (current implementation)
     upcoming_requests = DocumentRequest.objects.filter(
         submission_deadline__range=(two_days_from_now, two_days_end),
         assigned_to__isnull=False
+    ).exclude(
+        document_request_received__isnull=False  
     ).select_related('assigned_to', 'requester', 'document_type')
     
-    logger.info(f"Found {upcoming_requests.count()} documents in range")
+
+    
+    logger.info(f"Found {upcoming_requests.count()} documents in range (excluding already submitted documents)")
     
     processed = 0
     failed = 0
@@ -45,8 +51,6 @@ def send_document_reminders():
     for doc_request in upcoming_requests:
         logger.info(f"Processing document {doc_request.id} for {doc_request.assigned_to.employee_id}")
         
-        # Check if we already sent a 2-day reminder for this specific document request
-        # Look for reminders sent in the last 24 hours to avoid duplicates
         twenty_four_hours_ago = now - timedelta(hours=24)
         recent_reminder = Notification.objects.filter(
             title=f"Reminder: Document Request Due in 2 Days - {doc_request.document_type}",
@@ -66,7 +70,7 @@ def send_document_reminders():
             notification = Notification.objects.create(
                 title=f"Reminder: Document Request Due in 2 Days - {doc_request.document_type}",
                 description=f"Your document request is due in 2 days ({deadline_bangladesh.strftime('%B %d, %Y at %I:%M %p')}). Please prepare and submit your documents soon.",
-                notification_type='info'  # Changed from 'warning' to 'info' since it's 2 days ahead
+                notification_type='info'  
             )
             
             service = NotificationService()
@@ -80,11 +84,9 @@ def send_document_reminders():
                 contact_info = EmployeeContactInformation.objects.get(employee_id=doc_request.assigned_to)
                 emails_to_send = []
                 
-                # Add personal email (required field)
                 if contact_info.employee_personal_email:
                     emails_to_send.append(contact_info.employee_personal_email)
                 
-                # Add office email if exists (optional field)
                 if contact_info.employee_office_email:
                     emails_to_send.append(contact_info.employee_office_email)
                     
@@ -133,6 +135,6 @@ def send_document_reminders():
         except Exception as e:
             failed += 1
             logger.error(f"Error sending 2-day reminder for request {doc_request.id}: {e}")
-    
+                     
     logger.info(f"Document 2-day reminder task completed. Processed {processed} reminders. Failed: {failed}")
     return {'processed_reminders': processed, 'failed_reminders': failed, 'total_found': upcoming_requests.count()}
