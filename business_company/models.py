@@ -521,7 +521,7 @@ class CompanyDepartment(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE)
     location=models.ForeignKey(CompanyLocation, on_delete=models.SET_NULL, null=True, blank=True,)
     name = models.CharField(max_length=100)
-    department_type = models.ManyToManyField(DepartmentType,null=True, blank=True)
+    department_type = models.ManyToManyField(DepartmentType)
     description = models.TextField(blank=True)
     parent_department = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, verbose_name='Parent Department')
     

@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
+from django.core.exceptions import ValidationError as DjangoValidationError
 
 
 class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -18,7 +19,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return PayrollRecord.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related(
+        return PayrollRecord.objects.filter(employee__employee_company__in=companies).select_related(
             'payroll_run', 'employee'
         ).prefetch_related('line_items')
 
@@ -77,31 +78,46 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-    @action(detail=True, methods=['put'])
-    def update_payroll_record(self, request, pk=None):
-        """Update a payroll record"""
+    @action(detail=False, methods=['put'])
+    def update_payroll_record(self, request):
         try:
-            payroll_record = get_object_or_404(PayrollRecord, pk=pk)
+            payroll_records_data = request.data.get('payroll_records', [])
+            updated_data = []
 
-            # Check if payroll record can be updated
-            if payroll_record.payroll_run.status in ['FINALIZED', 'PAID']:
-                return Response(
-                    {"error": "Cannot update payroll record for finalized or paid payroll run"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
+            with transaction.atomic():
+                for record_data in payroll_records_data:
+                    pk = record_data.get('id')
+                    if not pk:
+                        raise serializers.ValidationError(f"Missing 'id' in record: {record_data}")
 
-            old_data = PayrollRecordSerializer(payroll_record).data
-            serializer = PayrollRecordSerializer(payroll_record, data=request.data, partial=True)
+                    payroll_record = get_object_or_404(PayrollRecord, pk=pk)
 
-            if serializer.is_valid():
-                with transaction.atomic():
-                    serializer.save()
+                    # Check if payroll record can be updated
+                    if payroll_record.payroll_run.status in ['FINALIZED', 'PAID']:
+                        raise serializers.ValidationError(
+                            f"Cannot update record {pk}: Payroll run is finalized or paid."
+                        )
 
-                    # Get new data and compare for changes
-                    new_data = PayrollRecordSerializer(payroll_record).data
+                    old_data = PayrollRecordSerializer(payroll_record).data
+
+                    serializer = PayrollRecordSerializer(
+                        payroll_record,
+                        data=record_data,
+                        partial=True
+                    )
+
+                    if not serializer.is_valid():
+                        raise serializers.ValidationError({
+                            "record_id": pk,
+                            "errors": serializer.errors
+                        })
+
+                    updated_record = serializer.save()
+                    self._recalculate_payroll_run_totals(updated_record.payroll_run)
+
+                    new_data = PayrollRecordSerializer(updated_record).data
                     changes = self._get_changes(old_data, new_data)
 
-                    # Log the update action
                     self.log_action(
                         request=request,
                         action='UPDATE',
@@ -110,10 +126,26 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         changes=changes
                     )
 
-                    return Response(serializer.data, status=status.HTTP_200_OK)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                    updated_data.append(new_data)
+
+            return Response(updated_data, status=status.HTTP_200_OK)
+
+        except serializers.ValidationError as ve:
+            return Response({"error": str(ve)}, status=status.HTTP_400_BAD_REQUEST)
+
         except Exception as e:
+            print(f"Exception occurred: {str(e)}")
+            import traceback
+            traceback.print_exc()
             return Response(
-                {"error": f"Failed to update payroll record: {str(e)}"},
+                {"error": f"Failed to update payroll records: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+        
+    def _recalculate_payroll_run_totals(self,payroll_run):
+        records = payroll_run.payroll_records.all()
+        payroll_run.total_employees = records.count()
+        payroll_run.total_gross_pay = sum(record.gross_salary for record in records)
+        payroll_run.total_deductions = sum(record.total_deductions for record in records)
+        payroll_run.total_net_pay = sum(record.net_salary for record in records)
+        payroll_run.save()

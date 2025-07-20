@@ -320,8 +320,9 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
     """Company Termination Viewset"""
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self):
-        return CompanyTermination.objects.all()
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return CompanyTermination.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations)
     
     def get_serializer(self, *args, **kwargs):
         return CompanyTerminationSerializer(*args, **kwargs)
@@ -609,7 +610,7 @@ class TerminationSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
     
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return TerminationSignatoryLayer.objects.filter(signatory_department__company__in=companies,signatory_department__location__in=locations).select_related('signatory', 'signatory_department').all()
+        return TerminationSignatoryLayer.objects.filter(signatory__employee_company__in=companies,signatory__employee_working_location__in=locations).select_related('signatory', 'signatory_department').all()
     
     @action(detail=False, methods=['get'], url_path='fetch-all-signatory-layer')
     def fetch_all(self, request):
@@ -1457,13 +1458,23 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
     def _get_approval_layers(self, employee, termination_type):
-        """Get signatory layers for approval workflow"""
+        """Get signatory layers for approval workflow - deduplicated by approval type"""
         # Get all configured signatory layers
         layers = TerminationSignatoryLayer.objects.filter(
             Q(is_dept_head=True) | Q(is_hr=True) | Q(is_management=True)
         ).order_by('signatory_layer')
         
-        return layers
+        # Deduplicate by approval type, keeping the first occurrence (lowest sequence)
+        seen_approval_types = set()
+        unique_layers = []
+        
+        for layer in layers:
+            approval_type = self._get_approval_type_from_layer(layer)
+            if approval_type not in seen_approval_types:
+                seen_approval_types.add(approval_type)
+                unique_layers.append(layer)
+        
+        return unique_layers
     
     def _get_approval_type_from_layer(self, layer):
         """Convert signatory layer to approval type"""

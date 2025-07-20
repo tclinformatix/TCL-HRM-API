@@ -150,6 +150,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         from .serializers import CompanySerializer
         
         companies, locations = PrivateUserData._get_user_company_and_location(request)
+        print(companies)
         serializer = CompanySerializer(companies, many=True,context={'request': request})
         self.log_action(
             request=request,

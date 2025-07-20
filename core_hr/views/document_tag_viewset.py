@@ -131,6 +131,7 @@ class DocumentTagViewSet(viewsets.ModelViewSet):
             'record_created': created,
             'note': 'Only first document is stored in certificate field. All documents are accessible via tags.'
         }, status=status.HTTP_201_CREATED)
+    
     @action(detail=False, methods=['post'], url_path='tag-to-educational-info')
     def tag_to_educational_info(self, request):
         """Tag document(s) to employee educational information certificate fields"""

@@ -16,7 +16,6 @@ from authentication.models import HRMUser
 from utils.services.email.automated_email_service import AutomatedEmailService
 import logging
 from employee.models import EmployeeContactInformation
-from core_hr.tasks import send_reminder_for_specific_request
 
 class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
     """Viewsets for HR to create, read, update, delete document requests"""
@@ -26,43 +25,6 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
         return DocumentRequest.objects.select_related(
             'requester', 'document_type', 'document_category', 'assigned_to'
         ).prefetch_related('document_request_received')
-
-    def schedule_automatic_reminder(self, document_request):
-        """
-        Automatically schedule reminder task for 1 day before deadline
-        """
-        try:
-            if not document_request.submission_deadline or not document_request.assigned_to:
-                logging.getLogger('document_request').info(
-                    f"Skipping reminder scheduling for request {document_request.id} - missing deadline or assignee"
-                )
-                return
-            
-            current_time = timezone.now()
-            deadline = document_request.submission_deadline
-            
-            # Calculate when to send reminder (1 day before)
-            one_day_before = deadline - timedelta(days=1)
-            
-            # Only schedule if the reminder time is in the future
-            if one_day_before > current_time:
-                # Schedule reminder task to run 1 day before deadline
-                send_reminder_for_specific_request.apply_async(
-                    args=[document_request.id],
-                    eta=one_day_before
-                )
-                logging.getLogger('document_request').info(
-                    f"✅ Automatic reminder scheduled for request {document_request.id} at {one_day_before}"
-                )
-            else:
-                logging.getLogger('document_request').info(
-                    f"⚠️ Reminder not scheduled for request {document_request.id} - deadline is less than 1 day away"
-                )
-                
-        except Exception as e:
-            logging.getLogger('document_request').error(
-                f"❌ Failed to schedule automatic reminder for request {document_request.id}: {e}"
-            )
 
     @action(detail=False, methods=['post'], url_path='create-document-request')
     def create_document_request(self, request):
@@ -219,7 +181,6 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
                     logging.getLogger('document_request').info(
                         f"Document request {document_request.id} created without assignees"
                     )
-                self.schedule_automatic_reminder(document_request)
                 
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
             
@@ -316,17 +277,6 @@ class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
                             logging.getLogger('document_request').error(
                                 f"Failed to send notification for updated document request {document_request.id}: {e}"
                             )
-                    
-                    # 🎯 IF DEADLINE OR ASSIGNEE CHANGED, RESCHEDULE REMINDER
-                    if (document_request.submission_deadline != old_deadline or 
-                        document_request.assigned_to != old_assigned_to):
-                        
-                        logging.getLogger('document_request').info(
-                            f"Deadline or assignee changed for request {document_request.id}, rescheduling automatic reminder"
-                        )
-                        self.schedule_automatic_reminder(document_request)
-                    
-                    return Response(serializer.data, status=status.HTTP_200_OK)
                     
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
             

@@ -9,6 +9,8 @@ from service_payroll.utils.utils_tax import TaxCalculationService
 from audit.models import CRUDLog
 from django.contrib.auth import get_user_model
 from django.contrib.admin import SimpleListFilter
+from django.db import transaction, connection
+import logging
 
 User = get_user_model()
 
@@ -17,20 +19,27 @@ class AuditLogAdminMixin:
     """Mixin to add audit logging to Django admin"""
 
     def log_action(self, request, obj, action, changes=None):
-        """Log CRUD actions in admin"""
+        """Log CRUD actions in admin with proper transaction handling"""
         try:
-            CRUDLog.objects.create(
-                user=request.user,
-                action=action,
-                model_name=obj._meta.model.__name__,
-                record_id=str(obj.pk),
-                ip_address=self.get_client_ip(request),
-                user_agent=request.META.get('HTTP_USER_AGENT', ''),
-                changes=changes
-            )
+            # Check if we're in a broken transaction
+            if hasattr(connection, 'needs_rollback') and connection.needs_rollback:
+                return
+            
+            # Use a separate atomic block for logging to avoid transaction conflicts
+            with transaction.atomic():
+                CRUDLog.objects.create(
+                    user=request.user,
+                    action=action,
+                    model_name=obj._meta.model.__name__,
+                    record_id=str(obj.pk),
+                    ip_address=self.get_client_ip(request),
+                    user_agent=request.META.get('HTTP_USER_AGENT', ''),
+                    changes=changes
+                )
         except Exception as e:
             # Log the error but don't break the admin operation
-            print(f"Failed to log action: {e}")
+            logger = logging.getLogger(__name__)
+            logger.error(f"Failed to log action: {e}")
 
     def get_client_ip(self, request):
         """Get client IP address from request"""
@@ -64,9 +73,11 @@ class AuditLogAdminMixin:
             except obj.__class__.DoesNotExist:
                 pass
 
-        with transaction.atomic():
-            super().save_model(request, obj, form, change)
+        # Save the object first
+        super().save_model(request, obj, form, change)
 
+        # Then log the action (outside the main save transaction)
+        try:
             if change:
                 # Log UPDATE action
                 new_data = {field.name: getattr(obj, field.name) for field in obj._meta.fields}
@@ -77,22 +88,73 @@ class AuditLogAdminMixin:
                 # Log CREATE action
                 obj_data = {field.name: getattr(obj, field.name) for field in obj._meta.fields}
                 self.log_action(request, obj, 'CREATE', obj_data)
+        except Exception as e:
+            # Don't let logging errors break the save operation
+            logger = logging.getLogger(__name__)
+            logger.error(f"Failed to log save action: {e}")
 
     def delete_model(self, request, obj):
         """Override delete_model to log actions"""
-        obj_data = {field.name: getattr(obj, field.name) for field in obj._meta.fields}
-
-        with transaction.atomic():
-            self.log_action(request, obj, 'DELETE', obj_data)
+        try:
+            # Get object data before deletion
+            obj_data = {field.name: getattr(obj, field.name) for field in obj._meta.fields}
+            obj_pk = obj.pk
+            
+            # Delete the object first
             super().delete_model(request, obj)
+            
+            # Then log the deletion (in a separate transaction)
+            try:
+                # Create a temporary object for logging since original is deleted
+                temp_obj = type('TempObj', (), {
+                    '_meta': obj._meta,
+                    'pk': obj_pk
+                })()
+                self.log_action(request, temp_obj, 'DELETE', obj_data)
+            except Exception as log_error:
+                logger = logging.getLogger(__name__)
+                logger.error(f"Failed to log delete action: {log_error}")
+                
+        except Exception as e:
+            # Re-raise the deletion error
+            raise e
 
     def delete_queryset(self, request, queryset):
         """Override delete_queryset to log bulk delete actions"""
-        with transaction.atomic():
+        try:
+            # Collect object data before deletion
+            objects_data = []
             for obj in queryset:
-                obj_data = {field.name: getattr(obj, field.name) for field in obj._meta.fields}
-                self.log_action(request, obj, 'DELETE', obj_data)
+                try:
+                    obj_data = {field.name: getattr(obj, field.name) for field in obj._meta.fields}
+                    objects_data.append({
+                        'obj_data': obj_data,
+                        'obj_pk': obj.pk,
+                        'obj_meta': obj._meta
+                    })
+                except Exception:
+                    # Skip objects that can't be serialized
+                    continue
+            
+            # Perform the bulk deletion
             super().delete_queryset(request, queryset)
+            
+            # Log the deletions afterward (ignore any logging errors)
+            for item in objects_data:
+                try:
+                    # Create a temporary object for logging
+                    temp_obj = type('TempObj', (), {
+                        '_meta': item['obj_meta'],
+                        'pk': item['obj_pk']
+                    })()
+                    self.log_action(request, temp_obj, 'BULK_DELETE', item['obj_data'])
+                except Exception:
+                    # Ignore individual logging errors
+                    continue
+                    
+        except Exception as e:
+            # Re-raise the main deletion error
+            raise e
 
 class CompanyFilter(SimpleListFilter):
     """Filter for company-related models"""
@@ -470,7 +532,7 @@ class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
 
     fieldsets = (
         ('Basic Information', {
-            'fields': ('company', 'pay_period', 'run_name')
+            'fields': ('company', 'location','pay_period', 'run_name')
         }),
         ('Summary', {
             'fields': ('total_employees', 'total_gross_pay', 'total_deductions', 'total_net_pay'),
