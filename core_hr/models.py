@@ -217,8 +217,7 @@ class Notice(models.Model):
             self.serial_number = 1
         
         # Create reference number
-        dept_short_name = self.department.name[:3].upper()  # First 3 letters of department
-        self.reference_number = f"Ref: {self.company.short_name}-{dept_short_name}-{date_str}-{self.company.pk}{self.serial_number:03d}"
+        self.reference_number = f"Ref: {self.company.short_name}-{self.department.name}-{date_str}-{self.department.pk}{self.serial_number:03d}"
     
     def publish(self, user):
         """Publish the notice"""
@@ -250,18 +249,18 @@ class Notice(models.Model):
                 for company in recipient.recipient_company.all():
                     users.update(
                         HRMUser.objects.filter(
-                            company=company,
-                            is_active=True
+                            employee_profile__employee_company=company,
+                            employee_profile__employee_status='Active'
                         )
                     )
-            
+
             elif recipient.recipient_type == 'DEPARTMENT':
                 # Users from specific departments
                 for department in recipient.recipient_department.all():
                     users.update(
                         HRMUser.objects.filter(
-                            department=department,
-                            is_active=True
+                            employee_profile__employee_department=department,
+                            employee_profile__employee_status='Active'
                         )
                     )
             
@@ -270,15 +269,14 @@ class Notice(models.Model):
                 for location in recipient.recipient_company_location.all():
                     users.update(
                         HRMUser.objects.filter(
-                            location=location,
-                            is_active=True
+                            employee_profile__employee_working_location=location,
+                            employee_profile__employee_status='Active'
                         )
                     )
             
             elif recipient.recipient_type == 'SELECTIVE':
-                # Specific users
                 users.update(
-                    recipient.employee.filter(is_active=True)
+                    recipient.employee.filter(employee_profile__employee_status='Active')
                 )
         
         return list(users)
@@ -290,25 +288,41 @@ class Notice(models.Model):
         for recipient in self.recipients.all():
             if recipient.recipient_type == 'COMPANY':
                 companies = recipient.recipient_company.all()
-                print(companies)
+                for company in recipient.recipient_company.all():
+                        recipient_count=HRMUser.objects.filter(
+                            employee_profile__employee_company=company,
+                            employee_profile__employee_status='Active'
+                        ).count()
                 if companies.count() == 1:
-                    summary_parts.append(f"Company: {companies.first().name}")
+                    summary_parts.append(f"Company: {companies.first().name} - {recipient_count} Recipients")
                 else:
-                    summary_parts.append(f"{companies.count()} Companies")
+                    summary_parts.append(f"{companies.count()} Companies - {recipient_count} Recipients")
             
             elif recipient.recipient_type == 'DEPARTMENT':
                 departments = recipient.recipient_department.all()
+                for department in recipient.recipient_department.all():
+                        recipient_count=HRMUser.objects.filter(
+                            employee_profile__employee_department=department,
+                            employee_profile__employee_status='Active'
+                        ).count()
+                        
                 if departments.count() == 1:
-                    summary_parts.append(f"Department: {departments.first().name}")
+                    summary_parts.append(f"Department: {departments.first().name} - {recipient_count} Recipients")
                 else:
-                    summary_parts.append(f"{departments.count()} Departments")
+                    summary_parts.append(f"{departments.count()} Departments - {recipient_count} Recipients")
             
             elif recipient.recipient_type == 'LOCATION':
                 locations = recipient.recipient_company_location.all()
+                for location in recipient.recipient_company_location.all():
+                    recipient_count=HRMUser.objects.filter(
+                        employee_profile__employee_working_location=location,
+                        employee_profile__employee_status='Active'
+                    ).count()
+                    
                 if locations.count() == 1:
-                    summary_parts.append(f"Location: {locations.first().name}")
+                    summary_parts.append(f"Location: {locations.first().name} - {recipient_count} Recipients")
                 else:
-                    summary_parts.append(f"{locations.count()} Locations")
+                    summary_parts.append(f"{locations.count()} Locations - {recipient_count} Recipients")
             
             elif recipient.recipient_type == 'SELECTIVE':
                 employees = recipient.employee.all()
@@ -316,8 +330,22 @@ class Notice(models.Model):
                     summary_parts.append(f"User: {employees.first().username}")
                 else:
                     summary_parts.append(f"{employees.count()} Selected Users")
-        
+                    
         return ", ".join(summary_parts) if summary_parts else "No recipients"
+    
+    @property
+    def recipient_count(self):
+        return self.recipients.count()
+    @property
+    def read_count(self):
+        total = self.read_statuses.count()
+        read  = self.read_statuses.filter(is_read=True).count()
+        pct   = (read / total * 100) if total else 0
+        return f"{read}/{total} ({pct:.1f}%)"
+
+    @property
+    def attachment_count(self):
+        return self.attachments.count()
     
     def __str__(self):
         return f"{self.reference_number} - {self.title} - {self.status}"
@@ -340,6 +368,7 @@ class NoticeRecipient(models.Model):
     recipient_company = models.ManyToManyField(Company, blank=True, related_name='notice_recipients')
     recipient_company_location = models.ManyToManyField(CompanyLocation, blank=True, related_name='notice_recipients')
     recipient_department = models.ManyToManyField(CompanyDepartment, blank=True, related_name='notice_recipients')
+    
     employee = models.ManyToManyField(HRMUser, blank=True, related_name='notice_recipients')
     
     created_at = models.DateTimeField(auto_now_add=True)
@@ -359,24 +388,7 @@ class NoticeRecipient(models.Model):
     
     def get_recipient_count(self):
         """Get the count of actual recipients based on type"""
-        if self.recipient_type == 'COMPANY':
-            return sum(
-                HRMUser.objects.filter(company=company, is_active=True).count()
-                for company in self.recipient_company.all()
-            )
-        elif self.recipient_type == 'DEPARTMENT':
-            return sum(
-                HRMUser.objects.filter(department=dept, is_active=True).count()
-                for dept in self.recipient_department.all()
-            )
-        elif self.recipient_type == 'LOCATION':
-            return sum(
-                HRMUser.objects.filter(location=loc, is_active=True).count()
-                for loc in self.recipient_company_location.all()
-            )
-        elif self.recipient_type == 'SELECTIVE':
-            return self.employee.filter(is_active=True).count()
-        return 0
+        return self.employee.count()
     
     def __str__(self):
         return f"{self.notice.title} - {self.recipient_type}"

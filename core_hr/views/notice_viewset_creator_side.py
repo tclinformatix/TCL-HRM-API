@@ -20,6 +20,7 @@ from core_hr.serializers import (
 from audit.utils import AuditLogMixin
 from business_company.models import Company, CompanyDepartment, CompanyLocation
 from authentication.models import HRMUser
+from employee.models import EmployeeBasicInformation
 
 class NoticeViewSet(AuditLogMixin, viewsets.ModelViewSet):
     """
@@ -46,7 +47,7 @@ class NoticeViewSet(AuditLogMixin, viewsets.ModelViewSet):
     
     @action(detail=False, methods=['get'])
     def fetch_all_notices(self, request):
-        """Fetch all notices with filtering and pagination"""
+        """Fetch all notices with filtering and pagination"""    
         try:
             queryset = self.get_queryset()
             
@@ -147,7 +148,7 @@ class NoticeViewSet(AuditLogMixin, viewsets.ModelViewSet):
         try:
             notice = get_object_or_404(self.get_queryset(), pk=pk)
             serializer = NoticeSerializer(notice)
-            
+            print(f"Summary: {notice.get_recipient_summary()}")
             # Log the read action
             self.log_action(
                 request=request,
@@ -168,48 +169,82 @@ class NoticeViewSet(AuditLogMixin, viewsets.ModelViewSet):
     def create_notice(self, request):
         """Create a new notice with recipients and attachments"""
         
-        try:
-            with transaction.atomic():
-                serializer=NoticeCreateSerializer(
-                    data=request.data,
-                    context={'request': request}
-                )
-                
-                if serializer.is_valid():
-                    # set created_by
-                    serializer.validated_data['created_by'] = request.user
-                    notice = serializer.save()
-                    
-                    # Create read statuses for all affected users if published
-                    if notice.status == 'PUBLISHED':
-                        self._create_read_statuses(notice)
-                    
-                    # Log the create action
-                    try:
-                        self.log_action(
-                            request=request,
-                            model_name='Notice',
-                            action='CREATE',
-                            record_id=str(notice.id),
-                            changes={
-                                **NoticeSerializer(notice).data,
-                                'recipients_summary': notice.get_recipient_summary()
-                            },
-                            operation='Created a new notice'
-                        )
-                    except Exception as e:
-                        print(f"Failed to log create action: {str(e)}")
-                        pass
-                    
-                    return Response(
-                        NoticeSerializer(notice).data,
-                        status=status.HTTP_201_CREATED
-                    )
-                
-                return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-                
-        except Exception as e:
-            return Response(
-                {"error": f"Failed to create notice: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+        # try:
+        with transaction.atomic():
+            serializer=NoticeCreateSerializer(
+                data=request.data,
+                context={'request': request}
             )
+            
+            if serializer.is_valid():
+                # set created_by
+                serializer.validated_data['created_by'] = request.user
+                notice = serializer.save()
+                
+                print(f"Notice Recipients: {notice.get_all_recipient_users()}")
+                
+                # Handle recipients
+                notice_recipients=NoticeRecipient.objects.get(notice=notice)
+                for recipient in notice.get_all_recipient_users():
+                    # add recipients to notice_recipients
+                    notice_recipients.employee.add(recipient)
+                    notice_recipients.save()
+                
+                if notice.status == 'PUBLISHED':
+                    self._create_read_statuses(notice)
+                
+                # Log the create action
+                # try:
+                self.log_action(
+                    request=request,
+                    model_name='Notice',
+                    action='CREATE',
+                    record_id=str(notice.id),
+                    changes={
+                        **NoticeSerializer(notice).data,
+                        'recipients_summary': notice.get_recipient_summary()
+                    },
+                    operation='Created a new notice'
+                )
+                # except Exception as e:
+                #     print(f"Failed to log create action: {str(e)}")
+                #     pass
+                
+                return Response(
+                    NoticeSerializer(notice).data,
+                    status=status.HTTP_201_CREATED
+                )
+            
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                
+        # except Exception as e:
+        #     return Response(
+        #         {"error": f"Failed to create notice: {str(e)}"},
+        #         status=status.HTTP_500_INTERNAL_SERVER_ERROR
+        #     )
+
+    def _create_read_statuses(self, notice):
+        """Create read statuses for all affected users"""
+        
+        users= notice.get_all_recipient_users()
+        
+        # Get existing read statuses to avoid duplicates
+        existing_users = set(
+            notice.read_statuses.values_list('user__id', flat=True)
+        )
+        
+        # Create read statuses for new users
+        new_users = [
+            user for user in users 
+            if user.id not in existing_users
+        ]
+        if new_users:
+            # Bulk create read statuses for better performance
+            read_statuses = [
+                NoticeReadStatus(notice=notice, user=user)
+                for user in new_users
+            ]
+            NoticeReadStatus.objects.bulk_create(read_statuses)
+        
+        return len(new_users)
+            

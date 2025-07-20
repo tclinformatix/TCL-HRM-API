@@ -88,9 +88,9 @@ class NoticeReadStatusInline(admin.TabularInline):
 class NoticeAdmin(admin.ModelAdmin):
     """Admin configuration for Notice model"""
     list_display = [
-        'reference_number', 'title_short', 'company', 'department', 'status',
+        'id','reference_number', 'title_short', 'company', 'department', 'status',
         'created_by', 'created_at', 'published_at', 'recipient_count',
-        'read_count', 'attachment_count', 'actions'
+        'read_count', 'attachment_count'
     ]
     
     list_filter = [
@@ -170,15 +170,24 @@ class NoticeAdmin(admin.ModelAdmin):
     recipient_count.short_description = 'Recipients'
     
     def read_count(self, obj):
-        """Get number of read statuses"""
         total = obj.read_statuses.count()
-        read = obj.read_statuses.filter(is_read=True).count()
-        percentage = (read / total * 100) if total > 0 else 0
-        
+        read  = obj.read_statuses.filter(is_read=True).count()
+        pct   = (read / total * 100) if total else 0
+
+        # pick your color
+        if   pct > 50:   color = 'green'
+        elif pct > 25:   color = 'orange'
+        else:            color = 'red'
+
+        # format *before* passing into format_html
+        pct_str = f'{pct:.1f}%'
+
         return format_html(
-            '<span style="color: {};">{}/{} ({:.1f}%)</span>',
-            'green' if percentage > 50 else 'orange' if percentage > 25 else 'red',
-            read, total, percentage
+            '<span style="color: {};">{}/{} ({})</span>',
+            color,
+            read,
+            total,
+            pct_str
         )
     read_count.short_description = 'Read Status'
     
@@ -291,7 +300,7 @@ class NoticeAdmin(admin.ModelAdmin):
 class NoticeRecipientAdmin(admin.ModelAdmin):
     """Admin configuration for NoticeRecipient model"""
     list_display = [
-        'notice_title', 'recipient_type', 'get_recipient_summary',
+        'notice','recipient_type', 'get_recipient_summary',
         'recipient_count', 'created_by', 'created_at'
     ]
     
@@ -342,14 +351,14 @@ class NoticeRecipientAdmin(admin.ModelAdmin):
         obj.updated_by = request.user
         super().save_model(request, obj, form, change)
     
-    def notice_title(self, obj):
-        """Get notice title with link"""
-        return format_html(
-            '<a href="{}">{}</a>',
-            reverse('admin:notice_notice_change', args=[obj.notice.pk]),
-            obj.notice.title[:50] + '...' if len(obj.notice.title) > 50 else obj.notice.title
-        )
-    notice_title.short_description = 'Notice'
+    # def notice_title(self, obj):
+    #     """Get notice title with link"""
+    #     return format_html(
+    #         '<a href="{}">{}</a>',
+    #         reverse('admin:notice_notice_change', args=[obj.notice.pk]),
+    #         obj.notice.title[:50] + '...' if len(obj.notice.title) > 50 else obj.notice.title
+    #     )
+    # notice_title.short_description = 'Notice'
     
     def get_recipient_summary(self, obj):
         """Get recipient summary"""
@@ -387,7 +396,7 @@ class NoticeRecipientAdmin(admin.ModelAdmin):
 class NoticeAttachmentAdmin(admin.ModelAdmin):
     """Admin configuration for NoticeAttachment model"""
     list_display = [
-        'notice_title', 'original_filename', 'file_size_display',
+        'original_filename', 'file_size_display',
         'uploaded_by', 'uploaded_at'
     ]
     
@@ -404,14 +413,14 @@ class NoticeAttachmentAdmin(admin.ModelAdmin):
         'original_filename', 'file_size', 'uploaded_at'
     ]
     
-    def notice_title(self, obj):
-        """Get notice title with link"""
-        return format_html(
-            '<a href="{}">{}</a>',
-            reverse('admin:notice_notice_change', args=[obj.notice.pk]),
-            obj.notice.title[:50] + '...' if len(obj.notice.title) > 50 else obj.notice.title
-        )
-    notice_title.short_description = 'Notice'
+    # def notice_title(self, obj):
+    #     """Get notice title with link"""
+    #     return format_html(
+    #         '<a href="{}">{}</a>',
+    #         reverse('admin:notice_notice_change', args=[obj.notice.pk]),
+    #         obj.notice.title[:50] + '...' if len(obj.notice.title) > 50 else obj.notice.title
+    #     )
+    # notice_title.short_description = 'Notice'
     
     def file_size_display(self, obj):
         """Display file size in human readable format"""

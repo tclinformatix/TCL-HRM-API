@@ -262,7 +262,7 @@ class HRMUserBasicSerializer(serializers.ModelSerializer):
         fields = ['id', 'username', 'full_name', 'email','employee_profile']
     
     def get_full_name(self, obj):
-        return obj.employee_profile.get_full_name() if obj.employee_profile.first_name or obj.employee_profile.last_name else obj.username
+        return obj.employee_profile.employee_full_name() if obj.employee_profile.employee_first_name or obj.employee_profile.employee_last_name else obj.username
 
 class NoticeRecipientSerializer(serializers.ModelSerializer):
     """Serializer for notice recipients"""
@@ -297,13 +297,19 @@ class NoticeRecipientSerializer(serializers.ModelSerializer):
     def get_created_by_name(self, obj):
         """Get creator's name"""
         if obj.created_by:
-            return obj.created_by.employee_profile.get_full_name() if obj.created_by.employee_profile.first_name or obj.created_by.employee_profile.last_name else obj.created_by.username
+            if obj.created_by.employee_profile is not None:
+                return obj.created_by.employee_profile.employee_full_name() if obj.created_by.employee_profile.employee_first_name or obj.created_by.employee_profile.employee_last_name else obj.created_by.username
+            else:
+                return obj.created_by.username if obj.created_by else None
         return None
     
     def get_updated_by_name(self, obj):
         """Get updater's name"""
         if obj.updated_by:
-            return obj.updated_by.employee_profile.get_full_name() if obj.updated_by.employee_profile.first_name or obj.updated_by.employee_profile.last_name else obj.updated_by.username
+            if obj.updated_by.employee_profile is not None:
+                return obj.updated_by.employee_profile.employee_full_name() if obj.updated_by.employee_profile.employee_first_name or obj.updated_by.employee_profile.employee_last_name else obj.updated_by.username
+            else:
+                return obj.updated_by.username if obj.updated_by else None
         return None
     
     def validate(self, data):
@@ -356,14 +362,18 @@ class NoticeSerializer(serializers.ModelSerializer):
     
     def get_created_by_name(self, obj):
         """Get creator's name"""
-        if obj.created_by:
-            return obj.created_by.employee_profile.get_full_name() if obj.created_by.employee_profile.first_name or obj.created_by.employee_profile.last_name else obj.created_by.username
-        return None
+        if obj.created_by.employee_profile is not None:
+            return obj.created_by.employee_profile.employee_full_name() if obj.created_by.employee_profile.employee_first_name or obj.created_by.employee_profile.employee_last_name else obj.created_by.username
+        else:
+            return obj.created_by.username if obj.created_by else None
     
     def get_published_by_name(self, obj):
         """Get publisher's name"""
         if obj.published_by:
-            return obj.published_by.employee_profile.get_full_name() if obj.published_by.employee_profile.first_name or obj.published_by.employee_profile.last_name else obj.published_by.username
+            if obj.published_by.employee_profile is not None:
+                return obj.published_by.employee_profile.employee_full_name() if obj.published_by.employee_profile.employee_first_name or obj.published_by.employee_profile.employee_last_name else obj.published_by.username
+            else:
+                return obj.published_by.username if obj.published_by else None
         return None
     
     def validate(self, data):
@@ -610,7 +620,7 @@ class NoticeListSerializer(serializers.ModelSerializer):
     def get_created_by_name(self, obj):
         """Get creator's name"""
         if obj.created_by:
-            return obj.created_by.employee_profile.get_full_name() if obj.created_by.employee_profile.first_name or obj.created_by.employee_profile.last_name else obj.created_by.username
+            return obj.created_by.employee_profile.employee_full_name() if obj.created_by.employee_profile.employee_first_name or obj.created_by.employee_profile.employee_last_name else obj.created_by.username
         return None
     
     def get_attachment_count(self, obj):
