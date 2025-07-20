@@ -662,6 +662,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 approval.save()  # This will trigger the sequential logic
                 
                 # Get updated data
+                print("here1")
                 new_data = LeaveRequestApprovalSerializer(approval).data
                 changes = self._get_changes(old_data, new_data)
                 

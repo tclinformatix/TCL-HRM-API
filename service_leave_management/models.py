@@ -270,12 +270,9 @@ class LeaveRequestApproval(models.Model):
         ).order_by('signatory_layer')
         
         highest_layer = all_layers.last()
-        is_highest_layer = (self.signatory == highest_layer)
         
-        print("self.signatory:", self.signatory)
-        
-        # Highest layer can always act
-        if is_highest_layer:
+        # Check if this is the highest layer (can always act)
+        if highest_layer and self.signatory == highest_layer:
             return True
         
         # For lower layers, check if it's their turn
@@ -316,10 +313,16 @@ class LeaveRequestApproval(models.Model):
         current_layer_num = self.signatory.signatory_layer
         highest_layer = all_layers.last()
         
-        # Find the next layer (excluding highest layer)
-        next_layer = all_layers.filter(
+        # Find the next layer (excluding highest layer if it exists)
+        next_layer_query = all_layers.filter(
             signatory_layer__gt=current_layer_num
-        ).exclude(id=highest_layer.id).first()
+        )
+        
+        # Only exclude highest layer if it exists
+        if highest_layer:
+            next_layer_query = next_layer_query.exclude(id=highest_layer.id)
+        
+        next_layer = next_layer_query.first()
         
         if next_layer:
             # Notify the next layer signatory
@@ -366,7 +369,7 @@ class LeaveRequestApproval(models.Model):
         LeaveRequestApproval.objects.filter(
             leave_request=self.leave_request,
             status='Pending'
-        ).update(
+        ).exclude(id=self.id).update(  # Exclude current approval to avoid updating itself
             status='Approved',
             comments='Auto-approved due to highest layer override'
         )
@@ -383,7 +386,7 @@ class LeaveRequestApproval(models.Model):
         LeaveRequestApproval.objects.filter(
             leave_request=self.leave_request,
             status='Pending'
-        ).update(
+        ).exclude(id=self.id).update(  # Exclude current approval to avoid updating itself
             status='Rejected',
             comments='Auto-rejected due to highest layer override'
         )
@@ -400,22 +403,38 @@ class LeaveRequestApproval(models.Model):
         
         highest_layer = all_layers.last()
         
-        # Get all approvals except highest layer
-        non_highest_approvals = LeaveRequestApproval.objects.filter(
-            leave_request=self.leave_request
-        ).exclude(signatory=highest_layer)
-        
-        # Check if all non-highest layers are approved
-        all_sequential_approved = all(
-            approval.status == 'Approved' 
-            for approval in non_highest_approvals
-        )
-        
-        if all_sequential_approved and non_highest_approvals.exists():
-            # All sequential layers approved - approve the request
-            self.leave_request.status = 'Approved'
-            self.leave_request.save()
-            self._update_leave_balance_for_approval()
+        if highest_layer:
+            # Get all approvals except highest layer
+            non_highest_approvals = LeaveRequestApproval.objects.filter(
+                leave_request=self.leave_request
+            ).exclude(signatory=highest_layer)
+            
+            # Check if all non-highest layers are approved
+            all_sequential_approved = all(
+                approval.status == 'Approved' 
+                for approval in non_highest_approvals
+            )
+            
+            if all_sequential_approved and non_highest_approvals.exists():
+                # All sequential layers approved - approve the request
+                self.leave_request.status = 'Approved'
+                self.leave_request.save()
+                self._update_leave_balance_for_approval()
+        else:
+            # If no layers exist, check all approvals
+            all_approvals = LeaveRequestApproval.objects.filter(
+                leave_request=self.leave_request
+            )
+            
+            all_approved = all(
+                approval.status == 'Approved' 
+                for approval in all_approvals
+            )
+            
+            if all_approved and all_approvals.exists():
+                self.leave_request.status = 'Approved'
+                self.leave_request.save()
+                self._update_leave_balance_for_approval()
 
     def _update_leave_balance_for_approval(self):
         """Update employee leave balance when request is approved"""
