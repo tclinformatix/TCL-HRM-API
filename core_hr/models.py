@@ -1,7 +1,14 @@
+import uuid
+
 from django.db import models
-from employee.models import EmployeeBasicInformation,EmployeeEducationalInformation,EmployeeWorkExperience,EmployeeAdditionalDocuments
 from django.contrib.auth import get_user_model
+from django.utils import timezone
+from django.core.validators import FileExtensionValidator
+
+from employee.models import EmployeeBasicInformation,EmployeeEducationalInformation,EmployeeWorkExperience,EmployeeAdditionalDocuments
 from authentication.models import HRMUser
+from business_company.models import Company, CompanyDepartment, CompanyLocation
+
 User=get_user_model()
 
 class DocumentCategory(models.Model):
@@ -144,3 +151,296 @@ class DocumentTag(models.Model):
         elif self.employee_educational_info:
             return f"{self.document_file} tagged to Educational Info"
         return f"{self.document_file} - No tag"
+
+
+def notice_attachment_path(instance, filename):
+    """Generate file path for notice attachments"""
+    return f'notice_attachments/{instance.notice.company.short_name}/{instance.notice.reference_number}/{filename}'
+
+class Notice(models.Model):
+    """
+    Main Notice model for company announcements and notifications
+    """
+    STATUS_CHOICES = [
+        ('DRAFT', 'Draft'),
+        ('PUBLISHED', 'Published'),
+    ]
+    
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='notices')
+    department = models.ForeignKey(CompanyDepartment, on_delete=models.CASCADE, related_name='notices')
+
+    # Notice content
+    title = models.TextField(max_length=250, help_text="Notice title")
+    content = models.TextField(help_text="Notice content with multi-language support")
+
+    # Reference number fields
+    reference_number = models.CharField(max_length=100, unique=True, editable=False)
+    serial_number = models.IntegerField(editable=False, help_text="Department-wise serial number")
+
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='DRAFT')
+
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='created_notices')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    published_at = models.DateTimeField(null=True, blank=True)
+    published_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='published_notices')
+    
+    class Meta:
+        verbose_name = "Notice"
+        verbose_name_plural = "Notices"
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['company', 'department']),
+            models.Index(fields=['status']),
+            models.Index(fields=['reference_number']),
+            models.Index(fields=['created_at']),
+        ]
+    
+    def save(self, *args, **kwargs):
+        if not self.reference_number:
+            self.generate_reference_number()
+        super().save(*args, **kwargs)
+    
+    def generate_reference_number(self):
+        """Generate unique reference number in format: Ref: {company_short_name}-{dept_short_name}-{date}-{company.pk}{serial_no}"""
+        # Get the latest serial number for this department
+        today = timezone.now().date()
+        date_str = today.strftime('%Y%m%d')
+        
+        # Find the highest serial number for this department
+        latest_notice = Notice.objects.filter(
+            department=self.department,
+        ).order_by('-serial_number').first()
+        
+        if latest_notice:
+            self.serial_number = latest_notice.serial_number + 1
+        else:
+            self.serial_number = 1
+        
+        # Create reference number
+        dept_short_name = self.department.name[:3].upper()  # First 3 letters of department
+        self.reference_number = f"Ref: {self.company.short_name}-{dept_short_name}-{date_str}-{self.company.pk}{self.serial_number:03d}"
+    
+    def publish(self, user):
+        """Publish the notice"""
+        if self.status == 'PUBLISHED':
+            raise ValueError("Notice is already published")
+        
+        self.status = 'PUBLISHED'
+        self.published_at = timezone.now()
+        self.published_by = user
+        self.save()
+    
+    def can_be_edited(self):
+        """Check if notice can be edited"""
+        return self.status == 'DRAFT'
+    
+    def can_be_deleted(self):
+        """Check if notice can be deleted"""
+        return True  # Both draft and published notices can be deleted
+    
+    def get_all_recipient_users(self):
+        """
+        Get all users who should receive this notice based on recipients.
+        """
+        users = set()
+        
+        for recipient in self.recipients.all():
+            if recipient.recipient_type == 'COMPANY':
+                # All users from recipient companies
+                for company in recipient.recipient_company.all():
+                    users.update(
+                        HRMUser.objects.filter(
+                            company=company,
+                            is_active=True
+                        )
+                    )
+            
+            elif recipient.recipient_type == 'DEPARTMENT':
+                # Users from specific departments
+                for department in recipient.recipient_department.all():
+                    users.update(
+                        HRMUser.objects.filter(
+                            department=department,
+                            is_active=True
+                        )
+                    )
+            
+            elif recipient.recipient_type == 'LOCATION':
+                # Users from specific locations
+                for location in recipient.recipient_company_location.all():
+                    users.update(
+                        HRMUser.objects.filter(
+                            location=location,
+                            is_active=True
+                        )
+                    )
+            
+            elif recipient.recipient_type == 'SELECTIVE':
+                # Specific users
+                users.update(
+                    recipient.employee.filter(is_active=True)
+                )
+        
+        return list(users)
+    
+    def get_recipient_summary(self):
+        """Get a summary of recipients for display purposes"""
+        summary_parts = []
+        
+        for recipient in self.recipients.all():
+            if recipient.recipient_type == 'COMPANY':
+                companies = recipient.recipient_company.all()
+                if companies.count() == 1:
+                    summary_parts.append(f"Company: {companies.first().name}")
+                else:
+                    summary_parts.append(f"{companies.count()} Companies")
+            
+            elif recipient.recipient_type == 'DEPARTMENT':
+                departments = recipient.recipient_department.all()
+                if departments.count() == 1:
+                    summary_parts.append(f"Department: {departments.first().name}")
+                else:
+                    summary_parts.append(f"{departments.count()} Departments")
+            
+            elif recipient.recipient_type == 'LOCATION':
+                locations = recipient.recipient_company_location.all()
+                if locations.count() == 1:
+                    summary_parts.append(f"Location: {locations.first().name}")
+                else:
+                    summary_parts.append(f"{locations.count()} Locations")
+            
+            elif recipient.recipient_type == 'SELECTIVE':
+                employees = recipient.employee.all()
+                if employees.count() == 1:
+                    summary_parts.append(f"User: {employees.first().username}")
+                else:
+                    summary_parts.append(f"{employees.count()} Selected Users")
+        
+        return ", ".join(summary_parts) if summary_parts else "No recipients"
+    
+    def __str__(self):
+        return f"{self.reference_number} - {self.title} - {self.status}"
+
+class NoticeRecipient(models.Model):
+    """
+    Model to manage recipients of notices
+    """
+    RECIPIENT_TYPE_CHOICES = [
+        ('COMPANY', 'Entire Company'),
+        ('DEPARTMENT', 'Specific Departments'),
+        ('LOCATION', 'Specific Company Locations'),
+        ('SELECTIVE', 'Selective Employees'),
+    ]
+    
+    notice = models.ForeignKey(Notice, on_delete=models.CASCADE, related_name='recipients')
+    recipient_type = models.CharField(max_length=20, choices=RECIPIENT_TYPE_CHOICES)
+    
+    # M2M fields for different recipient types
+    recipient_company = models.ManyToManyField(Company, blank=True, related_name='notice_recipients')
+    recipient_company_location = models.ManyToManyField(CompanyLocation, blank=True, related_name='notice_recipients')
+    recipient_department = models.ManyToManyField(CompanyDepartment, blank=True, related_name='notice_recipients')
+    employee = models.ManyToManyField(HRMUser, blank=True, related_name='notice_recipients')
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    created_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notice_recipients_created')
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notice_recipients_updated', null=True, blank=True)
+
+    class Meta:
+        verbose_name = "Notice Recipient"
+        verbose_name_plural = "Notice Recipients"
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['notice']),
+            models.Index(fields=['recipient_type']),
+            models.Index(fields=['created_at']),
+        ]
+    
+    def get_recipient_count(self):
+        """Get the count of actual recipients based on type"""
+        if self.recipient_type == 'COMPANY':
+            return sum(
+                HRMUser.objects.filter(company=company, is_active=True).count()
+                for company in self.recipient_company.all()
+            )
+        elif self.recipient_type == 'DEPARTMENT':
+            return sum(
+                HRMUser.objects.filter(department=dept, is_active=True).count()
+                for dept in self.recipient_department.all()
+            )
+        elif self.recipient_type == 'LOCATION':
+            return sum(
+                HRMUser.objects.filter(location=loc, is_active=True).count()
+                for loc in self.recipient_company_location.all()
+            )
+        elif self.recipient_type == 'SELECTIVE':
+            return self.employee.filter(is_active=True).count()
+        return 0
+    
+    def __str__(self):
+        return f"{self.notice.title} - {self.recipient_type}"
+ 
+class NoticeAttachment(models.Model):
+    """
+    Model to store notice attachments
+    """
+    notice = models.ForeignKey(Notice, on_delete=models.CASCADE, related_name='attachments')
+    file = models.FileField(
+        upload_to=notice_attachment_path,
+        validators=[FileExtensionValidator(allowed_extensions=['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png', 'xlsx', 'xls'])]
+    )
+    original_filename = models.CharField(max_length=255)
+    file_size = models.PositiveBigIntegerField()  # Size in bytes
+    uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        verbose_name = "Notice Attachment"
+        verbose_name_plural = "Notice Attachments"
+        ordering = ['uploaded_at']
+    
+    def save(self, *args, **kwargs):
+        if self.file:
+            self.original_filename = self.file.name
+            self.file_size = self.file.size
+        super().save(*args, **kwargs)
+    
+    def __str__(self):
+        return f"{self.notice.reference_number} - {self.original_filename}"
+
+class NoticeReadStatus(models.Model):
+    """
+    Model to track individual user read status for notices
+    """
+    notice = models.ForeignKey(Notice, on_delete=models.CASCADE, related_name='read_statuses')
+    user = models.ForeignKey(HRMUser, on_delete=models.CASCADE)
+    is_read = models.BooleanField(default=False)
+    read_at = models.DateTimeField(null=True, blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Notice Read Status"
+        verbose_name_plural = "Notice Read Statuses"
+        unique_together = ['notice', 'user']
+        indexes = [
+            models.Index(fields=['notice', 'user']),
+            models.Index(fields=['is_read']),
+            models.Index(fields=['user']),
+        ]
+    
+    def mark_as_read(self):
+        """Mark notice as read"""
+        if not self.is_read:
+            self.is_read = True
+            self.read_at = timezone.now()
+            self.save()
+    
+    def __str__(self):
+        return f"{self.notice.reference_number} - {self.user.username} - {'Read' if self.is_read else 'Unread'}"
+
+
+    
