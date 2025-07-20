@@ -35,7 +35,7 @@ if project_environment == 'development':
     
 elif project_environment == 'production':
     DEBUG = False
-    ALLOWED_HOSTS = []
+    ALLOWED_HOSTS = ['147.79.66.31','api.tclhrm.com','https://api.tclhrm.com']
 
 elif project_environment == 'test':
     DEBUG = True
