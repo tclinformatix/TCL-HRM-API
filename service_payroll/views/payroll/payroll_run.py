@@ -769,7 +769,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         Export payroll data in CSV, Excel, or PDF format
         
         Query Parameters:
-        - format: csv, excel, or pdf (default: excel)
+        - type: csv, excel, or pdf (default: excel)
         - company: Company ID (optional)
         - locations: Comma-separated location IDs (optional)
         - payroll_run: Payroll run ID (optional)
@@ -779,7 +779,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         try:
             # Get query parameters
-            export_format = request.query_params.get('format', 'excel').lower()
+            export_format = request.query_params.get('type', 'excel').lower()
             company_id = request.query_params.get('company')
             location_ids = request.query_params.get('locations', '').split(',') if request.query_params.get('locations') else []
             payroll_run_id = request.query_params.get('payroll_run')
