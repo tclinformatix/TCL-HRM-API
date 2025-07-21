@@ -446,7 +446,7 @@ class NoticeAttachmentAdmin(admin.ModelAdmin):
 class NoticeReadStatusAdmin(admin.ModelAdmin):
     """Admin configuration for NoticeReadStatus model"""
     list_display = [
-        'notice_title', 'user_display', 'is_read', 'read_at', 'created_at'
+        'user_display', 'is_read', 'read_at', 'created_at'
     ]
     
     list_filter = [
@@ -461,20 +461,22 @@ class NoticeReadStatusAdmin(admin.ModelAdmin):
     
     readonly_fields = ['created_at', 'updated_at']
     
-    def notice_title(self, obj):
-        """Get notice title with link"""
-        return format_html(
-            '<a href="{}">{}</a>',
-            reverse('admin:notice_notice_change', args=[obj.notice.pk]),
-            obj.notice.title[:50] + '...' if len(obj.notice.title) > 50 else obj.notice.title
-        )
-    notice_title.short_description = 'Notice'
+    # def notice_title(self, obj):
+    #     """Get notice title with link"""
+    #     return format_html(
+    #         '<a href="{}">{}</a>',
+    #         reverse('admin:notice_notice_change', args=[obj.notice.pk]),
+    #         obj.notice.title[:50] + '...' if len(obj.notice.title) > 50 else obj.notice.title
+    #     )
+    # notice_title.short_description = 'Notice'
     
     def user_display(self, obj):
         """Display user information"""
-        if obj.user.first_name:
-            return f"{obj.user.first_name} {obj.user.last_name} ({obj.user.username})"
-        return obj.user.username
+        if obj.user:
+            if obj.user.employee_profile is not None:
+                return f"{obj.user.employee_profile.employee_full_name()}" if {obj.user.employee_profile.employee_first_name} or {obj.user.employee_profile.employee_last_name} else ({obj.user.username})
+            return obj.user.username
+        return None
     user_display.short_description = 'User'
     
     def get_queryset(self, request):
