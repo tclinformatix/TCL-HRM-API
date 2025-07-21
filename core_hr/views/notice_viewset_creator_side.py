@@ -48,99 +48,99 @@ class NoticeViewSet(AuditLogMixin, viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def fetch_all_notices(self, request):
         """Fetch all notices with filtering and pagination"""    
-        try:
-            queryset = self.get_queryset()
-            
-            # Filter by company
-            company_id = request.query_params.get('company_id')
-            if company_id:
-                queryset = queryset.filter(company_id=company_id)
-            
-            # Filter by department
-            department_id = request.query_params.get('department_id')
-            if department_id:
-                queryset = queryset.filter(
-                    Q(department_id=department_id) |
-                    Q(recipients__recipient_department=department_id)
-                ).distinct()
-            
-            # Filter by location
-            location_id = request.query_params.get('location_id')
-            if location_id:
-                queryset = queryset.filter(
-                    recipients__recipient_company_location=location_id
-                ).distinct()
-            
-            # Filter by status
-            status_filter = request.query_params.get('status')
-            if status_filter:
-                queryset = queryset.filter(status=status_filter)
-            
-            # Filter by recipient type
-            recipient_type = request.query_params.get('recipient_type')
-            if recipient_type:
-                queryset = queryset.filter(recipients__recipient_type=recipient_type).distinct()
-            
-            # Filter by date range
-            start_date = request.query_params.get('start_date')
-            end_date = request.query_params.get('end_date')
-            if start_date:
-                queryset = queryset.filter(created_at__date__gte=start_date)
-            if end_date:
-                queryset = queryset.filter(created_at__date__lte=end_date)
-            
-            # Search functionality
-            search = request.query_params.get('search')
-            if search:
-                queryset = queryset.filter(
-                    Q(title__icontains=search) |
-                    Q(content__icontains=search) |
-                    Q(reference_number__icontains=search)
-                )
-            
-            # Ordering
-            ordering = request.query_params.get('ordering', '-created_at')
-            queryset = queryset.order_by(ordering)
-            
-            # Add annotation for counts (for performance)
-            queryset = queryset.annotate(
-                attachment_count=Count('attachments'),
-                recipient_count=Count('read_statuses')
+        # try:
+        queryset = self.get_queryset()
+        
+        # Filter by company
+        company_id = request.query_params.get('company_id')
+        if company_id:
+            queryset = queryset.filter(company_id=company_id)
+        
+        # Filter by department
+        department_id = request.query_params.get('department_id')
+        if department_id:
+            queryset = queryset.filter(
+                Q(department_id=department_id) |
+                Q(recipients__recipient_department=department_id)
+            ).distinct()
+        
+        # Filter by location
+        location_id = request.query_params.get('location_id')
+        if location_id:
+            queryset = queryset.filter(
+                recipients__recipient_company_location=location_id
+            ).distinct()
+        
+        # Filter by status
+        status_filter = request.query_params.get('status')
+        if status_filter:
+            queryset = queryset.filter(status=status_filter)
+        
+        # Filter by recipient type
+        recipient_type = request.query_params.get('recipient_type')
+        if recipient_type:
+            queryset = queryset.filter(recipients__recipient_type=recipient_type).distinct()
+        
+        # Filter by date range
+        start_date = request.query_params.get('start_date')
+        end_date = request.query_params.get('end_date')
+        if start_date:
+            queryset = queryset.filter(created_at__date__gte=start_date)
+        if end_date:
+            queryset = queryset.filter(created_at__date__lte=end_date)
+        
+        # Search functionality
+        search = request.query_params.get('search')
+        if search:
+            queryset = queryset.filter(
+                Q(title__icontains=search) |
+                Q(content__icontains=search) |
+                Q(reference_number__icontains=search)
             )
-            
-            # Pagination
-            page = int(request.query_params.get('page', 1))
-            page_size = int(request.query_params.get('page_size', 20))
-            start = (page - 1) * page_size
-            end = start + page_size
-            
-            total_count = queryset.count()
-            notices = queryset[start:end]
-            
-            serializer = NoticeListSerializer(notices, many=True)
-            
-            # Log the read action
-            self.log_action(
-                request=request,
-                model_name='Notice',
-                action='READ',
-                record_id='list',
-                operation='Fetched all notices based on filters',
-            )
-            
-            return Response({
-                'results': serializer.data,
-                'count': total_count,
-                'page': page,
-                'page_size': page_size,
-                'total_pages': (total_count + page_size - 1) // page_size
-            }, status=status.HTTP_200_OK)
-            
-        except Exception as e:
-            return Response(
-                {"error": f"Failed to fetch notices: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
+        
+        # Ordering
+        ordering = request.query_params.get('ordering', '-created_at')
+        queryset = queryset.order_by(ordering)
+        
+        # Add annotation for counts (for performance)
+        queryset = queryset.annotate(
+            attachments_count=Count('attachments', distinct=True),
+            read_statuses_count=Count('read_statuses', distinct=True),
+        )
+        
+        # Pagination
+        page = int(request.query_params.get('page', 1))
+        page_size = int(request.query_params.get('page_size', 20))
+        start = (page - 1) * page_size
+        end = start + page_size
+        
+        total_count = queryset.count()
+        notices = queryset[start:end]
+        
+        serializer = NoticeListSerializer(notices, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            model_name='Notice',
+            action='READ',
+            record_id='list',
+            operation='Fetched all notices based on filters',
+        )
+        
+        return Response({
+            'results': serializer.data,
+            'count': total_count,
+            'page': page,
+            'page_size': page_size,
+            'total_pages': (total_count + page_size - 1) // page_size
+        }, status=status.HTTP_200_OK)
+        
+        # except Exception as e:
+        #     return Response(
+        #         {"error": f"Failed to fetch notices: {str(e)}"},
+        #         status=status.HTTP_500_INTERNAL_SERVER_ERROR
+        #     )
     
     @action(detail=True, methods=['get'])
     def fetch_notice(self, request, pk=None):
@@ -223,6 +223,53 @@ class NoticeViewSet(AuditLogMixin, viewsets.ModelViewSet):
         #         status=status.HTTP_500_INTERNAL_SERVER_ERROR
         #     )
 
+    @action(detail=True, methods=['put'])
+    def update_notice(self, request, pk=None):
+        """Update a notice (only draft notices can be updated)"""
+        try:
+            notice = get_object_or_404(Notice, pk=pk)
+        except Notice.DoesNotExist:
+            return Response(
+                {"error": "Notice with this key was not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        if not notice.can_be_edited():
+            return Response(
+                {"error": "Only draft notices can be updated!"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        # Get old data for change tracking
+        old_data = NoticeSerializer(notice).data
+        
+        with transaction.atomic():
+            # Update the notice
+            serializer=NoticeUpdateSerializer(
+                notice,
+                data=request.data,
+                context={'request': request}
+            )
+            if serializer.is_valid():
+                serializer.save()
+                
+                notice.refresh_from_db()
+                
+                new_data = NoticeSerializer(notice).data
+                changes=self._get_changes(old_data, new_data)
+                
+                self.log_action(
+                    request=request,
+                    model_name='Notice',
+                    action='UPDATE',
+                    record_id=str(notice.pk),
+                    changes=changes,
+                    operation='Updated a notice'
+                )
+                return Response(
+                    NoticeSerializer(notice).data,
+                    status=status.HTTP_200_OK
+                )
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
     def _create_read_statuses(self, notice):
         """Create read statuses for all affected users"""
         

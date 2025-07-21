@@ -23,6 +23,7 @@ notice_routes=[
     path('fetch-all/', NoticeViewSet.as_view({'get': 'fetch_all_notices'}), name='notice-fetch-all'),
     path('<uuid:pk>/fetch-notice/', NoticeViewSet.as_view({'get': 'fetch_notice'}), name='notice-fetch'),
     path('create/', NoticeViewSet.as_view({'post': 'create_notice'}), name='notice-create'),
+    path('<uuid:pk>/update/', NoticeViewSet.as_view({'put': 'update_notice'}), name='notice-update'),
 
 ]
 
