@@ -152,11 +152,6 @@ class DocumentTag(models.Model):
             return f"{self.document_file} tagged to Educational Info"
         return f"{self.document_file} - No tag"
 
-
-def notice_attachment_path(instance, filename):
-    """Generate file path for notice attachments"""
-    return f'notice_attachments/{instance.notice.company.short_name}/{instance.notice.reference_number}/{filename}'
-
 class Notice(models.Model):
     """
     Main Notice model for company announcements and notifications
@@ -394,7 +389,10 @@ class NoticeRecipient(models.Model):
     
     def __str__(self):
         return f"{self.notice.title} - {self.recipient_type}"
- 
+
+def notice_attachment_path(instance, filename):
+    """Generate file path for notice attachments"""
+    return f'notice/{instance.notice.company.pk}/notice_attachments/{instance.notice.company.short_name}/{instance.notice.pk}/{filename}'
 class NoticeAttachment(models.Model):
     """
     Model to store notice attachments

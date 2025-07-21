@@ -27,6 +27,10 @@ notice_routes=[
     path('<uuid:pk>/delete/', NoticeViewSet.as_view({'delete': 'delete_notice'}), name='notice-delete'),
     # Notice Publish
     path('<uuid:pk>/publish/', NoticeViewSet.as_view({'patch': 'publish_notice'}), name='notice-publish'),
+
+    # Notice Attachment
+    path('<uuid:pk>/add-attachment/', NoticeViewSet.as_view({'post': 'add_attachment'}), name='notice-add-attachment'),
+    path('<uuid:pk>/remove-attachment/<int:attachment_id>/', NoticeViewSet.as_view({'delete': 'remove_attachment'}), name='notice-remove-attachment'),
 ]
 
 

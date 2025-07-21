@@ -396,7 +396,7 @@ class NoticeRecipientAdmin(admin.ModelAdmin):
 class NoticeAttachmentAdmin(admin.ModelAdmin):
     """Admin configuration for NoticeAttachment model"""
     list_display = [
-        'original_filename', 'file_size_display',
+        'id','notice','original_filename', 'file_size_display',
         'uploaded_by', 'uploaded_at'
     ]
     

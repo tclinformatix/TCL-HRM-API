@@ -373,7 +373,113 @@ class NoticeViewSet(AuditLogMixin, viewsets.ModelViewSet):
                 {"message": "Notice deleted successfully"},
                 status=status.HTTP_204_NO_CONTENT
             )
-            
+    
+    @action(detail=True, methods=['post'])
+    def add_attachment(self, request, pk=None):
+        """Add an attachment to a notice"""
+        try:
+            notice = get_object_or_404(Notice, pk=pk)
+        except Notice.DoesNotExist:
+            return Response(
+                {"error": "Notice with this key was not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        if not notice.can_be_edited():
+            return Response(
+                {"error": "You can only add attachments to draft notices!"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        files=request.FILES.getlist('files')
+        if not files:
+            return Response(
+                {"error": "No files provided"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        attachments = []
+        with transaction.atomic():
+            for file in files:
+                print(f"Adding file: {file.name} to notice {notice.pk}")
+                # try:
+                attachment = NoticeAttachment.objects.create(
+                    notice=notice,
+                    file=file,
+                    uploaded_by=request.user
+                )
+                attachment.save()
+                attachments.append(attachment)
+                # except Exception as e:
+                #     return Response(
+                #         {"error": f"Failed to create attachment: {str(e)}"},
+                #         status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                #     )
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='NoticeAttachment',
+                    record_id=str(pk),
+                    changes={
+                        'file_count': len(files),
+                        'filenames': [f.name for f in files]
+                    },
+                    operation='Added attachments to a notice'
+                )
+                
+            return Response(
+            {
+                    "message": f"Successfully added {len(attachments)} attachments",
+                    "attachments": NoticeAttachmentSerializer(attachments, many=True).data
+                },
+                status=status.HTTP_201_CREATED
+            )
+        return Response(
+            {"error": "Failed to add attachments"},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
+    
+    @action(detail=True, methods=['delete'])
+    def remove_attachment(self, request, pk=None ,attachment_id=None):
+        '''Remove an attachment from a notice'''
+        try:
+            notice = get_object_or_404(Notice, pk=pk)
+        except Notice.DoesNotExist:
+            return Response(
+                {"error": "Notice with this key was not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        try:
+            attachment = NoticeAttachment.objects.get(pk=attachment_id, notice=notice)
+        except NoticeAttachment.DoesNotExist:
+            return Response(
+                {"error": "Attachment with this key was not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        if attachment.file and os.path.exists(attachment.file.path):
+            # Delete attachment file from storage and record of it
+            os.remove(attachment.file.path)
+            attachment.delete()
+            self.log_action(
+                request=request,
+                action='DELETE',
+                model_name='NoticeAttachment',
+                record_id=str(attachment.pk),
+                changes={
+                    'notice': notice.pk,
+                    'attachment_id': attachment.pk,
+                    'filename': attachment.file.name
+                },
+                operation='Removed an attachment from a notice'
+            )
+            return Response(
+                {"message": "Attachment removed successfully"},
+                status=status.HTTP_204_NO_CONTENT
+            )
+        return Response(
+            {"error": "Attachment file not found"},
+            status=status.HTTP_404_NOT_FOUND
+        )
+       
     def _create_read_statuses(self, notice):
         """Create read statuses for all affected users"""
         
