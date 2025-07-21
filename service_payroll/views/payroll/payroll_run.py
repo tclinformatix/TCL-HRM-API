@@ -21,6 +21,7 @@ from reportlab.lib.pagesizes import letter, landscape
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import inch
+from openpyxl.utils import get_column_letter
 
 class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -779,7 +780,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         try:
             # Get query parameters
-            export_format = request.query_params.get('format', 'excel').lower()
+            export_format = request.query_params.get('format', 'pdf').lower()
             company_id = request.query_params.get('company')
             location_ids = request.query_params.get('locations', '').split(',') if request.query_params.get('locations') else []
             payroll_run_id = request.query_params.get('payroll_run')
@@ -1070,6 +1071,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         worksheet[f'{col_letter}{row}'].style = currency_style
         
         return response
+
+
     
     def _export_pdf(self, data, filename_base):
         """Export data as PDF"""
@@ -1179,3 +1182,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         response['Content-Disposition'] = f'attachment; filename="{filename_base}.pdf"'
         
         return response 
+
+
+
+
+ 
