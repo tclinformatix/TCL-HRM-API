@@ -116,7 +116,7 @@ elif project_environment=='test':
     ]
 elif project_environment == 'production':
     CORS_ALLOWED_ORIGINS = [
-        "http://localhost:2186",  # React frontend domain
+        "https://hrm.tclinformatix.com/"
     ]
 
 # CORS Settings
@@ -308,7 +308,7 @@ if project_environment=='development' or 'test':
     ]
 elif project_environment=='production':
     CSRF_TRUSTED_ORIGINS = [
-    'http://localhost:2186',
+    'https://hrm.tclinformatix.com/',
 
     ]
 
