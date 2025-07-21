@@ -216,7 +216,10 @@ class NoticeReadStatusSerializer(serializers.ModelSerializer):
     
     def get_user_name(self, obj):
         """Get user full name"""
-        return f"{obj.user.first_name} {obj.user.last_name}" if obj.user.first_name else obj.user.username
+        if obj.user:
+            if obj.user.employee_profile is not None:
+                return f"{obj.user.employee_profile.employee_full_name()}" if obj.user.employee_profile.employee_first_name or obj.user.employee_profile.employee_last_name else obj.user.username
+            return obj.user.username
 class NoticeStatisticsSerializer(serializers.ModelSerializer):
     """Serializer for notice statistics"""
     
@@ -411,13 +414,13 @@ class NoticeCreateSerializer(serializers.ModelSerializer):
         allow_null=False,
         help_text="Department Code for the notice"
     )
-    location=serializers.SlugRelatedField(
-        slug_field='location_code',
-        queryset=CompanyLocation.objects.all(),
-        required=True,
-        allow_null=False,
-        help_text="Location Code for the notice"
-    )
+    # location=serializers.SlugRelatedField(
+    #     slug_field='location_code',
+    #     queryset=CompanyLocation.objects.all(),
+    #     required=True,
+    #     allow_null=False,
+    #     help_text="Location Code for the notice"
+    # )
     
     recipients_data = serializers.ListField(
         child=serializers.DictField(),
