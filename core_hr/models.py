@@ -237,7 +237,7 @@ class Notice(models.Model):
     
     def can_be_deleted(self):
         """Check if notice can be deleted"""
-        return True  # Both draft and published notices can be deleted
+        return True
     
     def get_all_recipient_users(self):
         """

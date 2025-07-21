@@ -24,7 +24,7 @@ notice_routes=[
     path('<uuid:pk>/fetch-notice/', NoticeViewSet.as_view({'get': 'fetch_notice'}), name='notice-fetch'),
     path('create/', NoticeViewSet.as_view({'post': 'create_notice'}), name='notice-create'),
     path('<uuid:pk>/update/', NoticeViewSet.as_view({'put': 'update_notice'}), name='notice-update'),
-
+    path('<uuid:pk>/delete/', NoticeViewSet.as_view({'delete': 'delete_notice'}), name='notice-delete'),
     # Notice Publish
     path('<uuid:pk>/publish/', NoticeViewSet.as_view({'patch': 'publish_notice'}), name='notice-publish'),
 ]

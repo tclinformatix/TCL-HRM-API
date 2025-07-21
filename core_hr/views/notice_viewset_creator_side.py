@@ -1,3 +1,5 @@
+import os
+
 from django.db import transaction
 from django.db.models import Q, Count, Avg, Prefetch
 from django.shortcuts import get_object_or_404
@@ -321,8 +323,57 @@ class NoticeViewSet(AuditLogMixin, viewsets.ModelViewSet):
                     },
                     status=status.HTTP_200_OK
                 )
-                   
     
+    @action(detail=True,methods=['delete'])
+    def delete_notice(self, request, pk=None):
+        '''Delete a notice (only draft notices can be deleted) along with its recipients and attachments and also read statuses'''
+        try:
+            notice = get_object_or_404(Notice, pk=pk)
+        except Notice.DoesNotExist:
+            return Response(
+                {"error": "Notice with this key was not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        if not notice.can_be_deleted():
+            return Response(
+                {"error": "Only draft notices can be deleted!"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        notice_data = NoticeSerializer(notice).data
+        
+        # get all related recipients and attachments
+        recipients = notice.recipients.all()
+        attachments=notice.attachments.all()
+        
+        with transaction.atomic():
+            # Delete attachments with their files
+            if attachments.exists():
+                for attachment in attachments:
+                    if attachment.file and os.path.exists(attachment.file.path):
+                        os.remove(attachment.file.path)
+                    attachment.delete()
+            # Delete recipients
+            if recipients.exists():
+                recipients.delete()
+            # Delete read statuses
+            NoticeReadStatus.objects.filter(notice=notice).delete()
+            # Delete the notice itself
+            notice.delete()
+            
+            # Log the delete action
+            self.log_action(
+                request=request,
+                model_name='Notice',
+                action='DELETE',
+                record_id=str(pk),
+                changes=notice_data,
+                operation='Deleted a notice along with its recipients and attachments'
+            )
+            return Response(
+                {"message": "Notice deleted successfully"},
+                status=status.HTTP_204_NO_CONTENT
+            )
+            
     def _create_read_statuses(self, notice):
         """Create read statuses for all affected users"""
         
