@@ -270,6 +270,59 @@ class NoticeViewSet(AuditLogMixin, viewsets.ModelViewSet):
                 )
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @action(detail=True, methods=['patch'])
+    def publish_notice(self, request, pk=None):
+        """Publish a notice (only draft notices can be published) and create read statuses for all affected users"""
+        try:
+            notice = get_object_or_404(Notice, pk=pk)
+        except Notice.DoesNotExist:
+            return Response(
+                {"error": "Notice with this key was not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        if not notice.can_be_edited():
+            return Response(
+                {"error": "Notice is already published!"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        old_status = notice.status
+        with transaction.atomic():
+            notice._just_published = True
+            notice.publish(request.user)
+            
+            # Create read statuses for all recipients
+            created_count = self._create_read_statuses(notice)
+
+            # Update statistics
+            if hasattr(notice, 'statistics'):
+                notice.statistics.update_statistics()
+            
+            # Log the publish action
+            self.log_action(
+                request=request,
+                action='UPDATE',
+                model_name='Notice',
+                record_id=str(notice.pk),
+                changes={
+                        'status': {'old': old_status, 'new': 'PUBLISHED'},
+                        'published_at': notice.published_at.isoformat(),
+                        'published_by': request.user.id,
+                        'action': 'PUBLISHED',
+                        'recipients_created': created_count
+                    },
+                operation='Published a notice and created read statuses'
+            )
+            
+            return Response(
+                    {
+                        "message": "Notice published successfully",
+                        "notice": NoticeSerializer(notice).data,
+                        "recipients_notified": created_count
+                    },
+                    status=status.HTTP_200_OK
+                )
+                   
+    
     def _create_read_statuses(self, notice):
         """Create read statuses for all affected users"""
         

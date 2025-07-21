@@ -25,6 +25,8 @@ notice_routes=[
     path('create/', NoticeViewSet.as_view({'post': 'create_notice'}), name='notice-create'),
     path('<uuid:pk>/update/', NoticeViewSet.as_view({'put': 'update_notice'}), name='notice-update'),
 
+    # Notice Publish
+    path('<uuid:pk>/publish/', NoticeViewSet.as_view({'patch': 'publish_notice'}), name='notice-publish'),
 ]
 
 
