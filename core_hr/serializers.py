@@ -458,13 +458,13 @@ class NoticeCreateSerializer(serializers.ModelSerializer):
                 if not recipient_data.get('company_ids'):
                     raise serializers.ValidationError("company_ids is required for COMPANY recipient type")
             elif recipient_type == 'DEPARTMENT':
-                if not recipient_data.get('department_ids'):
+                if not recipient_data.get('department_codes'):
                     raise serializers.ValidationError("department_code is required for DEPARTMENT recipient type")
             elif recipient_type == 'LOCATION':
-                if not recipient_data.get('location_ids'):
+                if not recipient_data.get('location_codes'):
                     raise serializers.ValidationError("location_ids is required for LOCATION recipient type")
             elif recipient_type == 'SELECTIVE':
-                if not recipient_data.get('user_ids'):
+                if not recipient_data.get('employee_ids'):
                     raise serializers.ValidationError("user_ids is required for SELECTIVE recipient type")
         
         return value
@@ -503,19 +503,21 @@ class NoticeCreateSerializer(serializers.ModelSerializer):
                     recipient.recipient_company.set(company_ids)
             
             elif recipient_type == 'DEPARTMENT':
-                department_ids = recipient_data.get('department_ids', [])
-                if department_ids:
-                    recipient.recipient_department.set(department_ids)
+                department_codes = recipient_data.get('department_codes', [])
+                if department_codes:
+                    qs= CompanyDepartment.objects.filter(department_code__in=department_codes)
+                    recipient.recipient_department.set(qs)
             
             elif recipient_type == 'LOCATION':
-                location_ids = recipient_data.get('location_ids', [])
-                if location_ids:
-                    recipient.recipient_company_location.set(location_ids)
+                location_codes = recipient_data.get('location_codes', [])
+                if location_codes:
+                    qs = CompanyLocation.objects.filter(location_code__in=location_codes)
+                    recipient.recipient_company_location.set(qs)
             
             elif recipient_type == 'SELECTIVE':
-                user_ids = recipient_data.get('user_ids', [])
-                if user_ids:
-                    users = HRMUser.objects.filter(id__in=user_ids)
+                employee_ids = recipient_data.get('employee_ids', [])
+                if employee_ids:
+                    users = HRMUser.objects.filter(employee_profile__employee_id__in=employee_ids)
                     recipient.employee.set(users)
     
     def _create_attachments(self, notice, attachment_files):
@@ -561,45 +563,10 @@ class NoticeUpdateSerializer(serializers.ModelSerializer):
             # Delete existing recipients
             instance.recipients.all().delete()
             
-            # Create new recipients
-            self._create_recipients(instance, recipients_data)
-        
+            # Create new recipients reuse the same helper from create
+            NoticeCreateSerializer._create_recipients(self, instance, recipients_data)
         return instance
     
-    def _create_recipients(self, notice, recipients_data):
-        """Create notice recipients (same as in create serializer)"""
-        for recipient_data in recipients_data:
-            recipient_type = recipient_data.get('recipient_type')
-            
-            recipient = NoticeRecipient.objects.create(
-                notice=notice,
-                recipient_type=recipient_type,
-                created_by=self.context['request'].user,
-                updated_by=self.context['request'].user
-            )
-            
-            # Set M2M relationships based on type
-            if recipient_type == 'COMPANY':
-                company_ids = recipient_data.get('company_ids', [])
-                if company_ids:
-                    recipient.recipient_company.set(company_ids)
-            
-            elif recipient_type == 'DEPARTMENT':
-                department_ids = recipient_data.get('department_ids', [])
-                if department_ids:
-                    recipient.recipient_department.set(department_ids)
-            
-            elif recipient_type == 'LOCATION':
-                location_ids = recipient_data.get('location_ids', [])
-                if location_ids:
-                    recipient.recipient_company_location.set(location_ids)
-            
-            elif recipient_type == 'SELECTIVE':
-                user_ids = recipient_data.get('user_ids', [])
-                if user_ids:
-                    users = HRMUser.objects.filter(id__in=user_ids)
-                    recipient.employee.set(users)
-
 class NoticeListSerializer(serializers.ModelSerializer):
     """Optimized serializer for notice list view"""
     
@@ -752,18 +719,18 @@ class NoticeRecipientUpdateSerializer(serializers.ModelSerializer):
         write_only=True,
         required=False
     )
-    department_ids = serializers.ListField(
-        child=serializers.IntegerField(),
+    department_codes = serializers.ListField(
+        child=serializers.CharField(),
         write_only=True,
         required=False
     )
-    location_ids = serializers.ListField(
-        child=serializers.IntegerField(),
+    location_codes = serializers.ListField(
+        child=serializers.CharField(),
         write_only=True,
         required=False
     )
-    user_ids = serializers.ListField(
-        child=serializers.IntegerField(),
+    employee_ids  = serializers.ListField(
+        child=serializers.CharField(),
         write_only=True,
         required=False
     )
@@ -771,8 +738,8 @@ class NoticeRecipientUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = NoticeRecipient
         fields = [
-            'recipient_type', 'company_ids', 'department_ids', 
-            'location_ids', 'user_ids'
+            'recipient_type', 'department_codes', 'location_codes', 
+            'company_ids', 'employee_ids'
         ]
     
     def update(self, instance, validated_data):
@@ -795,19 +762,20 @@ class NoticeRecipientUpdateSerializer(serializers.ModelSerializer):
                 instance.recipient_company.set(company_ids)
         
         elif instance.recipient_type == 'DEPARTMENT':
-            department_ids = validated_data.get('department_ids', [])
-            if department_ids:
-                instance.recipient_department.set(department_ids)
+            department_codes = validated_data.get('department_codes', [])
+            if department_codes:
+                qs= CompanyDepartment.objects.filter(department_code__in=department_codes)
+                instance.recipient_department.set(qs)
         
         elif instance.recipient_type == 'LOCATION':
-            location_ids = validated_data.get('location_ids', [])
-            if location_ids:
-                instance.recipient_company_location.set(location_ids)
+            location_codes = validated_data.get('location_codes', [])
+            if location_codes:
+                qs = CompanyLocation.objects.filter(location_code__in=location_codes)
+                instance.recipient_company_location.set(qs)
         
         elif instance.recipient_type == 'SELECTIVE':
-            user_ids = validated_data.get('user_ids', [])
-            if user_ids:
-                users = HRMUser.objects.filter(id__in=user_ids)
+            employee_ids = validated_data.get('employee_ids', [])
+            if employee_ids:
+                users = HRMUser.objects.filter(employee_profile__employee_id__in=employee_ids)
                 instance.employee.set(users)
-        
         return instance
