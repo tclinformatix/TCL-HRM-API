@@ -230,7 +230,7 @@ def getEmployeeWorkDocumentPath(instance,filename):
 class EmployeeWorkExperience(models.Model):
     
     employee_id = models.OneToOneField(EmployeeBasicInformation, on_delete=models.CASCADE)
-    employee_previous_organization_name = models.CharField(max_length=100, null=True, blank=True, name="Employee_Previous_Organization_Name")
+    employee_previous_organization_name = models.CharField(max_length=100, null=True, blank=True, verbose_name="Employee_Previous_Organization_Name")
     employee_previous_organization_designation = models.CharField(max_length=100, null=True, blank=True, verbose_name="Employee Previous Organization Designation")
     employee_previous_organization_joining_date = models.DateField(null=True, blank=True, verbose_name="Employee Previous Organization Joining Date")
     employee_previous_organization_leaving_date = models.DateField(null=True, blank=True, verbose_name="Employee Previous Organization Leaving Date")

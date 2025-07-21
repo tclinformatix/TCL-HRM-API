@@ -137,8 +137,10 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
     def get_related_data(self, request):
         """Get related data for salary structure creation/editing"""
         try:
+            companies,locations = PrivateUserData._get_user_company_and_location(request)
+            company_ids = [pk.pk for pk in companies]
             # Get companies
-            companies = Company.objects.filter(status='ACTIVE')
+            companies = Company.objects.filter(status='ACTIVE',pk__in=company_ids)
             companies_data = CompanyListSerializer(companies, many=True).data
 
             # Get salary grades

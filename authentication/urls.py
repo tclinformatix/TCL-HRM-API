@@ -4,7 +4,8 @@ from rest_framework_simplejwt.views import TokenRefreshView
 from .views import (
     SignupView,
     VerifyEmailView,
-    LoginView,ResendVerificationView,LogoutView,PasswordResetRequestView,PasswordResetConfirmView
+    LoginView,ResendVerificationView,LogoutView,PasswordResetRequestView,PasswordResetConfirmView,
+    AuthenticatedUser
 )
 
 app_name='authentication'
@@ -23,5 +24,9 @@ urlpatterns = [
     # Password reset views
     path('password-reset/request/', PasswordResetRequestView.as_view(), name='password-reset-request'),
     path('password-reset/confirm/', PasswordResetConfirmView.as_view(), name='password-reset-confirm'),
+
+    #auth user details
+    path('get-user-details/', AuthenticatedUser.as_view({'get': 'get_user_details'}), name='get_user_details'),
+    path('change-password/',AuthenticatedUser.as_view({'post':'change_password'}),name='change_password')
 
 ]
