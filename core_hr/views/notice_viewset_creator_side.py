@@ -540,6 +540,79 @@ class NoticeViewSet(AuditLogMixin, viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     
+    @action(detail=False,methods=['post'])
+    def bulk_action(self,request):
+        '''Perform bulk action on notices'''
+        
+        company_id=request.data.get('company_id')
+        
+        if company_id is None:
+            return Response({"error": "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        serializer=NoticeBulkActionSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            notice_ids=serializer.validated_data['notice_ids']
+            action_type=serializer.validated_data['action']
+            
+            notices=Notice.objects.filter(id__in=notice_ids)
+            results=[]
+            
+            with transaction.atomic():
+                for notice in notices:
+                    if action_type=='publish':
+                        if notice.status=='DRAFT':
+                            notice._just_published=True
+                            notice.publish(request.user)
+                            self._create_read_statuses(notice=notice)
+                            results.append({'reference_no': notice.reference_number, 'status': 'published'})
+                        else:
+                            results.append({'reference_no': notice.reference_number, 'status': 'already published'})
+                    elif action_type=='delete':
+                        if notice.can_be_deleted():
+                            
+                            # get all related recipients and attachments
+                            recipients = notice.recipients.all()
+                            attachments=notice.attachments.all()
+                            
+                            with transaction.atomic():
+                                # Delete attachments with their files
+                                if attachments.exists():
+                                    for attachment in attachments:
+                                        if attachment.file and os.path.exists(attachment.file.path):
+                                            os.remove(attachment.file.path)
+                                        attachment.delete()
+                                # Delete recipients
+                                if recipients.exists():
+                                    recipients.delete()
+                                # Delete read statuses
+                                NoticeReadStatus.objects.filter(notice=notice).delete()
+                                # Delete the notice itself
+                                deleting_notice_ref_no=notice.reference_number
+                                notice.delete()
+                                results.append({'reference_no': deleting_notice_ref_no, 'status': 'deleted'})
+                
+                if action_type=='publish':
+                    action='UPDATE'
+                if action_type=='delete':
+                    action='DELETE'
+                    
+                self.log_action(
+                    request=request,
+                    action=action,
+                    model_name='Notice',
+                    record_id=f"{', '.join([result['reference_no'] for result in results])}",
+                    operation=f"{action}D {len(notices)} - Reference No's: {', '.join([result['reference_no'] for result in results])}",
+                )
+                return Response({
+                    'message': f'Bulk {action_type} completed',
+                    'results': results
+                }, status=status.HTTP_200_OK)
+            
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                            
+        
+
     
     def _create_read_statuses(self, notice):
         """Create read statuses for all affected users"""

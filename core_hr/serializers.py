@@ -414,14 +414,7 @@ class NoticeCreateSerializer(serializers.ModelSerializer):
         allow_null=False,
         help_text="Department Code for the notice"
     )
-    # location=serializers.SlugRelatedField(
-    #     slug_field='location_code',
-    #     queryset=CompanyLocation.objects.all(),
-    #     required=True,
-    #     allow_null=False,
-    #     help_text="Location Code for the notice"
-    # )
-    
+
     recipients_data = serializers.ListField(
         child=serializers.DictField(),
         write_only=True,
@@ -696,7 +689,6 @@ class NoticeBulkActionSerializer(serializers.Serializer):
         choices=[
             ('publish', 'Publish'),
             ('delete', 'Delete'),
-            ('archive', 'Archive')
         ],
         help_text="Action to perform"
     )

@@ -34,6 +34,9 @@ notice_routes=[
 
     # Stats path
     path('statistics/', NoticeViewSet.as_view({'get': 'statistics'}), name='notice-statistics'),
+
+    # Bulk action
+    path('bulk-action/', NoticeViewSet.as_view({'post': 'bulk_action'}), name='bulk-action'),
 ]
 
 
