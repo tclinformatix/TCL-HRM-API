@@ -31,6 +31,9 @@ notice_routes=[
     # Notice Attachment
     path('<uuid:pk>/add-attachment/', NoticeViewSet.as_view({'post': 'add_attachment'}), name='notice-add-attachment'),
     path('<uuid:pk>/remove-attachment/<int:attachment_id>/', NoticeViewSet.as_view({'delete': 'remove_attachment'}), name='notice-remove-attachment'),
+
+    # Stats path
+    path('statistics/', NoticeViewSet.as_view({'get': 'statistics'}), name='notice-statistics'),
 ]
 
 

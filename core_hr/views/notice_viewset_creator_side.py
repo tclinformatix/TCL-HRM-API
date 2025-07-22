@@ -20,6 +20,7 @@ from core_hr.serializers import (
     NoticeRecipientUpdateSerializer
 )
 from audit.utils import AuditLogMixin
+from core_hr.utils.notice_analytics import NoticeAnalytics
 from business_company.models import Company, CompanyDepartment, CompanyLocation
 from authentication.models import HRMUser
 from employee.models import EmployeeBasicInformation
@@ -479,7 +480,67 @@ class NoticeViewSet(AuditLogMixin, viewsets.ModelViewSet):
             {"error": "Attachment file not found"},
             status=status.HTTP_404_NOT_FOUND
         )
-       
+    
+    @action(detail=False, methods=['get'])
+    def statistics(self, request):
+        """Fetch statistics for notices"""
+        try:
+            company_id = request.query_params.get('company_id')
+            if not company_id:
+                return Response(
+                    {"error": "Company ID is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            department_id = request.query_params.get('department_id')
+            days=request.query_params.get('days')
+            
+            notice_id=request.query_params.get('notice_id')
+            
+            # Date Range
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+            date_range = (start_date, end_date) if start_date and end_date else None
+
+            notice_stats=NoticeAnalytics.generate_notice_statistics(
+                company_id=company_id,department_id=department_id,date_range=date_range
+            )
+            department_wise_report=NoticeAnalytics.generate_department_wise_report(
+                company_id=company_id
+            )
+            user_engagment_report=NoticeAnalytics.generate_user_engagement_report(
+                company_id=company_id,days=days if days else 30
+            )
+            recipient_type_analysis=NoticeAnalytics.generate_recipient_type_analysis(
+                company_id=company_id,days=days if days else 30
+            )
+            notice_performance_report=NoticeAnalytics.generate_notice_performance_report(
+                notice_id=notice_id
+            )
+            
+            
+            # Log their read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='Notice',
+                record_id='ALL',
+                operation="Notice Statistics Analysis"
+            )
+            return Response(data={
+                'notice_stats':notice_stats,
+                'department_wise_report':department_wise_report,
+                'user_engagment_report':user_engagment_report,
+                'recipient_type_analysis':recipient_type_analysis,
+                'notice_performance_report':notice_performance_report
+                },status=status.HTTP_200_OK)
+        
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch statistics: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    
     def _create_read_statuses(self, notice):
         """Create read statuses for all affected users"""
         
