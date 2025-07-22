@@ -481,6 +481,87 @@ class NoticeViewSet(AuditLogMixin, viewsets.ModelViewSet):
             status=status.HTTP_404_NOT_FOUND
         )
     
+    @action(detail=True,methods=['post'])
+    def mark_as_read(self,request,pk=None):
+        notice=get_object_or_404(Notice,pk=pk)
+        # Get current user
+        hrm_user=HRMUser.objects.get(user=request.user)
+        
+        read_status=NoticeReadStatus.objects.get(notice=notice,user=hrm_user)
+        
+        if not read_status.is_read:
+            read_status.mark_as_read()
+            self.log_action(
+                request=request,
+                action='UPDATE',
+                model_name='NoticeReadStatus',
+                record_id=str(read_status.pk),
+                changes={'is_read': read_status.is_read},
+            )
+            return Response(
+                {
+                    "message": "Notice marked as read",
+                    "read_status": NoticeReadStatusSerializer(read_status).data
+                },
+                status=status.HTTP_200_OK
+            )
+        else:
+             return Response(
+                {
+                    "message": "Notice was already read",
+                    "read_status": NoticeReadStatusSerializer(read_status).data
+                },
+                status=status.HTTP_200_OK
+            )
+        
+    @action(detail=False,methods=['get'])
+    def my_notices(self,request):
+        '''Get notices for the current user'''
+        hrm_user=HRMUser.objects.get(id=request.user.id)
+        
+        # Get notices for this user using the notice manager
+        notices = Notice.manager.for_user(hrm_user).filter(
+            status='PUBLISHED'
+        ).select_related(
+            'company', 'department', 'created_by', 'statistics'
+        ).prefetch_related(
+            'attachments'
+        ).order_by('-created_at')
+        
+        # Add read status information efficiently
+        read_statuses = {
+            rs.notice_id: rs for rs in 
+            NoticeReadStatus.objects.filter(
+                notice__in=notices,
+                user=hrm_user
+            ).select_related('notice')
+        }
+        notices_data = []
+        for notice in notices:
+            notice_data = NoticeSerializer(notice).data
+            read_status = read_statuses.get(notice.id)
+            
+            if read_status:
+                notice_data['is_read'] = read_status.is_read
+                notice_data['read_at'] = read_status.read_at
+            else:
+                notice_data['is_read'] = False
+                notice_data['read_at'] = None
+            
+            notices_data.append(notice_data)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='Notice',
+            record_id='my_notices',
+            changes={'user_id': hrm_user.id}
+        )
+        
+        return Response(notices_data, status=status.HTTP_200_OK)
+
+    
     @action(detail=False, methods=['get'])
     def statistics(self, request):
         """Fetch statistics for notices"""
@@ -568,6 +649,7 @@ class NoticeViewSet(AuditLogMixin, viewsets.ModelViewSet):
                             results.append({'reference_no': notice.reference_number, 'status': 'published'})
                         else:
                             results.append({'reference_no': notice.reference_number, 'status': 'already published'})
+                    
                     elif action_type=='delete':
                         if notice.can_be_deleted():
                             

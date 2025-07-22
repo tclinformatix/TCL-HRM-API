@@ -689,6 +689,7 @@ class NoticeBulkActionSerializer(serializers.Serializer):
         choices=[
             ('publish', 'Publish'),
             ('delete', 'Delete'),
+            ('mark_as_read','Mark as Read')
         ],
         help_text="Action to perform"
     )
