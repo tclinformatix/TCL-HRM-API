@@ -90,9 +90,9 @@ class NotificationService:
         elif isinstance(user, str):
             try:
                 employee = EmployeeBasicInformation.objects.get(employee_id=user)
+                print(employee)
                 user = HRMUser.objects.get(employee_profile=employee)
-                if not isinstance(HRMUser,user):
-                    raise ValueError(f"No user account found for employee {user}")
+                print(user)
             except EmployeeBasicInformation.DoesNotExist:
                 raise ValueError(f"Employee with ID {user} not found")
         
