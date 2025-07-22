@@ -3,7 +3,7 @@ from datetime import timedelta
 from django.db.models import Sum, Count, Avg
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
@@ -15,7 +15,7 @@ class LoanAnalyticsViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for loan analytics and reporting.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
 
     @action(detail=False, methods=['get'])
     def portfolio_summary(self, request):

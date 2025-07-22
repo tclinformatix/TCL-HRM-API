@@ -38,6 +38,7 @@ class Action(models.Model):
         ('assign', 'Assign'),
         ('view', 'View'),
         ('create', 'Create'),
+        ('calculate','Calculate'),
         ('update', 'Update'),
         ('delete', 'Delete'),
         ('export', 'Export'),
