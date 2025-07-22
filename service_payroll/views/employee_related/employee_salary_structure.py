@@ -19,7 +19,7 @@ class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
 
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return EmployeeSalaryStructure.objects.filter(employee__employee_company=companies,employee__employee_working_location__in=locations).select_related(
+        return EmployeeSalaryStructure.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related(
             'employee', 'salary_structure', 'salary_structure__company', 'salary_structure__salary_grade'
         ).all()
 
