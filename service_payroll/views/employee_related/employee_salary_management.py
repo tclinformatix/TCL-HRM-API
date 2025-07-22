@@ -67,7 +67,7 @@ class EmployeeSalaryManagementViewSet(AuditLogMixin, viewsets.ViewSet):
             )
 
             # Calculate breakdown
-            base_salary = salary_assignment.actual_base_salary
+            base_salary = salary_assignment.salary_amount
             total_allowances = sum(allowance.amount if allowance.amount>0 else allowance.allowance_type.default_amount for allowance in allowances)
             total_deductions = sum(deduction.amount if deduction.amount>0 else deduction.deduction_type.default_amount for deduction in deductions)
             gross_salary = base_salary + total_allowances
