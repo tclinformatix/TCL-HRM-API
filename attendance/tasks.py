@@ -24,8 +24,6 @@ def sent_email_test():
         purpose='auth'
     )
 
-
-
 @shared_task
 def process_company_attendance(company_id: str, date: str = None):
     """
