@@ -30,7 +30,7 @@ class LeaveRequestAdmin(admin.ModelAdmin):
     
 @admin.register(LeaveRequestApproval)
 class LeaveRequestApprovalAdmin(admin.ModelAdmin):
-    list_display = ('leave_request', 'signatory', 'status', 'updated_at')
+    list_display = ('id','leave_request', 'signatory', 'status', 'updated_at')
     search_fields = ('leave_request__employee__employee_id', 'signatory__signatory__employee_id', 'status')
     list_filter = ('leave_request', 'signatory', 'status')
     ordering = ('leave_request', 'signatory')
