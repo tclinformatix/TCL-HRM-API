@@ -26,6 +26,7 @@ from .serializers import (
 )
 from .audit_utils import AuditLogMixin
 from system_manager.utils import PrivateUserData
+from notification.service import notification_service
 
 class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -665,6 +666,21 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 print("here1")
                 new_data = LeaveRequestApprovalSerializer(approval).data
                 changes = self._get_changes(old_data, new_data)
+
+                employee = approval.leave_request.employee
+
+                leave_dates = f"{approval.leave_request.leave_start_date} to {approval.leave_request.leave_end_date}"
+                title = "Leave Request Approved"
+                description = f"Your leave request from {leave_dates} has been approved."
+
+                notification = notification_service.create_notification(
+                    title=title,
+                    description=description,
+                    link="",  
+                    company=employee.employee_company  
+                )
+                notification_service.send_to_user(notification, employee.employee_id)
+                  
                 
                 self.log_action(
                     request=request,
@@ -706,6 +722,19 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Get updated data
                 new_data = LeaveRequestApprovalSerializer(approval).data
                 changes = self._get_changes(old_data, new_data)
+
+                employee=approval.leave_request.employee
+                leave_dates=f"{approval.leave_request.leave_start_date} to {approval.leave_request.leave_end_date}"
+                title="Leave Request Rejected"
+                description=f"Your leave request {leave_dates} has been rejected"
+
+                notification = notification_service.create_notification(
+                    title=title,
+                    description=description,
+                    link="",  
+                    company=employee.employee_company  
+                )
+                notification_service.send_to_user(notification, employee.employee_id)
                 
                 # Log the update action
                 self.log_action(
