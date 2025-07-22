@@ -19,6 +19,7 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from django.http import HttpResponse
 import io
+from notification.service import notification_service
 
 class AttendanceRecordViewSet(viewsets.ModelViewSet):
     """
@@ -609,6 +610,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     # Serialize the created record
                     serializer = self.get_serializer(attendance_record)
                     created_records.append(serializer.data)
+
+                    notification = notification_service.create_notification(title=f"Attendance Submitted",description=f"Your attendance, for the date - {target_date}, has been created.",
+                                                                    link="",company=employee.employee_company)
+                    notification_service.send_to_user(notification,employee.employee_id)
                     
                 except EmployeeBasicInformation.DoesNotExist:
                     if department:
@@ -901,6 +906,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Serialize and return the updated record
             serializer = self.get_serializer(attendance_record)
+
+            notification = notification_service.create_notification(title=f"Attendance Updated",description=f"Your attendance, for the date - {target_date}, has been updated.",
+                                                                    link="",company=employee.employee_company)
+            notification_service.send_to_user(notification,employee.employee_id)
             
             return Response({
                 'message': 'Attendance record updated successfully',
@@ -1002,6 +1011,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             )
             
             serializer = self.get_serializer(attendance_record)
+            notification = notification_service.create_notification(title=f"Attendance Status Updated",description=f"Your attendance status, for the date - {target_date}, has been updated from {original_status} to {new_status}",
+                                                                    link="",company=employee.employee_company)
+            notification_service.send_to_user(notification,attendance_record.employee.employee_id)
             return Response(serializer.data)
             
         except Exception as e:

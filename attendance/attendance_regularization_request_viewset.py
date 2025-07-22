@@ -2,7 +2,7 @@
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.permissions import IsAuthenticated
 from django.db import transaction
 from django.utils import timezone
 from django.db.models import Q
@@ -14,6 +14,9 @@ from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
 from business_company.models import Holiday
 from system_manager.utils import PrivateUserData
+from notification.service import notification_service
+from manage_permissions.models import Permission
+from manage_permissions.utils import ManagePermission
 
 class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
     """
@@ -21,7 +24,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
     """
     queryset = AttendanceRegularizationRequest.objects.all()
     serializer_class = AttendanceRegularizationRequestSerializer
-    permission_classes = [AllowAny] 
+    permission_classes = [IsAuthenticated] 
     
     def get_client_info(self, request):
         """Get client IP and user agent for logging."""
@@ -207,7 +210,13 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         'status': 'pending',
                     }
                 )
-                
+
+                permissions = Permission.objects.filter(feature__name='attendance-regularization-reques',actions__name=['approve', 'reject'])
+                users = ManagePermission.get_users_with_permission(permissions)
+
+                notification = notification_service.create_notification(title=f"Attendance Regularization Request",description=f"A New Attendance Regularization Request Has Been Made",
+                                                                    link="",company=employee.employee_company)
+                notification_service.send_to_multiple_users(notification=notification,users=users)
                 # Serialize and return response
                 serializer = AttendanceRegularizationRequestSerializer(regularization_request)
                 return Response({
@@ -552,6 +561,10 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     response_message += " Attendance record has been updated and marked as regularized."
                 elif action_type == 'reject':
                     response_message += " The request has been rejected."
+
+                notification = notification_service.create_notification(title=f"Attendance Regularization Request Approved",description=f"Your requested regularization has been approved.",
+                                                                    link="",company=regularization_request.employee.employee_company)
+                notification_service.send_to_user(notification,regularization_request.employee.employee_id)
                 
                 return Response({
                     "message": response_message,
