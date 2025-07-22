@@ -17,6 +17,8 @@ from system_manager.utils import PrivateUserData
 from notification.service import notification_service
 from manage_permissions.models import Permission
 from manage_permissions.utils import ManagePermission
+from business_company.models import Company,CompanyLocation
+from business_company.serializers import CompanyLocationSerializer
 
 class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
     """
@@ -698,11 +700,17 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
             
             # Start with all requests
             companies,locations = PrivateUserData._get_user_company_and_location(request)
-            queryset = AttendanceRegularizationRequest.objects.filter(
-                employee__employee_company__in=companies,
-                employee__employee_working_location__in=locations
-            ).select_related('employee', 'attendance_record')
-            
+            if request.user.is_superuser:
+                queryset = AttendanceRegularizationRequest.objects.filter(
+                    employee__employee_company__in=companies,
+                    employee__employee_working_location__in=locations
+                ).select_related('employee', 'attendance_record')
+            else:
+                queryset = AttendanceRegularizationRequest.objects.filter(
+                    employee__employee_id = request.user.username,
+                    employee__employee_company__in=companies,
+                    employee__employee_working_location__in=locations
+                ).select_related('employee', 'attendance_record')
             # Apply filters
             if employee_id:
                 queryset = queryset.filter(employee__employee_id=employee_id)
@@ -780,3 +788,163 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+    @action(detail=False, methods=['GET'], url_path='list-by-date',url_name='list-by-date')
+    def list_by_date(self, request):
+        """List attendance records for a specific date with optional filters."""
+        try:
+            # Get query parameters
+            date_str = request.query_params.get('date')
+            employee_id = request.query_params.get('employee_id')
+            department_id = request.query_params.get('department_id')
+            status_filter = request.query_params.get('status')
+            company_id = request.query_params.get('company_id')
+            
+            if not date_str:
+                return Response(
+                    {"detail": "Date parameter is required."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if not company_id:
+                return Response(
+                    {"detail": "Company ID is required."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Parsing date
+            try:
+                target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
+            except ValueError:
+                return Response(
+                    {"detail": "Invalid date format. Use YYYY-MM-DD."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Build query
+            if request.user.is_superuser:
+                queryset = AttendanceRecord.objects.filter(date=target_date)
+            else:
+                queryset = AttendanceRecord.objects.filter(date=target_date,employee__employee_id = request.user.username)
+            
+            # Apply filters
+            if company_id:
+                queryset = queryset.filter(employee__employee_company__id=company_id)
+            if employee_id:
+                queryset = queryset.filter(employee__employee_id=employee_id)
+            if department_id:
+                queryset = queryset.filter(employee__employee_department__id=department_id)
+            if status_filter:
+                queryset = queryset.filter(status=status_filter)
+            
+            # Order by check-in time, then by employee name
+            queryset = queryset.order_by('check_in_time', 'employee__employee_first_name')
+            
+            serializer = AttendanceRecordSerializer(queryset, many=True)
+
+            # Holiday information
+            is_holiday = False
+            holiday_name = None
+            holiday_info = None
+            company = None
+
+            if company_id:
+                try:
+                    company = Company.objects.get(id=company_id)
+                    is_holiday = Holiday.is_date_off(company, target_date)
+                    if is_holiday:
+                        # Try to get holiday details
+                        from django.db.models import Q
+                        holiday = Holiday.objects.filter(
+                            company_id=company_id
+                        ).filter(
+                            Q(date=target_date, end_date__isnull=True) | 
+                            Q(date__lte=target_date, end_date__gte=target_date) |
+                            Q(is_recurring_monthly=True, date__day=target_date.day) |
+                            Q(is_recurring_yearly=True, date__day=target_date.day, date__month=target_date.month)
+                        ).first()
+                        
+                        # If not found, check weekly recurring holidays
+                        if not holiday:
+                            day_name = target_date.strftime('%A').lower()
+                            holiday = Holiday.objects.filter(
+                                company_id=company_id,
+                                is_recurring_weekly=True,
+                                non_working_days__icontains=day_name
+                            ).first()
+                        
+                        if holiday:
+                            holiday_name = holiday.name
+                            holiday_type = 'weekly' if holiday.is_recurring_weekly else \
+                                        'monthly' if holiday.is_recurring_monthly else \
+                                        'yearly' if holiday.is_recurring_yearly else 'one-time'
+                            
+                            holiday_info = {
+                                'name': holiday.name,
+                                'type': holiday_type,
+                                'description': holiday.description or ''
+                            }
+                except Company.DoesNotExist:
+                    pass
+                except Exception:
+                    pass
+            
+            # Get summary statistics
+            total_records = queryset.count()
+            
+            # Status breakdown
+            status_breakdown = {}
+            for status_code, status_display in AttendanceRecord.ATTENDANCE_STATUS:
+                count = queryset.filter(status=status_code).count()
+                if count > 0:
+                    status_breakdown[status_code] = {
+                        'count': count,
+                        'display': status_display
+                    }
+            
+            # Department breakdown (if not filtering by specific department)
+            department_breakdown = {}
+            if not department_id:
+                departments = queryset.values_list('employee__employee_department__name', flat=True).distinct()
+                for dept in departments:
+                    if dept:
+                        dept_count = queryset.filter(employee__employee_department__name=dept).count()
+                        department_breakdown[dept] = dept_count
+            
+            # Log the read action
+            self.create_log(
+                request=request,
+                action='READ',
+                model_name='AttendanceRecord',
+                changes={
+                    'query_params': request.query_params.dict(),
+                    'total_records': total_records
+                }
+            )
+            
+            return Response({
+                'date': date_str,
+                'weekday': target_date.strftime('%A'),
+                'is_holiday': is_holiday,
+                'holiday_name': holiday_name,
+                'holiday_info': holiday_info,
+                'company': {
+                    'id': company.id,
+                    'name': company.name,
+                    'company_location': CompanyLocationSerializer(CompanyLocation.objects.filter(company=company).first()).data
+                } if company else None,
+                'filters_applied': {
+                    'company_id': company_id,
+                    'employee_id': employee_id,
+                    'department_id': department_id,
+                    'status': status_filter
+                },
+                'summary': {
+                    'total_records': total_records,
+                    'status_breakdown': status_breakdown,
+                    'department_breakdown': department_breakdown
+                },
+                'attendance_records': serializer.data
+            })
+            
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
