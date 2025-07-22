@@ -37,6 +37,7 @@ class Action(models.Model):
     CHOICE_LIST = (
         ('assign', 'Assign'),
         ('view', 'View'),
+        ('pending_request','Pending_Request'),
         ('create', 'Create'),
         ('calculate','Calculate'),
         ('update', 'Update'),
