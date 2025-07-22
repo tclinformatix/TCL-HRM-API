@@ -505,6 +505,19 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Get updated data
                 new_data = LeaveRequestSerializer(leave_request).data
                 changes = self._get_changes(old_data, new_data)
+
+                employee=leave_request.employee
+                leave_dates=f"{leave_request.leave_start_date} to {leave_request.leave_end_date}"
+                title="Leave Request approved"
+                description=f"Your leave request from {leave_dates} has been directly approved"
+
+                notification=notification_service.create_notification(
+                    title=title,
+                    description=description,
+                    link="",
+                    company=employee.employee_company
+                )
+                notification_service.send_to_user(notification,employee.employee_id)
                 
                 # Log the update action
                 self.log_action(
@@ -546,6 +559,19 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Get updated data
                 new_data = LeaveRequestSerializer(leave_request).data
                 changes = self._get_changes(old_data, new_data)
+
+                employee=leave_request.employee
+                leave_dates=f"{leave_request.leave_start_date} to {leave_request.leave_end_date}"
+                title="Leave Request directly rejected"
+                description=f"Your leave request from {leave_dates} has been directly rejected"
+
+                notification=notification_service.create_notification(
+                    title=title,
+                    description=description,
+                    link="",
+                    employee=employee.employee_company
+                )
+                notification_service.send_to_user(notification, employee.employee_id)
                 
                 # Log the update action
                 self.log_action(
