@@ -670,7 +670,6 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         """Approve a leave request at the current approval level"""
         try:
             approval = get_object_or_404(LeaveRequestApproval, pk=pk)
-            
             # Check if user can approve at this time
             if not approval._can_user_act_now():
                 return Response(
@@ -709,7 +708,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 approval.comments = comments
                 approval.save()  # This triggers model-level logic
                 
-                """Check if ALL approvals are now complete (don't rely on model status)"""
+                """Check if ALL approvals are now complete"""
                 all_approvals = LeaveRequestApproval.objects.filter(leave_request=leave_request)
                 pending_approvals = all_approvals.filter(status='Pending')
                 all_approvals_complete = not pending_approvals.exists()
@@ -718,6 +717,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 print(f"DEBUG: Layer {current_layer_num} approved by {approval.signatory.signatory.employee_id}")
                 print(f"DEBUG: Total approvals: {all_approvals.count()}, Pending: {pending_approvals.count()}")
                 print(f"DEBUG: All approvals complete: {all_approvals_complete}")
+                print(f"DEBUG: Is highest layer: {is_highest_layer}")
                 
                 # Refresh to get updated status
                 leave_request.refresh_from_db()
@@ -769,60 +769,79 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     """2. Notify next approval layers"""
                     try:
-                        # Find the next sequential layer (excluding highest layer)
-                        next_layer_query = all_layers.filter(
-                            signatory_layer__gt=current_layer_num
-                        )
+                        # Debug the layers first
+                        print(f"=== NOTIFICATION DEBUG ===")
+                        print(f"Current layer that just approved: {current_layer_num}")
+                        print(f"All layers: {[layer.signatory_layer for layer in all_layers]}")
+                        print(f"Highest layer: {highest_layer.signatory_layer if highest_layer else 'None'}")
                         
-                        if highest_layer:
-                            next_layer_query = next_layer_query.exclude(id=highest_layer.id)
+                        # Find remaining pending approval layers
+                        remaining_pending_approvals = pending_approvals.select_related('signatory').order_by('signatory__signatory_layer')
                         
-                        next_layer = next_layer_query.first()
+                        print(f"Remaining pending approvals: {[appr.signatory.signatory_layer for appr in remaining_pending_approvals]}")
                         
-                        if next_layer:
-                            title = "Leave Approval Required - Your Turn"
-                            description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your approval at layer {next_layer.signatory_layer}."
-                            link = ""
+                        if remaining_pending_approvals.exists():
+                            # Find the next layer to approve
+                            next_approval = remaining_pending_approvals.first()
+                            next_layer = next_approval.signatory
+                            
+                            print(f"Next layer to notify: {next_layer.signatory_layer}")
+                            
+                            # Check if this is the highest/final layer
+                            if highest_layer and next_layer == highest_layer:
+                                # This is the final approval layer
+                                title = "Leave Approval Required - Final Approval"
+                                description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your final approval at layer {next_layer.signatory_layer}."
+                                print("Sending final approval notification to highest layer")
+                            else:
+                                # This is an intermediate layer
+                                title = "Leave Approval Required - Your Turn"
+                                description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your approval at layer {next_layer.signatory_layer}."
+                                print(f"Sending approval notification to layer {next_layer.signatory_layer}")
                             
                             notification = notification_service.create_notification(
                                 title=title,
                                 description=description,
-                                link=link,
+                                link="",
                                 company=leave_request.employee.employee_company
                             )
                             
                             # Send to specific signatory or department
                             if next_layer.signatory:
                                 notification_service.send_to_user(notification, next_layer.signatory.employee_id)
-                                print(f"Next layer notification sent to signatory {next_layer.signatory.employee_id} at layer {next_layer.signatory_layer}")
-                                
+                                print(f"Notification sent to signatory {next_layer.signatory.employee_id} at layer {next_layer.signatory_layer}")
                             elif next_layer.signatory_department:
                                 department_employees = next_layer.signatory_department.employees.all()
                                 for dept_employee in department_employees:
                                     notification_service.send_to_user(notification, dept_employee.employee_id)
-                                print(f"Next layer notification sent to {len(department_employees)} employees in department {next_layer.signatory_department.name}")
-                        if highest_layer and (not next_layer or highest_layer.id != next_layer.id):
-                            title = "Leave Approval Available - Override Capability"
-                            description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is progressing through approvals. As the highest-level approver, you can review and approve this request at any time to override the sequential workflow."
-                            link = ""
+                                print(f"Notification sent to {len(department_employees)} employees in department {next_layer.signatory_department.name}")
                             
-                            override_notification = notification_service.create_notification(
-                                title=title,
-                                description=description,
-                                link=link,
-                                company=leave_request.employee.employee_company
-                            )
+                            # If there are multiple remaining layers, also notify the highest layer about override capability
+                            if remaining_pending_approvals.count() > 1 and highest_layer and next_layer != highest_layer:
+                                try:
+                                    override_title = "Leave Approval Available - Override Capability"
+                                    override_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is progressing through approvals. As the highest-level approver, you can review and approve this request at any time to override the sequential workflow."
+                                    
+                                    override_notification = notification_service.create_notification(
+                                        title=override_title,
+                                        description=override_description,
+                                        link="",
+                                        company=leave_request.employee.employee_company
+                                    )
+                                    
+                                    if highest_layer.signatory:
+                                        notification_service.send_to_user(override_notification, highest_layer.signatory.employee_id)
+                                        print(f"Override notification sent to highest layer signatory {highest_layer.signatory.employee_id}")
+                                    elif highest_layer.signatory_department:
+                                        department_employees = highest_layer.signatory_department.employees.all()
+                                        for dept_employee in department_employees:
+                                            notification_service.send_to_user(override_notification, dept_employee.employee_id)
+                                        print(f"Override notification sent to highest layer department {highest_layer.signatory_department.name}")
+                                except Exception as e:
+                                    print(f"Error sending override notification: {str(e)}")
+                        else:
+                            print("No remaining pending approvals found")
                             
-                            if highest_layer.signatory:
-                                notification_service.send_to_user(override_notification, highest_layer.signatory.employee_id)
-                                print(f"Override notification sent to highest layer signatory {highest_layer.signatory.employee_id}")
-                                
-                            elif highest_layer.signatory_department:
-                                department_employees = highest_layer.signatory_department.employees.all()
-                                for dept_employee in department_employees:
-                                    notification_service.send_to_user(override_notification, dept_employee.employee_id)
-                                print(f"Override notification sent to highest layer department {highest_layer.signatory_department.name}")
-                                
                     except Exception as e:
                         print(f"Error notifying next approval layers: {str(e)}")
                     
