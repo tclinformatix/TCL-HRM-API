@@ -59,7 +59,6 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                     return Response({
                         'error': f'Employee with ID {employee_id} not found.'
                     }, status=status.HTTP_404_NOT_FOUND)
-            
             # Build hierarchy tree
             hierarchy_data = self._build_employee_hierarchy_tree(
                 employee, scope, include_pictures, max_levels_up, max_levels_down, request
@@ -535,6 +534,8 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             employee__in=employees_queryset,
             is_active=True
         ).select_related('employee', 'manager')
+        print("hierarchies")
+        print(hierarchies)
         
         # Build employee data mapping
         employee_data = {}
@@ -556,7 +557,6 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 'subordinates': [],
                 'level_from_target': 0  # Will be calculated later
             }
-        
         # Build reporting relationships
         for hierarchy in hierarchies:
             emp_id = hierarchy.employee.employee_id
