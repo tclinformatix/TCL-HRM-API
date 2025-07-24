@@ -28,7 +28,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
         
         try:
             # Get query parameters
-            employee_id = request.query_params.get('employee_id','TCL10106')
+            employee_id = request.query_params.get('employee_id')
             scope = request.query_params.get('scope', 'department').lower()
             include_pictures = request.query_params.get('include_pictures', 'true').lower() == 'true'
             max_levels_up = int(request.query_params.get('max_levels_up', 3))
