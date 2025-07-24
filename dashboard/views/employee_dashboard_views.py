@@ -28,11 +28,11 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
         
         try:
             # Get query parameters
-            employee_id = request.GET.get('employee_id')
-            scope = request.GET.get('scope', 'department').lower()
-            include_pictures = request.GET.get('include_pictures', 'true').lower() == 'true'
-            max_levels_up = int(request.GET.get('max_levels_up', 3))
-            max_levels_down = int(request.GET.get('max_levels_down', 3))
+            employee_id = request.query_params.get('employee_id','TCL10106')
+            scope = request.query_params.get('scope', 'department').lower()
+            include_pictures = request.query_params.get('include_pictures', 'true').lower() == 'true'
+            max_levels_up = int(request.query_params.get('max_levels_up', 3))
+            max_levels_down = int(request.query_params.get('max_levels_down', 3))
             
             # Validate scope
             if scope not in ['company', 'department', 'team']:
@@ -59,10 +59,11 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                     return Response({
                         'error': f'Employee with ID {employee_id} not found.'
                     }, status=status.HTTP_404_NOT_FOUND)
+            else:
+                return Response({'error':"No Employee ID found"},status=status.HTTP_400_BAD_REQUEST)
+                
             # Build hierarchy tree
-            hierarchy_data = self._build_employee_hierarchy_tree(
-                employee, scope, include_pictures, max_levels_up, max_levels_down, request
-            )
+            hierarchy_data = self._build_employee_hierarchy_tree(employee, scope, include_pictures, max_levels_up, max_levels_down, request)
             
             # Get additional analytics
             hierarchy_analytics = self._get_hierarchy_analytics(employee, scope)
@@ -534,14 +535,18 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             employee__in=employees_queryset,
             is_active=True
         ).select_related('employee', 'manager')
-        print("hierarchies")
-        print(hierarchies)
+        
+        print("=== DEBUG: All Hierarchies ===")
+        for h in hierarchies:
+            print(f"{h.employee.employee_id} → {h.manager.employee_id if h.manager else 'None'} (level: {getattr(h, 'hierarchy_level', 'N/A')})")
         
         # Build employee data mapping
         employee_data = {}
-        reporting_map = {}  # employee_id -> manager_id
+        reporting_map = {}  # employee_id -> manager_id (primary)
         subordinates_map = {}  # manager_id -> [employee_ids]
+        all_managers_map = {}  # employee_id -> [all manager details]
         
+        # Add all employees in scope
         for emp in employees_queryset:
             employee_data[emp.employee_id] = {
                 'employee_id': emp.employee_id,
@@ -555,19 +560,81 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 'status': emp.employee_status,
                 'is_current_employee': emp.employee_id == target_employee.employee_id,
                 'subordinates': [],
-                'level_from_target': 0  # Will be calculated later
+                'level_from_target': 0,
+                'in_scope': True
             }
-        # Build reporting relationships
+        
+        # Add managers who might be outside the scope
+        manager_ids = set()
+        for hierarchy in hierarchies:
+            if hierarchy.manager:
+                manager_ids.add(hierarchy.manager.employee_id)
+        
+        # Get managers who are not already in employee_data
+        missing_managers = manager_ids - set(employee_data.keys())
+        if missing_managers:
+            missing_manager_objects = EmployeeBasicInformation.objects.filter(
+                employee_id__in=missing_managers
+            ).select_related('employee_department', 'employee_designation', 'employee_company')
+            
+            for emp in missing_manager_objects:
+                employee_data[emp.employee_id] = {
+                    'employee_id': emp.employee_id,
+                    'employee_name': emp.employee_full_name(),
+                    'department': emp.employee_department.name if emp.employee_department else None,
+                    'department_id': emp.employee_department.id if emp.employee_department else None,
+                    'designation': emp.employee_designation.title if emp.employee_designation else None,
+                    'designation_weight': emp.employee_designation.designation_weight if emp.employee_designation else 0,
+                    'company': emp.employee_company.name if emp.employee_company else None,
+                    'employee_photo_url': self._get_employee_photo_url(emp, request) if include_pictures else None,
+                    'status': emp.employee_status,
+                    'is_current_employee': emp.employee_id == target_employee.employee_id,
+                    'subordinates': [],
+                    'level_from_target': 0,
+                    'in_scope': False  # Mark as outside scope
+                }
+
+        # Build reporting relationships and collect all managers
+        primary_managers = {}  # employee_id -> (manager_id, hierarchy_level)
+        
         for hierarchy in hierarchies:
             emp_id = hierarchy.employee.employee_id
             manager_id = hierarchy.manager.employee_id if hierarchy.manager else None
+            hierarchy_level = getattr(hierarchy, 'hierarchy_level', 1)
             
             if manager_id and manager_id in employee_data:
-                reporting_map[emp_id] = manager_id
+                # Track all managers for each employee
+                if emp_id not in all_managers_map:
+                    all_managers_map[emp_id] = []
                 
-                if manager_id not in subordinates_map:
-                    subordinates_map[manager_id] = []
-                subordinates_map[manager_id].append(emp_id)
+                all_managers_map[emp_id].append({
+                    'manager_id': manager_id,
+                    'manager_name': employee_data[manager_id]['employee_name'],
+                    'hierarchy_level': hierarchy_level,
+                    'department': employee_data[manager_id]['department'],
+                    'designation': employee_data[manager_id]['designation']
+                })
+                
+                # Keep track of primary manager (lowest hierarchy level)
+                if emp_id not in primary_managers or hierarchy_level < primary_managers[emp_id][1]:
+                    primary_managers[emp_id] = (manager_id, hierarchy_level)
+
+        # Build maps using primary managers for tree structure
+        for emp_id, (manager_id, level) in primary_managers.items():
+            reporting_map[emp_id] = manager_id
+            
+            if manager_id not in subordinates_map:
+                subordinates_map[manager_id] = []
+            subordinates_map[manager_id].append(emp_id)
+
+        # Add all managers info to employee data
+        for emp_id, managers_list in all_managers_map.items():
+            if emp_id in employee_data:
+                employee_data[emp_id]['all_managers'] = sorted(managers_list, key=lambda x: x['hierarchy_level'])
+
+        print(f"=== DEBUG: Target Employee {target_employee.employee_id} ===")
+        if target_employee.employee_id in all_managers_map:
+            print(f"All managers: {all_managers_map[target_employee.employee_id]}")
         
         # Find root managers (employees with no manager or manager outside scope)
         root_managers = []
@@ -594,10 +661,9 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             # Add subordinates if within level limit
             level_from_target = employee_data[emp_id]['level_from_target']
             if (level_from_target >= 0 and level_from_target < max_levels_down) or \
-               (level_from_target < 0 and abs(level_from_target) <= max_levels_up):
+            (level_from_target < 0 and abs(level_from_target) <= max_levels_up):
                 
                 if emp_id in subordinates_map:
-                    # Sort subordinates by designation weight (higher weight = higher position)
                     sorted_subordinates = sorted(
                         subordinates_map[emp_id],
                         key=lambda x: employee_data[x]['designation_weight'],
@@ -606,7 +672,6 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     for sub_id in sorted_subordinates:
                         sub_level_from_target = employee_data[sub_id]['level_from_target']
-                        # Only include if within level limits
                         if sub_level_from_target <= max_levels_down:
                             sub_node = build_tree_node(sub_id, current_level + 1)
                             if sub_node:
@@ -619,9 +684,6 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             return emp_data
         
         # Build the tree starting from appropriate root
-        target_level = employee_data[target_employee.employee_id]['level_from_target']
-        
-        # Find the best root to start the tree from
         tree_root = self._find_tree_root(
             target_employee.employee_id, 
             employee_data, 
@@ -632,14 +694,18 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
         if tree_root:
             hierarchy_tree = build_tree_node(tree_root)
         else:
-            # Fallback: create tree with target employee as root
             hierarchy_tree = build_tree_node(target_employee.employee_id)
+        
+        # Add summary of multiple reporting relationships
+        hierarchy_tree['multiple_reporting_summary'] = {
+            'target_employee_all_managers': all_managers_map.get(target_employee.employee_id, []),
+            'has_multiple_managers': len(all_managers_map.get(target_employee.employee_id, [])) > 1
+        }
         
         return hierarchy_tree
 
     def _get_employees_by_scope(self, target_employee, scope):
         """Get employees based on the specified scope"""
-        
         if scope == 'company':
             # All employees in the same company
             return EmployeeBasicInformation.objects.filter(
@@ -665,7 +731,6 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             from employee.models import EmployeeReportingHierarchy
             
             team_employee_ids = {target_employee.employee_id}
-            
             # Add direct subordinates
             direct_subordinates = EmployeeReportingHierarchy.objects.filter(
                 manager=target_employee,
