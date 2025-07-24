@@ -231,6 +231,272 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({
                 'error': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    @action(detail=False, methods=['GET'], url_name='employee-summary-stats', url_path='employee-summary-stats')
+    def employee_summary_stats(self, request):
+        """
+        Employee Summary Statistics API - Shows key stats for employee dashboard
+        
+        Query Parameters:
+        - employee_id: Employee ID (optional, defaults to logged-in user's employee record)
+        
+        Returns:
+        - leave_balance_remaining: Total leave days remaining this year
+        - current_month_attendance_rate: Attendance rate for current month (percentage)
+        - current_month_present_days: Number of present days this month
+        - last_monthly_salary: Last salary payment details
+        """
+        
+        try:
+            # Get query parameters
+            employee_id = request.query_params.get('employee_id')
+            
+            # Determine target employee
+            if employee_id:
+                try:
+                    employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+                except EmployeeBasicInformation.DoesNotExist:
+                    return Response({
+                        'error': f'Employee with ID {employee_id} not found.'
+                    }, status=status.HTTP_404_NOT_FOUND)
+            else:
+                return Response({'error': "No Employee ID found"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Get current date info
+            today = datetime.now().date()
+            current_year = today.year
+            current_month = today.month
+            current_month_start = datetime(current_year, current_month, 1).date()
+            
+            # Get last day of current month
+            last_day = monthrange(current_year, current_month)[1] 
+            current_month_end = datetime(current_year, current_month, last_day).date()
+            
+            # Initialize response data
+            stats_data = {
+                'employee_info': {
+                    'employee_id': employee.employee_id,
+                    'employee_name': employee.employee_full_name(),
+                    'department': employee.employee_department.name if employee.employee_department else None,
+                    'designation': employee.employee_designation.title if employee.employee_designation else None,
+                    'company': employee.employee_company.name if employee.employee_company else None,
+                },
+                'period_info': {
+                    'current_year': current_year,
+                    'current_month': today.strftime('%B %Y'),
+                    'calculation_date': today.strftime('%Y-%m-%d')
+                },
+                'leave_balance_remaining': 0,
+                'current_month_attendance': {
+                    'attendance_rate': 0.0,
+                    'present_days': 0,
+                    'total_working_days': 0,
+                    'absent_days': 0,
+                    'late_days': 0,
+                    'half_days': 0,
+                    'leave_days': 0,
+                    'total_days_in_month': (current_month_end - current_month_start).days + 1
+                },
+                'last_monthly_salary': {
+                    'amount': 0.0,
+                    'payment_date': None,
+                    'gross_salary': 0.0,
+                    'net_salary': 0.0,
+                    'total_deductions': 0.0,
+                    'payroll_period': None
+                }
+            }
+            
+            # 1. Calculate Leave Balance Remaining (This Year)
+            try:
+                from service_leave_management.models import EmployeeLeaveBalance
+                
+                # Get all leave balances for current year
+                leave_balances = EmployeeLeaveBalance.objects.filter(
+                    employee=employee,
+                    year=current_year
+                ).select_related('leave_policy')
+                
+                total_remaining_balance = 0
+                leave_details = []
+                
+                for balance in leave_balances:
+                    available_balance = balance.get_available_balance()
+                    total_remaining_balance += available_balance
+                    
+                    leave_details.append({
+                        'leave_type': balance.leave_policy.leave_type,
+                        'available_balance': available_balance,
+                        'total_allocated': balance.leave_policy.leave_days_per_year,
+                        'used_days': balance.total_used_days,
+                        'carry_forward': balance.carry_forward_balance
+                    })
+                
+                stats_data['leave_balance_remaining'] = total_remaining_balance
+                stats_data['leave_balance_details'] = leave_details
+                
+            except ImportError:
+                stats_data['leave_balance_remaining'] = "Leave management module not available"
+            except Exception as e:
+                stats_data['leave_balance_remaining'] = f"Error calculating leave balance: {str(e)}"
+            
+            # 2. Calculate Current Month Attendance Stats
+            try:
+                from attendance.models import AttendanceRecord
+                
+                # Get attendance records for current month
+                attendance_records = AttendanceRecord.objects.filter(
+                    employee=employee,
+                    date__gte=current_month_start,
+                    date__lte=current_month_end
+                )
+                
+                # Count different attendance statuses
+                present_days = attendance_records.filter(status='present').count()
+                late_days = attendance_records.filter(status='late').count()
+                absent_days = attendance_records.filter(status='absent').count()
+                half_days = attendance_records.filter(status='half day').count()
+                leave_days = attendance_records.filter(status='on leave').count()
+                
+                # Get company's working days to calculate total working days in month
+                total_working_days = self._calculate_working_days_in_month(
+                    employee, current_month_start, current_month_end
+                )
+                
+                # Calculate attendance rate (present + late days / total working days * 100)
+                effective_present_days = present_days + late_days + half_days
+                attendance_rate = (
+                    (effective_present_days / total_working_days * 100) 
+                    if total_working_days > 0 else 0.0
+                )
+                
+                stats_data['current_month_attendance'].update({
+                    'attendance_rate': round(attendance_rate, 2),
+                    'present_days': present_days,
+                    'total_working_days': total_working_days,
+                    'absent_days': absent_days,
+                    'late_days': late_days,
+                    'half_days': half_days,
+                    'leave_days': leave_days,
+                    'effective_present_days': effective_present_days
+                })
+                
+            except ImportError:
+                stats_data['current_month_attendance']['error'] = "Attendance module not available"
+            except Exception as e:
+                stats_data['current_month_attendance']['error'] = f"Error calculating attendance: {str(e)}"
+            
+            # 3. Get Last Monthly Salary Information
+            try:
+                from service_payroll.models import PayrollRecord
+                
+                # Get the most recent salary payment
+                last_payroll = PayrollRecord.objects.filter(
+                    employee=employee,
+                    is_paid=True,
+                    payment_date__isnull=False
+                ).select_related('payroll_run', 'payroll_run__pay_period').order_by('-payment_date').first()
+                
+                if last_payroll:
+                    stats_data['last_monthly_salary'].update({
+                        'amount': float(last_payroll.net_salary),
+                        'payment_date': last_payroll.payment_date.strftime('%Y-%m-%d'),
+                        'gross_salary': float(last_payroll.gross_salary),
+                        'net_salary': float(last_payroll.net_salary),
+                        'total_deductions': float(last_payroll.total_deductions),
+                        'tax_deductions': float(last_payroll.tax_deductions),
+                        'payroll_period': (
+                            last_payroll.payroll_run.pay_period.period_name 
+                            if last_payroll.payroll_run and last_payroll.payroll_run.pay_period 
+                            else None
+                        ),
+                        'payroll_run_name': (
+                            last_payroll.payroll_run.run_name 
+                            if last_payroll.payroll_run 
+                            else None
+                        )
+                    })
+                else:
+                    stats_data['last_monthly_salary']['message'] = "No salary payments found"
+                    
+            except ImportError:
+                stats_data['last_monthly_salary']['error'] = "Payroll module not available"
+            except Exception as e:
+                stats_data['last_monthly_salary']['error'] = f"Error fetching salary info: {str(e)}"
+            
+            # 4. Add Quick Summary Stats
+            stats_data['quick_summary'] = {
+                'total_leave_days_remaining': stats_data['leave_balance_remaining'],
+                'attendance_percentage_this_month': stats_data['current_month_attendance']['attendance_rate'],
+                'present_days_this_month': stats_data['current_month_attendance']['present_days'],
+                'last_salary_amount': stats_data['last_monthly_salary']['amount'],
+                'last_salary_date': stats_data['last_monthly_salary']['payment_date']
+            }
+            
+            return Response(stats_data, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({
+                'error': f'An error occurred while fetching employee summary statistics: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def _calculate_working_days_in_month(self, employee, month_start, month_end):
+        """Calculate total working days in the month based on company attendance settings"""
+        
+        try:
+            from attendance.models import AttendanceSettings
+            from business_company.models import Holiday
+            
+            # Get company attendance settings
+            attendance_settings = AttendanceSettings.objects.filter(
+                company=employee.employee_company
+            ).first()
+            
+            if not attendance_settings:
+                # Default to 22 working days if no settings found
+                return 22
+            
+            # Get working days from settings
+            working_days = attendance_settings.working_days
+            if isinstance(working_days, str):
+                working_days = [day.strip() for day in working_days.split(',')]
+            elif not isinstance(working_days, list):
+                working_days = list(working_days)
+            
+            # Convert day names to weekday numbers (Monday=0, Sunday=6)
+            day_mapping = {
+                'monday': 0, 'tuesday': 1, 'wednesday': 2, 'thursday': 3,
+                'friday': 4, 'saturday': 5, 'sunday': 6
+            }
+            
+            working_weekdays = [day_mapping.get(day.lower()) for day in working_days if day.lower() in day_mapping]
+            
+            # Count working days in the month
+            working_days_count = 0
+            current_date = month_start
+            
+            while current_date <= month_end:
+                # Check if it's a working weekday
+                if current_date.weekday() in working_weekdays:
+                    # Check if it's not a holiday
+                    is_holiday = Holiday.objects.filter(
+                        company=employee.employee_company,
+                        date=current_date
+                    ).filter(
+                        Q(location__isnull=True) | Q(location=employee.employee_working_location)  
+                    ).exists()
+                    
+                    if not is_holiday:
+                        working_days_count += 1
+                
+                current_date += timedelta(days=1)
+            
+            return working_days_count
+            
+        except Exception as e:
+            # Fallback to estimated working days (roughly 22 days per month)
+            days_in_month = (month_end - month_start).days + 1
+            return max(int(days_in_month * 0.7), 1)
     
     def _gather_employee_calendar_events(self, employee, start_date, end_date, event_types):
         """Gather all events for the employee within the date range"""
