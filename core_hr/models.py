@@ -1,4 +1,5 @@
 import uuid
+import json
 
 from django.db import models
 from django.db.models import Q
@@ -189,14 +190,21 @@ class Notice(models.Model):
     department = models.ForeignKey(CompanyDepartment, on_delete=models.CASCADE, related_name='notices')
 
     # Notice Title
-    title_original_encoding=models.CharField(max_length=20,default='english')
-    title_original_text = models.TextField(max_length=250, help_text="Notice title")
-    title_conversion_applied=models.BooleanField(default=False)
+    title=models.CharField(max_length=500,help_text="Notice Title")
+    title_original_encoding = models.CharField(max_length=20, default='english')
+    title_original_text = models.TextField(null=True, blank=True)
+    title_conversion_applied = models.BooleanField(default=False)
     
     # Notice Content
-    content_original_encoding=models.CharField(max_length=20,default='english')
-    content_original_text = models.TextField(help_text="Notice content with multi-language support")
-    content_conversion_applied=models.BooleanField(default=False)
+    content=models.TextField(help_text="Notice Content")
+    content_original_encoding = models.CharField(max_length=20, default='english')
+    content_original_text = models.TextField(null=True, blank=True)
+    content_conversion_applied = models.BooleanField(default=False)
+    
+    # Enhanced metadata fields for detailed analysis
+    title_encoding_analysis = models.JSONField(null=True, blank=True)
+    title_conversion_details = models.JSONField(null=True, blank=True)
+
     
     # Reference number fields
     reference_number = models.CharField(max_length=100, unique=True, editable=False)
@@ -209,6 +217,10 @@ class Notice(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     published_at = models.DateTimeField(null=True, blank=True)
     published_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='published_notices')
+    
+    BENGALI_TEXT_FIELDS=[
+        'title','content'
+    ]
     
     class Meta:
         verbose_name = "Notice"
@@ -358,6 +370,29 @@ class Notice(models.Model):
                     summary_parts.append(f"{employees.count()} Selected Users")
                     
         return ", ".join(summary_parts) if summary_parts else "No recipients"
+    
+    def get_encoding_summary(self):
+        """Get a summary of encoding information for this notice."""
+        summary = {}
+        
+        for field in self.BENGALI_TEXT_FIELDS:
+            analysis_field = f'{field}_encoding_analysis'
+            if hasattr(self, analysis_field):
+                analysis_data = getattr(self, analysis_field)
+                if analysis_data:
+                    if isinstance(analysis_data, str):
+                        analysis_data = json.loads(analysis_data)
+                    
+                    summary[field] = {
+                        'primary_encoding': analysis_data.get('primary_encoding', 'unknown'),
+                        'has_bijoy': analysis_data.get('has_bijoy', False),
+                        'has_unicode_bengali': analysis_data.get('has_unicode_bengali', False),
+                        'has_english': analysis_data.get('has_english', False),
+                        'segment_count': analysis_data.get('segment_count', 0),
+                        'confidence': analysis_data.get('confidence', 0.0)
+                    }
+        
+        return summary
     
     @property
     def recipient_count(self):

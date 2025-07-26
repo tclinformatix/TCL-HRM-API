@@ -40,6 +40,13 @@ class DocumentTagAdmin(admin.ModelAdmin):
     list_display=[
         'id','tagged_by','created_at'
     ]
+    
+class NoticeTemplateAdmin(NoticeTemplate):
+    list_display = [
+        'id','company__name','template_name','template_purpose'
+    ]
+    list_filter = ('company','template_purpose')
+    search_fields = ('template_name','template_purpose')
 
 class NoticeAttachmentInline(admin.TabularInline):
     """Inline admin for notice attachments"""
