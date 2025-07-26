@@ -1,4 +1,5 @@
 import uuid
+import json
 
 from django.db import models
 from django.db.models import Q
@@ -154,6 +155,27 @@ class DocumentTag(models.Model):
             return f"{self.document_file} tagged to Educational Info"
         return f"{self.document_file} - No tag"
 
+class NoticeTemplate(models.Model):
+    """Model for storing notice templates"""
+    
+    PURPOSE_CHOICE=(
+        ('administrative','Administrative'),
+        ('disciplinary','Disciplinary'),
+        ('performance','Performance'),
+        ('employee','Employee'),
+        ('other','Other')
+    )
+    company=models.ForeignKey(Company,null=False,blank=False,on_delete=models.CASCADE)
+    template_name=models.CharField(null=False,blank=False,max_length=100)
+    template_purpose=models.CharField(max_length=100,choices=PURPOSE_CHOICE,default='other')
+    template_html_body=models.TextField(null=False,blank=False)
+    
+    class Meta:
+        verbose_name = "Notice Template"
+        verbose_name_plural = "Notice Templates"
+    def __str__(self):
+        return f"{self.template_name}->{self.template_purpose}"
+
 class Notice(models.Model):
     """
     Main Notice model for company announcements and notifications
@@ -167,10 +189,23 @@ class Notice(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='notices')
     department = models.ForeignKey(CompanyDepartment, on_delete=models.CASCADE, related_name='notices')
 
-    # Notice content
-    title = models.TextField(max_length=250, help_text="Notice title")
-    content = models.TextField(help_text="Notice content with multi-language support")
+    # Notice Title
+    title=models.CharField(max_length=500,help_text="Notice Title")
+    title_original_encoding = models.CharField(max_length=20, default='english')
+    title_original_text = models.TextField(null=True, blank=True)
+    title_conversion_applied = models.BooleanField(default=False)
+    
+    # Notice Content
+    content=models.TextField(help_text="Notice Content")
+    content_original_encoding = models.CharField(max_length=20, default='english')
+    content_original_text = models.TextField(null=True, blank=True)
+    content_conversion_applied = models.BooleanField(default=False)
+    
+    # Enhanced metadata fields for detailed analysis
+    title_encoding_analysis = models.JSONField(null=True, blank=True)
+    title_conversion_details = models.JSONField(null=True, blank=True)
 
+    
     # Reference number fields
     reference_number = models.CharField(max_length=100, unique=True, editable=False)
     serial_number = models.IntegerField(editable=False, help_text="Department-wise serial number")
@@ -182,6 +217,10 @@ class Notice(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     published_at = models.DateTimeField(null=True, blank=True)
     published_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='published_notices')
+    
+    BENGALI_TEXT_FIELDS=[
+        'title','content'
+    ]
     
     class Meta:
         verbose_name = "Notice"
@@ -331,6 +370,29 @@ class Notice(models.Model):
                     summary_parts.append(f"{employees.count()} Selected Users")
                     
         return ", ".join(summary_parts) if summary_parts else "No recipients"
+    
+    def get_encoding_summary(self):
+        """Get a summary of encoding information for this notice."""
+        summary = {}
+        
+        for field in self.BENGALI_TEXT_FIELDS:
+            analysis_field = f'{field}_encoding_analysis'
+            if hasattr(self, analysis_field):
+                analysis_data = getattr(self, analysis_field)
+                if analysis_data:
+                    if isinstance(analysis_data, str):
+                        analysis_data = json.loads(analysis_data)
+                    
+                    summary[field] = {
+                        'primary_encoding': analysis_data.get('primary_encoding', 'unknown'),
+                        'has_bijoy': analysis_data.get('has_bijoy', False),
+                        'has_unicode_bengali': analysis_data.get('has_unicode_bengali', False),
+                        'has_english': analysis_data.get('has_english', False),
+                        'segment_count': analysis_data.get('segment_count', 0),
+                        'confidence': analysis_data.get('confidence', 0.0)
+                    }
+        
+        return summary
     
     @property
     def recipient_count(self):

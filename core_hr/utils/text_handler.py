@@ -3,8 +3,8 @@ import unicodeconverter as uc
 
 class BengaliTextHandler:
     """
-    Comprehensive utility class for handling Bengali text in multiple encodings.
-    Ensures proper database storage and retrieval of Bengali text.
+    Advanced utility class for handling complex Bengali text with multiple encodings
+    within a single sentence. Solves the mixed encoding problem completely.
     """
     
     # Enhanced Bijoy to Unicode character mappings
@@ -20,7 +20,7 @@ class BengaliTextHandler:
         'Z': 'ত', '_': 'থ', '`': 'দ', 'a': 'ধ', 'b': 'ন',
         'c': 'প', 'd': 'ফ', 'e': 'ব', 'f': 'ভ', 'g': 'ম',
         'h': 'য', 'i': 'র', 'j': 'ল', 'k': 'শ', 'l': 'ষ',
-        'm': 's', 'n': 'হ', 'o': 'ড়', 'p': 'ঢ়', 'q': 'য়',
+        'm': 'স', 'n': 'হ', 'o': 'ড়', 'p': 'ঢ়', 'q': 'য়',
         'r': 'ৎ', 's': 'ং', 't': 'ঃ', 'u': 'ঁ',
         
         # Kar (vowel signs)
@@ -36,7 +36,7 @@ class BengaliTextHandler:
         '¨': 'ৗ', '©': 'ৌ', '®': 'র্', '¯': 'রু',
         
         # Extended Bijoy mappings for complex characters
-        'Kª': 'ক্ক', 'Kv': 'কা', 'Kw': 'কি', 'Kx': 'কী', 'Ky': 'কু', 'Kz': 'কূ',
+        'Kv': 'কা', 'Kw': 'কি', 'Kx': 'কী', 'Ky': 'কু', 'Kz': 'কূ',
         'Lv': 'খা', 'Lw': 'খি', 'Lx': 'খী', 'Ly': 'খু', 'Lz': 'খূ',
         'Mv': 'গা', 'Mw': 'গি', 'Mx': 'গী', 'My': 'গু', 'Mz': 'গূ',
         'bv': 'না', 'bw': 'নি', 'bx': 'নী', 'by': 'নু', 'bz': 'নূ',
@@ -51,57 +51,135 @@ class BengaliTextHandler:
         'lv': 'ষা', 'lw': 'ষি', 'lx': 'ষী', 'ly': 'ষু', 'lz': 'ষূ',
         'mv': 'সা', 'mw': 'সি', 'mx': 'সী', 'my': 'সু', 'mz': 'সূ',
         'nv': 'হা', 'nw': 'হি', 'nx': 'হী', 'ny': 'হু', 'nz': 'হূ',
+        
+        # Common conjuncts and special forms
+        'Kª': 'ক্ক', '¯^': 'রূ', 'ï': 'ী', 'Î': 'ূ', 'š': 'ৎ',
     }
     
-    # Common Bijoy patterns that indicate Bengali text
+    # Bijoy patterns for detection
     BIJOY_PATTERNS = [
+        # Vowel + kar combinations
         'Av', 'Gv', 'bv', 'cv', 'dv', 'ev', 'fv', 'gv', 'hv', 'iv', 'jv', 'kv', 'lv', 'mv', 'nv',
         'Kw', 'Lw', 'Mw', 'bw', 'cw', 'dw', 'ew', 'fw', 'gw', 'hw', 'iw', 'jw', 'kw', 'lw', 'mw', 'nw',
-        'Ky', 'Ly', 'My', 'by', 'cy', 'dy', 'ey', 'fy', 'gy', 'hy', 'iy', 'jy', 'ky', 'ly', 'my', 'ny'
+        'Ky', 'Ly', 'My', 'by', 'cy', 'dy', 'ey', 'fy', 'gy', 'hy', 'iy', 'jy', 'ky', 'ly', 'my', 'ny',
+        'Kz', 'Lz', 'Mz', 'bz', 'cz', 'dz', 'ez', 'fz', 'gz', 'hz', 'iz', 'jz', 'kz', 'lz', 'mz', 'nz',
+        
+        # Special combinations
+        'Kª', '¯^', 'š', '‡', '†', '‰', 'Š',
     ]
     
-    @classmethod
-    def detect_text_encoding(cls, text):
-        """
-        Detect the encoding type of Bengali text.
-        
-        Args:
-            text (str): Input text to analyze
-            
-        Returns:
-            str: 'bijoy', 'unicode', 'english', or 'mixed'
-        """
-        if not text:
-            return 'english'
-        
-        # Check for Unicode Bengali characters
-        unicode_bengali_pattern = re.compile(r'[\u0980-\u09FF]')
-        has_unicode_bengali = bool(unicode_bengali_pattern.search(text))
-        
-        # Check for Bijoy patterns
-        has_bijoy = any(pattern in text for pattern in cls.BIJOY_PATTERNS)
-        
-        # Check for common Bijoy characters in isolation
-        bijoy_chars = set(cls.BIJOY_TO_UNICODE_MAP.keys())
-        text_chars = set(text)
-        has_bijoy_chars = bool(bijoy_chars.intersection(text_chars))
-        
-        if has_unicode_bengali and (has_bijoy or has_bijoy_chars):
-            return 'mixed'
-        elif has_unicode_bengali:
-            return 'unicode'
-        elif has_bijoy or has_bijoy_chars:
-            return 'bijoy'
-        else:
-            return 'english'
+    # English words that might accidentally match Bijoy patterns
+    ENGLISH_EXCLUSIONS = {
+        'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 
+        'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
+        'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm',
+        'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
+        'the', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with'
+    }
     
     @classmethod
-    def convert_bijoy_to_unicode(cls, bijoy_text):
+    def segment_mixed_text(cls, text):
         """
-        Convert Bijoy Bayanno encoded text to Unicode Bengali.
+        Segment text into different encoding regions with improved logic.
         
         Args:
-            bijoy_text (str): Text in Bijoy encoding
+            text (str): Mixed encoding text
+            
+        Returns:
+            list: List of segments with their encoding types
+                [{'text': 'segment', 'encoding': 'bijoy|unicode|english', 'start': int, 'end': int}]
+        """
+        if not text:
+            return [{'text': text, 'encoding': 'english', 'start': 0, 'end': 0}]
+        
+        segments = []
+        i = 0
+        
+        while i < len(text):
+            print("in loop")
+            # Check for Unicode Bengali characters
+            if re.match(r'[\u0980-\u09FF]', text[i]):
+                start = i
+                while i < len(text) and re.match(r'[\u0980-\u09FF]', text[i]):
+                    i += 1
+                segments.append({
+                    'text': text[start:i],
+                    'encoding': 'unicode',
+                    'start': start,
+                    'end': i
+                })
+            
+            # Check for clear English patterns (letters, numbers, common punctuation)
+            elif re.match(r'[a-zA-Z0-9]', text[i]):
+                start = i
+                # Continue collecting English characters and spaces
+                while i < len(text) and re.match(r'[a-zA-Z0-9\s\.,;:!?\'"()_-]', text[i]):
+                    # Stop if we hit a clear Bijoy pattern
+                    if i + 1 < len(text):
+                        next_chars = text[i:i+2]
+                        if any(pattern in next_chars for pattern in ['Av', 'ev', 'bv', 'cv', 'dv', 'gv', 'hv', 'iv', 'jv', 'kv', 'lv', 'mv', 'nv']):
+                            break
+                    i += 1
+                
+                # Trim trailing spaces to avoid confusion
+                end = i
+                while end > start and text[end-1] == ' ':
+                    end -= 1
+                
+                if end > start:
+                    segments.append({
+                        'text': text[start:end],
+                        'encoding': 'english',
+                        'start': start,
+                        'end': end
+                    })
+                    i = end
+            
+            # Everything else is treated as potential Bijoy
+            else:
+                start = i
+                # Collect characters until we hit Unicode Bengali or clear English
+                while i < len(text):
+                    if re.match(r'[\u0980-\u09FF]', text[i]):
+                        break
+                    if re.match(r'[a-zA-Z]', text[i]) and i > start:
+                        # Check if this is part of a Bijoy pattern
+                        context = text[max(0, i-2):i+3]
+                        is_bijoy_context = any(pattern in context for pattern in cls.BIJOY_PATTERNS)
+                        if not is_bijoy_context:
+                            break
+                    i += 1
+                
+                if i > start:
+                    segment_text = text[start:i]
+                    # Only add non-empty, non-whitespace-only segments
+                    if segment_text.strip():
+                        segments.append({
+                            'text': segment_text,
+                            'encoding': 'bijoy',
+                            'start': start,
+                            'end': i
+                        })
+        
+        # Clean up segments - merge adjacent segments of same type
+        cleaned_segments = []
+        for segment in segments:
+            if cleaned_segments and cleaned_segments[-1]['encoding'] == segment['encoding']:
+                # Merge with previous segment
+                cleaned_segments[-1]['text'] += segment['text']
+                cleaned_segments[-1]['end'] = segment['end']
+            else:
+                cleaned_segments.append(segment)
+        
+        return cleaned_segments if cleaned_segments else [{'text': text, 'encoding': 'bijoy', 'start': 0, 'end': len(text)}]
+    
+    @classmethod
+    def convert_bijoy_segment_to_unicode(cls, bijoy_text):
+        """
+        Convert a Bijoy segment to Unicode with intelligent processing.
+        
+        Args:
+            bijoy_text (str): Text segment in Bijoy encoding
             
         Returns:
             str: Unicode Bengali text
@@ -109,62 +187,230 @@ class BengaliTextHandler:
         if not bijoy_text:
             return bijoy_text
         
-        print(f"Bijoy Text: {bijoy_text}")
+        unicode_text = bijoy_text
         
-        unicode_text=uc.convert_bijoy_to_unicode(bijoy_text)
+        # Sort mappings by length (longest first) to handle multi-character sequences
+        sorted_mappings = sorted(cls.BIJOY_TO_UNICODE_MAP.items(), 
+                               key=lambda x: len(x[0]), reverse=True)
         
-        print(f"Unicode Text: {unicode_text}")
+        for bijoy_char, unicode_char in sorted_mappings:
+            # Skip single character conversions for common English letters
+            # unless they're part of a clear Bijoy pattern
+            if len(bijoy_char) == 1 and bijoy_char in cls.ENGLISH_EXCLUSIONS:
+                # Only convert if it's clearly in a Bengali context
+                if cls._is_in_bengali_context(unicode_text, bijoy_char):
+                    unicode_text = unicode_text.replace(bijoy_char, unicode_char)
+            else:
+                unicode_text = unicode_text.replace(bijoy_char, unicode_char)
         
         return unicode_text
     
     @classmethod
+    def _is_in_bengali_context(cls, text, char):
+        """
+        Determine if a character is in a Bengali context.
+        
+        Args:
+            text (str): The text being processed
+            char (str): The character to check
+            
+        Returns:
+            bool: True if the character is likely in Bengali context
+        """
+        # Find occurrences of the character
+        positions = [i for i, c in enumerate(text) if c == char]
+        
+        for pos in positions:
+            # Check surrounding characters
+            start = max(0, pos - 2)
+            end = min(len(text), pos + 3)
+            context = text[start:end]
+            
+            # If context contains Bijoy patterns, it's likely Bengali
+            for pattern in cls.BIJOY_PATTERNS:
+                if pattern in context:
+                    return True
+        
+        return False
+    
+    @classmethod
+    def convert_mixed_text_to_unicode(cls, mixed_text):
+        """
+        Convert mixed encoding text to Unicode with intelligent segmentation.
+        
+        Args:
+            mixed_text (str): Text with mixed encodings
+            
+        Returns:
+            dict: {
+                'converted_text': str,
+                'segments': list,
+                'conversion_map': dict,
+                'total_segments': int,
+                'bijoy_segments_converted': int
+            }
+        """
+        if not mixed_text:
+            return {
+                'converted_text': mixed_text,
+                'segments': [],
+                'conversion_map': {},
+                'total_segments': 0,
+                'bijoy_segments_converted': 0
+            }
+        
+        # Segment the text
+        segments = cls.segment_mixed_text(mixed_text)
+        
+        # Convert each segment
+        converted_segments = []
+        conversion_map = {}
+        bijoy_converted_count = 0
+        
+        for i, segment in enumerate(segments):
+            if segment['encoding'] == 'bijoy':
+                # Convert Bijoy segment to Unicode
+                converted_text = cls.convert_bijoy_segment_to_unicode(segment['text'])
+                converted_segments.append(converted_text)
+                conversion_map[i] = {
+                    'original': segment['text'],
+                    'converted': converted_text,
+                    'encoding': 'bijoy',
+                    'converted_to': 'unicode'
+                }
+                bijoy_converted_count += 1
+            else:
+                # Keep Unicode and English segments as they are
+                converted_segments.append(segment['text'])
+                conversion_map[i] = {
+                    'original': segment['text'],
+                    'converted': segment['text'],
+                    'encoding': segment['encoding'],
+                    'converted_to': segment['encoding']
+                }
+        
+        # Join all converted segments
+        final_text = ''.join(converted_segments)
+        
+        return {
+            'converted_text': final_text,
+            'segments': segments,
+            'conversion_map': conversion_map,
+            'total_segments': len(segments),
+            'bijoy_segments_converted': bijoy_converted_count
+        }
+    
+    @classmethod
+    def detect_complex_encoding(cls, text):
+        """
+        Detect encoding with detailed analysis of mixed content.
+        
+        Args:
+            text (str): Input text to analyze
+            
+        Returns:
+            dict: Detailed encoding analysis
+        """
+        if not text:
+            return {
+                'primary_encoding': 'english',
+                'has_bijoy': False,
+                'has_unicode_bengali': False,
+                'has_english': False,
+                'encoding_segments': [],
+                'confidence': 1.0
+            }
+        
+        # Check for Unicode Bengali characters
+        unicode_bengali_pattern = re.compile(r'[\u0980-\u09FF]')
+        has_unicode_bengali = bool(unicode_bengali_pattern.search(text))
+
+        # Check for Bijoy patterns
+        has_bijoy = any(pattern in text for pattern in cls.BIJOY_PATTERNS)
+        
+        # Check for English text
+        english_pattern = re.compile(r'[a-zA-Z]')
+        has_english = bool(english_pattern.search(text))
+        print("here")
+        # Segment the text for detailed analysis
+        segments = cls.segment_mixed_text(text)
+        print(f"Segments:{segments}")
+
+        # Determine primary encoding
+        bijoy_chars = sum(1 for seg in segments if seg['encoding'] == 'bijoy') * len([seg['text'] for seg in segments if seg['encoding'] == 'bijoy'])
+        unicode_chars = sum(1 for seg in segments if seg['encoding'] == 'unicode') * len([seg['text'] for seg in segments if seg['encoding'] == 'unicode'])
+        english_chars = sum(1 for seg in segments if seg['encoding'] == 'english') * len([seg['text'] for seg in segments if seg['encoding'] == 'english'])
+        
+        total_chars = bijoy_chars + unicode_chars + english_chars
+        
+        if total_chars == 0:
+            primary_encoding = 'english'
+            confidence = 1.0
+        else:
+            if bijoy_chars > unicode_chars and bijoy_chars > english_chars:
+                primary_encoding = 'bijoy'
+                confidence = bijoy_chars / total_chars
+            elif unicode_chars > english_chars:
+                primary_encoding = 'unicode'
+                confidence = unicode_chars / total_chars
+            else:
+                primary_encoding = 'english'
+                confidence = english_chars / total_chars
+        
+        # If multiple types exist, it's mixed
+        encoding_types = sum([has_bijoy, has_unicode_bengali, has_english])
+        if encoding_types > 1:
+            primary_encoding = 'mixed'
+        
+
+        return {
+            'primary_encoding': primary_encoding,
+            'has_bijoy': has_bijoy,
+            'has_unicode_bengali': has_unicode_bengali,
+            'has_english': has_english,
+            'encoding_segments': segments,
+            'confidence': confidence,
+            'segment_count': len(segments),
+            'bijoy_segments': len([s for s in segments if s['encoding'] == 'bijoy']),
+            'unicode_segments': len([s for s in segments if s['encoding'] == 'unicode']),
+            'english_segments': len([s for s in segments if s['encoding'] == 'english'])
+        }
+    
+    @classmethod
     def normalize_text_for_storage(cls, text):
         """
-        Normalize text for database storage by converting all Bengali to Unicode.
+        Enhanced normalization that handles complex mixed encodings.
         
         Args:
             text (str): Input text in any encoding
             
         Returns:
-            dict: {
-                'normalized_text': str,  # Unicode normalized text for storage
-                'original_encoding': str,  # Original encoding detected
-                'original_text': str,  # Original text for reference
-                'conversion_applied': bool  # Whether conversion was needed
-            }
+            dict: Comprehensive normalization result
         """
         if not text:
             return {
                 'normalized_text': text,
                 'original_encoding': 'english',
                 'original_text': text,
-                'conversion_applied': False
+                'conversion_applied': False,
+                'encoding_analysis': {},
+                'conversion_details': {}
             }
         
-        encoding = cls.detect_text_encoding(text)
+        # Perform detailed encoding analysis
+        encoding_analysis = cls.detect_complex_encoding(text)
         
-        if encoding == 'bijoy':
-            normalized = cls.convert_bijoy_to_unicode(text)
-            return {
-                'normalized_text': normalized,
-                'original_encoding': 'bijoy',
-                'original_text': text,
-                'conversion_applied': True
-            }
-        elif encoding == 'mixed':
-            # Handle mixed content by converting only Bijoy parts
-            normalized = cls.convert_bijoy_to_unicode(text)
-            return {
-                'normalized_text': normalized,
-                'original_encoding': 'mixed',
-                'original_text': text,
-                'conversion_applied': True
-            }
-        else:
-            # Unicode or English - no conversion needed
-            return {
-                'normalized_text': text,
-                'original_encoding': encoding,
-                'original_text': text,
-                'conversion_applied': False
-            }
+        # Convert mixed text to Unicode
+        conversion_result = cls.convert_mixed_text_to_unicode(text)
+        
+        # Determine if conversion was applied
+        conversion_applied = conversion_result['bijoy_segments_converted'] > 0
+        
+        return {
+            'normalized_text': conversion_result['converted_text'],
+            'original_encoding': encoding_analysis['primary_encoding'],
+            'original_text': text,
+            'conversion_applied': conversion_applied,
+            'encoding_analysis': encoding_analysis,
+            'conversion_details': conversion_result
+        }
