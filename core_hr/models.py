@@ -154,6 +154,27 @@ class DocumentTag(models.Model):
             return f"{self.document_file} tagged to Educational Info"
         return f"{self.document_file} - No tag"
 
+class NoticeTemplate(models.Model):
+    """Model for storing notice templates"""
+    
+    PURPOSE_CHOICE=(
+        ('administrative','Administrative'),
+        ('disciplinary','Disciplinary'),
+        ('performance','Performance'),
+        ('employee','Employee'),
+        ('other','Other')
+    )
+    company=models.ForeignKey(Company,null=False,blank=False,on_delete=models.CASCADE)
+    template_name=models.CharField(null=False,blank=False,max_length=100)
+    template_purpose=models.CharField(max_length=100,choices=PURPOSE_CHOICE,default='other')
+    template_html_body=models.TextField(null=False,blank=False)
+    
+    class Meta:
+        verbose_name = "Notice Template"
+        verbose_name_plural = "Notice Templates"
+    def __str__(self):
+        return f"{self.template_name}->{self.template_purpose}"
+
 class Notice(models.Model):
     """
     Main Notice model for company announcements and notifications
@@ -167,10 +188,16 @@ class Notice(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='notices')
     department = models.ForeignKey(CompanyDepartment, on_delete=models.CASCADE, related_name='notices')
 
-    # Notice content
-    title = models.TextField(max_length=250, help_text="Notice title")
-    content = models.TextField(help_text="Notice content with multi-language support")
-
+    # Notice Title
+    title_original_encoding=models.CharField(max_length=20,default='english')
+    title_original_text = models.TextField(max_length=250, help_text="Notice title")
+    title_conversion_applied=models.BooleanField(default=False)
+    
+    # Notice Content
+    content_original_encoding=models.CharField(max_length=20,default='english')
+    content_original_text = models.TextField(help_text="Notice content with multi-language support")
+    content_conversion_applied=models.BooleanField(default=False)
+    
     # Reference number fields
     reference_number = models.CharField(max_length=100, unique=True, editable=False)
     serial_number = models.IntegerField(editable=False, help_text="Department-wise serial number")
