@@ -27,6 +27,7 @@ from .serializers import (
 from .audit_utils import AuditLogMixin
 from system_manager.utils import PrivateUserData
 from notification.service import notification_service
+import os
 
 class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -511,10 +512,15 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 title="Leave Request approved"
                 description=f"Your leave request from {leave_dates} has been directly approved"
 
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    link = 'http://localhost:3000/leave-management/employee-leave'
+                else:
+                    link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
+
                 notification=notification_service.create_notification(
                     title=title,
                     description=description,
-                    link="",
+                    link=link,
                     company=employee.employee_company
                 )
                 notification_service.send_to_user(notification,employee.employee_id)
@@ -565,10 +571,15 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 title="Leave Request directly rejected"
                 description=f"Your leave request from {leave_dates} has been directly rejected"
 
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    link = 'http://localhost:3000/leave-management/employee-leave'
+                else:
+                    link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
+
                 notification=notification_service.create_notification(
                     title=title,
                     description=description,
-                    link="",
+                    link=link,
                     employee=employee.employee_company
                 )
                 notification_service.send_to_user(notification, employee.employee_id)
@@ -726,15 +737,20 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 if all_approvals_complete:
                     """ FINAL APPROVAL - Send success notification to employee"""
                     try:
+                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                            link = 'http://localhost:3000/leave-management/employee-leave'
+                        else:
+                            link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
                         title = "Leave Request Fully Approved"
                         description = f"Congratulations! Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) has been fully approved by all required signatories and is now active."
                         
                         notification = notification_service.create_notification(
                             title=title,
                             description=description,
-                            link="",
+                            link=link,
                             company=employee.employee_company
                         )
+
                         
                         notification_service.send_to_user(notification, employee.employee_id)
                         print(f"Final approval notification sent to employee {employee.employee_id}")
@@ -750,14 +766,17 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     """1. Send progress notification to employee"""
                     try:
                         approver_name = approval.signatory.signatory.employee_id if approval.signatory.signatory else f"Department {approval.signatory.signatory_department.name}"
-                        
+                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                            link = 'http://localhost:3000/leave-management/employee-leave'
+                        else:
+                            link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
                         title = "Leave Request Approved - More Approvals Pending"
                         description = f"Your leave request from {leave_dates} has been approved by {approver_name} at approval layer {current_layer_num}. Your request is progressing through the approval workflow and additional approvals are still required."
                         
                         notification = notification_service.create_notification(
                             title=title,
                             description=description,
-                            link="",
+                            link=link,
                             company=employee.employee_company
                         )
                         
@@ -798,11 +817,16 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                 title = "Leave Approval Required - Your Turn"
                                 description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your approval at layer {next_layer.signatory_layer}."
                                 print(f"Sending approval notification to layer {next_layer.signatory_layer}")
+
+                            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                                link = 'http://localhost:3000/leave-management/leave-approval'
+                            else:
+                                link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
                             
                             notification = notification_service.create_notification(
                                 title=title,
                                 description=description,
-                                link="",
+                                link=link,
                                 company=leave_request.employee.employee_company
                             )
                             
@@ -821,11 +845,14 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                 try:
                                     override_title = "Leave Approval Available - Override Capability"
                                     override_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is progressing through approvals. As the highest-level approver, you can review and approve this request at any time to override the sequential workflow."
-                                    
+                                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                                        link = 'http://localhost:3000/leave-management/leave-approval'
+                                    else:
+                                        link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
                                     override_notification = notification_service.create_notification(
                                         title=override_title,
                                         description=override_description,
-                                        link="",
+                                        link=link,
                                         company=leave_request.employee.employee_company
                                     )
                                     
@@ -905,11 +932,14 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 try:
                     title = "Leave Request Rejected"
                     description = f"Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} has been rejected by {rejector_name} at approval layer {current_layer_num}. Reason: {comments}"
-
+                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                        link = 'http://localhost:3000/leave-management/employee-leave'
+                    else:
+                        link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
                     notification = notification_service.create_notification(
                         title=title,
                         description=description,
-                        link="",  
+                        link=link,  
                         company=employee.employee_company  
                     )
                     notification_service.send_to_user(notification, employee.employee_id)
@@ -1291,10 +1321,14 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             try:
                 with transaction.atomic():
                     leave_request = serializer.save()
+                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                        link = 'http://localhost:3000/leave-management/employee-leave'
+                    else:
+                        link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
                     employee_title = "Leave Request Submitted"
                     employee_notification = notification_service.create_notification(
                         title=employee_title,
-                        link="",
+                        link=link,
                         description=f"Your {leave_request.leave_policy.leave_type} leave request for {leave_request.leave_days} days has been submitted and is pending approval.",
                         company=employee.employee_company  
                     )
@@ -1315,10 +1349,13 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     for layer in signatory_layers:
                         signatory_title = "New Leave Request for Approval"
                         signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval."
-                        
+                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                            link = 'http://localhost:3000/leave-management/leave-approval'
+                        else:
+                            link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
                         signatory_notification = notification_service.create_notification(
                             title=signatory_title,
-                            link="",  
+                            link=link,  
                             description=signatory_description,
                             company=employee.employee_company
                         )
