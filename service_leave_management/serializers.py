@@ -129,3 +129,5 @@ class EmployeeLeaveBalanceSerializer(serializers.ModelSerializer):
     
     def get_available_balance(self, obj):
         return obj.get_available_balance()
+    
+    
