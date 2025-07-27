@@ -3,6 +3,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from business_company.models import Company, CompanyDepartment
 from employee.models import EmployeeBasicInformation
+from notification.service import notification_service
 
 # Create your models here.
 
@@ -193,6 +194,12 @@ class LeaveRequest(models.Model):
                 signatory=layer,
                 status='Pending'
             )
+        first_layer = layers.first() if layers.exists() else None
+        if first_layer:
+            employee = first_layer.signatory
+            notification = notification_service.create_notification(title=f"Approve/Decline Leave Request",description="An Employee requested for leave.",
+                                                                    link="",company=employee.employee_company)
+            notification_service.send_to_user(notification,employee.employee_id)
 
 
     class Meta:
@@ -262,6 +269,10 @@ class LeaveRequestApproval(models.Model):
                 # Lower layer rejection - reject the request
                 self.leave_request.status = 'Rejected'
                 self.leave_request.save(update_fields=['status'])
+                #TODO: Give link
+                notification = notification_service.create_notification(title=f"Leave Request Rejected",description="Your leave request has been rejected.",
+                                                                            link="",company=self.leave_request.employee.employee_company)
+                notification_service.send_to_user(notification,self.leave_request.employee.employee_id)
 
     def _can_user_act_now(self):
         """Check if this user can approve/reject at this time"""
@@ -311,26 +322,27 @@ class LeaveRequestApproval(models.Model):
         ).order_by('signatory_layer')
         
         current_layer_num = self.signatory.signatory_layer
-        highest_layer = all_layers.last()
         
-        # Find the next layer (excluding highest layer if it exists)
-        next_layer_query = all_layers.filter(
+        # Find the IMMEDIATE next layer in sequence (don't exclude highest layer)
+        next_layer = all_layers.filter(
             signatory_layer__gt=current_layer_num
-        )
+        ).first()  # Get the very next layer
         
-        # Only exclude highest layer if it exists
-        if highest_layer:
-            next_layer_query = next_layer_query.exclude(id=highest_layer.id)
-        
-        next_layer = next_layer_query.first()
+        print(f"Current layer: {current_layer_num}")
+        print(f"Next layer found: {next_layer.signatory_layer if next_layer else 'None'}")
         
         if next_layer:
-            # Notify the next layer signatory
+            print(f"Notifying layer {next_layer.signatory_layer}")
+            # Notify the next layer signatory (could be highest or intermediate)
             self._send_notification_to_layer(next_layer)
+        else:
+            print("No next layer found to notify")
 
     def _send_notification_to_layer(self, layer):
         """Send notification to the next layer signatory - PROTOTYPE"""
+        print("herer123123213")
         if layer.signatory:
+            print("here454545")
             self._send_notification_to_employee(
                 employee=layer.signatory,
                 leave_request=self.leave_request,
@@ -344,19 +356,12 @@ class LeaveRequestApproval(models.Model):
             )
 
     def _send_notification_to_employee(self, employee, leave_request, notification_type):
-        """Send notification to specific employee - PROTOTYPE"""
-        # TODO: Implement your notification service here
-        # notification_service.send_email(
-        #     to=employee.email,
-        #     subject=f"Your Turn: Leave Approval Required - {leave_request.employee.employee_id}",
-        #     template="leave_approval_turn_notification",
-        #     context={
-        #         'leave_request': leave_request,
-        #         'approver': employee,
-        #         'approval_url': f"/leave/approve/{leave_request.id}"
-        #     }
-        # )
-        pass
+        #TODO: Give link
+        print("sending next layer notification")
+        notification = notification_service.create_notification(title=f"Approve/Decline Leave Request",description="An Employee requested for leave.",
+                                                                    link="",company=employee.employee_company)
+        notification_service.send_to_user(notification,employee.employee_id)
+        
 
     def _send_notification_to_department(self, department, leave_request, notification_type):
         """Send notification to department - PROTOTYPE"""
@@ -380,6 +385,12 @@ class LeaveRequestApproval(models.Model):
             self.leave_request.save()
             self._update_leave_balance_for_approval()
 
+        employee = self.leave_request.employee
+        #TODO: Give link
+        notification = notification_service.create_notification(title=f"Leave Request Approved",description="Your leave request has been approved.",
+                                                                    link="",company=employee.employee_company)
+        notification_service.send_to_user(notification,employee.employee_id)
+
     def _highest_layer_reject_override(self):
         """Highest layer rejected - override all and reject request"""
         # Mark all other pending approvals as rejected
@@ -394,47 +405,53 @@ class LeaveRequestApproval(models.Model):
         # Reject the leave request
         self.leave_request.status = 'Rejected'
         self.leave_request.save(update_fields=['status'])
+        employee = self.leave_request.employee
+        #TODO: Give link
+        notification = notification_service.create_notification(title=f"Leave Request Rejected",description="Your leave request has been rejected.",
+                                                                    link="",company=employee.employee_company)
+        notification_service.send_to_user(notification,employee.employee_id)
 
     def _check_sequential_completion(self):
-        """Check if all sequential layers are complete (excluding highest layer override)"""
-        all_layers = CompanyLeaveSignatoryLayer.objects.filter(
-            company_leave_policy=self.leave_request.leave_policy
-        ).order_by('signatory_layer')
+        """
+        Check if all sequential layers are complete.
+        Only approve the request if ALL layers (including highest) have approved.
+        The highest layer gets override powers through _highest_layer_approve_override(), not here.
+        """
+        # Get ALL approvals for this request (including highest layer)
+        all_approvals = LeaveRequestApproval.objects.filter(
+            leave_request=self.leave_request
+        )
         
-        highest_layer = all_layers.last()
+        # Check if ALL layers are approved (including highest layer)
+        all_approved = all(
+            approval.status == 'Approved' 
+            for approval in all_approvals
+        )
         
-        if highest_layer:
-            # Get all approvals except highest layer
-            non_highest_approvals = LeaveRequestApproval.objects.filter(
-                leave_request=self.leave_request
-            ).exclude(signatory=highest_layer)
-            
-            # Check if all non-highest layers are approved
-            all_sequential_approved = all(
-                approval.status == 'Approved' 
-                for approval in non_highest_approvals
-            )
-            
-            if all_sequential_approved and non_highest_approvals.exists():
-                # All sequential layers approved - approve the request
+        # Check if any layer has rejected
+        any_rejected = any(
+            approval.status == 'Rejected'
+            for approval in all_approvals
+        )
+        employee = self.leave_request.employee
+        if any_rejected:
+            # If any layer rejected, ensure request is rejected
+            if self.leave_request.status != 'Rejected':
+                self.leave_request.status = 'Rejected'
+                self.leave_request.save(update_fields=['status'])
+                notification = notification_service.create_notification(title=f"Leave Request Rejected",description="Your leave request has been rejected.",
+                                                                    link="",company=employee.employee_company)
+                notification_service.send_to_user(notification,employee.employee_id)
+
+        elif all_approved and all_approvals.exists():
+            # Only approve if ALL layers (including highest) have approved
+            if self.leave_request.status != 'Approved':
                 self.leave_request.status = 'Approved'
                 self.leave_request.save()
                 self._update_leave_balance_for_approval()
-        else:
-            # If no layers exist, check all approvals
-            all_approvals = LeaveRequestApproval.objects.filter(
-                leave_request=self.leave_request
-            )
-            
-            all_approved = all(
-                approval.status == 'Approved' 
-                for approval in all_approvals
-            )
-            
-            if all_approved and all_approvals.exists():
-                self.leave_request.status = 'Approved'
-                self.leave_request.save()
-                self._update_leave_balance_for_approval()
+                notification = notification_service.create_notification(title=f"Leave Request Approved",description="Your leave request has been approved.",
+                                                                    link="",company=employee.employee_company)
+                notification_service.send_to_user(notification,employee.employee_id)
 
     def _update_leave_balance_for_approval(self):
         """Update employee leave balance when request is approved"""

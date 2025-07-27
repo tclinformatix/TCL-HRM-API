@@ -1374,6 +1374,12 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
+            if LeaveRequestApproval.objects.filter(leave_request=leave_request).exists():
+                return Response(
+                    {"error": f"Cannot update leave request now, as already approved by signatory layers"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
             # Get old data for change tracking
             old_data = LeaveRequestSerializer(leave_request).data
             
@@ -1416,6 +1422,12 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             if leave_request.status != 'Pending':
                 return Response(
                     {"error": f"Cannot cancel leave request with status '{leave_request.status}'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if LeaveRequestApproval.objects.filter(leave_request=leave_request).exists():
+                return Response(
+                    {"error": f"Cannot cancel leave request now, as already approved by signatory layers"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
