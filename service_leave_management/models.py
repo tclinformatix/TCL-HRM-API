@@ -4,7 +4,7 @@ from django.utils import timezone
 from business_company.models import Company, CompanyDepartment
 from employee.models import EmployeeBasicInformation
 from notification.service import notification_service
-
+import os
 # Create your models here.
 
 class CompanyLeavePolicy(models.Model):
@@ -197,8 +197,12 @@ class LeaveRequest(models.Model):
         first_layer = layers.first() if layers.exists() else None
         if first_layer:
             employee = first_layer.signatory
+            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                link = 'http://localhost:3000/leave-management/leave-approval'
+            else:
+                link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
             notification = notification_service.create_notification(title=f"Approve/Decline Leave Request",description="An Employee requested for leave.",
-                                                                    link="",company=employee.employee_company)
+                                                                    link=link,company=employee.employee_company)
             notification_service.send_to_user(notification,employee.employee_id)
 
 
@@ -269,9 +273,12 @@ class LeaveRequestApproval(models.Model):
                 # Lower layer rejection - reject the request
                 self.leave_request.status = 'Rejected'
                 self.leave_request.save(update_fields=['status'])
-                #TODO: Give link
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    link = 'http://localhost:3000/leave-management/employee-leave'
+                else:
+                    link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
                 notification = notification_service.create_notification(title=f"Leave Request Rejected",description="Your leave request has been rejected.",
-                                                                            link="",company=self.leave_request.employee.employee_company)
+                                                                            link=link,company=self.leave_request.employee.employee_company)
                 notification_service.send_to_user(notification,self.leave_request.employee.employee_id)
 
     def _can_user_act_now(self):
@@ -356,10 +363,12 @@ class LeaveRequestApproval(models.Model):
             )
 
     def _send_notification_to_employee(self, employee, leave_request, notification_type):
-        #TODO: Give link
-        print("sending next layer notification")
+        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+            link = 'http://localhost:3000/leave-management/leave-approval'
+        else:
+            link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
         notification = notification_service.create_notification(title=f"Approve/Decline Leave Request",description="An Employee requested for leave.",
-                                                                    link="",company=employee.employee_company)
+                                                                    link=link,company=employee.employee_company)
         notification_service.send_to_user(notification,employee.employee_id)
         
 
@@ -386,9 +395,12 @@ class LeaveRequestApproval(models.Model):
             self._update_leave_balance_for_approval()
 
         employee = self.leave_request.employee
-        #TODO: Give link
+        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+            link = 'http://localhost:3000/leave-management/employee-leave'
+        else:
+            link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
         notification = notification_service.create_notification(title=f"Leave Request Approved",description="Your leave request has been approved.",
-                                                                    link="",company=employee.employee_company)
+                                                                    link=link,company=employee.employee_company)
         notification_service.send_to_user(notification,employee.employee_id)
 
     def _highest_layer_reject_override(self):
@@ -406,9 +418,12 @@ class LeaveRequestApproval(models.Model):
         self.leave_request.status = 'Rejected'
         self.leave_request.save(update_fields=['status'])
         employee = self.leave_request.employee
-        #TODO: Give link
+        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+            link = 'http://localhost:3000/leave-management/employee-leave'
+        else:
+            link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
         notification = notification_service.create_notification(title=f"Leave Request Rejected",description="Your leave request has been rejected.",
-                                                                    link="",company=employee.employee_company)
+                                                                    link=link,company=employee.employee_company)
         notification_service.send_to_user(notification,employee.employee_id)
 
     def _check_sequential_completion(self):
@@ -434,13 +449,17 @@ class LeaveRequestApproval(models.Model):
             for approval in all_approvals
         )
         employee = self.leave_request.employee
+        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+            link = 'http://localhost:3000/leave-management/employee-leave'
+        else:
+            link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
         if any_rejected:
             # If any layer rejected, ensure request is rejected
             if self.leave_request.status != 'Rejected':
                 self.leave_request.status = 'Rejected'
                 self.leave_request.save(update_fields=['status'])
                 notification = notification_service.create_notification(title=f"Leave Request Rejected",description="Your leave request has been rejected.",
-                                                                    link="",company=employee.employee_company)
+                                                                    link=link,company=employee.employee_company)
                 notification_service.send_to_user(notification,employee.employee_id)
 
         elif all_approved and all_approvals.exists():
@@ -450,7 +469,7 @@ class LeaveRequestApproval(models.Model):
                 self.leave_request.save()
                 self._update_leave_balance_for_approval()
                 notification = notification_service.create_notification(title=f"Leave Request Approved",description="Your leave request has been approved.",
-                                                                    link="",company=employee.employee_company)
+                                                                    link=link,company=employee.employee_company)
                 notification_service.send_to_user(notification,employee.employee_id)
 
     def _update_leave_balance_for_approval(self):
