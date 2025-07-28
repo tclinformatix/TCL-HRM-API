@@ -23,8 +23,8 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
     def get_employee_queryset(self, request):
         """Get loans for the current employee only"""
         try:
-            employee_username = request.user.employee_profile
-            employee = request.user.employee_profile
+            employee_username = request.user.username
+            employee = EmployeeBasicInformation.objects.get(employee_id=employee_username)
             return EmployeeLoan.objects.filter(employee=employee).select_related('loan_type', 'approved_by')
         except AttributeError:
             # If user doesn't have employee profile, return empty queryset
