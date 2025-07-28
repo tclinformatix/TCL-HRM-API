@@ -45,6 +45,7 @@ class PayrollSettingsSerializer(serializers.ModelSerializer):
             'exemption_type',
             'exemption_amount',
             'company_tax_percentage',
+            'rebate_percentage',
             'created_at',
             'updated_at'
         ]
@@ -132,6 +133,7 @@ class PayrollSettingsListSerializer(serializers.ModelSerializer):
             'exemption_type',
             'exemption_amount',
             'company_tax_percentage',
+            'rebate_percentage',
             'created_at',
             'updated_at'
         ]
