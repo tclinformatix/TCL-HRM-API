@@ -22,6 +22,7 @@ from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, 
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import inch
 from openpyxl.utils import get_column_letter
+from business_company.models import CompanyDepartment
 
 class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -1008,6 +1009,806 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             return Response(
                 {"error": f"Export failed: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+        
+    @action(detail=False, methods=['get'])
+    def export_main_report(self, request):
+        """
+        Get payroll run information with detailed employee data and summary totals
+        
+        Query Parameters:
+        - company: Company ID (optional)
+        - locations: Comma-separated location IDs (optional)
+        - payroll_run: Payroll run ID (optional)
+        - start_date: Start date for filtering (YYYY-MM-DD)
+        - end_date: End date for filtering (YYYY-MM-DD)
+        - status: Payroll run status filter (optional)
+        - employee_id: Specific employee ID (optional)
+        - department: Department ID filter (optional)
+        """
+        
+        try:
+            # Get query parameters
+            company_id = request.query_params.get('company')
+            location_ids = request.query_params.get('locations', '').split(',') if request.query_params.get('locations') else []
+            payroll_run_id = request.query_params.get('payroll_run')
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+            status_filter = request.query_params.get('status')
+            employee_id = request.query_params.get('employee_id')
+            department_id = request.query_params.get('department')
+            
+            # Log the request
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayrollRecord',
+                record_id='payroll_run_info',
+                changes={
+                    'company_id': company_id,
+                    'location_ids': location_ids,
+                    'payroll_run_id': payroll_run_id,
+                    'start_date': start_date,
+                    'end_date': end_date,
+                    'status_filter': status_filter,
+                    'employee_id': employee_id,
+                    'department_id': department_id,
+                }
+            )
+            
+            # Get user's accessible companies and locations
+            companies, user_locations = PrivateUserData._get_user_company_and_location(request)
+            
+            # Build query
+            query = Q()
+            
+            # Filter by user's accessible companies
+            query &= Q(employee__employee_company__in=companies)
+            
+            # Filter by specific company if provided
+            if company_id:
+                try:
+                    company = Company.objects.get(id=company_id)
+                    if company not in companies:
+                        return Response(
+                            {"error": "You don't have access to this company"},
+                            status=status.HTTP_403_FORBIDDEN
+                        )
+                    query &= Q(employee__employee_company=company)
+                except Company.DoesNotExist:
+                    return Response(
+                        {"error": "Company not found"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+            
+            # Filter by specific locations if provided
+            if location_ids and location_ids[0]:  # Check if not empty
+                try:
+                    # Convert to integers and filter
+                    location_ids = [int(lid) for lid in location_ids if lid.strip()]
+                    locations = CompanyLocation.objects.filter(id__in=location_ids)
+                    
+                    # Check if user has access to these locations
+                    accessible_location_ids = [loc.id for loc in user_locations]
+                    for location in locations:
+                        if location.id not in accessible_location_ids:
+                            return Response(
+                                {"error": f"You don't have access to location: {location.name}"},
+                                status=status.HTTP_403_FORBIDDEN
+                            )
+                    
+                    query &= Q(employee__employee_working_location__in=locations)
+                except (ValueError, CompanyLocation.DoesNotExist):
+                    return Response(
+                        {"error": "Invalid location IDs"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Filter by specific payroll run if provided
+            if payroll_run_id:
+                try:
+                    payroll_run = PayrollRun.objects.get(id=payroll_run_id)
+                    query &= Q(payroll_run=payroll_run)
+                except PayrollRun.DoesNotExist:
+                    return Response(
+                        {"error": "Payroll run not found"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+            
+            # Filter by payroll run status if provided
+            if status_filter:
+                query &= Q(payroll_run__status=status_filter)
+            
+            # Filter by specific employee if provided
+            if employee_id:
+                query &= Q(employee__employee_id=employee_id)
+            
+            # Filter by department if provided
+            if department_id:
+                try:
+                    department = CompanyDepartment.objects.get(id=department_id)
+                    query &= Q(employee__employee_department=department)
+                except CompanyDepartment.DoesNotExist:
+                    return Response(
+                        {"error": "Department not found"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+            
+            # Filter by date range if provided
+            if start_date:
+                try:
+                    start_date_obj = datetime.strptime(start_date, '%Y-%m-%d').date()
+                    query &= Q(payroll_run__pay_period__start_date__gte=start_date_obj)
+                except ValueError:
+                    return Response(
+                        {"error": "Invalid start_date format. Use YYYY-MM-DD"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            if end_date:
+                try:
+                    end_date_obj = datetime.strptime(end_date, '%Y-%m-%d').date()
+                    query &= Q(payroll_run__pay_period__end_date__lte=end_date_obj)
+                except ValueError:
+                    return Response(
+                        {"error": "Invalid end_date format. Use YYYY-MM-DD"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Get payroll records with related data
+            payroll_records = PayrollRecord.objects.filter(query).select_related(
+                'employee',
+                'employee__employee_company',
+                'employee__employee_working_location',
+                'employee__employee_department',
+                'employee__employee_designation',
+                'payroll_run',
+                'payroll_run__pay_period'
+            ).prefetch_related(
+                'line_items'
+            ).order_by(
+                'payroll_run__pay_period__start_date',
+                'employee__employee_id'
+            )
+            
+            if not payroll_records.exists():
+                return Response(
+                    {"error": "No payroll records found with the given filters"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Prepare employee data
+            employee_data = []
+            
+            # Initialize summary totals
+            summary_totals = {
+                'total_employees': 0,
+                'total_gross_salary': Decimal('0.00'),
+                'total_base_salary': Decimal('0.00'),
+                'total_allowances': Decimal('0.00'),
+                'total_bonuses': Decimal('0.00'),
+                'total_overtime': Decimal('0.00'),
+                'total_deductions': Decimal('0.00'),
+                'total_tax_deducted': Decimal('0.00'),
+                'total_loan_deductions': Decimal('0.00'),
+                'total_advance_deductions': Decimal('0.00'),
+                'total_net_payable': Decimal('0.00'),
+                'total_days_worked': 0,
+                'total_days_absent': 0,
+                'total_days_on_leave': 0,
+                'total_overtime_hours': Decimal('0.00'),
+            }
+            
+            # Process each payroll record
+            for record in payroll_records:
+                # Employee information
+                employee_name = f"{record.employee.employee_first_name or ''} {record.employee.employee_last_name or ''}".strip()
+                
+                # Get line items breakdown for detailed view
+                line_items = []
+                allowance_items = record.line_items.filter(line_item_type='ALLOWANCE')
+                deduction_items = record.line_items.filter(line_item_type='DEDUCTION')
+                bonus_items = record.line_items.filter(line_item_type='BONUS')
+                overtime_items = record.line_items.filter(line_item_type='OVERTIME')
+                loan_items = record.line_items.filter(line_item_type='LOAN')
+                advance_items = record.line_items.filter(line_item_type='ADVANCE')
+                tax_items = record.line_items.filter(line_item_type='TAX')
+                
+                # Build line items summary
+                for item in allowance_items:
+                    line_items.append({
+                        'type': 'Allowance',
+                        'description': item.description,
+                        'amount': float(item.amount)
+                    })
+                
+                for item in deduction_items:
+                    line_items.append({
+                        'type': 'Deduction',
+                        'description': item.description,
+                        'amount': float(item.amount)
+                    })
+                
+                for item in bonus_items:
+                    line_items.append({
+                        'type': 'Bonus',
+                        'description': item.description,
+                        'amount': float(item.amount)
+                    })
+                
+                for item in overtime_items:
+                    line_items.append({
+                        'type': 'Overtime',
+                        'description': item.description,
+                        'amount': float(item.amount)
+                    })
+                
+                for item in loan_items:
+                    line_items.append({
+                        'type': 'Loan Deduction',
+                        'description': item.description,
+                        'amount': float(item.amount)
+                    })
+                
+                for item in advance_items:
+                    line_items.append({
+                        'type': 'Advance Deduction',
+                        'description': item.description,
+                        'amount': float(item.amount)
+                    })
+                
+                for item in tax_items:
+                    line_items.append({
+                        'type': 'Tax Deduction',
+                        'description': item.description,
+                        'amount': float(item.amount)
+                    })
+                
+                # Employee record data
+                employee_record = {
+                    'employee_id': record.employee.employee_id,
+                    'employee_name': employee_name,
+                    'company': {
+                        'id': record.employee.employee_company.id if record.employee.employee_company else None,
+                        'name': record.employee.employee_company.name if record.employee.employee_company else ''
+                    },
+                    'location': {
+                        'id': record.employee.employee_working_location.id if record.employee.employee_working_location else None,
+                        'name': record.employee.employee_working_location.name if record.employee.employee_working_location else ''
+                    },
+                    'department': {
+                        'id': record.employee.employee_department.id if record.employee.employee_department else None,
+                        'name': record.employee.employee_department.name if record.employee.employee_department else ''
+                    },
+                    'designation': {
+                        'id': record.employee.employee_designation.id if record.employee.employee_designation else None,
+                        'title': record.employee.employee_designation.title if record.employee.employee_designation else ''
+                    },
+                    'payroll_run': {
+                        'id': record.payroll_run.id,
+                        'name': record.payroll_run.run_name,
+                        'status': record.payroll_run.status,
+                        'pay_period': {
+                            'id': record.payroll_run.pay_period.id if record.payroll_run.pay_period else None,
+                            'name': record.payroll_run.pay_period.period_name if record.payroll_run.pay_period else '',
+                            'start_date': record.payroll_run.pay_period.start_date.strftime('%Y-%m-%d') if record.payroll_run.pay_period else '',
+                            'end_date': record.payroll_run.pay_period.end_date.strftime('%Y-%m-%d') if record.payroll_run.pay_period else '',
+                            'payment_date': record.payroll_run.pay_period.payment_date.strftime('%Y-%m-%d') if record.payroll_run.pay_period else ''
+                        }
+                    },
+                    'salary_breakdown': {
+                        'base_salary': float(record.base_salary or 0),
+                        'total_allowances': float(record.total_allowances or 0),
+                        'total_overtime': float(record.total_overtime or 0),
+                        'total_bonuses': float(record.total_bonuses or 0),
+                        'gross_salary': float(record.gross_salary or 0),
+                        'total_deductions': float(record.total_deductions or 0),
+                        'tax_deductions': float(record.tax_deductions or 0),
+                        'loan_deductions': float(record.loan_deductions or 0),
+                        'advance_deductions': float(record.advance_deductions or 0),
+                        'net_salary': float(record.net_salary or 0)
+                    },
+                    'attendance_info': {
+                        'total_days_in_month': record.total_days_in_the_month or 0,
+                        'total_working_days': record.total_working_days or 0,
+                        'days_worked': record.days_worked or 0,
+                        'days_absent': record.days_absent or 0,
+                        'days_on_leave': record.days_on_leave or 0,
+                        'overtime_hours': float(record.overtime_hours or 0)
+                    },
+                    'payment_info': {
+                        'is_paid': record.is_paid,
+                        'payment_date': record.payment_date.strftime('%Y-%m-%d') if record.payment_date else None
+                    },
+                    'line_items': line_items,
+                    'created_at': record.created_at.strftime('%Y-%m-%d %H:%M:%S') if record.created_at else '',
+                    'updated_at': record.updated_at.strftime('%Y-%m-%d %H:%M:%S') if record.updated_at else ''
+                }
+                
+                employee_data.append(employee_record)
+                
+                # Add to summary totals
+                summary_totals['total_employees'] += 1
+                summary_totals['total_gross_salary'] += Decimal(str(record.gross_salary or 0))
+                summary_totals['total_base_salary'] += Decimal(str(record.base_salary or 0))
+                summary_totals['total_allowances'] += Decimal(str(record.total_allowances or 0))
+                summary_totals['total_bonuses'] += Decimal(str(record.total_bonuses or 0))
+                summary_totals['total_overtime'] += Decimal(str(record.total_overtime or 0))
+                summary_totals['total_deductions'] += Decimal(str(record.total_deductions or 0))
+                summary_totals['total_tax_deducted'] += Decimal(str(record.tax_deductions or 0))
+                summary_totals['total_loan_deductions'] += Decimal(str(record.loan_deductions or 0))
+                summary_totals['total_advance_deductions'] += Decimal(str(record.advance_deductions or 0))
+                summary_totals['total_net_payable'] += Decimal(str(record.net_salary or 0))
+                summary_totals['total_days_worked'] += record.days_worked or 0
+                summary_totals['total_days_absent'] += record.days_absent or 0
+                summary_totals['total_days_on_leave'] += record.days_on_leave or 0
+                summary_totals['total_overtime_hours'] += Decimal(str(record.overtime_hours or 0))
+            
+            # Convert Decimal to float for JSON serialization
+            summary_totals_formatted = {
+                'total_employees': summary_totals['total_employees'],
+                'total_gross_salary': float(summary_totals['total_gross_salary']),
+                'total_base_salary': float(summary_totals['total_base_salary']),
+                'total_allowances': float(summary_totals['total_allowances']),
+                'total_bonuses': float(summary_totals['total_bonuses']),
+                'total_overtime': float(summary_totals['total_overtime']),
+                'total_deductions': float(summary_totals['total_deductions']),
+                'total_tax_deducted': float(summary_totals['total_tax_deducted']),
+                'total_loan_deductions': float(summary_totals['total_loan_deductions']),
+                'total_advance_deductions': float(summary_totals['total_advance_deductions']),
+                'total_net_payable': float(summary_totals['total_net_payable']),
+                'total_days_worked': summary_totals['total_days_worked'],
+                'total_days_absent': summary_totals['total_days_absent'],
+                'total_days_on_leave': summary_totals['total_days_on_leave'],
+                'total_overtime_hours': float(summary_totals['total_overtime_hours']),
+            }
+            
+            # Get additional metadata
+            metadata = {
+                'filters_applied': {
+                    'company_id': company_id,
+                    'location_ids': location_ids if location_ids and location_ids[0] else [],
+                    'payroll_run_id': payroll_run_id,
+                    'start_date': start_date,
+                    'end_date': end_date,
+                    'status_filter': status_filter,
+                    'employee_id': employee_id,
+                    'department_id': department_id,
+                },
+                'generated_at': timezone.now().strftime('%Y-%m-%d %H:%M:%S'),
+                'total_records': len(employee_data)
+            }
+            
+            # Prepare response data
+            response_data = {
+                'success': True,
+                'metadata': metadata,
+                'employee_records': employee_data,
+                'summary_totals': summary_totals_formatted
+            }
+            
+            # Log successful retrieval
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayrollRecord',
+                record_id='payroll_run_info_success',
+                changes={
+                    'records_retrieved': len(employee_data),
+                    'summary_totals': summary_totals_formatted,
+                    'filters_applied': metadata['filters_applied']
+                }
+            )
+            
+            return Response(response_data, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            # Log failure
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayrollRecord',
+                record_id='payroll_run_info_failed',
+                changes={
+                    'error': str(e),
+                    'filters_applied': {
+                        'company_id': request.query_params.get('company'),
+                        'location_ids': request.query_params.get('locations', '').split(',') if request.query_params.get('locations') else [],
+                        'payroll_run_id': request.query_params.get('payroll_run'),
+                        'start_date': request.query_params.get('start_date'),
+                        'end_date': request.query_params.get('end_date'),
+                        'status_filter': request.query_params.get('status'),
+                        'employee_id': request.query_params.get('employee_id'),
+                        'department_id': request.query_params.get('department'),
+                    }
+                }
+            )
+            
+            return Response(
+                {"error": f"Failed to retrieve payroll run information: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+        
+    @action(detail=False, methods=['get'])
+    def export_location_reports(self, request):
+        """
+        Get location-wise payroll summary for a specified company
+        
+        Query Parameters:
+        - company: Company ID (required)
+        - payroll_run: Payroll run ID (optional)
+        - start_date: Start date for filtering (YYYY-MM-DD)
+        - end_date: End date for filtering (YYYY-MM-DD)
+        - status: Payroll run status filter (optional)
+        - include_inactive_locations: Include locations with no payroll data (default: false)
+        """
+        
+        try:
+            # Get query parameters
+            company_id = request.query_params.get('company')
+            payroll_run_id = request.query_params.get('payroll_run')
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+            status_filter = request.query_params.get('status')
+            include_inactive_locations = request.query_params.get('include_inactive_locations', 'false').lower() == 'true'
+            
+            # Validate required parameters
+            if not company_id:
+                return Response(
+                    {"error": "company parameter is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Log the request
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayrollRecord',
+                record_id='location_wise_payroll_summary',
+                changes={
+                    'company_id': company_id,
+                    'payroll_run_id': payroll_run_id,
+                    'start_date': start_date,
+                    'end_date': end_date,
+                    'status_filter': status_filter,
+                    'include_inactive_locations': include_inactive_locations,
+                }
+            )
+            
+            # Get user's accessible companies and locations
+            companies, user_locations = PrivateUserData._get_user_company_and_location(request)
+            
+            # Validate company access
+            try:
+                company = Company.objects.get(id=company_id)
+                if company not in companies:
+                    return Response(
+                        {"error": "You don't have access to this company"},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+            except Company.DoesNotExist:
+                return Response(
+                    {"error": "Company not found"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Get all locations for the company that user has access to
+            accessible_location_ids = [loc.id for loc in user_locations if loc.company_id == int(company_id)]
+            company_locations = CompanyLocation.objects.filter(
+                company=company,
+                id__in=accessible_location_ids
+            ).order_by('name')
+            
+            if not company_locations.exists():
+                return Response(
+                    {"error": "No accessible locations found for this company"},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            
+            # Build payroll records query
+            query = Q(employee__employee_company=company)
+            query &= Q(employee__employee_working_location__in=company_locations)
+            
+            # Filter by specific payroll run if provided
+            if payroll_run_id:
+                try:
+                    payroll_run = PayrollRun.objects.get(id=payroll_run_id, company=company)
+                    query &= Q(payroll_run=payroll_run)
+                except PayrollRun.DoesNotExist:
+                    return Response(
+                        {"error": "Payroll run not found for this company"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+            
+            # Filter by payroll run status if provided
+            if status_filter:
+                query &= Q(payroll_run__status=status_filter)
+            
+            # Filter by date range if provided
+            if start_date:
+                try:
+                    start_date_obj = datetime.strptime(start_date, '%Y-%m-%d').date()
+                    query &= Q(payroll_run__pay_period__start_date__gte=start_date_obj)
+                except ValueError:
+                    return Response(
+                        {"error": "Invalid start_date format. Use YYYY-MM-DD"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            if end_date:
+                try:
+                    end_date_obj = datetime.strptime(end_date, '%Y-%m-%d').date()
+                    query &= Q(payroll_run__pay_period__end_date__lte=end_date_obj)
+                except ValueError:
+                    return Response(
+                        {"error": "Invalid end_date format. Use YYYY-MM-DD"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Get payroll records grouped by location
+            from django.db.models import Sum, Count
+            
+            payroll_records = PayrollRecord.objects.filter(query).select_related(
+                'employee__employee_working_location',
+                'payroll_run__pay_period'
+            )
+            
+            # Group by location and calculate aggregates
+            location_summaries = payroll_records.values(
+                'employee__employee_working_location__id',
+                'employee__employee_working_location__name',
+                'employee__employee_working_location__location_type'
+            ).annotate(
+                total_employees=Count('employee__employee_id', distinct=True),
+                total_gross_salary=Sum('gross_salary'),
+                total_base_salary=Sum('base_salary'),
+                total_allowances=Sum('total_allowances'),
+                total_bonuses=Sum('total_bonuses'),
+                total_overtime=Sum('total_overtime'),
+                total_deductions=Sum('total_deductions'),
+                total_tax_deductions=Sum('tax_deductions'),
+                total_loan_deductions=Sum('loan_deductions'),
+                total_advance_deductions=Sum('advance_deductions'),
+                net_payable_salary=Sum('net_salary'),
+                total_days_worked=Sum('days_worked'),
+                total_days_absent=Sum('days_absent'),
+                total_days_on_leave=Sum('days_on_leave'),
+                total_overtime_hours=Sum('overtime_hours'),
+                total_records=Count('id')
+            ).order_by('employee__employee_working_location__name')
+            
+            # Prepare location data
+            location_data = []
+            
+            # Initialize company totals
+            company_totals = {
+                'total_employees': 0,
+                'total_gross_salary': Decimal('0.00'),
+                'total_base_salary': Decimal('0.00'),
+                'total_allowances': Decimal('0.00'),
+                'total_bonuses': Decimal('0.00'),
+                'total_overtime': Decimal('0.00'),
+                'total_deductions': Decimal('0.00'),
+                'total_tax_deductions': Decimal('0.00'),
+                'total_loan_deductions': Decimal('0.00'),
+                'total_advance_deductions': Decimal('0.00'),
+                'net_payable_salary': Decimal('0.00'),
+                'total_days_worked': 0,
+                'total_days_absent': 0,
+                'total_days_on_leave': 0,
+                'total_overtime_hours': Decimal('0.00'),
+                'total_records': 0,
+                'locations_with_data': 0,
+                'total_locations': 0
+            }
+            
+            # Convert QuerySet to dictionary for easier lookup
+            location_summary_dict = {
+                summary['employee__employee_working_location__id']: summary 
+                for summary in location_summaries
+            }
+            
+            # Process each location
+            for location in company_locations:
+                location_summary = location_summary_dict.get(location.id)
+                
+                if location_summary:
+                    # Location has payroll data
+                    location_record = {
+                        'location_id': location.id,
+                        'location_name': location.name,
+                        'location_type': location.get_location_type_display(),
+                        'location_address': f"{location.address_line1}, {location.city}, {location.country}",
+                        'has_payroll_data': True,
+                        'payroll_summary': {
+                            'total_employees': location_summary['total_employees'] or 0,
+                            'total_gross_salary': float(location_summary['total_gross_salary'] or 0),
+                            'total_base_salary': float(location_summary['total_base_salary'] or 0),
+                            'total_allowances': float(location_summary['total_allowances'] or 0),
+                            'total_bonuses': float(location_summary['total_bonuses'] or 0),
+                            'total_overtime': float(location_summary['total_overtime'] or 0),
+                            'total_deductions': float(location_summary['total_deductions'] or 0),
+                            'total_tax_deductions': float(location_summary['total_tax_deductions'] or 0),
+                            'total_loan_deductions': float(location_summary['total_loan_deductions'] or 0),
+                            'total_advance_deductions': float(location_summary['total_advance_deductions'] or 0),
+                            'net_payable_salary': float(location_summary['net_payable_salary'] or 0),
+                            'total_days_worked': location_summary['total_days_worked'] or 0,
+                            'total_days_absent': location_summary['total_days_absent'] or 0,
+                            'total_days_on_leave': location_summary['total_days_on_leave'] or 0,
+                            'total_overtime_hours': float(location_summary['total_overtime_hours'] or 0),
+                            'total_payroll_records': location_summary['total_records'] or 0
+                        }
+                    }
+                    
+                    # Add to company totals
+                    company_totals['total_employees'] += location_summary['total_employees'] or 0
+                    company_totals['total_gross_salary'] += Decimal(str(location_summary['total_gross_salary'] or 0))
+                    company_totals['total_base_salary'] += Decimal(str(location_summary['total_base_salary'] or 0))
+                    company_totals['total_allowances'] += Decimal(str(location_summary['total_allowances'] or 0))
+                    company_totals['total_bonuses'] += Decimal(str(location_summary['total_bonuses'] or 0))
+                    company_totals['total_overtime'] += Decimal(str(location_summary['total_overtime'] or 0))
+                    company_totals['total_deductions'] += Decimal(str(location_summary['total_deductions'] or 0))
+                    company_totals['total_tax_deductions'] += Decimal(str(location_summary['total_tax_deductions'] or 0))
+                    company_totals['total_loan_deductions'] += Decimal(str(location_summary['total_loan_deductions'] or 0))
+                    company_totals['total_advance_deductions'] += Decimal(str(location_summary['total_advance_deductions'] or 0))
+                    company_totals['net_payable_salary'] += Decimal(str(location_summary['net_payable_salary'] or 0))
+                    company_totals['total_days_worked'] += location_summary['total_days_worked'] or 0
+                    company_totals['total_days_absent'] += location_summary['total_days_absent'] or 0
+                    company_totals['total_days_on_leave'] += location_summary['total_days_on_leave'] or 0
+                    company_totals['total_overtime_hours'] += Decimal(str(location_summary['total_overtime_hours'] or 0))
+                    company_totals['total_records'] += location_summary['total_records'] or 0
+                    company_totals['locations_with_data'] += 1
+                    
+                    location_data.append(location_record)
+                    
+                elif include_inactive_locations:
+                    # Location has no payroll data but include it anyway
+                    location_record = {
+                        'location_id': location.id,
+                        'location_name': location.name,
+                        'location_type': location.get_location_type_display(),
+                        'location_address': f"{location.address_line1}, {location.city}, {location.country}",
+                        'has_payroll_data': False,
+                        'payroll_summary': {
+                            'total_employees': 0,
+                            'total_gross_salary': 0.00,
+                            'total_base_salary': 0.00,
+                            'total_allowances': 0.00,
+                            'total_bonuses': 0.00,
+                            'total_overtime': 0.00,
+                            'total_deductions': 0.00,
+                            'total_tax_deductions': 0.00,
+                            'total_loan_deductions': 0.00,
+                            'total_advance_deductions': 0.00,
+                            'net_payable_salary': 0.00,
+                            'total_days_worked': 0,
+                            'total_days_absent': 0,
+                            'total_days_on_leave': 0,
+                            'total_overtime_hours': 0.00,
+                            'total_payroll_records': 0
+                        }
+                    }
+                    location_data.append(location_record)
+            
+            company_totals['total_locations'] = len(company_locations)
+            
+            # Check if any data was found
+            if not location_data and not include_inactive_locations:
+                return Response(
+                    {"error": "No payroll data found for any location with the given filters"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Convert Decimal to float for JSON serialization
+            company_totals_formatted = {
+                'total_employees': company_totals['total_employees'],
+                'total_gross_salary': float(company_totals['total_gross_salary']),
+                'total_base_salary': float(company_totals['total_base_salary']),
+                'total_allowances': float(company_totals['total_allowances']),
+                'total_bonuses': float(company_totals['total_bonuses']),
+                'total_overtime': float(company_totals['total_overtime']),
+                'total_deductions': float(company_totals['total_deductions']),
+                'total_tax_deductions': float(company_totals['total_tax_deductions']),
+                'total_loan_deductions': float(company_totals['total_loan_deductions']),
+                'total_advance_deductions': float(company_totals['total_advance_deductions']),
+                'net_payable_salary': float(company_totals['net_payable_salary']),
+                'total_days_worked': company_totals['total_days_worked'],
+                'total_days_absent': company_totals['total_days_absent'],
+                'total_days_on_leave': company_totals['total_days_on_leave'],
+                'total_overtime_hours': float(company_totals['total_overtime_hours']),
+                'total_payroll_records': company_totals['total_records'],
+                'locations_with_data': company_totals['locations_with_data'],
+                'total_locations': company_totals['total_locations']
+            }
+            
+            # Get additional metadata
+            metadata = {
+                'company': {
+                    'id': company.id,
+                    'name': company.name,
+                    'short_name': company.short_name or ''
+                },
+                'filters_applied': {
+                    'company_id': company_id,
+                    'payroll_run_id': payroll_run_id,
+                    'start_date': start_date,
+                    'end_date': end_date,
+                    'status_filter': status_filter,
+                    'include_inactive_locations': include_inactive_locations,
+                },
+                'generated_at': timezone.now().strftime('%Y-%m-%d %H:%M:%S'),
+                'total_locations_processed': len(location_data)
+            }
+            
+            # Calculate percentage distribution for insights
+            location_insights = []
+            if company_totals_formatted['total_gross_salary'] > 0:
+                for location in location_data:
+                    if location['has_payroll_data']:
+                        gross_percentage = (location['payroll_summary']['total_gross_salary'] / 
+                                        company_totals_formatted['total_gross_salary']) * 100
+                        employee_percentage = (location['payroll_summary']['total_employees'] / 
+                                            company_totals_formatted['total_employees']) * 100 if company_totals_formatted['total_employees'] > 0 else 0
+                        
+                        location_insights.append({
+                            'location_id': location['location_id'],
+                            'location_name': location['location_name'],
+                            'gross_salary_percentage': round(gross_percentage, 2),
+                            'employee_percentage': round(employee_percentage, 2),
+                            'average_salary_per_employee': round(
+                                location['payroll_summary']['total_gross_salary'] / location['payroll_summary']['total_employees']
+                                if location['payroll_summary']['total_employees'] > 0 else 0, 2
+                            )
+                        })
+            
+            # Prepare response data
+            response_data = {
+                'success': True,
+                'metadata': metadata,
+                'company_totals': company_totals_formatted,
+                'location_summaries': location_data,
+                'location_insights': location_insights
+            }
+            
+            # Log successful retrieval
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayrollRecord',
+                record_id='location_wise_payroll_summary_success',
+                changes={
+                    'company_id': company_id,
+                    'locations_processed': len(location_data),
+                    'company_totals': company_totals_formatted,
+                    'filters_applied': metadata['filters_applied']
+                }
+            )
+            
+            return Response(response_data, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            # Log failure
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayrollRecord',
+                record_id='location_wise_payroll_summary_failed',
+                changes={
+                    'error': str(e),
+                    'filters_applied': {
+                        'company_id': request.query_params.get('company'),
+                        'payroll_run_id': request.query_params.get('payroll_run'),
+                        'start_date': request.query_params.get('start_date'),
+                        'end_date': request.query_params.get('end_date'),
+                        'status_filter': request.query_params.get('status'),
+                        'include_inactive_locations': request.query_params.get('include_inactive_locations', 'false'),
+                    }
+                }
+            )
+            
+            return Response(
+                {"error": f"Failed to retrieve location-wise payroll summary: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     
