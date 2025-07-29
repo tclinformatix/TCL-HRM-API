@@ -313,9 +313,9 @@ employee_loan_routes = [
     path('summary/', EmployeeLoanViewSet.as_view({'get': 'loan_summary'}), name='employee-loan-summary'),
 
     #employee loan requests
-    path('my-loans',MyLoanViewSet.as_view({'get':'my_loans'}),name='my-loans'),
-    path('my-pending-requests',MyLoanViewSet.as_view({'get','my_pending_requests'}),name='my-pending-requests'),
-    path('request-loan',MyLoanViewSet.as_view({'post':'request_loan'}),name='request-loan'),
+    path('my-loans/',MyLoanViewSet.as_view({'get':'my_loans'}),name='my-loans'),
+    path('pending-requests/',MyLoanViewSet.as_view({'get','pending_requests'}),name='pending-requests'),
+    path('request-loan/',MyLoanViewSet.as_view({'post':'request_loan'}),name='request-loan'),
     path('<int:pk>/update-loan-request/',MyLoanViewSet.as_view({'put':'update_loan_request'}),name='update-loan-request'),
     path('<int:pk>/cancel-loan-request/',MyLoanViewSet.as_view({'delete':'cancel_loan_request'}),name='cancel-loan-request')
 ]
