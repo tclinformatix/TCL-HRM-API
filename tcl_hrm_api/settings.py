@@ -35,7 +35,7 @@ if project_environment == 'development':
     
 elif project_environment == 'production':
     DEBUG = False
-    ALLOWED_HOSTS = ['147.79.66.31','api.tclhrm.com','https://api.tclhrm.com','http://api.tclhrm.com']
+    ALLOWED_HOSTS = ['147.79.66.31','hrm-api.tclinformatix.com','https://hrm-api.tclinformatix.com','http://hrm-api.tclinformatix.com']
 
 elif project_environment == 'test':
     DEBUG = True
@@ -116,7 +116,7 @@ elif project_environment=='test':
     ]
 elif project_environment == 'production':
     CORS_ALLOWED_ORIGINS = [
-        "http://localhost:2186",  # React frontend domain
+        "https://hrm.tclinformatix.com"
     ]
 
 # CORS Settings
@@ -307,7 +307,7 @@ if project_environment=='development' or 'test':
     ]
 elif project_environment=='production':
     CSRF_TRUSTED_ORIGINS = [
-    'http://localhost:2186',
+    'https://hrm.tclinformatix.com',
 
     ]
 
@@ -390,5 +390,3 @@ FIREBASE_CONFIG = {
     "auth_provider_x509_cert_url": os.environ.get('AUTH_PROVIDER_X509_CERT_URL'),
     "client_x509_cert_url": os.environ.get('CLIENT_X509_CERT_URL', '')
 }
-
-ALLOWED_HOSTS = ['localhost', '127.0.0.1', '192.168.11.62', '*']

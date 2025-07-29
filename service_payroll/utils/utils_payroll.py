@@ -859,8 +859,10 @@ class PayrollUtils:
         else:
             bonus_records = BonusRecord.objects.filter(
                 employee=employee,
-                bonus_date__range=[pay_period.start_date, pay_period.end_date],
                 status='APPROVED'
+            ).filter(
+                Q(pay_period= pay_period) |
+                Q(pay_period__isnull=True, bonus_date__range=[pay_period.start_date,pay_period.end_date])
             ).filter(tax_filter).select_related('bonus_type')
 
 

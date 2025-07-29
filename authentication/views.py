@@ -19,6 +19,7 @@ from rest_framework.permissions import IsAuthenticated
 from employee.models import EmployeeBasicInformation
 from employee.serializers import EmployeeDetailSerializer
 import os
+from notification.service import notification_service
 User=get_user_model()
 
 class SignupView(views.APIView):
@@ -108,7 +109,11 @@ class SignupView(views.APIView):
             
             # Log the signup action
             self._log_authentication(user, 'SIGNUP')
-            
+
+            notification = notification_service.create_notification(title=f"Hi, {user.username}",description="Let's get to work before it's too late :D",
+                                                                    link="",company=employee.employee_company)
+            notification_service.send_to_user(notification,user)
+
             return Response({
                 'user_id': user.id,
                 'message': 'Account created. Please verify your email.'
@@ -1031,7 +1036,7 @@ class AuthenticatedUser(AuditLogMixin, viewsets.ViewSet):
                 })
             
             employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
-            serializer = EmployeeDetailSerializer(employee)
+            serializer = EmployeeDetailSerializer(employee,context={'request': request})
             return Response(serializer.data)
 
         else:

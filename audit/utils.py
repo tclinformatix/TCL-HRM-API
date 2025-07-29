@@ -26,6 +26,7 @@ class AuditLogMixin:
             model_name: Name of the model being operated on
             record_id: ID or identifier of the record
             changes: Dictionary of changes made (for CREATE/UPDATE/DELETE)
+            operation: Optional description of the operation performed
         """
         try:
             # Get user from request

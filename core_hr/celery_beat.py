@@ -15,10 +15,10 @@ def setup_document_reminder_schedule():
 
     task_name = "document_reminders"
 
-    # Schedule to run every minute
+    # Schedule to run every four hours
     schedule, _ = CrontabSchedule.objects.get_or_create(
-        minute='*',
-        hour='*',
+        minute='0',
+        hour='11',
         day_of_month='*',
         month_of_year='*',
         day_of_week='*',
@@ -36,3 +36,12 @@ def setup_document_reminder_schedule():
     )
     print("Document 2-minute reminder schedule created")
     logger.info("Scheduled document 2-minute reminders to run every minute")
+
+if __name__ == "__main__":
+    import django
+    import os
+    os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'tcl_hrm_api.settings')
+    django.setup()
+    
+    setup_document_reminder_schedule()
+    print("Setup completed!")

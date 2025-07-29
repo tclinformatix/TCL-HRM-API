@@ -5,7 +5,7 @@ from .models import AuthenticationLog,HRMUser
 
 @admin.register(HRMUser)
 class HRMUserAdmin(admin.ModelAdmin):
-    list_display = ('username', 'email', 'is_staff', 'is_active', 'is_verified')
+    list_display = ('id','username', 'email', 'is_staff', 'is_active', 'is_verified')
     search_fields = ('username', 'email')
     list_filter = ('is_staff', 'is_active', 'is_verified')
     ordering = ('username',)

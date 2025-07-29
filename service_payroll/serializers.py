@@ -45,6 +45,7 @@ class PayrollSettingsSerializer(serializers.ModelSerializer):
             'exemption_type',
             'exemption_amount',
             'company_tax_percentage',
+            'rebate_percentage',
             'created_at',
             'updated_at'
         ]
@@ -132,6 +133,7 @@ class PayrollSettingsListSerializer(serializers.ModelSerializer):
             'exemption_type',
             'exemption_amount',
             'company_tax_percentage',
+            'rebate_percentage',
             'created_at',
             'updated_at'
         ]
@@ -969,6 +971,20 @@ class EmployeeAllowanceSerializer(serializers.ModelSerializer):
             'amount', 'effective_from', 'effective_to', 'is_active', 'remarks',
             'created_at', 'updated_at'
         ]
+
+    def to_internal_value(self, data):
+        """Convert empty strings to None for nullable date fields"""
+        # Handle effective_to empty string
+        if 'effective_to' in data and data['effective_to'] == '':
+            data = data.copy()  # Don't modify original data
+            data['effective_to'] = None
+            
+        # Handle amount empty string  
+        if 'amount' in data and data['amount'] == '':
+            data = data.copy()
+            data['amount'] = None
+            
+        return super().to_internal_value(data)
     
     def get_employee_full_name(self, obj):
         parts = [
@@ -989,7 +1005,7 @@ class EmployeeAllowanceSerializer(serializers.ModelSerializer):
                 "Effective to date cannot be before effective from date."
             )
 
-        if amount < 0:
+        if amount and amount < 0:
             raise serializers.ValidationError(
                 "Amount cannot be less than 0"
             )
@@ -1031,6 +1047,20 @@ class EmployeeDeductionSerializer(serializers.ModelSerializer):
             'amount', 'max_deduction_amount', 'effective_from', 'effective_to', 'is_active', 'remarks',
             'created_at', 'updated_at'
         ]
+
+    def to_internal_value(self, data):
+        """Convert empty strings to None for nullable date fields"""
+        # Handle effective_to empty string
+        if 'effective_to' in data and data['effective_to'] == '':
+            data = data.copy()  # Don't modify original data
+            data['effective_to'] = None
+            
+        # Handle amount empty string  
+        if 'amount' in data and data['amount'] == '':
+            data = data.copy()
+            data['amount'] = None
+            
+        return super().to_internal_value(data)
     
     def get_employee_full_name(self, obj):
         parts = [
