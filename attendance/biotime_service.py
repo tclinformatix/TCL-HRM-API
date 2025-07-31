@@ -661,8 +661,8 @@ class BiotimeService:
                 working_hours = net_working_minutes / 60
 
                 # Calculate overtime (only if not live calculation for current date)
+                overtime_hours = 0
                 if attendance_settings.overtime_enabled:
-                    overtime_hours = 0
                     if attendance_date != current_date or any(session.get('out') for session in work_sessions if session.get('out') != timezone.now()):
                         overtime_hours = max(0, working_hours - standard_work_hours)
 
@@ -678,6 +678,7 @@ class BiotimeService:
             else:
                 break_minutes = 0
                 working_hours = total_working_minutes / 60
+                overtime_hours = 0
                 if attendance_settings.overtime_enabled:
                     overtime_hours = total_working_minutes / 60
                     overtime_type,created = OvertimeType.objects.get_or_create(
