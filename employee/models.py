@@ -95,7 +95,6 @@ class EmployeeBasicInformation(models.Model):
     )
     employee_photo = ResizedImageField(
         upload_to=getEmployeePicturePath,
-        default='default.jpg',
         null=True,
         blank=True,
         verbose_name="Employee Photo"
