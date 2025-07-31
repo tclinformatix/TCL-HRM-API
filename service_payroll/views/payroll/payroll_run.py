@@ -1811,6 +1811,565 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Failed to retrieve location-wise payroll summary: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+        
+    @action(detail=False, methods=['get'])
+    def get_tax_report_by_location(self, request):
+        """
+        Generate tax report showing tax deductions by location and payroll run for a company
+        
+        Query Parameters:
+        - company: Company ID (required)
+        - locations: Comma-separated location IDs (optional)
+        - payroll_run: Payroll run ID (optional)
+        - start_date: Start date for filtering (YYYY-MM-DD)
+        - end_date: End date for filtering (YYYY-MM-DD)
+        - status: Payroll run status filter (optional)
+        - employee_id: Specific employee ID (optional)
+        - department: Department ID filter (optional)
+        - min_tax_amount: Minimum tax amount filter (optional)
+        - export_format: csv, excel, pdf (optional)
+        """
+        
+        try:
+            # Get query parameters
+            company_id = request.query_params.get('company')
+            location_ids = request.query_params.get('locations', '').split(',') if request.query_params.get('locations') else []
+            payroll_run_id = request.query_params.get('payroll_run')
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+            status_filter = request.query_params.get('status')
+            employee_id = request.query_params.get('employee_id')
+            department_id = request.query_params.get('department')
+            min_tax_amount = request.query_params.get('min_tax_amount')
+            export_format = request.query_params.get('export_format', '').lower()
+            
+            # Validate required parameters
+            if not company_id:
+                return Response(
+                    {"error": "company parameter is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Log the request
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayrollRecord',
+                record_id='tax_report_by_location',
+                changes={
+                    'company_id': company_id,
+                    'location_ids': location_ids,
+                    'payroll_run_id': payroll_run_id,
+                    'start_date': start_date,
+                    'end_date': end_date,
+                    'status_filter': status_filter,
+                    'employee_id': employee_id,
+                    'department_id': department_id,
+                    'min_tax_amount': min_tax_amount,
+                    'export_format': export_format,
+                }
+            )
+            
+            # Get user's accessible companies and locations
+            companies, user_locations = PrivateUserData._get_user_company_and_location(request)
+            
+            # Validate company access
+            try:
+                company = Company.objects.get(id=company_id)
+                if company not in companies:
+                    return Response(
+                        {"error": "You don't have access to this company"},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+            except Company.DoesNotExist:
+                return Response(
+                    {"error": "Company not found"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Get accessible locations for the company
+            accessible_location_ids = [loc.id for loc in user_locations if loc.company_id == int(company_id)]
+            
+            if location_ids and location_ids[0]:  # Specific locations requested
+                try:
+                    location_ids = [int(lid) for lid in location_ids if lid.strip()]
+                    # Check if user has access to these locations
+                    for loc_id in location_ids:
+                        if loc_id not in accessible_location_ids:
+                            location = CompanyLocation.objects.get(id=loc_id)
+                            return Response(
+                                {"error": f"You don't have access to location: {location.name}"},
+                                status=status.HTTP_403_FORBIDDEN
+                            )
+                    target_locations = CompanyLocation.objects.filter(
+                        company=company,
+                        id__in=location_ids
+                    )
+                except (ValueError, CompanyLocation.DoesNotExist):
+                    return Response(
+                        {"error": "Invalid location IDs"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            else:
+                # All accessible locations for the company
+                target_locations = CompanyLocation.objects.filter(
+                    company=company,
+                    id__in=accessible_location_ids
+                )
+            
+            if not target_locations.exists():
+                return Response(
+                    {"error": "No accessible locations found for this company"},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            
+            # Build payroll records query
+            query = Q(employee__employee_company=company)
+            query &= Q(employee__employee_working_location__in=target_locations)
+            query &= Q(tax_deductions__gt=0)  # Only records with tax deductions
+            
+            # Filter by specific payroll run if provided
+            if payroll_run_id:
+                try:
+                    payroll_run = PayrollRun.objects.get(id=payroll_run_id, company=company)
+                    query &= Q(payroll_run=payroll_run)
+                except PayrollRun.DoesNotExist:
+                    return Response(
+                        {"error": "Payroll run not found for this company"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+            
+            # Filter by payroll run status if provided
+            if status_filter:
+                query &= Q(payroll_run__status=status_filter)
+            
+            # Filter by specific employee if provided
+            if employee_id:
+                query &= Q(employee__employee_id=employee_id)
+            
+            # Filter by department if provided
+            if department_id:
+                try:
+                    department = CompanyDepartment.objects.get(id=department_id)
+                    query &= Q(employee__employee_department=department)
+                except CompanyDepartment.DoesNotExist:
+                    return Response(
+                        {"error": "Department not found"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+            
+            # Filter by minimum tax amount if provided
+            if min_tax_amount:
+                try:
+                    min_amount = Decimal(min_tax_amount)
+                    query &= Q(tax_deductions__gte=min_amount)
+                except (ValueError, InvalidOperation):
+                    return Response(
+                        {"error": "Invalid min_tax_amount format"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Filter by date range if provided
+            if start_date:
+                try:
+                    start_date_obj = datetime.strptime(start_date, '%Y-%m-%d').date()
+                    query &= Q(payroll_run__pay_period__start_date__gte=start_date_obj)
+                except ValueError:
+                    return Response(
+                        {"error": "Invalid start_date format. Use YYYY-MM-DD"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            if end_date:
+                try:
+                    end_date_obj = datetime.strptime(end_date, '%Y-%m-%d').date()
+                    query &= Q(payroll_run__pay_period__end_date__lte=end_date_obj)
+                except ValueError:
+                    return Response(
+                        {"error": "Invalid end_date format. Use YYYY-MM-DD"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Get payroll records with tax deductions
+            payroll_records = PayrollRecord.objects.filter(query).select_related(
+                'employee',
+                'employee__employee_company',
+                'employee__employee_working_location',
+                'employee__employee_department',
+                'employee__employee_designation',
+                'payroll_run',
+                'payroll_run__pay_period'
+            ).prefetch_related(
+                'line_items'
+            ).order_by(
+                'employee__employee_working_location__name',
+                'payroll_run__pay_period__start_date',
+                'payroll_run__run_name',
+                'employee__employee_id'
+            )
+            
+            if not payroll_records.exists():
+                return Response(
+                    {"error": "No tax deduction records found with the given filters"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Group data by location and payroll run
+            location_tax_data = {}
+            
+            # Initialize company totals
+            company_totals = {
+                'total_employees_with_tax': 0,
+                'total_tax_deducted': Decimal('0.00'),
+                'total_income_tax': Decimal('0.00'),
+                'total_other_taxes': Decimal('0.00'),
+                'total_payroll_runs': set(),
+                'total_locations': set(),
+                'total_records': 0
+            }
+            
+            # Process each payroll record
+            for record in payroll_records:
+                location_id = record.employee.employee_working_location.id
+                location_name = record.employee.employee_working_location.name
+                payroll_run_id = record.payroll_run.id
+                payroll_run_name = record.payroll_run.run_name
+                
+                # Initialize location if not exists
+                if location_id not in location_tax_data:
+                    location_tax_data[location_id] = {
+                        'location_info': {
+                            'id': location_id,
+                            'name': location_name,
+                            'type': record.employee.employee_working_location.get_location_type_display(),
+                            'address': f"{record.employee.employee_working_location.address_line1}, {record.employee.employee_working_location.city}, {record.employee.employee_working_location.country}"
+                        },
+                        'payroll_runs': {},
+                        'location_totals': {
+                            'total_employees_with_tax': set(),
+                            'total_tax_deducted': Decimal('0.00'),
+                            'total_income_tax': Decimal('0.00'),
+                            'total_other_taxes': Decimal('0.00'),
+                            'total_payroll_runs': set(),
+                            'total_records': 0
+                        }
+                    }
+                
+                # Initialize payroll run if not exists
+                if payroll_run_id not in location_tax_data[location_id]['payroll_runs']:
+                    location_tax_data[location_id]['payroll_runs'][payroll_run_id] = {
+                        'payroll_run_info': {
+                            'id': payroll_run_id,
+                            'name': payroll_run_name,
+                            'status': record.payroll_run.status,
+                            'pay_period': {
+                                'id': record.payroll_run.pay_period.id if record.payroll_run.pay_period else None,
+                                'name': record.payroll_run.pay_period.period_name if record.payroll_run.pay_period else '',
+                                'start_date': record.payroll_run.pay_period.start_date.strftime('%Y-%m-%d') if record.payroll_run.pay_period else '',
+                                'end_date': record.payroll_run.pay_period.end_date.strftime('%Y-%m-%d') if record.payroll_run.pay_period else '',
+                                'payment_date': record.payroll_run.pay_period.payment_date.strftime('%Y-%m-%d') if record.payroll_run.pay_period else ''
+                            }
+                        },
+                        'employees': [],
+                        'payroll_run_totals': {
+                            'total_employees_with_tax': 0,
+                            'total_tax_deducted': Decimal('0.00'),
+                            'total_income_tax': Decimal('0.00'),
+                            'total_other_taxes': Decimal('0.00'),
+                            'total_records': 0
+                        }
+                    }
+                
+                # Get detailed tax breakdown from line items
+                tax_line_items = record.line_items.filter(line_item_type='TAX')
+                tax_breakdown = []
+                income_tax_total = Decimal('0.00')
+                other_tax_total = Decimal('0.00')
+                
+                for tax_item in tax_line_items:
+                    tax_detail = {
+                        'description': tax_item.description,
+                        'amount': float(tax_item.amount),
+                        'deduction_type': tax_item.deduction_type.deduction_name if tax_item.deduction_type else 'Tax Deduction'
+                    }
+                    tax_breakdown.append(tax_detail)
+                    
+                    # Categorize taxes (simple categorization - can be enhanced)
+                    if 'income' in tax_item.description.lower() or 'salary' in tax_item.description.lower():
+                        income_tax_total += tax_item.amount
+                    else:
+                        other_tax_total += tax_item.amount
+                
+                # If no line items found, treat all tax_deductions as income tax
+                if not tax_breakdown and record.tax_deductions > 0:
+                    tax_breakdown.append({
+                        'description': 'Income Tax',
+                        'amount': float(record.tax_deductions),
+                        'deduction_type': 'Income Tax'
+                    })
+                    income_tax_total = Decimal(str(record.tax_deductions))
+                
+                # Employee information
+                employee_name = f"{record.employee.employee_first_name or ''} {record.employee.employee_last_name or ''}".strip()
+                
+                employee_tax_record = {
+                    'employee_id': record.employee.employee_id,
+                    'employee_name': employee_name,
+                    'department': {
+                        'id': record.employee.employee_department.id if record.employee.employee_department else None,
+                        'name': record.employee.employee_department.name if record.employee.employee_department else ''
+                    },
+                    'designation': {
+                        'id': record.employee.employee_designation.id if record.employee.employee_designation else None,
+                        'title': record.employee.employee_designation.title if record.employee.employee_designation else ''
+                    },
+                    'salary_info': {
+                        'gross_salary': float(record.gross_salary or 0),
+                        'net_salary': float(record.net_salary or 0),
+                        'total_deductions': float(record.total_deductions or 0)
+                    },
+                    'tax_details': {
+                        'total_tax_deducted': float(record.tax_deductions or 0),
+                        'income_tax': float(income_tax_total),
+                        'other_taxes': float(other_tax_total),
+                        'tax_breakdown': tax_breakdown
+                    },
+                    'payment_info': {
+                        'is_paid': record.is_paid,
+                        'payment_date': record.payment_date.strftime('%Y-%m-%d') if record.payment_date else None
+                    },
+                    'record_info': {
+                        'created_at': record.created_at.strftime('%Y-%m-%d %H:%M:%S') if record.created_at else '',
+                        'payroll_record_id': record.id
+                    }
+                }
+                
+                # Add employee to payroll run
+                location_tax_data[location_id]['payroll_runs'][payroll_run_id]['employees'].append(employee_tax_record)
+                
+                # Update payroll run totals
+                run_totals = location_tax_data[location_id]['payroll_runs'][payroll_run_id]['payroll_run_totals']
+                run_totals['total_employees_with_tax'] += 1
+                run_totals['total_tax_deducted'] += Decimal(str(record.tax_deductions or 0))
+                run_totals['total_income_tax'] += income_tax_total
+                run_totals['total_other_taxes'] += other_tax_total
+                run_totals['total_records'] += 1
+                
+                # Update location totals
+                loc_totals = location_tax_data[location_id]['location_totals']
+                loc_totals['total_employees_with_tax'].add(record.employee.employee_id)
+                loc_totals['total_tax_deducted'] += Decimal(str(record.tax_deductions or 0))
+                loc_totals['total_income_tax'] += income_tax_total
+                loc_totals['total_other_taxes'] += other_tax_total
+                loc_totals['total_payroll_runs'].add(payroll_run_id)
+                loc_totals['total_records'] += 1
+                
+                # Update company totals
+                company_totals['total_tax_deducted'] += Decimal(str(record.tax_deductions or 0))
+                company_totals['total_income_tax'] += income_tax_total
+                company_totals['total_other_taxes'] += other_tax_total
+                company_totals['total_payroll_runs'].add(payroll_run_id)
+                company_totals['total_locations'].add(location_id)
+                company_totals['total_records'] += 1
+            
+            # Convert sets to counts and format data for response
+            formatted_location_data = []
+            unique_employees_company_wide = set()
+            
+            for location_id, location_data in location_tax_data.items():
+                # Convert payroll runs dict to list and format
+                formatted_payroll_runs = []
+                for run_id, run_data in location_data['payroll_runs'].items():
+                    # Format payroll run totals
+                    run_totals = run_data['payroll_run_totals']
+                    formatted_run_totals = {
+                        'total_employees_with_tax': run_totals['total_employees_with_tax'],
+                        'total_tax_deducted': float(run_totals['total_tax_deducted']),
+                        'total_income_tax': float(run_totals['total_income_tax']),
+                        'total_other_taxes': float(run_totals['total_other_taxes']),
+                        'total_records': run_totals['total_records']
+                    }
+                    
+                    formatted_payroll_runs.append({
+                        'payroll_run_info': run_data['payroll_run_info'],
+                        'employees': run_data['employees'],
+                        'payroll_run_totals': formatted_run_totals
+                    })
+                
+                # Format location totals
+                loc_totals = location_data['location_totals']
+                unique_employees_company_wide.update(loc_totals['total_employees_with_tax'])
+                
+                formatted_location_totals = {
+                    'total_employees_with_tax': len(loc_totals['total_employees_with_tax']),
+                    'total_tax_deducted': float(loc_totals['total_tax_deducted']),
+                    'total_income_tax': float(loc_totals['total_income_tax']),
+                    'total_other_taxes': float(loc_totals['total_other_taxes']),
+                    'total_payroll_runs': len(loc_totals['total_payroll_runs']),
+                    'total_records': loc_totals['total_records']
+                }
+                
+                formatted_location_data.append({
+                    'location_info': location_data['location_info'],
+                    'payroll_runs': formatted_payroll_runs,
+                    'location_totals': formatted_location_totals
+                })
+            
+            # Format company totals
+            company_totals['total_employees_with_tax'] = len(unique_employees_company_wide)
+            
+            formatted_company_totals = {
+                'total_employees_with_tax': company_totals['total_employees_with_tax'],
+                'total_tax_deducted': float(company_totals['total_tax_deducted']),
+                'total_income_tax': float(company_totals['total_income_tax']),
+                'total_other_taxes': float(company_totals['total_other_taxes']),
+                'total_payroll_runs': len(company_totals['total_payroll_runs']),
+                'total_locations': len(company_totals['total_locations']),
+                'total_records': company_totals['total_records']
+            }
+            
+            # Get additional metadata
+            metadata = {
+                'company': {
+                    'id': company.id,
+                    'name': company.name,
+                    'short_name': company.short_name or ''
+                },
+                'filters_applied': {
+                    'company_id': company_id,
+                    'location_ids': location_ids if location_ids and location_ids[0] else [],
+                    'payroll_run_id': payroll_run_id,
+                    'start_date': start_date,
+                    'end_date': end_date,
+                    'status_filter': status_filter,
+                    'employee_id': employee_id,
+                    'department_id': department_id,
+                    'min_tax_amount': min_tax_amount,
+                },
+                'generated_at': timezone.now().strftime('%Y-%m-%d %H:%M:%S'),
+                'report_type': 'Tax Deduction Report by Location and Payroll Run'
+            }
+            
+            # Prepare response data
+            response_data = {
+                'success': True,
+                'metadata': metadata,
+                'company_totals': formatted_company_totals,
+                'locations': formatted_location_data
+            }
+            
+            # Handle export formats if requested
+            if export_format in ['csv', 'excel', 'pdf']:
+                return self._export_tax_report(response_data, export_format, company.name)
+            
+            # Log successful retrieval
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayrollRecord',
+                record_id='tax_report_by_location_success',
+                changes={
+                    'company_id': company_id,
+                    'locations_processed': len(formatted_location_data),
+                    'company_totals': formatted_company_totals,
+                    'filters_applied': metadata['filters_applied']
+                }
+            )
+            
+            return Response(response_data, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            
+            # Log failure
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayrollRecord',
+                record_id='tax_report_by_location_failed',
+                changes={
+                    'error': str(e),
+                    'filters_applied': {
+                        'company_id': request.query_params.get('company'),
+                        'location_ids': request.query_params.get('locations', '').split(',') if request.query_params.get('locations') else [],
+                        'payroll_run_id': request.query_params.get('payroll_run'),
+                        'start_date': request.query_params.get('start_date'),
+                        'end_date': request.query_params.get('end_date'),
+                        'status_filter': request.query_params.get('status'),
+                        'employee_id': request.query_params.get('employee_id'),
+                        'department_id': request.query_params.get('department'),
+                        'min_tax_amount': request.query_params.get('min_tax_amount'),
+                    }
+                }
+            )
+            
+            return Response(
+                {"error": f"Failed to generate tax report: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    def _export_tax_report(self, data, export_format, company_name):
+        """Export tax report in specified format"""
+        try:
+            # Flatten data for export
+            export_data = []
+            
+            for location in data['locations']:
+                location_info = location['location_info']
+                
+                for payroll_run in location['payroll_runs']:
+                    run_info = payroll_run['payroll_run_info']
+                    
+                    for employee in payroll_run['employees']:
+                        # Create a flat record for each employee
+                        for tax_detail in employee['tax_details']['tax_breakdown']:
+                            export_record = {
+                                'Location ID': location_info['id'],
+                                'Location Name': location_info['name'],
+                                'Location Type': location_info['type'],
+                                'Payroll Run ID': run_info['id'],
+                                'Payroll Run Name': run_info['name'],
+                                'Payroll Run Status': run_info['status'],
+                                'Pay Period': run_info['pay_period']['name'],
+                                'Pay Period Start': run_info['pay_period']['start_date'],
+                                'Pay Period End': run_info['pay_period']['end_date'],
+                                'Payment Date': run_info['pay_period']['payment_date'],
+                                'Employee ID': employee['employee_id'],
+                                'Employee Name': employee['employee_name'],
+                                'Department': employee['department']['name'],
+                                'Designation': employee['designation']['title'],
+                                'Gross Salary': employee['salary_info']['gross_salary'],
+                                'Net Salary': employee['salary_info']['net_salary'],
+                                'Total Tax Deducted': employee['tax_details']['total_tax_deducted'],
+                                'Income Tax': employee['tax_details']['income_tax'],
+                                'Other Taxes': employee['tax_details']['other_taxes'],
+                                'Tax Type': tax_detail['deduction_type'],
+                                'Tax Description': tax_detail['description'],
+                                'Tax Amount': tax_detail['amount'],
+                                'Is Paid': 'Yes' if employee['payment_info']['is_paid'] else 'No',
+                                'Payment Date': employee['payment_info']['payment_date'] or '',
+                                'Record Created At': employee['record_info']['created_at']
+                            }
+                            export_data.append(export_record)
+            
+            # Generate filename
+            timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+            filename_base = f"tax_report_{company_name.replace(' ', '_')}_{timestamp}"
+            
+            # Export based on format
+            if export_format == 'csv':
+                return self._export_csv(export_data, filename_base)
+            elif export_format == 'excel':
+                return self._export_excel(export_data, filename_base)
+            elif export_format == 'pdf':
+                return self._export_pdf(export_data, filename_base)
+                
+        except Exception as e:
+            return Response(
+                {"error": f"Export failed: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
     
     def _export_csv(self, data, filename_base):
         """Export data as CSV"""
@@ -1984,6 +2543,831 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return response 
 
+    @action(detail=False, methods=['get'])
+    def compare_payroll_runs(self, request):
+        """
+        Compare payroll runs and provide comprehensive insights on changes, joinings, terminations, and trends
+        
+        Query Parameters:
+        - base_payroll_run: Base payroll run ID for comparison (required)
+        - comparison_runs: Comma-separated comparison payroll run IDs (required)
+        - company: Company ID (optional - will be derived from payroll runs)
+        - include_terminated: Include terminated employees in analysis (default: true)
+        - include_location_analysis: Include location-wise analysis (default: true)
+        - include_department_analysis: Include department-wise analysis (default: true)
+        - export_format: excel, csv (optional - for multi-sheet export)
+        - analysis_type: summary, detailed, or comprehensive (default: comprehensive)
+        """
+        
+        try:
+            # Get query parameters
+            base_payroll_run_id = request.query_params.get('base_payroll_run')
+            comparison_run_ids = request.query_params.get('comparison_runs', '').split(',') if request.query_params.get('comparison_runs') else []
+            company_id = request.query_params.get('company')
+            include_terminated = request.query_params.get('include_terminated', 'true').lower() == 'true'
+            include_location_analysis = request.query_params.get('include_location_analysis', 'true').lower() == 'true'
+            include_department_analysis = request.query_params.get('include_department_analysis', 'true').lower() == 'true'
+            export_format = request.query_params.get('export_format', '').lower()
+            analysis_type = request.query_params.get('analysis_type', 'comprehensive').lower()
+            
+            # Validate required parameters
+            if not base_payroll_run_id:
+                return Response(
+                    {"error": "base_payroll_run parameter is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if not comparison_run_ids or not comparison_run_ids[0]:
+                return Response(
+                    {"error": "comparison_runs parameter is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Log the request
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayrollRecord',
+                record_id='payroll_comparison_analysis',
+                changes={
+                    'base_payroll_run_id': base_payroll_run_id,
+                    'comparison_run_ids': comparison_run_ids,
+                    'company_id': company_id,
+                    'include_terminated': include_terminated,
+                    'include_location_analysis': include_location_analysis,
+                    'include_department_analysis': include_department_analysis,
+                    'export_format': export_format,
+                    'analysis_type': analysis_type,
+                }
+            )
+            
+            # Get user's accessible companies and locations
+            companies, user_locations = PrivateUserData._get_user_company_and_location(request)
+            
+            # Get and validate base payroll run
+            try:
+                base_run = PayrollRun.objects.select_related('company', 'pay_period').get(id=base_payroll_run_id)
+                if base_run.company not in companies:
+                    return Response(
+                        {"error": "You don't have access to the base payroll run's company"},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+            except PayrollRun.DoesNotExist:
+                return Response(
+                    {"error": "Base payroll run not found"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Get and validate comparison payroll runs
+            try:
+                comparison_run_ids = [int(rid) for rid in comparison_run_ids if rid.strip()]
+                comparison_runs = PayrollRun.objects.select_related('company', 'pay_period').filter(
+                    id__in=comparison_run_ids
+                )
+                
+                # Validate access to all comparison runs
+                for run in comparison_runs:
+                    if run.company not in companies:
+                        return Response(
+                            {"error": f"You don't have access to payroll run: {run.run_name}"},
+                            status=status.HTTP_403_FORBIDDEN
+                        )
+                
+                if len(comparison_runs) != len(comparison_run_ids):
+                    return Response(
+                        {"error": "Some comparison payroll runs were not found"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+                    
+            except (ValueError, PayrollRun.DoesNotExist):
+                return Response(
+                    {"error": "Invalid comparison payroll run IDs"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Ensure all runs are from the same company (optional - can be relaxed if cross-company comparison is needed)
+            all_runs = [base_run] + list(comparison_runs)
+            company = base_run.company
+            
+            # Get payroll records for all runs
+            all_run_ids = [base_run.id] + comparison_run_ids
+            
+            payroll_records = PayrollRecord.objects.filter(
+                payroll_run_id__in=all_run_ids
+            ).select_related(
+                'employee',
+                'employee__employee_company',
+                'employee__employee_working_location',
+                'employee__employee_department',
+                'employee__employee_designation',
+                'payroll_run',
+                'payroll_run__pay_period'
+            ).prefetch_related(
+                'line_items'
+            )
+            
+            if not payroll_records.exists():
+                return Response(
+                    {"error": "No payroll records found for the specified runs"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Organize data by payroll run
+            run_data = {}
+            for record in payroll_records:
+                run_id = record.payroll_run.id
+                if run_id not in run_data:
+                    run_data[run_id] = {
+                        'run_info': record.payroll_run,
+                        'employees': {},
+                        'totals': {
+                            'total_employees': 0,
+                            'total_gross_salary': Decimal('0.00'),
+                            'total_net_salary': Decimal('0.00'),
+                            'total_deductions': Decimal('0.00'),
+                            'total_tax_deductions': Decimal('0.00'),
+                            'total_allowances': Decimal('0.00'),
+                            'total_bonuses': Decimal('0.00'),
+                            'total_overtime': Decimal('0.00')
+                        }
+                    }
+                
+                # Store employee data
+                emp_id = record.employee.employee_id
+                run_data[run_id]['employees'][emp_id] = {
+                    'record': record,
+                    'employee_info': {
+                        'id': record.employee.employee_id,
+                        'name': f"{record.employee.employee_first_name or ''} {record.employee.employee_last_name or ''}".strip(),
+                        'department': record.employee.employee_department.name if record.employee.employee_department else '',
+                        'designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
+                        'location': record.employee.employee_working_location.name if record.employee.employee_working_location else ''
+                    },
+                    'salary_data': {
+                        'gross_salary': record.gross_salary or Decimal('0.00'),
+                        'net_salary': record.net_salary or Decimal('0.00'),
+                        'base_salary': record.base_salary or Decimal('0.00'),
+                        'total_deductions': record.total_deductions or Decimal('0.00'),
+                        'tax_deductions': record.tax_deductions or Decimal('0.00'),
+                        'total_allowances': record.total_allowances or Decimal('0.00'),
+                        'total_bonuses': record.total_bonuses or Decimal('0.00'),
+                        'total_overtime': record.total_overtime or Decimal('0.00')
+                    }
+                }
+                
+                # Update run totals
+                totals = run_data[run_id]['totals']
+                totals['total_employees'] += 1
+                totals['total_gross_salary'] += record.gross_salary or Decimal('0.00')
+                totals['total_net_salary'] += record.net_salary or Decimal('0.00')
+                totals['total_deductions'] += record.total_deductions or Decimal('0.00')
+                totals['total_tax_deductions'] += record.tax_deductions or Decimal('0.00')
+                totals['total_allowances'] += record.total_allowances or Decimal('0.00')
+                totals['total_bonuses'] += record.total_bonuses or Decimal('0.00')
+                totals['total_overtime'] += record.total_overtime or Decimal('0.00')
+            
+            # Base run data
+            base_run_data = run_data[base_run.id]
+            base_employees = set(base_run_data['employees'].keys())
+            
+            # ===== ANALYSIS 1: OVERVIEW COMPARISON =====
+            overview_comparison = {
+                'base_run_info': {
+                    'id': base_run.id,
+                    'name': base_run.run_name,
+                    'pay_period': base_run.pay_period.period_name if base_run.pay_period else '',
+                    'status': base_run.status,
+                    'totals': {k: float(v) if isinstance(v, Decimal) else v for k, v in base_run_data['totals'].items()}
+                },
+                'comparison_runs_info': [],
+                'summary_changes': {
+                    'average_employee_count_change': 0,
+                    'average_gross_salary_change': 0.00,
+                    'average_net_salary_change': 0.00,
+                    'total_cost_change': 0.00,
+                    'employee_turnover_rate': 0.00
+                }
+            }
+            
+            # Process each comparison run
+            comparison_summaries = []
+            total_employee_changes = 0
+            total_gross_changes = Decimal('0.00')
+            total_net_changes = Decimal('0.00')
+            total_cost_changes = Decimal('0.00')
+            
+            for comp_run in comparison_runs:
+                comp_run_data = run_data[comp_run.id]
+                comp_employees = set(comp_run_data['employees'].keys())
+                
+                # Calculate changes
+                employee_count_change = comp_run_data['totals']['total_employees'] - base_run_data['totals']['total_employees']
+                gross_salary_change = comp_run_data['totals']['total_gross_salary'] - base_run_data['totals']['total_gross_salary']
+                net_salary_change = comp_run_data['totals']['total_net_salary'] - base_run_data['totals']['total_net_salary']
+                
+                # Calculate percentage changes
+                gross_pct_change = (float(gross_salary_change) / float(base_run_data['totals']['total_gross_salary']) * 100) if base_run_data['totals']['total_gross_salary'] > 0 else 0
+                net_pct_change = (float(net_salary_change) / float(base_run_data['totals']['total_net_salary']) * 100) if base_run_data['totals']['total_net_salary'] > 0 else 0
+                
+                comp_summary = {
+                    'id': comp_run.id,
+                    'name': comp_run.run_name,
+                    'pay_period': comp_run.pay_period.period_name if comp_run.pay_period else '',
+                    'status': comp_run.status,
+                    'totals': {k: float(v) if isinstance(v, Decimal) else v for k, v in comp_run_data['totals'].items()},
+                    'changes_from_base': {
+                        'employee_count_change': employee_count_change,
+                        'gross_salary_change': float(gross_salary_change),
+                        'net_salary_change': float(net_salary_change),
+                        'gross_salary_pct_change': round(gross_pct_change, 2),
+                        'net_salary_pct_change': round(net_pct_change, 2),
+                        'new_employees': len(comp_employees - base_employees),
+                        'departed_employees': len(base_employees - comp_employees),
+                        'retained_employees': len(base_employees & comp_employees)
+                    }
+                }
+                
+                comparison_summaries.append(comp_summary)
+                overview_comparison['comparison_runs_info'].append(comp_summary)
+                
+                # Aggregate for averages
+                total_employee_changes += employee_count_change
+                total_gross_changes += gross_salary_change
+                total_net_changes += net_salary_change
+                total_cost_changes += gross_salary_change
+            
+            # Calculate averages
+            num_comparisons = len(comparison_runs)
+            overview_comparison['summary_changes'] = {
+                'average_employee_count_change': round(total_employee_changes / num_comparisons, 1),
+                'average_gross_salary_change': round(float(total_gross_changes) / num_comparisons, 2),
+                'average_net_salary_change': round(float(total_net_changes) / num_comparisons, 2),
+                'total_cost_change': float(total_cost_changes),
+                'employee_turnover_rate': 0.00  # Will calculate below
+            }
+            
+            # ===== ANALYSIS 2: EMPLOYEE MOVEMENTS =====
+            all_comparison_employees = set()
+            for comp_run in comparison_runs:
+                all_comparison_employees.update(run_data[comp_run.id]['employees'].keys())
+            
+            # New joinings (employees in comparison runs but not in base)
+            new_employees = all_comparison_employees - base_employees
+            # Departures (employees in base but not in any comparison run)
+            departed_employees = base_employees - all_comparison_employees
+            # Retained (employees in both base and at least one comparison run)
+            retained_employees = base_employees & all_comparison_employees
+            
+            employee_movements = {
+                'summary': {
+                    'total_new_joinings': len(new_employees),
+                    'total_departures': len(departed_employees),
+                    'total_retained': len(retained_employees),
+                    'turnover_rate': round((len(new_employees) + len(departed_employees)) / len(base_employees) * 100, 2) if base_employees else 0
+                },
+                'new_joinings': [],
+                'departures': [],
+                'retained_employees': []
+            }
+            
+            # Get details for new employees
+            for emp_id in new_employees:
+                # Find which run(s) this employee appears in
+                appears_in_runs = []
+                emp_details = None
+                
+                for comp_run in comparison_runs:
+                    if emp_id in run_data[comp_run.id]['employees']:
+                        appears_in_runs.append({
+                            'run_id': comp_run.id,
+                            'run_name': comp_run.run_name,
+                            'pay_period': comp_run.pay_period.period_name if comp_run.pay_period else ''
+                        })
+                        if not emp_details:
+                            emp_details = run_data[comp_run.id]['employees'][emp_id]
+                
+                if emp_details:
+                    employee_movements['new_joinings'].append({
+                        'employee_id': emp_id,
+                        'employee_name': emp_details['employee_info']['name'],
+                        'department': emp_details['employee_info']['department'],
+                        'designation': emp_details['employee_info']['designation'],
+                        'location': emp_details['employee_info']['location'],
+                        'appears_in_runs': appears_in_runs,
+                        'latest_salary_info': {k: float(v) if isinstance(v, Decimal) else v for k, v in emp_details['salary_data'].items()}
+                    })
+            
+            # Get details for departed employees
+            for emp_id in departed_employees:
+                emp_details = base_run_data['employees'][emp_id]
+                employee_movements['departures'].append({
+                    'employee_id': emp_id,
+                    'employee_name': emp_details['employee_info']['name'],
+                    'department': emp_details['employee_info']['department'],
+                    'designation': emp_details['employee_info']['designation'],
+                    'location': emp_details['employee_info']['location'],
+                    'last_salary_info': {k: float(v) if isinstance(v, Decimal) else v for k, v in emp_details['salary_data'].items()}
+                })
+            
+            # Update turnover rate in overview
+            overview_comparison['summary_changes']['employee_turnover_rate'] = employee_movements['summary']['turnover_rate']
+            
+            # ===== ANALYSIS 3: SALARY CHANGES =====
+            salary_changes = {
+                'summary': {
+                    'employees_with_increases': 0,
+                    'employees_with_decreases': 0,
+                    'employees_no_change': 0,
+                    'average_increase_amount': 0.00,
+                    'average_decrease_amount': 0.00,
+                    'highest_increase': {'employee_id': '', 'amount': 0.00, 'percentage': 0.00},
+                    'highest_decrease': {'employee_id': '', 'amount': 0.00, 'percentage': 0.00}
+                },
+                'detailed_changes': []
+            }
+            
+            increases = []
+            decreases = []
+            highest_increase = {'employee_id': '', 'amount': 0.00, 'percentage': 0.00}
+            highest_decrease = {'employee_id': '', 'amount': 0.00, 'percentage': 0.00}
+            
+            # Compare salaries for retained employees across all comparison runs
+            for emp_id in retained_employees:
+                base_emp = base_run_data['employees'][emp_id]
+                base_net_salary = base_emp['salary_data']['net_salary']
+                
+                emp_changes = {
+                    'employee_id': emp_id,
+                    'employee_name': base_emp['employee_info']['name'],
+                    'department': base_emp['employee_info']['department'],
+                    'designation': base_emp['employee_info']['designation'],
+                    'base_salary_info': {k: float(v) if isinstance(v, Decimal) else v for k, v in base_emp['salary_data'].items()},
+                    'comparison_changes': []
+                }
+                
+                # Compare with each comparison run
+                for comp_run in comparison_runs:
+                    if emp_id in run_data[comp_run.id]['employees']:
+                        comp_emp = run_data[comp_run.id]['employees'][emp_id]
+                        comp_net_salary = comp_emp['salary_data']['net_salary']
+                        
+                        salary_change = comp_net_salary - base_net_salary
+                        pct_change = (float(salary_change) / float(base_net_salary) * 100) if base_net_salary > 0 else 0
+                        
+                        change_info = {
+                            'run_id': comp_run.id,
+                            'run_name': comp_run.run_name,
+                            'salary_change': float(salary_change),
+                            'percentage_change': round(pct_change, 2),
+                            'new_salary_info': {k: float(v) if isinstance(v, Decimal) else v for k, v in comp_emp['salary_data'].items()}
+                        }
+                        
+                        emp_changes['comparison_changes'].append(change_info)
+                        
+                        # Track for summary statistics
+                        if salary_change > 0:
+                            increases.append(float(salary_change))
+                            if float(salary_change) > highest_increase['amount']:
+                                highest_increase = {
+                                    'employee_id': emp_id,
+                                    'amount': float(salary_change),
+                                    'percentage': round(pct_change, 2)
+                                }
+                        elif salary_change < 0:
+                            decreases.append(abs(float(salary_change)))
+                            if abs(float(salary_change)) > highest_decrease['amount']:
+                                highest_decrease = {
+                                    'employee_id': emp_id,
+                                    'amount': abs(float(salary_change)),
+                                    'percentage': round(abs(pct_change), 2)
+                                }
+                
+                salary_changes['detailed_changes'].append(emp_changes)
+            
+            # Update summary
+            salary_changes['summary'].update({
+                'employees_with_increases': len(increases),
+                'employees_with_decreases': len(decreases),
+                'employees_no_change': len(retained_employees) - len(increases) - len(decreases),
+                'average_increase_amount': round(sum(increases) / len(increases), 2) if increases else 0.00,
+                'average_decrease_amount': round(sum(decreases) / len(decreases), 2) if decreases else 0.00,
+                'highest_increase': highest_increase,
+                'highest_decrease': highest_decrease
+            })
+            
+            # ===== ANALYSIS 4: DEPARTMENT ANALYSIS (if enabled) =====
+            department_analysis = {}
+            if include_department_analysis:
+                dept_data = {}
+                
+                # Aggregate by department for base run
+                for emp_id, emp_data in base_run_data['employees'].items():
+                    dept = emp_data['employee_info']['department'] or 'Unknown'
+                    if dept not in dept_data:
+                        dept_data[dept] = {
+                            'base': {'count': 0, 'total_gross': Decimal('0.00'), 'total_net': Decimal('0.00')},
+                            'comparisons': {}
+                        }
+                    
+                    dept_data[dept]['base']['count'] += 1
+                    dept_data[dept]['base']['total_gross'] += emp_data['salary_data']['gross_salary']
+                    dept_data[dept]['base']['total_net'] += emp_data['salary_data']['net_salary']
+                
+                # Aggregate by department for comparison runs
+                for comp_run in comparison_runs:
+                    comp_run_data = run_data[comp_run.id]
+                    
+                    for emp_id, emp_data in comp_run_data['employees'].items():
+                        dept = emp_data['employee_info']['department'] or 'Unknown'
+                        if dept not in dept_data:
+                            dept_data[dept] = {
+                                'base': {'count': 0, 'total_gross': Decimal('0.00'), 'total_net': Decimal('0.00')},
+                                'comparisons': {}
+                            }
+                        
+                        if comp_run.id not in dept_data[dept]['comparisons']:
+                            dept_data[dept]['comparisons'][comp_run.id] = {
+                                'run_name': comp_run.run_name,
+                                'count': 0,
+                                'total_gross': Decimal('0.00'),
+                                'total_net': Decimal('0.00')
+                            }
+                        
+                        dept_data[dept]['comparisons'][comp_run.id]['count'] += 1
+                        dept_data[dept]['comparisons'][comp_run.id]['total_gross'] += emp_data['salary_data']['gross_salary']
+                        dept_data[dept]['comparisons'][comp_run.id]['total_net'] += emp_data['salary_data']['net_salary']
+                
+                # Format department analysis
+                department_analysis = {
+                    'departments': []
+                }
+                
+                for dept, data in dept_data.items():
+                    dept_analysis = {
+                        'department_name': dept,
+                        'base_metrics': {
+                            'employee_count': data['base']['count'],
+                            'total_gross_salary': float(data['base']['total_gross']),
+                            'total_net_salary': float(data['base']['total_net']),
+                            'average_gross_salary': float(data['base']['total_gross'] / data['base']['count']) if data['base']['count'] > 0 else 0.00
+                        },
+                        'comparison_metrics': []
+                    }
+                    
+                    for run_id, comp_data in data['comparisons'].items():
+                        dept_analysis['comparison_metrics'].append({
+                            'run_id': run_id,
+                            'run_name': comp_data['run_name'],
+                            'employee_count': comp_data['count'],
+                            'total_gross_salary': float(comp_data['total_gross']),
+                            'total_net_salary': float(comp_data['total_net']),
+                            'average_gross_salary': float(comp_data['total_gross'] / comp_data['count']) if comp_data['count'] > 0 else 0.00,
+                            'changes_from_base': {
+                                'employee_count_change': comp_data['count'] - data['base']['count'],
+                                'total_gross_change': float(comp_data['total_gross'] - data['base']['total_gross']),
+                                'total_net_change': float(comp_data['total_net'] - data['base']['total_net']),
+                                'avg_gross_change': float((comp_data['total_gross'] / comp_data['count']) - (data['base']['total_gross'] / data['base']['count'])) if comp_data['count'] > 0 and data['base']['count'] > 0 else 0.00
+                            }
+                        })
+                    
+                    department_analysis['departments'].append(dept_analysis)
+            
+            # ===== ANALYSIS 5: LOCATION ANALYSIS (if enabled) =====
+            location_analysis = {}
+            if include_location_analysis:
+                # Similar structure to department analysis but for locations
+                location_analysis = {'message': 'Location analysis structure similar to department analysis - implement as needed'}
+            
+            # ===== ANALYSIS 6: COST ANALYSIS =====
+            cost_analysis = {
+                'base_costs': {k: float(v) if isinstance(v, Decimal) else v for k, v in base_run_data['totals'].items()},
+                'comparison_costs': [],
+                'cost_trends': {
+                    'gross_salary_trend': [],
+                    'net_salary_trend': [],
+                    'deduction_trend': [],
+                    'tax_trend': []
+                }
+            }
+            
+            for comp_run in comparison_runs:
+                comp_totals = run_data[comp_run.id]['totals']
+                cost_comparison = {
+                    'run_id': comp_run.id,
+                    'run_name': comp_run.run_name,
+                    'costs': {k: float(v) if isinstance(v, Decimal) else v for k, v in comp_totals.items()},
+                    'cost_changes': {
+                        'gross_salary_change': float(comp_totals['total_gross_salary'] - base_run_data['totals']['total_gross_salary']),
+                        'net_salary_change': float(comp_totals['total_net_salary'] - base_run_data['totals']['total_net_salary']),
+                        'deduction_change': float(comp_totals['total_deductions'] - base_run_data['totals']['total_deductions']),
+                        'tax_change': float(comp_totals['total_tax_deductions'] - base_run_data['totals']['total_tax_deductions'])
+                    }
+                }
+                cost_analysis['comparison_costs'].append(cost_comparison)
+                
+                # Add to trends
+                cost_analysis['cost_trends']['gross_salary_trend'].append({
+                    'run_name': comp_run.run_name,
+                    'value': float(comp_totals['total_gross_salary'])
+                })
+                cost_analysis['cost_trends']['net_salary_trend'].append({
+                    'run_name': comp_run.run_name,
+                    'value': float(comp_totals['total_net_salary'])
+                })
+            
+            # Prepare metadata
+            metadata = {
+                'company': {
+                    'id': company.id,
+                    'name': company.name
+                },
+                'analysis_parameters': {
+                    'base_payroll_run_id': base_payroll_run_id,
+                    'comparison_run_ids': comparison_run_ids,
+                    'include_terminated': include_terminated,
+                    'include_location_analysis': include_location_analysis,
+                    'include_department_analysis': include_department_analysis,
+                    'analysis_type': analysis_type
+                },
+                'generated_at': timezone.now().strftime('%Y-%m-%d %H:%M:%S'),
+                'total_runs_analyzed': len(all_runs)
+            }
+            
+            # Prepare response data
+            response_data = {
+                'success': True,
+                'metadata': metadata,
+                'analysis_sheets': {
+                    'overview_comparison': overview_comparison,
+                    'employee_movements': employee_movements,
+                    'salary_changes': salary_changes,
+                    'cost_analysis': cost_analysis
+                }
+            }
+            
+            # Add optional analyses
+            if include_department_analysis:
+                response_data['analysis_sheets']['department_analysis'] = department_analysis
+            
+            if include_location_analysis:
+                response_data['analysis_sheets']['location_analysis'] = location_analysis
+            
+            # Handle export formats if requested
+            if export_format in ['excel', 'csv']:
+                return self._export_comparison_report(response_data, export_format, company.name)
+            
+            # Log successful analysis
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayrollRecord',
+                record_id='payroll_comparison_success',
+                changes={
+                    'base_run_id': base_payroll_run_id,
+                    'comparison_runs': comparison_run_ids,
+                    'analysis_summary': {
+                        'total_employees_analyzed': len(base_employees),
+                        'new_joinings': len(new_employees),
+                        'departures': len(departed_employees),
+                        'salary_increases': len(increases),
+                        'salary_decreases': len(decreases)
+                    }
+                }
+            )
+            
+            return Response(response_data, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            
+            # Log failure
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayrollRecord',
+                record_id='payroll_comparison_failed',
+                changes={
+                    'error': str(e),
+                    'parameters': {
+                        'base_payroll_run_id': request.query_params.get('base_payroll_run'),
+                        'comparison_run_ids': request.query_params.get('comparison_runs', '').split(','),
+                    }
+                }
+            )
+            
+            return Response(
+                {"error": f"Failed to generate payroll comparison analysis: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+
+    def _export_comparison_report(self, data, export_format, company_name):
+        """Export payroll comparison report in specified format with multiple sheets"""
+        try:
+            timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+            filename_base = f"payroll_comparison_{company_name.replace(' ', '_')}_{timestamp}"
+            
+            if export_format == 'excel':
+                return self._export_comparison_excel(data, filename_base)
+            elif export_format == 'csv':
+                return self._export_comparison_csv(data, filename_base)
+                
+        except Exception as e:
+            return Response(
+                {"error": f"Export failed: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    def _export_comparison_excel(self, data, filename_base):
+        """Export to Excel with multiple sheets"""
+        import pandas as pd
+        from io import BytesIO
+        
+        response = HttpResponse(
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        response['Content-Disposition'] = f'attachment; filename="{filename_base}.xlsx"'
+        
+        with pd.ExcelWriter(response, engine='openpyxl') as writer:
+            # Sheet 1: Overview Comparison
+            overview_data = []
+            base_info = data['analysis_sheets']['overview_comparison']['base_run_info']
+            overview_data.append({
+                'Run Type': 'Base Run',
+                'Run ID': base_info['id'],
+                'Run Name': base_info['name'],
+                'Pay Period': base_info['pay_period'],
+                'Status': base_info['status'],
+                'Total Employees': base_info['totals']['total_employees'],
+                'Total Gross Salary': base_info['totals']['total_gross_salary'],
+                'Total Net Salary': base_info['totals']['total_net_salary']
+            })
+            
+            for comp_run in data['analysis_sheets']['overview_comparison']['comparison_runs_info']:
+                overview_data.append({
+                    'Run Type': 'Comparison Run',
+                    'Run ID': comp_run['id'],
+                    'Run Name': comp_run['name'],
+                    'Pay Period': comp_run['pay_period'],
+                    'Status': comp_run['status'],
+                    'Total Employees': comp_run['totals']['total_employees'],
+                    'Total Gross Salary': comp_run['totals']['total_gross_salary'],
+                    'Total Net Salary': comp_run['totals']['total_net_salary'],
+                    'Employee Count Change': comp_run['changes_from_base']['employee_count_change'],
+                    'Gross Salary Change': comp_run['changes_from_base']['gross_salary_change'],
+                    'Net Salary Change': comp_run['changes_from_base']['net_salary_change'],
+                    'New Employees': comp_run['changes_from_base']['new_employees'],
+                    'Departed Employees': comp_run['changes_from_base']['departed_employees']
+                })
+            
+            df_overview = pd.DataFrame(overview_data)
+            df_overview.to_excel(writer, sheet_name='Overview Comparison', index=False)
+            
+            # Sheet 2: Employee Movements
+            movements_data = []
+            
+            # New joinings
+            for emp in data['analysis_sheets']['employee_movements']['new_joinings']:
+                movements_data.append({
+                    'Movement Type': 'New Joining',
+                    'Employee ID': emp['employee_id'],
+                    'Employee Name': emp['employee_name'],
+                    'Department': emp['department'],
+                    'Designation': emp['designation'],
+                    'Location': emp['location'],
+                    'Gross Salary': emp['latest_salary_info']['gross_salary'],
+                    'Net Salary': emp['latest_salary_info']['net_salary']
+                })
+            
+            # Departures
+            for emp in data['analysis_sheets']['employee_movements']['departures']:
+                movements_data.append({
+                    'Movement Type': 'Departure',
+                    'Employee ID': emp['employee_id'],
+                    'Employee Name': emp['employee_name'],
+                    'Department': emp['department'],
+                    'Designation': emp['designation'],
+                    'Location': emp['location'],
+                    'Gross Salary': emp['last_salary_info']['gross_salary'],
+                    'Net Salary': emp['last_salary_info']['net_salary']
+                })
+            
+            if movements_data:
+                df_movements = pd.DataFrame(movements_data)
+                df_movements.to_excel(writer, sheet_name='Employee Movements', index=False)
+            
+            # Sheet 3: Salary Changes
+            salary_changes_data = []
+            for emp in data['analysis_sheets']['salary_changes']['detailed_changes']:
+                for change in emp['comparison_changes']:
+                    salary_changes_data.append({
+                        'Employee ID': emp['employee_id'],
+                        'Employee Name': emp['employee_name'],
+                        'Department': emp['department'],
+                        'Designation': emp['designation'],
+                        'Comparison Run': change['run_name'],
+                        'Base Net Salary': emp['base_salary_info']['net_salary'],
+                        'New Net Salary': change['new_salary_info']['net_salary'],
+                        'Salary Change': change['salary_change'],
+                        'Percentage Change': change['percentage_change']
+                    })
+            
+            if salary_changes_data:
+                df_salary_changes = pd.DataFrame(salary_changes_data)
+                df_salary_changes.to_excel(writer, sheet_name='Salary Changes', index=False)
+            
+            # Sheet 4: Cost Analysis
+            cost_data = []
+            base_costs = data['analysis_sheets']['cost_analysis']['base_costs']
+            cost_data.append({
+                'Run Type': 'Base Run',
+                'Total Employees': base_costs['total_employees'],
+                'Total Gross Salary': base_costs['total_gross_salary'],
+                'Total Net Salary': base_costs['total_net_salary'],
+                'Total Deductions': base_costs['total_deductions'],
+                'Total Tax Deductions': base_costs['total_tax_deductions'],
+                'Total Allowances': base_costs['total_allowances'],
+                'Total Bonuses': base_costs['total_bonuses']
+            })
+            
+            for comp_cost in data['analysis_sheets']['cost_analysis']['comparison_costs']:
+                cost_data.append({
+                    'Run Type': 'Comparison Run',
+                    'Run Name': comp_cost['run_name'],
+                    'Total Employees': comp_cost['costs']['total_employees'],
+                    'Total Gross Salary': comp_cost['costs']['total_gross_salary'],
+                    'Total Net Salary': comp_cost['costs']['total_net_salary'],
+                    'Total Deductions': comp_cost['costs']['total_deductions'],
+                    'Total Tax Deductions': comp_cost['costs']['total_tax_deductions'],
+                    'Total Allowances': comp_cost['costs']['total_allowances'],
+                    'Total Bonuses': comp_cost['costs']['total_bonuses'],
+                    'Gross Salary Change': comp_cost['cost_changes']['gross_salary_change'],
+                    'Net Salary Change': comp_cost['cost_changes']['net_salary_change'],
+                    'Deduction Change': comp_cost['cost_changes']['deduction_change'],
+                    'Tax Change': comp_cost['cost_changes']['tax_change']
+                })
+            
+            df_costs = pd.DataFrame(cost_data)
+            df_costs.to_excel(writer, sheet_name='Cost Analysis', index=False)
+            
+            # Sheet 5: Department Analysis (if available)
+            if 'department_analysis' in data['analysis_sheets']:
+                dept_data = []
+                for dept in data['analysis_sheets']['department_analysis']['departments']:
+                    base_metrics = dept['base_metrics']
+                    dept_row = {
+                        'Department': dept['department_name'],
+                        'Base Employee Count': base_metrics['employee_count'],
+                        'Base Total Gross': base_metrics['total_gross_salary'],
+                        'Base Average Gross': base_metrics['average_gross_salary']
+                    }
+                    
+                    # Add comparison metrics
+                    for comp_metric in dept['comparison_metrics']:
+                        prefix = f"{comp_metric['run_name']}_"
+                        dept_row.update({
+                            f"{prefix}Employee Count": comp_metric['employee_count'],
+                            f"{prefix}Total Gross": comp_metric['total_gross_salary'],
+                            f"{prefix}Average Gross": comp_metric['average_gross_salary'],
+                            f"{prefix}Count Change": comp_metric['changes_from_base']['employee_count_change'],
+                            f"{prefix}Gross Change": comp_metric['changes_from_base']['total_gross_change']
+                        })
+                    
+                    dept_data.append(dept_row)
+                
+                if dept_data:
+                    df_dept = pd.DataFrame(dept_data)
+                    df_dept.to_excel(writer, sheet_name='Department Analysis', index=False)
+        
+        return response
+
+    def _export_comparison_csv(self, data, filename_base):
+        """Export comparison as CSV (flattened data)"""
+        # For CSV, we'll create a comprehensive flat structure
+        export_data = []
+        
+        # Add overview data
+        base_info = data['analysis_sheets']['overview_comparison']['base_run_info']
+        for comp_run in data['analysis_sheets']['overview_comparison']['comparison_runs_info']:
+            export_data.append({
+                'Analysis Type': 'Overview Comparison',
+                'Base Run Name': base_info['name'],
+                'Comparison Run Name': comp_run['name'],
+                'Employee Count Change': comp_run['changes_from_base']['employee_count_change'],
+                'Gross Salary Change': comp_run['changes_from_base']['gross_salary_change'],
+                'Net Salary Change': comp_run['changes_from_base']['net_salary_change'],
+                'New Employees': comp_run['changes_from_base']['new_employees'],
+                'Departed Employees': comp_run['changes_from_base']['departed_employees']
+            })
+        
+        df = pd.DataFrame(export_data)
+        
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = f'attachment; filename="{filename_base}.csv"'
+        df.to_csv(response, index=False)
+        
+        return response
 
 
 
