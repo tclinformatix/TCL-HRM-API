@@ -336,7 +336,7 @@ if project_environment == 'development' or 'test':
 
     # Media files (Uploaded files)
     MEDIA_ROOT = os.path.join(BASE_DIR, 'Media_Files/')
-    MEDIA_URL = "/media/"
+    MEDIA_URL = "/media_files/"
 else:
     STATIC_URL = 'static/'
     STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
@@ -346,7 +346,7 @@ else:
 
     # Media files (Uploaded files)
     MEDIA_ROOT = os.path.join(BASE_DIR, 'Media_Files/')
-    MEDIA_URL = "/media/"
+    MEDIA_URL = "/media_files/"
 
 # Resized Image Fields
 DJANGORESIZED_DEFAULT_SIZE = [1920, 1080]
