@@ -640,16 +640,12 @@ class BiotimeService:
             
             #type of overtime
             employee_company = employee.employee_company
-            pay_period = PayPeriod.objects.get(company=employee_company,start_date__lte=attendance_date,end_date__gte=attendance_date,
-                                               status='OPEN')
+            attendance_settings = AttendanceSettings.objects.get(company = employee_company)
+            pay_period = PayPeriod.objects.filter(company=employee_company,start_date__lte=attendance_date,end_date__gte=attendance_date,
+                                               status='OPEN').first()
 
             # Calculate break time taken (for strict mode with sessions)
             if not is_holiday:
-                overtime_type,created = OvertimeType.objects.get_or_create(
-                    company = employee_company,
-                    overtime_name = "Regular Overtime",
-                    overtime_code = "TCL-OT-RG"
-                )
                 break_minutes = 0
                 if len(work_sessions) > 1:
                     for i in range(len(work_sessions) - 1):
@@ -665,11 +661,30 @@ class BiotimeService:
                 working_hours = net_working_minutes / 60
 
                 # Calculate overtime (only if not live calculation for current date)
-                overtime_hours = 0
-                if attendance_date != current_date or any(session.get('out') for session in work_sessions if session.get('out') != timezone.now()):
-                    overtime_hours = max(0, working_hours - standard_work_hours)
+                if attendance_settings.overtime_enabled:
+                    overtime_hours = 0
+                    if attendance_date != current_date or any(session.get('out') for session in work_sessions if session.get('out') != timezone.now()):
+                        overtime_hours = max(0, working_hours - standard_work_hours)
 
-                if overtime_hours > 0:
+                    if overtime_hours > 0:
+                        ovetime_record = OvertimeRecord.objects.create(
+                            employee = employee,
+                            overtime_type = overtime_type,
+                            pay_period = pay_period,
+                            overtime_date = attendance_date,
+                            hours_worked = overtime_hours,
+                            hourly_rate = 15 #for now
+                        )
+            else:
+                break_minutes = 0
+                working_hours = total_working_minutes / 60
+                if attendance_settings.overtime_enabled:
+                    overtime_hours = total_working_minutes / 60
+                    overtime_type,created = OvertimeType.objects.get_or_create(
+                        company = employee_company,
+                        overtime_name = "Holiday Overtime",
+                        overtime_code = "TCL-OT-HD"
+                    )
                     ovetime_record = OvertimeRecord.objects.create(
                         employee = employee,
                         overtime_type = overtime_type,
@@ -678,23 +693,6 @@ class BiotimeService:
                         hours_worked = overtime_hours,
                         hourly_rate = 15 #for now
                     )
-            else:
-                break_minutes = 0
-                working_hours = total_working_minutes / 60
-                overtime_hours = total_working_minutes / 60
-                overtime_type,created = OvertimeType.objects.get_or_create(
-                    company = employee_company,
-                    overtime_name = "Holiday Overtime",
-                    overtime_code = "TCL-OT-HD"
-                )
-                ovetime_record = OvertimeRecord.objects.create(
-                    employee = employee,
-                    overtime_type = overtime_type,
-                    pay_period = pay_period,
-                    overtime_date = attendance_date,
-                    hours_worked = overtime_hours,
-                    hourly_rate = 15 #for now
-                )
             
             return round(working_hours, 2), round(overtime_hours, 2), break_minutes
             
