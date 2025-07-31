@@ -27,7 +27,6 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             employee = EmployeeBasicInformation.objects.get(employee_id=employee_username)
             return EmployeeLoan.objects.filter(employee=employee).select_related('loan_type', 'approved_by')
         except AttributeError:
-            # If user doesn't have employee profile, return empty queryset
             if request.user.is_superuser:
                 return EmployeeLoan.objects.all()
             else:
@@ -53,7 +52,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         
     @action(detail=False, methods=['GET'])
-    def my_pending_requests(self, request):
+    def pending_requests(self, request):
         """Fetch pending loan requests for the current employee"""
         try:
             queryset = self.get_employee_queryset(request).filter(status='PENDING')
