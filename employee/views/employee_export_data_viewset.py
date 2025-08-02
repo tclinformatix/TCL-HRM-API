@@ -322,21 +322,20 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
     
     def _generate_filename(self, request, format_type):
         """Generate filename with company name and filters"""
-        timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+        # Human readable timestamp
+        timestamp = timezone.now().strftime('%b-%d-%Y_%I-%M-%S-%p')  # e.g., Aug-02-2024_02-30-22-PM
         
-        # Get company name
-        company_name = "Unknown"
+        # Build filter parts
+        filter_parts = []
+
         company_id = request.query_params.get('company_id')
         if company_id:
             try:
                 company = Company.objects.get(pk=company_id)
-                # Clean company name for filename (remove special characters)
-                company_name = ''.join(c for c in company.name if c.isalnum() or c in (' ', '-', '_')).replace(' ', '_')
+                company_name = company.name
+                filter_parts.append(f"{company_name}")
             except Company.DoesNotExist:
-                pass
-        
-        # Build filter parts
-        filter_parts = []
+                filter_parts.append(f"company_{company_id}")
         
         # Department filter
         department_id = request.query_params.get('department_id')
@@ -344,7 +343,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
             try:
                 department = CompanyDepartment.objects.get(pk=department_id)
                 dept_name = ''.join(c for c in department.name if c.isalnum() or c in (' ', '-', '_')).replace(' ', '_')
-                filter_parts.append(f"dept_{dept_name}")
+                filter_parts.append(f"{dept_name}")
             except CompanyDepartment.DoesNotExist:
                 filter_parts.append(f"dept_{department_id}")
         
@@ -354,7 +353,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
             try:
                 location = CompanyLocation.objects.get(pk=location_id)
                 loc_name = ''.join(c for c in location.name if c.isalnum() or c in (' ', '-', '_')).replace(' ', '_')
-                filter_parts.append(f"loc_{loc_name}")
+                filter_parts.append(f"{loc_name}")
             except CompanyLocation.DoesNotExist:
                 filter_parts.append(f"loc_{location_id}")
         
@@ -378,7 +377,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
         search = request.query_params.get('search')
         if search:
             search_clean = ''.join(c for c in search if c.isalnum())[:10]  # Limit length
-            filter_parts.append(f"search_{search_clean}")
+            filter_parts.append(f"{search_clean}")
         
         # Detailed flag
         include_detailed = request.query_params.get('detailed', 'false').lower() == 'true'
@@ -388,8 +387,8 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
         # Combine parts
         filters_str = "_".join(filter_parts) if filter_parts else "all"
         
-        # Create filename
-        filename = f"{company_name}_{filters_str}_{timestamp}.{format_type}"
+        # Create filename in the format: Employee_query_filters_timestamp.extension
+        filename = f"{filters_str}_{timestamp}_employee_details.{format_type}"
         
         return filename
     
