@@ -2086,11 +2086,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             if department:
                 employee_queryset = employee_queryset.filter(employee_department=department)
             
-            # Order by department and employee name
+            # Order by employee_id
             employee_queryset = employee_queryset.order_by(
-                'employee_department__name',
-                'employee_first_name',
-                'employee_last_name'
+                'employee_id'
             )
             
             if not employee_queryset.exists():
