@@ -672,7 +672,7 @@ class BiotimeService:
                             overtime_name = "Non-Paid Overtime",
                             overtime_code = "NP-OT"
                         )
-                        ovetime_record = OvertimeRecord.objects.create(
+                        ovetime_record,created = OvertimeRecord.objects.get_or_create(
                             employee = employee,
                             overtime_type = overtime_type,
                             pay_period = pay_period,
@@ -691,7 +691,7 @@ class BiotimeService:
                             overtime_name = "Non-Paid Overtime",
                             overtime_code = "NP-OT"
                     )
-                    ovetime_record = OvertimeRecord.objects.create(
+                    ovetime_record,created = OvertimeRecord.objects.get_or_create(
                         employee = employee,
                         overtime_type = overtime_type,
                         pay_period = pay_period,
