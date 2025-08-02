@@ -2322,22 +2322,23 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     cell.border = border
                     cell.alignment = center_alignment
                     
-                    # Color coding based on status
-                    if attendance_record:
-                        if attendance_record.status == 'present':
-                            cell.fill = PatternFill(start_color="90EE90", end_color="90EE90", fill_type="solid")
-                        elif attendance_record.status == 'absent':
-                            cell.fill = PatternFill(start_color="FFB6C1", end_color="FFB6C1", fill_type="solid")
-                        elif attendance_record.status == 'late':
-                            cell.fill = PatternFill(start_color="FFF8DC", end_color="FFF8DC", fill_type="solid")
-                        elif attendance_record.status == 'half day':
-                            cell.fill = PatternFill(start_color="FFFFE0", end_color="FFFFE0", fill_type="solid")
-                        elif attendance_record.status == 'on leave':
+                    if col == 11:
+                        # Color coding based on status
+                        if attendance_record:
+                            if attendance_record.status == 'present':
+                                cell.fill = PatternFill(start_color="90EE90", end_color="90EE90", fill_type="solid")
+                            elif attendance_record.status == 'absent':
+                                cell.fill = PatternFill(start_color="FFB6C1", end_color="FFB6C1", fill_type="solid")
+                            elif attendance_record.status == 'late':
+                                cell.fill = PatternFill(start_color="FFF8DC", end_color="FFF8DC", fill_type="solid")
+                            elif attendance_record.status == 'half day':
+                                cell.fill = PatternFill(start_color="FFFFE0", end_color="FFFFE0", fill_type="solid")
+                            elif attendance_record.status == 'on leave':
+                                cell.fill = PatternFill(start_color="E6E6FA", end_color="E6E6FA", fill_type="solid")
+                        elif is_holiday:
+                            cell.fill = PatternFill(start_color="FFE4E1", end_color="FFE4E1", fill_type="solid")
+                        elif is_weekend:
                             cell.fill = PatternFill(start_color="E6E6FA", end_color="E6E6FA", fill_type="solid")
-                    elif is_holiday:
-                        cell.fill = PatternFill(start_color="FFE4E1", end_color="FFE4E1", fill_type="solid")
-                    elif is_weekend:
-                        cell.fill = PatternFill(start_color="E6E6FA", end_color="E6E6FA", fill_type="solid")
                 
                 row += 1
             
