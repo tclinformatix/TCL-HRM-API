@@ -317,7 +317,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     )
             
             # Order by employee name
-            employee_queryset = employee_queryset.order_by('employee_first_name', 'employee_last_name')
+            employee_queryset = employee_queryset.order_by('employee_id')
             
             # Prepare employee data
             employees_data = []
