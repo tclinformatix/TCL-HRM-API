@@ -258,8 +258,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 bonus_taxable = calc_data.get('bonus_taxable', True)
                 employee_ids = calc_data.get('employee_ids', [])
 
-                #Dont show this in frontend
-                generate_excel_file = calc_data.get('generate_excel_file',False)
+                # #Dont show this in frontend
+                # generate_excel_file = calc_data.get('generate_excel_file',False)
 
                 # Get employees to calculate
                 employee_filter = Q(
@@ -337,16 +337,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 payroll_run.calculation_completed_at = timezone.now()
                 payroll_run.save()
 
-                if generate_excel_file:
-                    try:
-                        excel_file_path = PayrollUtils.export_payroll_calculations_to_excel(
-                            calculation_data_list, payroll_run
-                        )
-                        if excel_file_path:
-                            print(f"Excel file exported to: {excel_file_path}")
-                    except Exception as e:
-                        print(f"Failed to export Excel file: {str(e)}")
-                        calculation_summary['excel_export_error'] = str(e)
+                # if generate_excel_file:
+                #     try:
+                #         excel_file_path = PayrollUtils.export_payroll_calculations_to_excel(
+                #             calculation_data_list, payroll_run
+                #         )
+                #         if excel_file_path:
+                #             print(f"Excel file exported to: {excel_file_path}")
+                #     except Exception as e:
+                #         print(f"Failed to export Excel file: {str(e)}")
+                #         calculation_summary['excel_export_error'] = str(e)
 
                 # Log the action
                 self.log_action(
