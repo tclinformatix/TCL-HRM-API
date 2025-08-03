@@ -83,11 +83,16 @@ class WorkShiftSerializer(serializers.ModelSerializer):
         start_time = validated_data.get('start_time')
         end_time = validated_data.get('end_time')
         break_minutes = validated_data.get('break_duration_minutes')
+        name = validated_data.get('name')
 
         if start_time and end_time and start_time >= end_time:
             raise serializers.ValidationError("End time must be after start time")
         if break_minutes is not None and break_minutes < 0:
             raise serializers.ValidationError("Break duration cannot be negative")
+
+        # Check for duplicate name
+        if WorkShift.objects.filter(name=name).exists():
+            raise serializers.ValidationError(f"A WorkShift with name '{name}' already exists.")
 
         return validated_data
 
@@ -101,29 +106,29 @@ class WorkShiftSerializer(serializers.ModelSerializer):
         workshift.department.set(departments)
         workshift.location.set(locations)
 
-        # Now do your attendance settings validation here
-        for company in companies:
-            try:
-                attendance_settings = company.attendance_settings
-            except AttendanceSettings.DoesNotExist:
-                raise serializers.ValidationError(f"AttendanceSettings not found for company: {company.name}")
+        # # Now do your attendance settings validation here
+        # for company in companies:
+        #     try:
+        #         attendance_settings = company.attendance_settings
+        #     except AttendanceSettings.DoesNotExist:
+        #         raise serializers.ValidationError(f"AttendanceSettings not found for company: {company.name}")
 
-            # Time logic
-            from datetime import datetime, timedelta
-            start_dt = datetime.combine(datetime.today(), workshift.start_time)
-            end_dt = datetime.combine(datetime.today(), workshift.end_time)
+        #     # Time logic
+        #     from datetime import datetime, timedelta
+        #     start_dt = datetime.combine(datetime.today(), workshift.start_time)
+        #     end_dt = datetime.combine(datetime.today(), workshift.end_time)
 
-            if workshift.end_time <= workshift.start_time:
-                end_dt += timedelta(days=1)
+        #     if workshift.end_time <= workshift.start_time:
+        #         end_dt += timedelta(days=1)
 
-            duration = (end_dt - start_dt).total_seconds() / 3600
-            duration -= workshift.break_duration_minutes / 60
+        #     duration = (end_dt - start_dt).total_seconds() / 3600
+        #     duration -= workshift.break_duration_minutes / 60
 
-            if round(duration, 2) != round(float(attendance_settings.standard_work_hours), 2):
-                raise serializers.ValidationError(
-                    f"Shift duration for company '{company.name}' is {round(duration, 2)} hours, "
-                    f"but standard working hours is {attendance_settings.standard_work_hours} hours."
-                )
+        #     if round(duration, 2) != round(float(attendance_settings.standard_work_hours), 2):
+        #         raise serializers.ValidationError(
+        #             f"Shift duration for company '{company.name}' is {round(duration, 2)} hours, "
+        #             f"but standard working hours is {attendance_settings.standard_work_hours} hours."
+        #         )
 
         return workshift
     
