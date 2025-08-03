@@ -14,7 +14,6 @@ import os
 from .serializers import AttendanceRecordSerializer
 from service_leave_management.models import LeaveRequest
 from service_payroll.models import OvertimeRecord,OvertimeType,PayPeriod
-from decimal import Decimal
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -673,15 +672,14 @@ class BiotimeService:
                             overtime_name = "Non-Paid Overtime",
                             overtime_code = "NP-OT"
                         )
-                        ovetime_record,created = OvertimeRecord.objects.get_or_create(
+                        ovetime_record,created = OvertimeRecord.objects.update_or_create(
                             employee = employee,
                             overtime_type = overtime_type,
                             pay_period = pay_period,
-                            overtime_date = attendance_date
+                            overtime_date = attendance_date,
+                            hours_worked = overtime_hours,
+                            hourly_rate = 0 #for now
                         )
-                        ovetime_record.hours_worked = Decimal(overtime_hours)
-                        ovetime_record.hourly_rate = Decimal(0)
-                        ovetime_record.save()
             else:
                 break_minutes = 0
                 working_hours = total_working_minutes / 60
@@ -693,15 +691,14 @@ class BiotimeService:
                             overtime_name = "Non-Paid Overtime",
                             overtime_code = "NP-OT"
                     )
-                    ovetime_record,created = OvertimeRecord.objects.get_or_create(
+                    ovetime_record,created = OvertimeRecord.objects.update_or_create(
                         employee = employee,
                         overtime_type = overtime_type,
                         pay_period = pay_period,
-                        overtime_date = attendance_date
+                        overtime_date = attendance_date,
+                        hours_worked = overtime_hours,
+                        hourly_rate = 0 #for now
                     )
-                    ovetime_record.hours_worked = Decimal(overtime_hours)
-                    ovetime_record.hourly_rate = Decimal(0)
-                    ovetime_record.save()
             
             return round(working_hours, 2), round(overtime_hours, 2), break_minutes
             
