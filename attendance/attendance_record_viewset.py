@@ -2197,7 +2197,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Employee Daily Attendance Table
             row += 2
             headers = [
-                'Employee ID', 'Employee Name', 'Department', 'Designation', 'Location',
+                'ID','Employee ID', 'Employee Name', 'Department', 'Designation', 'Location',
                 'Check In', 'Check Out', 'Work Hours', 'Regular Hours', 'Overtime', 'Status'
             ]
             
@@ -2222,7 +2222,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             half_day_count = 0
             on_leave_count = 0
             
-            for employee in employee_queryset:
+            for index, employee in enumerate(employee_queryset, start=1):
                 total_employees += 1
                 
                 # Get attendance record for this employee and date
@@ -2233,6 +2233,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 
                 # Initialize data
                 employee_data = [
+                    index,
                     employee.employee_id,
                     employee.employee_full_name(),
                     employee.employee_department.name if employee.employee_department else 'N/A',
@@ -2344,7 +2345,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Add summary row
             row += 1
             summary_data = [
-                'SUMMARY', f"Total: {total_employees}", f"Present: {present_count}", f"Absent: {absent_count}", 
+                '', 'SUMMARY', f"Total: {total_employees}", f"Present: {present_count}", f"Absent: {absent_count}", 
                 f"Late: {late_count}", f"Half Day: {half_day_count}", f"On Leave: {on_leave_count}", '', '', '', ''
             ]
             
@@ -2656,7 +2657,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Daily Attendance Table
             row += 2
-            headers = ['Date', 'Day', 'Check In', 'Check Out', 'Work Hours', 'Regular Hours', 'Overtime', 'Status', 'In Location', 'Out Location', 'Notes']
+            headers = ['ID','Date', 'Day', 'Check In', 'Check Out', 'Work Hours', 'Regular Hours', 'Overtime', 'Status', 'In Location', 'Out Location', 'Notes']
             
             for col, header in enumerate(headers, 1):
                 cell = ws.cell(row=row, column=col, value=header)
@@ -2668,8 +2669,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             row += 1
             
             # Add daily records
-            for record in detailed_records:
+            for index, record in enumerate(detailed_records, start=1):
                 data = [
+                    index,
                     record['date'],
                     record['weekday'],
                     record['clock_in'],
@@ -2888,7 +2890,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Employee Summary Table
             row += 2
             headers = [
-                'Employee ID', 'Employee Name', 'Department', 'Designation', 'Location',
+                'ID','Employee ID', 'Employee Name', 'Department', 'Designation', 'Location',
                 'Working Days', 'Present', 'Absent', 'Late', 'Half Day', 'On Leave',
                 'Total Hours', 'Regular Hours', 'Overtime', 'Attendance %', 'Status'
             ]
@@ -2916,7 +2918,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 'overtime_hours': 0
             }
             
-            for employee in employee_queryset:
+            for index, employee in enumerate(employee_queryset, start=1):
                 total_employees += 1
                 
                 # Get attendance records for this employee
@@ -2987,6 +2989,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 
                 # Add employee data to sheet
                 employee_data = [
+                    index,
                     employee.employee_id,
                     employee.employee_full_name(),
                     employee.employee_department.name if employee.employee_department else 'N/A',
@@ -3026,7 +3029,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Add company totals row
             row += 1
             total_data = [
-                'COMPANY TOTAL', f"{total_employees} Employees", '', '', '',
+                '', 'COMPANY TOTAL', f"{total_employees} Employees", '', '', '',
                 company_totals['working_days'],
                 company_totals['present'],
                 company_totals['absent'],
