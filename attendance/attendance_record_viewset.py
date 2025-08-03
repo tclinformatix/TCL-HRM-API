@@ -2322,7 +2322,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     cell.border = border
                     cell.alignment = center_alignment
                     
-                    if col == 11:
+                    if col == 12:
                         # Color coding based on status
                         if attendance_record:
                             if attendance_record.status == 'present':
