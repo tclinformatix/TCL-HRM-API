@@ -335,7 +335,7 @@ class BiotimeService:
                         # Determine attendance status based on work shift
                         status = self.determine_attendance_status_with_shift(
                             employee, attendance_date, check_in_time, shift_start_datetime, 
-                            grace_time, is_holiday
+                            grace_time, is_holiday, work_schedule.workshift
                         ) if check_in_time else ('holiday' if is_holiday else 'absent')
 
                         on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=date, leave_end_date__gte=date, status='Approved').exists()
@@ -460,7 +460,7 @@ class BiotimeService:
                         # Determine attendance status based on work shift
                         status = self.determine_attendance_status_with_shift(
                             employee, attendance_date, check_in_time, shift_start_datetime, 
-                            grace_time, is_holiday
+                            grace_time, is_holiday, work_schedule.workshift
                         ) if check_in_time else ('holiday' if is_holiday else 'absent')
 
                         on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=date, leave_end_date__gte=date, status='Approved').exists()
@@ -594,7 +594,7 @@ class BiotimeService:
             'attendance_record_serilizer': attendance_record_serilizer
         }
     
-    def determine_attendance_status_with_shift(self, employee, date, check_in_time, shift_start_datetime, grace_time, is_holiday):
+    def determine_attendance_status_with_shift(self, employee, date, check_in_time, shift_start_datetime, grace_time, is_holiday, workshift):
         """Determine attendance status based on work shift and check-in time."""
         try:
             if is_holiday:
@@ -607,7 +607,10 @@ class BiotimeService:
             if check_in_time <= grace_time:
                 return 'present'
             else:
-                return 'late'
+                if workshift.flexible_hours:
+                    return 'present'
+                else:
+                    return 'late'
                     
         except Exception as e:
             self.logger.error(f"Error determining attendance status: {str(e)}")
@@ -763,7 +766,10 @@ class BiotimeService:
             if check_in_time <= grace_time:
                 return 'present'
             else:
-                return 'late'
+                if workshift.flexible_hours:
+                    return 'present'
+                else:
+                    return 'late'
                     
         except Exception as e:
             self.logger.error(f"Error determining attendance status: {str(e)}")
