@@ -3014,7 +3014,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     cell.alignment = center_alignment
                     
                     # Color coding based on attendance percentage
-                    if col == 15:  # Attendance percentage column
+                    if col == 16:  # Attendance percentage column
                         if attendance_percentage >= 95:
                             cell.fill = PatternFill(start_color="90EE90", end_color="90EE90", fill_type="solid")
                         elif attendance_percentage >= 85:
