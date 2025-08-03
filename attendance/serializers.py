@@ -90,10 +90,6 @@ class WorkShiftSerializer(serializers.ModelSerializer):
         if break_minutes is not None and break_minutes < 0:
             raise serializers.ValidationError("Break duration cannot be negative")
 
-        # Check for duplicate name
-        if WorkShift.objects.filter(name=name).exists():
-            raise serializers.ValidationError(f"A WorkShift with name '{name}' already exists.")
-
         return validated_data
 
     def create(self, validated_data):
