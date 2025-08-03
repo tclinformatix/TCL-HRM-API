@@ -14,6 +14,7 @@ import os
 from .serializers import AttendanceRecordSerializer
 from service_leave_management.models import LeaveRequest
 from service_payroll.models import OvertimeRecord,OvertimeType,PayPeriod
+from decimal import Decimal
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -678,8 +679,8 @@ class BiotimeService:
                             pay_period = pay_period,
                             overtime_date = attendance_date
                         )
-                        ovetime_record.hours_worked = overtime_hours
-                        ovetime_record.hourly_rate = 0
+                        ovetime_record.hours_worked = Decimal(overtime_hours)
+                        ovetime_record.hourly_rate = Decimal(0)
                         ovetime_record.save()
             else:
                 break_minutes = 0
@@ -698,8 +699,8 @@ class BiotimeService:
                         pay_period = pay_period,
                         overtime_date = attendance_date
                     )
-                    ovetime_record.hours_worked = overtime_hours
-                    ovetime_record.hourly_rate = 0
+                    ovetime_record.hours_worked = Decimal(overtime_hours)
+                    ovetime_record.hourly_rate = Decimal(0)
                     ovetime_record.save()
             
             return round(working_hours, 2), round(overtime_hours, 2), break_minutes
