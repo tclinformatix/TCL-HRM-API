@@ -32,24 +32,19 @@ def setup_attendance_schedules():
         return False
 
 
-def setup_company_attendance_schedule(attendance_settings):
+def setup_company_attendance_schedule(attendance_settings,workshift):
     """
     Set up Celery Beat schedule for a specific company.
     Now handles multiple work shifts properly.
     """
     company = attendance_settings.company
     
-    # Get all work shifts for the company, ordered by start time
-    company_shifts = WorkShift.objects.filter(
-        company=company
-    ).order_by('start_time')
-    
-    if not company_shifts.exists():
+    if not workshift:
         logger.warning(f"No work shifts found for company {company.name}")
         return
     
     # Use the earliest shift for the main attendance processing
-    earliest_shift = company_shifts.first()
+    earliest_shift = workshift
     
     # Calculate run time (start time + grace period from attendance settings)
     start_hour = earliest_shift.start_time.hour
@@ -82,7 +77,7 @@ def setup_company_attendance_schedule(attendance_settings):
             print(schedule.hour)
             
             # Create or update periodic task for attendance processing
-            task_name = f"attendance_{company.id}_{day_name}"
+            task_name = f"{workshift.pk}_attendance_{company.id}_{day_name}"
             
             PeriodicTask.objects.update_or_create(
                 name=task_name,
@@ -104,7 +99,7 @@ def setup_company_attendance_schedule(attendance_settings):
                 month_of_year='*'
             )
 
-            end_of_the_day_task_attendance = f"end_of_the_day_attendance_{company.id}_{day_name}"
+            end_of_the_day_task_attendance = f"{workshift.pk}_end_of_the_day_attendance_{company.id}_{day_name}"
 
             PeriodicTask.objects.update_or_create(
                 name=end_of_the_day_task_attendance,
@@ -121,9 +116,8 @@ def setup_company_attendance_schedule(attendance_settings):
             logger.info(f"Created/updated attendance task for {company.name} on {day_name}")
     
     # Set up late arrival checks for each shift
-    for shift in company_shifts:
-        if shift.repeat_late_schedule > 0:
-            setup_late_check_for_shift(company, shift, attendance_settings.working_days)
+    if workshift.repeat_late_schedule > 0:
+        setup_late_check_for_shift(company, workshift, attendance_settings.working_days)
 
 
 def setup_late_check_for_shift(company, workshift, working_days):
@@ -160,7 +154,7 @@ def setup_late_check_for_shift(company, workshift, working_days):
                 )
                 
                 # Create late check task with shift-specific name
-                late_task_name = f"late_check_{company.id}_{workshift.id}_{day_name}_{count}"
+                late_task_name = f"{workshift.pk}_late_check_{company.id}_{workshift.id}_{day_name}_{count}"
                 
                 PeriodicTask.objects.update_or_create(
                     name=late_task_name,
@@ -178,7 +172,7 @@ def setup_late_check_for_shift(company, workshift, working_days):
                 late_check_hours += workshift.repeat_late_schedule
                 count += 1
 
-def update_company_attendance_schedule(company_id):
+def update_company_attendance_schedule(company_id,workshift_id):
     """
     Update attendance schedule for a specific company when settings change.
     Now handles both attendance settings and workshift changes.
@@ -186,10 +180,10 @@ def update_company_attendance_schedule(company_id):
     try:
         # Clean up ALL old tasks for this company (attendance and late checks)
         old_attendance_tasks = PeriodicTask.objects.filter(
-            name__startswith=f"attendance_{company_id}_"
+            name__startswith=f"{workshift_id}_attendance_{company_id}_"
         )
         old_late_tasks = PeriodicTask.objects.filter(
-            name__startswith=f"late_check_{company_id}_"
+            name__startswith=f"{workshift_id}_late_check_{company_id}_"
         )
         
         # Count for logging
@@ -204,10 +198,11 @@ def update_company_attendance_schedule(company_id):
         # Check if company has attendance settings
         try:
             attendance_settings = AttendanceSettings.objects.get(company_id=company_id)
+            workshift = WorkShift.objects.get(pk=workshift_id)
             
             # Only set up new schedule if biometric tracking is enabled
             if 'biometric' in attendance_settings.tracking_methods:
-                setup_company_attendance_schedule(attendance_settings)
+                setup_company_attendance_schedule(attendance_settings,workshift)
                 logger.info(f"Successfully updated attendance schedules for company {company_id}")
             else:
                 logger.info(f"Biometric tracking not enabled for company {company_id} - schedules not created")
@@ -222,21 +217,22 @@ def update_company_attendance_schedule(company_id):
         return False
 
 
-def disable_company_attendance_schedule(company_id):
+def disable_company_attendance_schedule(company_id,workshift_id):
     """
     Disable attendance schedule for a company.
     Now handles both attendance and late check tasks.
     """
     try:
+        print("here deleteing")
         # Find all attendance and late check tasks for this company
         attendance_tasks = PeriodicTask.objects.filter(
-            name__startswith=f"attendance_{company_id}_"
+            name__startswith=f"{workshift_id}_attendance_{company_id}_"
         )
         late_check_tasks = PeriodicTask.objects.filter(
-            name__startswith=f"late_check_{company_id}_"
+            name__startswith=f"{workshift_id}_late_check_{company_id}_"
         )
         end_of_the_day_tasks = PeriodicTask.objects.filter(
-            name__startswith=f"end_of_the_day_attendance_{company_id}_"
+            name__startswith=f"{workshift_id}_end_of_the_day_attendance_{company_id}_"
         )
         
         # Disable and delete them
@@ -245,6 +241,7 @@ def disable_company_attendance_schedule(company_id):
         attendance_tasks.delete()
         late_check_tasks.delete()
         end_of_the_day_tasks.delete()
+        print("deleted")
         
         logger.info(f"Disabled and deleted {total_tasks} attendance tasks for company {company_id}")
         return True

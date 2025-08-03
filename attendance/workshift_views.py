@@ -208,10 +208,9 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
             # Delete the work shift in a transaction
             with transaction.atomic():
                 companies = list(workshift.company.all()) 
-                workshift.delete()
                 for company in companies:
-                    disable_company_attendance_schedule(company.id)
-                    disable_company_auto_lock_schedule(company.id)
+                    disable_company_attendance_schedule(company.id,workshift.pk)
+                workshift.delete()
                 
                 # Log the delete action
                 self.create_log(

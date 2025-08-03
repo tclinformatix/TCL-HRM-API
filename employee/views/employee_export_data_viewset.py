@@ -152,6 +152,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
             'employee_first_name': employee.employee_first_name or '',
             'employee_middle_name': employee.employee_middle_name or '',
             'employee_last_name': employee.employee_last_name or '',
+            'full_name': f"{employee.employee_first_name or ''} {employee.employee_middle_name or ''} {employee.employee_last_name or ''}".replace('  ', ' ').strip(),
             'employee_status': employee.employee_status or '',
             'employee_hiring_date': employee.employee_hiring_date.strftime('%Y-%m-%d') if employee.employee_hiring_date else '',
             'employee_joining_date': employee.employee_joining_date.strftime('%Y-%m-%d') if employee.employee_joining_date else '',
@@ -180,6 +181,8 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                 'blood_group': personal_info.employee_blood_group or '',
                 'date_of_birth': personal_info.employee_date_of_birth.strftime('%Y-%m-%d') if personal_info.employee_date_of_birth else '',
             })
+            record['full_name'] = f"{employee.employee_first_name or ''} {employee.employee_middle_name or ''} {employee.employee_last_name or ''}".replace('  ', ' ').strip()
+
         except:
             record.update({
                 'gender': '',
@@ -190,6 +193,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                 'blood_group': '',
                 'date_of_birth': '',
             })
+            record['full_name'] = ''
         
         # Add contact information
         try:
@@ -400,6 +404,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
             'employee_first_name': 'First Name',
             'employee_middle_name': 'Middle Name',
             'employee_last_name': 'Last Name',
+            'full_name': 'Full Name',
             'employee_status': 'Status',
             'employee_hiring_date': 'Hire Date',
             'employee_joining_date': 'Join Date',
@@ -452,6 +457,8 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
         
         # Columns to exclude from export
         excluded_columns = [
+            'employee_first_name', 
+            'employee_last_name',       
             'employee_middle_name',
             'employee_termination_date', 
             'spouse_name',
