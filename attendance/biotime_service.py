@@ -672,14 +672,15 @@ class BiotimeService:
                             overtime_name = "Non-Paid Overtime",
                             overtime_code = "NP-OT"
                         )
-                        ovetime_record,created = OvertimeRecord.objects.update_or_create(
+                        ovetime_record,created = OvertimeRecord.objects.get_or_create(
                             employee = employee,
                             overtime_type = overtime_type,
                             pay_period = pay_period,
-                            overtime_date = attendance_date,
-                            hours_worked = overtime_hours,
-                            hourly_rate = 0 #for now
+                            overtime_date = attendance_date
                         )
+                        ovetime_record.hours_worked = overtime_hours
+                        ovetime_record.hourly_rate = 0
+                        ovetime_record.save()
             else:
                 break_minutes = 0
                 working_hours = total_working_minutes / 60
@@ -691,14 +692,15 @@ class BiotimeService:
                             overtime_name = "Non-Paid Overtime",
                             overtime_code = "NP-OT"
                     )
-                    ovetime_record,created = OvertimeRecord.objects.update_or_create(
+                    ovetime_record,created = OvertimeRecord.objects.get_or_create(
                         employee = employee,
                         overtime_type = overtime_type,
                         pay_period = pay_period,
-                        overtime_date = attendance_date,
-                        hours_worked = overtime_hours,
-                        hourly_rate = 0 #for now
+                        overtime_date = attendance_date
                     )
+                    ovetime_record.hours_worked = overtime_hours
+                    ovetime_record.hourly_rate = 0
+                    ovetime_record.save()
             
             return round(working_hours, 2), round(overtime_hours, 2), break_minutes
             
