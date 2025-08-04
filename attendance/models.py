@@ -172,6 +172,13 @@ class AttendanceRecord(models.Model):
         verbose_name="AttendanceRecord"
         verbose_name_plural="AttendanceRecords"
 
+        constraints = [
+            models.UniqueConstraint(
+                fields=['employee', 'date'],
+                name='unique_employee_date_attendance'
+            )
+        ]
+
 class AttendanceRegularizationRequest(models.Model):
     """
     This model is for storing attendance regularization requests

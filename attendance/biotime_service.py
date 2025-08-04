@@ -14,6 +14,8 @@ import os
 from .serializers import AttendanceRecordSerializer
 from service_leave_management.models import LeaveRequest
 from service_payroll.models import OvertimeRecord,OvertimeType,PayPeriod
+from django.db import IntegrityError
+from django.core.exceptions import MultipleObjectsReturned
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -521,23 +523,48 @@ class BiotimeService:
                                 status = "present"
 
                     # Create or update attendance record
-                    attendance_record, created = AttendanceRecord.objects.update_or_create(
-                        employee=employee,
-                        date=attendance_date,
-                        defaults={
-                            'check_in_time': check_in_time,
-                            'check_out_time': check_out_time,
-                            'status': status,
-                            'check_in_method': 'biometric',
-                            'check_out_method': 'biometric' if check_out_time else '',
-                            'check_in_location': sorted_punches[0].get('area_alias', 'Unknown') if sorted_punches else 'Unknown',
-                            'check_out_location': sorted_punches[-1].get('area_alias', 'Unknown') if len(sorted_punches) > 1 else 'Unknown',
-                            'is_regularized': False,
-                            'workhours': working_hours,
-                            'overtime_hours': overtime_hours,
-                            'notes': notes
-                        }
-                    )
+                    try:
+                        attendance_record = AttendanceRecord.objects.create(
+                            employee=employee,
+                            date=attendance_date,
+                            check_in_time=check_in_time,
+                            check_out_time=check_out_time,
+                            status=status,
+                            check_in_method='biometric',
+                            check_out_method='biometric' if check_out_time else '',
+                            check_in_location=sorted_punches[0].get('area_alias', 'Unknown') if sorted_punches else 'Unknown',
+                            check_out_location=sorted_punches[-1].get('area_alias', 'Unknown') if len(sorted_punches) > 1 else 'Unknown',
+                            is_regularized=False,
+                            workhours=working_hours,
+                            overtime_hours=overtime_hours,
+                            notes=notes
+                        )
+                        created = True
+                    except IntegrityError:
+                        try:
+                            attendance_record = AttendanceRecord.objects.get(employee=employee, date=attendance_date)
+                            created = False
+                        except MultipleObjectsReturned:
+                            attendance_record = AttendanceRecord.objects.filter(
+                                employee=employee, date=attendance_date
+                            ).order_by('-updated_at').first()
+
+                            AttendanceRecord.objects.filter(
+                                employee=employee, date=attendance_date
+                            ).exclude(id=attendance_record.id).delete()
+                            created = False
+                        attendance_record.check_in_time = check_in_time
+                        attendance_record.check_out_time = check_out_time
+                        attendance_record.status = status
+                        attendance_record.check_in_method = 'biometric'
+                        attendance_record.check_out_method = 'biometric' if check_out_time else ''
+                        attendance_record.check_in_location = sorted_punches[0].get('area_alias', 'Unknown') if sorted_punches else 'Unknown'
+                        attendance_record.check_out_location = sorted_punches[-1].get('area_alias', 'Unknown') if len(sorted_punches) > 1 else 'Unknown'
+                        attendance_record.is_regularized = False
+                        attendance_record.workhours = working_hours
+                        attendance_record.overtime_hours = overtime_hours
+                        attendance_record.notes = notes
+                        attendance_record.save()
                     attendance_record_serilizer = AttendanceRecordSerializer(attendance_record).data
                     processed_count += 1
                     self.logger.info(f"{'Created' if created else 'Updated'} attendance for {emp_code}")
@@ -634,18 +661,17 @@ class BiotimeService:
             self.logger.error(f"Error determining missing checkout time: {str(e)}")
             return shift_end_datetime
 
-    def calculate_work_hours_with_shift(self,employee,total_working_minutes, work_sessions, shift_start_datetime, shift_end_datetime, break_duration_minutes, attendance_date, current_date,is_holiday = False):
+    def calculate_work_hours_with_shift(self, employee, total_working_minutes, work_sessions, shift_start_datetime, shift_end_datetime, break_duration_minutes, attendance_date, current_date, is_holiday=False):
         """Calculate working hours and overtime based on work shift."""
         try:
             # Calculate standard shift duration in hours
             standard_shift_duration = (shift_end_datetime - shift_start_datetime).total_seconds() / 3600
             standard_work_hours = max(0, standard_shift_duration - (break_duration_minutes / 60))
             
-            #type of overtime
+            # Type of overtime
             employee_company = employee.employee_company
-            attendance_settings = AttendanceSettings.objects.get(company = employee_company)
-            pay_period = PayPeriod.objects.filter(company=employee_company,start_date__lte=attendance_date,end_date__gte=attendance_date,
-                                               status='OPEN').first()
+            attendance_settings = AttendanceSettings.objects.get(company=employee_company)
+            pay_period = PayPeriod.objects.filter(company=employee_company, start_date__lte=attendance_date, end_date__gte=attendance_date, status='OPEN').first()
 
             # Calculate break time taken (for strict mode with sessions)
             if not is_holiday:
@@ -659,6 +685,7 @@ class BiotimeService:
                     # For non-strict mode, use scheduled break if work time exceeds break duration
                     if total_working_minutes > break_duration_minutes:
                         break_minutes = break_duration_minutes
+                
                 # Calculate net working hours
                 net_working_minutes = max(0, total_working_minutes - break_minutes)
                 working_hours = net_working_minutes / 60
@@ -670,38 +697,106 @@ class BiotimeService:
                         overtime_hours = max(0, working_hours - standard_work_hours)
 
                     if overtime_hours > 0:
-                        overtime_type,created = OvertimeType.objects.get_or_create(
-                            company = employee_company,
-                            overtime_name = "Non-Paid Overtime",
-                            overtime_code = "NP-OT"
+                        overtime_type, created = OvertimeType.objects.get_or_create(
+                            company=employee_company,
+                            overtime_name="Non-Paid Overtime",
+                            overtime_code="NP-OT"
                         )
-                        ovetime_record,created = OvertimeRecord.objects.update_or_create(
-                            employee = employee,
-                            overtime_type = overtime_type,
-                            pay_period = pay_period,
-                            overtime_date = attendance_date,
-                            hours_worked = overtime_hours,
-                            hourly_rate = 0 #for now
-                        )
+                        
+                        from django.db import IntegrityError
+                        from django.core.exceptions import MultipleObjectsReturned
+                        
+                        try:
+                            # Try to create the overtime record first
+                            overtime_record = OvertimeRecord.objects.create(
+                                employee=employee,
+                                overtime_type=overtime_type,
+                                pay_period=pay_period,
+                                overtime_date=attendance_date,
+                                hours_worked=overtime_hours,
+                                hourly_rate=0  # for now
+                            )
+                            
+                        except IntegrityError:
+                            # Record already exists, update it instead
+                            try:
+                                overtime_record = OvertimeRecord.objects.get(
+                                    employee=employee,
+                                    overtime_type=overtime_type,
+                                    overtime_date=attendance_date
+                                )
+                            except MultipleObjectsReturned:
+                                # Handle existing duplicates - keep the latest one
+                                overtime_record = OvertimeRecord.objects.filter(
+                                    employee=employee,
+                                    overtime_type=overtime_type,
+                                    overtime_date=attendance_date
+                                ).order_by('-updated_at').first()
+                                
+                                # Delete the duplicates
+                                OvertimeRecord.objects.filter(
+                                    employee=employee,
+                                    overtime_type=overtime_type,
+                                    overtime_date=attendance_date
+                                ).exclude(id=overtime_record.id).delete()
+                            
+                            # Update the existing record
+                            overtime_record.pay_period = pay_period
+                            overtime_record.hours_worked = overtime_hours
+                            overtime_record.hourly_rate = 0
+                            overtime_record.save()
+
             else:
+                # Holiday overtime
                 break_minutes = 0
                 working_hours = total_working_minutes / 60
                 overtime_hours = 0
                 if attendance_settings.overtime_enabled:
                     overtime_hours = total_working_minutes / 60
-                    overtime_type,created = OvertimeType.objects.get_or_create(
-                            company = employee_company,
-                            overtime_name = "Non-Paid Overtime",
-                            overtime_code = "NP-OT"
+                    overtime_type, created = OvertimeType.objects.get_or_create(
+                        company=employee_company,
+                        overtime_name="Non-Paid Overtime",
+                        overtime_code="NP-OT"
                     )
-                    ovetime_record,created = OvertimeRecord.objects.update_or_create(
-                        employee = employee,
-                        overtime_type = overtime_type,
-                        pay_period = pay_period,
-                        overtime_date = attendance_date,
-                        hours_worked = overtime_hours,
-                        hourly_rate = 0 #for now
-                    )
+                    
+                    # RACE CONDITION FIX: Same pattern for holiday overtime
+                    from django.db import IntegrityError
+                    from django.core.exceptions import MultipleObjectsReturned
+                    
+                    try:
+                        overtime_record = OvertimeRecord.objects.create(
+                            employee=employee,
+                            overtime_type=overtime_type,
+                            pay_period=pay_period,
+                            overtime_date=attendance_date,
+                            hours_worked=overtime_hours,
+                            hourly_rate=0
+                        )
+                        
+                    except IntegrityError:
+                        try:
+                            overtime_record = OvertimeRecord.objects.get(
+                                employee=employee,
+                                overtime_type=overtime_type,
+                                overtime_date=attendance_date
+                            )
+                        except MultipleObjectsReturned:
+                            overtime_record = OvertimeRecord.objects.filter(
+                                employee=employee,
+                                overtime_type=overtime_type,
+                                overtime_date=attendance_date
+                            ).order_by('-updated_at').first()
+                            
+                            OvertimeRecord.objects.filter(
+                                employee=employee,
+                                overtime_type=overtime_type,
+                                overtime_date=attendance_date
+                            ).exclude(id=overtime_record.id).delete()
+                        
+                        overtime_record.pay_period = pay_period
+                        overtime_record.hours_worked = overtime_hours
+                        overtime_record.hourly_rate = 0
+                        overtime_record.save()
             
             return round(working_hours, 2), round(overtime_hours, 2), break_minutes
             
