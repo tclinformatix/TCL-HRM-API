@@ -14,7 +14,6 @@ import os
 from .serializers import AttendanceRecordSerializer
 from service_leave_management.models import LeaveRequest
 from service_payroll.models import OvertimeRecord,OvertimeType,PayPeriod
-import math
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -62,114 +61,142 @@ class BiotimeService:
         if not self.token:
             self.logger.info("No token found, attempting to authenticate")
             if not self.authenticate():
-                return [], 0
-
+                return [], False
+        
         url = f"{self.base_url}{self.bio_time.bio_time_transaction_url}"
+        
         params = {
             "start_time": start_time,
             "end_time": end_time,
             "page": page,
-            "limit": page_size
+            "page_size": page_size
         }
-
+        
         if terminal_alias:
             params["terminal_alias"] = terminal_alias
 
         retry_count = 0
         max_retries = 3
-
+        
         while retry_count < max_retries:
             try:
-                self.logger.info(f"Fetching records from {start_time} to {end_time}, page: {page}, limit: {page_size}")
+                self.logger.info(f"Fetching records from {start_time} to {end_time}, page: {page}, page_size: {page_size}")
                 response = requests.get(url, headers=self.headers, params=params, timeout=60)
-
+                
+                # Handle response
                 if response.status_code == 204:  # No content
                     self.logger.info("No content returned (204)")
-                    return [], 0
-
-                if response.status_code == 401:
-                    self.logger.warning("Token expired or unauthorized. Re-authenticating...")
-                    self.authenticate()
-                    retry_count += 1
-                    continue
-
+                    return []
+                
                 response.raise_for_status()
                 data = response.json()
-
-                records = data.get("data", [])
-                total_count = data.get("count", 0)
-
+                
+                # Check response structure
+                records = []
+                has_next_page = False
+                
+                if "data" in data:
+                    records = data.get("data", [])
+                    has_next_page = data.get("next") is not None
+                    
+                    # Log additional info if available
+                    if "count" in data:
+                        self.logger.info(f"Total records in API: {data.get('count', 0)}")
+                
                 self.logger.info(f"Fetched {len(records)} records from page {page}")
-                return records, total_count
-
+                return records, has_next_page
+            
             except requests.exceptions.RequestException as e:
                 retry_count += 1
                 self.logger.error(f"Error fetching attendance records (try {retry_count}/{max_retries}): {e}")
+                
                 if retry_count >= max_retries:
-                    return [], 0
-                time.sleep(2 ** retry_count)  # Exponential backoff
-
-        return [], 0
+                    return [], False
+                
+                # Add exponential backoff
+                wait_time = 2 ** retry_count
+                self.logger.info(f"Retrying in {wait_time} seconds...")
+                time.sleep(wait_time)
+        
+        return [], False
     
-    def fetch_all_records(self, date: str, page_size=100) -> List[Dict]:
+    def fetch_all_records(self, date: str,page_size=100) -> List[Dict]:
         """Fetch all attendance records for a specific date."""
         try:
-            date_part = date.split(" ")[0] if " " in date else date
-        except Exception as e:
-            self.logger.warning(f"Error parsing date: {e}")
+            if " " in date:
+                date_part = date.split(" ")[0]
+            else:
+                date_part = date
+        except:
             date_part = date
-
+        
         start_time = f"{date_part} 00:00:00"
         end_time = f"{date_part} 23:59:59"
+        
         self.logger.info(f"Fetching all records for date: {date_part}")
-
+        
         all_records = []
         page = 1
-
-        records, total_count = self.get_attendance_records(start_time, end_time, page_size, page)
-        all_records.extend(records)
-
-        total_pages = math.ceil(total_count / page_size) if total_count > 0 else 1
-
-        for page in range(2, total_pages + 1):
-            records, _ = self.get_attendance_records(start_time, end_time, page_size, page)
+        has_more_pages = True
+        
+        while has_more_pages:
+            records, has_next = self.get_attendance_records(start_time, end_time, page_size, page)
+            
             if not records:
-                self.logger.info(f"No records on page {page}")
-                break
-            all_records.extend(records)
-            self.logger.info(f"Total records fetched so far: {len(all_records)}")
-            time.sleep(0.5)
+                self.logger.info(f"No records found for page {page}")
+                if page > 3:  # If we've already fetched several pages and suddenly get no records
+                    break
+            else:
+                all_records.extend(records)
+                self.logger.info(f"Total records fetched so far: {len(all_records)}")
+            
+            if not has_next:
+                has_more_pages = False
+                self.logger.info("No more pages available")
+            else:
+                page += 1
+                # Small delay to avoid overwhelming the server
+                time.sleep(0.5)
 
-        # Try fallback for terminals if few records
+        # Try using different terminal aliases if we didn't get many records
         if len(all_records) < 50:
-            self.logger.info("Few records found, retrying with HO terminal aliases...")
+            self.logger.info("Few records found, trying with HO terminal aliases...")
+            
+            # Try fetching from known HO terminals
             ho_terminals = self.bio_time.terminals
-
+            
             for terminal in ho_terminals:
                 self.logger.info(f"Fetching records for terminal: {terminal}")
+                
                 page = 1
-                records, total_count = self.get_attendance_records(start_time, end_time, page_size, page, terminal)
-                all_records.extend(records)
-
-                total_pages = math.ceil(total_count / page_size) if total_count > 0 else 1
-
-                for page in range(2, total_pages + 1):
-                    records, _ = self.get_attendance_records(start_time, end_time, page_size, page, terminal)
+                has_more_pages = True
+                
+                while has_more_pages:
+                    records, has_next = self.get_attendance_records(start_time, end_time, page_size, page, terminal)
+                    
                     if not records:
+                        self.logger.info(f"No records found for terminal {terminal}, page {page}")
                         break
-                    all_records.extend(records)
-                    self.logger.info(f"Total records fetched so far: {len(all_records)}")
-                    time.sleep(0.5)
-
-        # Deduplicate records
+                    else:
+                        all_records.extend(records)
+                        self.logger.info(f"Total records fetched so far: {len(all_records)}")
+                    
+                    if not has_next:
+                        has_more_pages = False
+                    else:
+                        page += 1
+                        time.sleep(0.5)
+        
+        # Remove duplicates
         self.logger.info(f"Deduplicating {len(all_records)} total records...")
-        unique_records = {
-            f"{record.get('emp_code')}_{record.get('punch_time')}": record
-            for record in all_records
-        }
-
+        unique_records = {}
+        for record in all_records:
+            key = f"{record.get('emp_code')}_{record.get('punch_time')}"
+            unique_records[key] = record
+        
         deduped_records = list(unique_records.values())
         self.logger.info(f"Total records after deduplication: {len(deduped_records)}")
+        
         return deduped_records
     
     def process_employee_attendance(self, biotime_records: List[Dict], date: str, company_id: Optional[str] = None, strict_attendance=False):
@@ -193,6 +220,12 @@ class BiotimeService:
                 if emp_code not in employee_punches:
                     employee_punches[emp_code] = []
                 employee_punches[emp_code].append(record)
+
+        print(employee_punches)
+        if employee_punches['10032']:
+            print(employee_punches['10032'])
+        else:
+            print("Not found")
 
         all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
         
@@ -507,8 +540,8 @@ class BiotimeService:
                                 attendance_record.status = status
                                 attendance_record.check_in_method = 'biometric'
                                 attendance_record.check_out_method = 'biometric' if check_out_time else ''
-                                attendance_record.check_in_location = sorted_punches[0].get('area_alias', 'Unknown') if sorted_punches else 'Unknown'
-                                attendance_record.check_out_location = sorted_punches[-1].get('area_alias', 'Unknown') if len(sorted_punches) > 1 else 'Unknown'
+                                attendance_record.check_in_location = sorted_punches[0].get('area_alias') or 'Unknown',
+                                attendance_record.check_out_location = sorted_punches[-1].get('area_alias') or 'Unknown',
                                 attendance_record.is_regularized = False
                                 attendance_record.workhours = working_hours
                                 attendance_record.overtime_hours = overtime_hours
@@ -524,8 +557,8 @@ class BiotimeService:
                                     status=status,
                                     check_in_method='biometric',
                                     check_out_method='biometric' if check_out_time else '',
-                                    check_in_location=sorted_punches[0].get('area_alias', 'Unknown') if sorted_punches else 'Unknown',
-                                    check_out_location=sorted_punches[-1].get('area_alias', 'Unknown') if len(sorted_punches) > 1 else 'Unknown',
+                                    check_in_location=sorted_punches[0].get('area_alias') or 'Unknown',
+                                    check_out_location=sorted_punches[-1].get('area_alias') or 'Unknown',
                                     is_regularized=False,
                                     workhours=working_hours,
                                     overtime_hours=overtime_hours,
