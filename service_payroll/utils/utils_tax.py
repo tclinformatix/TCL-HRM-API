@@ -111,9 +111,9 @@ class TaxCalculationService:
             For fiscal year June 1, 2024 to July 31, 2025:
             Active period is August 1, 2024 to July 31, 2025
             """
-            # Active period starts on August 1 of the fiscal year's start year
-            active_start = date(fiscal_year_start.year, 8, 1)  # August 1
-            active_end = fiscal_year_end  # July 31 (next year)
+
+            active_start = fiscal_year_start  
+            active_end = fiscal_year_end 
             
             return active_start, active_end
 
