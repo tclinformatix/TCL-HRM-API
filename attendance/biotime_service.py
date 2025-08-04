@@ -56,37 +56,37 @@ class BiotimeService:
             self.logger.error(f"Authentication error: {e}")
             return False
     
-    def get_attendance_records(self, start_time: str, end_time: str, page_size=100, page=1, terminal_alias=None):
+    def get_attendance_records(self, start_time: str, end_time: str, limit=100, page=1, terminal_sn=None):
         """Get attendance records from BioTime API."""
         if not self.token:
             self.logger.info("No token found, attempting to authenticate")
             if not self.authenticate():
                 return [], False
         
-        url = f"{self.base_url}{self.bio_time.bio_time_transaction_url}"
+        url = f"{self.base_url}/iclock/api/transactions/"  
         
         params = {
             "start_time": start_time,
             "end_time": end_time,
             "page": page,
-            "page_size": page_size
+            "limit": limit 
         }
         
-        if terminal_alias:
-            params["terminal_alias"] = terminal_alias
+        if terminal_sn:  
+            params["terminal_sn"] = terminal_sn
 
         retry_count = 0
         max_retries = 3
         
         while retry_count < max_retries:
             try:
-                self.logger.info(f"Fetching records from {start_time} to {end_time}, page: {page}, page_size: {page_size}")
+                self.logger.info(f"Fetching records from {start_time} to {end_time}, page: {page}, limit: {limit}")
                 response = requests.get(url, headers=self.headers, params=params, timeout=60)
                 
                 # Handle response
                 if response.status_code == 204:  # No content
                     self.logger.info("No content returned (204)")
-                    return []
+                    return [], False
                 
                 response.raise_for_status()
                 data = response.json()
@@ -120,7 +120,7 @@ class BiotimeService:
         
         return [], False
     
-    def fetch_all_records(self, date: str,page_size=100) -> List[Dict]:
+    def fetch_all_records(self, date: str, limit=100) -> List[Dict]:
         """Fetch all attendance records for a specific date."""
         try:
             if " " in date:
@@ -140,7 +140,7 @@ class BiotimeService:
         has_more_pages = True
         
         while has_more_pages:
-            records, has_next = self.get_attendance_records(start_time, end_time, page_size, page)
+            records, has_next = self.get_attendance_records(start_time, end_time, limit, page)
             
             if not records:
                 self.logger.info(f"No records found for page {page}")
@@ -158,24 +158,24 @@ class BiotimeService:
                 # Small delay to avoid overwhelming the server
                 time.sleep(0.5)
 
-        # Try using different terminal aliases if we didn't get many records
+        # Try using different terminal SNs if we didn't get many records
         if len(all_records) < 50:
-            self.logger.info("Few records found, trying with HO terminal aliases...")
+            self.logger.info("Few records found, trying with specific terminal SNs...")
             
-            # Try fetching from known HO terminals
-            ho_terminals = self.bio_time.terminals
+            # Get terminal SNs from your BioTime terminals configuration
+            terminal_sns = self.bio_time.terminals if hasattr(self.bio_time, 'terminals') else []
             
-            for terminal in ho_terminals:
-                self.logger.info(f"Fetching records for terminal: {terminal}")
+            for terminal_sn in terminal_sns:
+                self.logger.info(f"Fetching records for terminal SN: {terminal_sn}")
                 
                 page = 1
                 has_more_pages = True
                 
                 while has_more_pages:
-                    records, has_next = self.get_attendance_records(start_time, end_time, page_size, page, terminal)
+                    records, has_next = self.get_attendance_records(start_time, end_time, limit, page, terminal_sn)
                     
                     if not records:
-                        self.logger.info(f"No records found for terminal {terminal}, page {page}")
+                        self.logger.info(f"No records found for terminal SN {terminal_sn}, page {page}")
                         break
                     else:
                         all_records.extend(records)
