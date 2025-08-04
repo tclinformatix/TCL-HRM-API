@@ -14,6 +14,7 @@ import os
 from .serializers import AttendanceRecordSerializer
 from service_leave_management.models import LeaveRequest
 from service_payroll.models import OvertimeRecord,OvertimeType,PayPeriod
+import math
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -56,155 +57,119 @@ class BiotimeService:
             self.logger.error(f"Authentication error: {e}")
             return False
     
-    def get_attendance_records(self, start_time: str, end_time: str, page_size=100, page=1, terminal_sn=None):
+    def get_attendance_records(self, start_time: str, end_time: str, page_size=100, page=1, terminal_alias=None):
         """Get attendance records from BioTime API."""
         if not self.token:
             self.logger.info("No token found, attempting to authenticate")
             if not self.authenticate():
-                return [], False
-        
+                return [], 0
+
         url = f"{self.base_url}{self.bio_time.bio_time_transaction_url}"
-        
         params = {
             "start_time": start_time,
             "end_time": end_time,
             "page": page,
-            "limit": page_size  # Changed from page_size to limit for API compatibility
+            "limit": page_size
         }
-        
-        if terminal_sn:  # Changed from terminal_alias to terminal_sn
-            params["terminal_sn"] = terminal_sn
+
+        if terminal_alias:
+            params["terminal_alias"] = terminal_alias
 
         retry_count = 0
         max_retries = 3
-        
+
         while retry_count < max_retries:
             try:
-                # Add debug logging to see actual API call
-                self.logger.info(f"API URL: {url}")
-                self.logger.info(f"API Params: {params}")
                 self.logger.info(f"Fetching records from {start_time} to {end_time}, page: {page}, limit: {page_size}")
-                
                 response = requests.get(url, headers=self.headers, params=params, timeout=60)
-                
-                # Handle response
+
                 if response.status_code == 204:  # No content
                     self.logger.info("No content returned (204)")
-                    return [], False  # Fixed: return tuple consistently
-                
+                    return [], 0
+
+                if response.status_code == 401:
+                    self.logger.warning("Token expired or unauthorized. Re-authenticating...")
+                    self.authenticate()
+                    retry_count += 1
+                    continue
+
                 response.raise_for_status()
                 data = response.json()
-                
-                # Debug: log the actual response structure
-                self.logger.info(f"API Response keys: {list(data.keys()) if isinstance(data, dict) else 'Not a dict'}")
-                
-                # Check response structure
-                records = []
-                has_next_page = False
-                
-                if "data" in data:
-                    records = data.get("data", [])
-                    has_next_page = data.get("next") is not None
-                    
-                    # Log additional info if available
-                    if "count" in data:
-                        self.logger.info(f"Total records in API: {data.get('count', 0)}")
-                
+
+                records = data.get("data", [])
+                total_count = data.get("count", 0)
+
                 self.logger.info(f"Fetched {len(records)} records from page {page}")
-                return records, has_next_page
-            
+                return records, total_count
+
             except requests.exceptions.RequestException as e:
                 retry_count += 1
                 self.logger.error(f"Error fetching attendance records (try {retry_count}/{max_retries}): {e}")
-                
                 if retry_count >= max_retries:
-                    return [], False
-                
-                # Add exponential backoff
-                wait_time = 2 ** retry_count
-                self.logger.info(f"Retrying in {wait_time} seconds...")
-                time.sleep(wait_time)
-        
-        return [], False
+                    return [], 0
+                time.sleep(2 ** retry_count)  # Exponential backoff
+
+        return [], 0
     
     def fetch_all_records(self, date: str, page_size=100) -> List[Dict]:
         """Fetch all attendance records for a specific date."""
         try:
-            if " " in date:
-                date_part = date.split(" ")[0]
-            else:
-                date_part = date
-        except:
+            date_part = date.split(" ")[0] if " " in date else date
+        except Exception as e:
+            self.logger.warning(f"Error parsing date: {e}")
             date_part = date
-        
+
         start_time = f"{date_part} 00:00:00"
         end_time = f"{date_part} 23:59:59"
-        
         self.logger.info(f"Fetching all records for date: {date_part}")
-        
+
         all_records = []
         page = 1
-        has_more_pages = True
-        
-        while has_more_pages:
-            records, has_next = self.get_attendance_records(start_time, end_time, page_size, page)
-            
-            if not records:
-                self.logger.info(f"No records found for page {page}")
-                if page > 3:  # If we've already fetched several pages and suddenly get no records
-                    break
-            else:
-                all_records.extend(records)
-                self.logger.info(f"Total records fetched so far: {len(all_records)}")
-            
-            if not has_next:
-                has_more_pages = False
-                self.logger.info("No more pages available")
-            else:
-                page += 1
-                # Small delay to avoid overwhelming the server
-                time.sleep(0.5)
 
-        # Try using different terminal SNs if we didn't get many records
+        records, total_count = self.get_attendance_records(start_time, end_time, page_size, page)
+        all_records.extend(records)
+
+        total_pages = math.ceil(total_count / page_size) if total_count > 0 else 1
+
+        for page in range(2, total_pages + 1):
+            records, _ = self.get_attendance_records(start_time, end_time, page_size, page)
+            if not records:
+                self.logger.info(f"No records on page {page}")
+                break
+            all_records.extend(records)
+            self.logger.info(f"Total records fetched so far: {len(all_records)}")
+            time.sleep(0.5)
+
+        # Try fallback for terminals if few records
         if len(all_records) < 50:
-            self.logger.info("Few records found, trying with terminal SNs...")
-            
-            # Try fetching from known terminals
-            terminals = self.bio_time.terminals or []
-            
-            for terminal_sn in terminals:  # Changed variable name for clarity
-                self.logger.info(f"Fetching records for terminal SN: {terminal_sn}")
-                
+            self.logger.info("Few records found, retrying with HO terminal aliases...")
+            ho_terminals = self.bio_time.terminals
+
+            for terminal in ho_terminals:
+                self.logger.info(f"Fetching records for terminal: {terminal}")
                 page = 1
-                has_more_pages = True
-                
-                while has_more_pages:
-                    # Pass terminal_sn instead of terminal
-                    records, has_next = self.get_attendance_records(start_time, end_time, page_size, page, terminal_sn)
-                    
+                records, total_count = self.get_attendance_records(start_time, end_time, page_size, page, terminal)
+                all_records.extend(records)
+
+                total_pages = math.ceil(total_count / page_size) if total_count > 0 else 1
+
+                for page in range(2, total_pages + 1):
+                    records, _ = self.get_attendance_records(start_time, end_time, page_size, page, terminal)
                     if not records:
-                        self.logger.info(f"No records found for terminal SN {terminal_sn}, page {page}")
                         break
-                    else:
-                        all_records.extend(records)
-                        self.logger.info(f"Total records fetched so far: {len(all_records)}")
-                    
-                    if not has_next:
-                        has_more_pages = False
-                    else:
-                        page += 1
-                        time.sleep(0.5)
-        
-        # Remove duplicates
+                    all_records.extend(records)
+                    self.logger.info(f"Total records fetched so far: {len(all_records)}")
+                    time.sleep(0.5)
+
+        # Deduplicate records
         self.logger.info(f"Deduplicating {len(all_records)} total records...")
-        unique_records = {}
-        for record in all_records:
-            key = f"{record.get('emp_code')}_{record.get('punch_time')}"
-            unique_records[key] = record
-        
+        unique_records = {
+            f"{record.get('emp_code')}_{record.get('punch_time')}": record
+            for record in all_records
+        }
+
         deduped_records = list(unique_records.values())
         self.logger.info(f"Total records after deduplication: {len(deduped_records)}")
-        
         return deduped_records
     
     def process_employee_attendance(self, biotime_records: List[Dict], date: str, company_id: Optional[str] = None, strict_attendance=False):
