@@ -221,12 +221,6 @@ class BiotimeService:
                     employee_punches[emp_code] = []
                 employee_punches[emp_code].append(record)
 
-        print(employee_punches)
-        if employee_punches['10032']:
-            print(employee_punches['10032'])
-        else:
-            print("Not found")
-
         all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
         
         # Process each employee's punches
