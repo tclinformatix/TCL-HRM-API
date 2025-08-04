@@ -708,14 +708,32 @@ class BiotimeService:
                             overtime_name = "Non-Paid Overtime",
                             overtime_code = "NP-OT"
                         )
-                        ovetime_record,created = OvertimeRecord.objects.update_or_create(
-                            employee = employee,
-                            overtime_type = overtime_type,
-                            pay_period = pay_period,
-                            overtime_date = attendance_date,
-                            hours_worked = overtime_hours,
-                            hourly_rate = 0 #for now
-                        )
+                        try:
+                            with transaction.atomic():
+                                try:
+                                    overtime_record = OvertimeRecord.objects.select_for_update().get(
+                                        employee = employee,
+                                        overtime_type = overtime_type,
+                                        pay_period = pay_period,
+                                        overtime_date = attendance_date,
+                                    )
+                                    overtime_record.hours_worked = overtime_hours
+                                    overtime_record.hourly_rate = 0
+                                    overtime_record.save()
+                                    created=False
+                                except OvertimeRecord.DoesNotExist:
+                                    overtime_record = OvertimeRecord.objects.create(
+                                        employee = employee,
+                                        overtime_type = overtime_type,
+                                        pay_period = pay_period,
+                                        overtime_date = attendance_date,
+                                        hours_worked = overtime_hours,
+                                        hourly_rate = 0
+                                    )
+                                    created=True
+                        except IntegrityError:
+                            self.logger.error(f"Race condition could not be resolved")
+                            raise
             else:
                 break_minutes = 0
                 working_hours = total_working_minutes / 60
@@ -727,14 +745,33 @@ class BiotimeService:
                             overtime_name = "Non-Paid Overtime",
                             overtime_code = "NP-OT"
                     )
-                    ovetime_record,created = OvertimeRecord.objects.update_or_create(
-                        employee = employee,
-                        overtime_type = overtime_type,
-                        pay_period = pay_period,
-                        overtime_date = attendance_date,
-                        hours_worked = overtime_hours,
-                        hourly_rate = 0 #for now
-                    )
+                    try:
+                        with transaction.atomic():
+                            try:
+                                overtime_record = OvertimeRecord.objects.select_for_update().get(
+                                    employee = employee,
+                                    overtime_type = overtime_type,
+                                    pay_period = pay_period,
+                                    overtime_date = attendance_date,
+                                )
+                                overtime_record.hours_worked = overtime_hours
+                                overtime_record.hourly_rate = 0
+                                overtime_record.save()
+                                created=False
+                            except OvertimeRecord.DoesNotExist:
+                                overtime_record = OvertimeRecord.objects.create(
+                                    employee = employee,
+                                    overtime_type = overtime_type,
+                                    pay_period = pay_period,
+                                    overtime_date = attendance_date,
+                                    hours_worked = overtime_hours,
+                                    hourly_rate = 0
+                                )
+                                created=True
+                    except IntegrityError:
+                        # You can log it here or raise to be caught by Celery for retry
+                        self.logger.error(f"Race condition could not be resolved")
+                        raise
             
             return round(working_hours, 2), round(overtime_hours, 2), break_minutes
             
