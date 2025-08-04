@@ -2197,7 +2197,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Employee Daily Attendance Table
             row += 2
             headers = [
-                'ID','Employee ID', 'Employee Name', 'Department', 'Designation', 'Location',
+                'SL no.','Employee ID', 'Employee Name', 'Department', 'Designation', 'Location',
                 'Check In', 'Check Out', 'Work Hours', 'Regular Hours', 'Overtime', 'Status'
             ]
             
@@ -2657,7 +2657,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Daily Attendance Table
             row += 2
-            headers = ['ID','Date', 'Day', 'Check In', 'Check Out', 'Work Hours', 'Regular Hours', 'Overtime', 'Status', 'In Location', 'Out Location', 'Notes']
+            headers = ['SL no.','Date', 'Day', 'Check In', 'Check Out', 'Work Hours', 'Regular Hours', 'Overtime', 'Status', 'In Location', 'Out Location', 'Notes']
             
             for col, header in enumerate(headers, 1):
                 cell = ws.cell(row=row, column=col, value=header)
@@ -2890,7 +2890,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Employee Summary Table
             row += 2
             headers = [
-                'ID','Employee ID', 'Employee Name', 'Department', 'Designation', 'Location',
+                'SL no.','Employee ID', 'Employee Name', 'Department', 'Designation', 'Location',
                 'Working Days', 'Present', 'Absent', 'Late', 'Half Day', 'On Leave',
                 'Total Hours', 'Regular Hours', 'Overtime', 'Attendance %', 'Status'
             ]
