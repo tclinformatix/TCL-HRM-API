@@ -331,20 +331,11 @@ class BiotimeService:
                         print(check_outs)
                         
                         check_in_time = check_ins[0] if check_ins else None
-
-                        flexible_hours = False
-                        if not work_schedule.workshift:
-                            flexible_hours = False
-                        else:
-                            if work_schedule.workshift.flexible_hours:
-                                flexible_hours = True
-                            else:
-                                flexible_hours = False
                         
                         # Determine attendance status based on work shift
                         status = self.determine_attendance_status_with_shift(
                             employee, attendance_date, check_in_time, shift_start_datetime, 
-                            grace_time, is_holiday, flexible_hours
+                            grace_time, is_holiday, work_schedule.workshift if work_schedule else None
                         ) if check_in_time else ('holiday' if is_holiday else 'absent')
 
                         on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=date, leave_end_date__gte=date, status='Approved').exists()
@@ -465,20 +456,11 @@ class BiotimeService:
                             punches_datetime.append(punch_time)
 
                         check_in_time = punches_datetime[0] if len(punches_datetime) > 0 else None
-
-                        flexible_hours = False
-                        if not work_schedule.workshift:
-                            flexible_hours = False
-                        else:
-                            if work_schedule.workshift.flexible_hours:
-                                flexible_hours = True
-                            else:
-                                flexible_hours = False
                         
                         # Determine attendance status based on work shift
                         status = self.determine_attendance_status_with_shift(
                             employee, attendance_date, check_in_time, shift_start_datetime, 
-                            grace_time, is_holiday, flexible_hours
+                            grace_time, is_holiday, work_schedule.workshift if work_schedule else None
                         ) if check_in_time else ('holiday' if is_holiday else 'absent')
 
                         on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=date, leave_end_date__gte=date, status='Approved').exists()
@@ -639,7 +621,7 @@ class BiotimeService:
             'attendance_record_serilizer': attendance_record_serilizer
         }
     
-    def determine_attendance_status_with_shift(self, employee, date, check_in_time, shift_start_datetime, grace_time, is_holiday, flexible_hours=False):
+    def determine_attendance_status_with_shift(self, employee, date, check_in_time, shift_start_datetime, grace_time, is_holiday, workshift=None):
         """Determine attendance status based on work shift and check-in time."""
         try:
             if is_holiday:
@@ -652,7 +634,7 @@ class BiotimeService:
             if check_in_time <= grace_time:
                 return 'present'
             else:
-                if flexible_hours:
+                if workshift and workshift.flexible_hours:
                     return 'present'
                 else:
                     return 'late'
