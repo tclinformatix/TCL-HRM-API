@@ -400,7 +400,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
         """Define column name mappings and columns to exclude"""
         # Column name mappings (original_name: display_name)
         column_mapping = {
-            'id': 'ID',
+            'id': 'SL no.',
             'employee_id': 'Employee ID',
             'employee_first_name': 'First Name',
             'employee_middle_name': 'Middle Name',
@@ -498,7 +498,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
         processed_data = []
         for index, record in enumerate(data, start=1): 
             new_record = {}
-            new_record['ID'] = index
+            new_record['SL no.'] = index
             for key, value in record.items():
                 # Skip excluded columns
                 if key in excluded_columns:

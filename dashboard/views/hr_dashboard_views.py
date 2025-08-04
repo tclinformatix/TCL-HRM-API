@@ -137,7 +137,7 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             from service_leave_management.models import LeaveRequest, CompanyLeavePolicy, EmployeeLeaveBalance
             
             # Build base queryset for leave requests
-            leave_requests_queryset = LeaveRequest.objects.filter(employee_company__in=companies,employee_working_location__in=locations).select_related(
+            leave_requests_queryset = LeaveRequest.objects.filter(employee__employee_company__in=companies,employee_working_location__in=locations).select_related(
                 'employee',
                 'employee__employee_company',
                 'employee__employee_working_location',
