@@ -75,6 +75,7 @@ class PrivateUserData:
                     continue
         
         # Add companies and locations from user-specific permissions
+        #user check
         for user_permission in hrm_user.user_extenden_permission.all():
             companies.update(user_permission.companies.all())
             locations.update(user_permission.locations.all())
