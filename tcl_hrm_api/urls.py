@@ -30,7 +30,6 @@ urlpatterns = [
     path('api/service_payroll/', include('service_payroll.urls')),
     path('api/service_notification/',include('notification.urls')),
     path('api/service_permission/',include('manage_permissions.urls')),
-    path('api/service_inventory/',include('service_inventory.urls')),
     path('api/service_recruitment_management/', include('service_recruitment_management.urls')),
     path('api/core_hr/',include('core_hr.urls')),
     path('api/dashboard/',include('dashboard.urls')),
