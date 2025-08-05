@@ -2349,6 +2349,288 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         except Role.DoesNotExist:
             return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
 
+    @action(detail=False, methods=['POST'], url_path='assign', url_name='assign')
+    def assign_companies_locations_to_role(self, request):
+        """Assigns companies and locations to a role with optimized handling."""
+        # Input validation
+        role_id = request.data.get('role_id')
+        company_ids = request.data.get('company_ids', [])
+        location_ids = request.data.get('location_ids', [])
+        
+        # Validate required fields
+        if not role_id:
+            return Response({
+                'error': 'role_id is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        if not company_ids and not location_ids:
+            return Response({
+                'error': 'At least one of company_ids or location_ids must be provided'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        if company_ids and not isinstance(company_ids, list):
+            return Response({
+                'error': 'company_ids must be a list'
+            }, status=status.HTTP_400_BAD_REQUEST)
+            
+        if location_ids and not isinstance(location_ids, list):
+            return Response({
+                'error': 'location_ids must be a list'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            # Get role with validation
+            try:
+                role = Role.objects.get(pk=role_id, is_active=True)
+            except Role.DoesNotExist:
+                return Response({
+                    'error': 'Role not found',
+                    'details': f'No active role found with ID: {role_id}'
+                }, status=status.HTTP_404_NOT_FOUND)
+            
+            # Check if role is system role (cannot be modified)
+            if getattr(role, 'is_system_role', False):
+                return Response({
+                    'error': 'Cannot modify system role',
+                    'details': f'Role "{role.name}" is a system role and cannot be modified'
+                }, status=status.HTTP_403_FORBIDDEN)
+            
+            # Validate companies if provided
+            companies = []
+            if company_ids:
+                companies = Company.objects.filter(pk__in=company_ids)
+                if len(companies) != len(company_ids):
+                    found_ids = [c.id for c in companies]
+                    missing_ids = [cid for cid in company_ids if cid not in found_ids]
+                    return Response({
+                        'error': 'Invalid companies',
+                        'details': f'Company IDs not found: {missing_ids}'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Validate locations if provided
+            locations = []
+            if location_ids:
+                locations = CompanyLocation.objects.filter(pk__in=location_ids)
+                if len(locations) != len(location_ids):
+                    found_ids = [l.id for l in locations]
+                    missing_ids = [lid for lid in location_ids if lid not in found_ids]
+                    return Response({
+                        'error': 'Invalid locations',
+                        'details': f'Location IDs not found: {missing_ids}'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+            
+            with transaction.atomic():
+                # Create or get role extended permission
+                role_extended_permission, created = RoleExtentededPermission.objects.get_or_create(
+                    role=role,
+                    defaults={'is_active': True}
+                )
+                
+                # Add companies and locations using bulk operations
+                if companies:
+                    role_extended_permission.companies.add(*companies)
+                
+                if locations:
+                    role_extended_permission.locations.add(*locations)
+                
+                # Log the operation
+                self.log_action('CREATE' if created else 'UPDATE', role_extended_permission, {
+                    'role_id': role_id,
+                    'role_name': role.name,
+                    'company_ids': company_ids,
+                    'location_ids': location_ids,
+                    'companies_count': len(companies),
+                    'locations_count': len(locations),
+                    'operation': 'assign_companies_locations_to_role',
+                    'created_new_record': created
+                })
+            
+            return Response({
+                'success': True,
+                'message': 'Companies and locations assigned to role successfully',
+                'data': {
+                    'role_extended_permission_id': role_extended_permission.id,
+                    'role': {
+                        'id': role.id,
+                        'name': role.name
+                    },
+                    'companies_assigned': len(companies),
+                    'locations_assigned': len(locations),
+                    'company_details': [
+                        {
+                            'id': c.id,
+                            'name': c.name
+                        } for c in companies
+                    ],
+                    'location_details': [
+                        {
+                            'id': l.id,
+                            'name': l.name,
+                            'company_name': l.company.name
+                        } for l in locations
+                    ],
+                    'created_new_record': created
+                }
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Role extended permission assignment failed for role {role_id}: {str(e)}", exc_info=True)
+            
+            return Response({
+                'error': 'Internal server error',
+                'message': 'Role extended permission assignment failed. Please try again.'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=False, methods=['POST'], url_path='remove', url_name='remove')
+    def remove_companies_locations_from_role(self, request):
+        """Removes companies and locations from a role with optimized handling."""
+        # Input validation
+        role_id = request.data.get('role_id')
+        company_ids = request.data.get('company_ids', [])
+        location_ids = request.data.get('location_ids', [])
+        
+        if not role_id:
+            return Response({
+                'error': 'role_id is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        if not company_ids and not location_ids:
+            return Response({
+                'error': 'At least one of company_ids or location_ids must be provided'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            # Get role with validation
+            try:
+                role = Role.objects.get(pk=role_id, is_active=True)
+            except Role.DoesNotExist:
+                return Response({
+                    'error': 'Role not found',
+                    'details': f'No active role found with ID: {role_id}'
+                }, status=status.HTTP_404_NOT_FOUND)
+            
+            # Check if role is system role (cannot be modified)
+            if getattr(role, 'is_system_role', False):
+                return Response({
+                    'error': 'Cannot modify system role',
+                    'details': f'Role "{role.name}" is a system role and cannot be modified'
+                }, status=status.HTTP_403_FORBIDDEN)
+            
+            # Get role extended permission with validation
+            try:
+                role_extended_permission = RoleExtentededPermission.objects.get(role=role, is_active=True)
+            except RoleExtentededPermission.DoesNotExist:
+                return Response({
+                    'error': 'Role extended permission not found',
+                    'details': f'No extended permissions found for role: {role.name}'
+                }, status=status.HTTP_404_NOT_FOUND)
+            
+            # Validate companies to remove
+            companies_to_remove = []
+            if company_ids:
+                companies_to_remove = Company.objects.filter(pk__in=company_ids)
+                if len(companies_to_remove) != len(company_ids):
+                    found_ids = [c.id for c in companies_to_remove]
+                    missing_ids = [cid for cid in company_ids if cid not in found_ids]
+                    return Response({
+                        'error': 'Invalid companies',
+                        'details': f'Company IDs not found: {missing_ids}'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Validate locations to remove
+            locations_to_remove = []
+            if location_ids:
+                locations_to_remove = CompanyLocation.objects.filter(pk__in=location_ids)
+                if len(locations_to_remove) != len(location_ids):
+                    found_ids = [l.id for l in locations_to_remove]
+                    missing_ids = [lid for lid in location_ids if lid not in found_ids]
+                    return Response({
+                        'error': 'Invalid locations',
+                        'details': f'Location IDs not found: {missing_ids}'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+            
+            with transaction.atomic():
+                # Remove companies and locations using bulk operations
+                companies_removed_count = 0
+                locations_removed_count = 0
+                
+                if companies_to_remove:
+                    # Check which companies are actually assigned
+                    assigned_companies = role_extended_permission.companies.filter(
+                        id__in=[c.id for c in companies_to_remove]
+                    )
+                    companies_removed_count = assigned_companies.count()
+                    role_extended_permission.companies.remove(*assigned_companies)
+                
+                if locations_to_remove:
+                    # Check which locations are actually assigned
+                    assigned_locations = role_extended_permission.locations.filter(
+                        id__in=[l.id for l in locations_to_remove]
+                    )
+                    locations_removed_count = assigned_locations.count()
+                    role_extended_permission.locations.remove(*assigned_locations)
+                
+                # Check if role extended permission should be deleted (no companies/locations left)
+                remaining_companies_count = role_extended_permission.companies.count()
+                remaining_locations_count = role_extended_permission.locations.count()
+                role_extended_permission_deleted = False
+                
+                if remaining_companies_count == 0 and remaining_locations_count == 0:
+                    role_extended_permission_id = role_extended_permission.id
+                    role_extended_permission.delete()
+                    role_extended_permission_deleted = True
+                
+                # Log the operation
+                log_data = {
+                    'role_id': role_id,
+                    'role_name': role.name,
+                    'company_ids': company_ids,
+                    'location_ids': location_ids,
+                    'companies_removed': companies_removed_count,
+                    'locations_removed': locations_removed_count,
+                    'role_extended_permission_deleted': role_extended_permission_deleted,
+                    'remaining_companies': remaining_companies_count,
+                    'remaining_locations': remaining_locations_count,
+                    'operation': 'remove_companies_locations_from_role'
+                }
+                
+                if not role_extended_permission_deleted:
+                    self.log_action('UPDATE', role_extended_permission, log_data)
+                else:
+                    self.log_action('DELETE', None, {
+                        **log_data,
+                        'role_extended_permission_id': role_extended_permission_id
+                    })
+            
+            return Response({
+                'success': True,
+                'message': 'Companies and locations removed from role successfully',
+                'data': {
+                    'role': {
+                        'id': role.id,
+                        'name': role.name
+                    },
+                    'companies_removed': companies_removed_count,
+                    'locations_removed': locations_removed_count,
+                    'role_extended_permission_deleted': role_extended_permission_deleted,
+                    'remaining_companies': remaining_companies_count,
+                    'remaining_locations': remaining_locations_count
+                }
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Role extended permission removal failed for role {role_id}: {str(e)}", exc_info=True)
+            
+            return Response({
+                'error': 'Internal server error',
+                'message': 'Role extended permission removal failed. Please try again.'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
 
 class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -2380,7 +2662,7 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
             ).prefetch_related('companies', 'locations').get(pk=pk)
             
             serializer = UserExtentededPermissionSerializer(user_extended_permission)
-            self.log_action('READ', user_extended_permission)
+            self.log_action('read', user_extended_permission)
             return Response(serializer.data, status=status.HTTP_200_OK)
         except UserExtentededPermission.DoesNotExist:
             return Response({'error': 'User Extended Permission not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -2466,7 +2748,7 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
             ).select_related('user').prefetch_related('companies', 'locations')
             
             serializer = UserExtentededPermissionSerializer(user_extended_permissions, many=True)
-            self.log_action('READ', changes={
+            self.log_action('read', changes={
                 'user_id': user_id,
                 'count': user_extended_permissions.count(),
                 'operation': 'fetch_by_user'
@@ -2475,6 +2757,289 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         except HRMUser.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @action(detail=False, methods=['POST'], url_path='assign', url_name='assign')
+    def assign_companies_locations_to_user(self, request):
+        """Assigns companies and locations to a user with optimized handling."""
+        # Input validation
+        user_id = request.data.get('user_id')
+        company_ids = request.data.get('company_ids', [])
+        location_ids = request.data.get('location_ids', [])
+        
+        # Validate required fields
+        if not user_id:
+            return Response({
+                'error': 'user_id is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        if not company_ids and not location_ids:
+            return Response({
+                'error': 'At least one of company_ids or location_ids must be provided'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        if company_ids and not isinstance(company_ids, list):
+            return Response({
+                'error': 'company_ids must be a list'
+            }, status=status.HTTP_400_BAD_REQUEST)
+            
+        if location_ids and not isinstance(location_ids, list):
+            return Response({
+                'error': 'location_ids must be a list'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            from authentication.models import HRMUser
+            
+            # Get user with optimized query
+            try:
+                # Try employee_id first, then username
+                try:
+                    user = HRMUser.objects.select_related('employee_profile').get(
+                        employee_profile__employee_id=user_id
+                    )
+                except HRMUser.DoesNotExist:
+                    user = HRMUser.objects.get(username=user_id)
+            except HRMUser.DoesNotExist:
+                return Response({
+                    'error': 'User not found',
+                    'details': f'No user found with ID or username: {user_id}'
+                }, status=status.HTTP_404_NOT_FOUND)
+            
+            # Validate companies if provided
+            companies = []
+            if company_ids:
+                companies = Company.objects.filter(pk__in=company_ids)
+                if len(companies) != len(company_ids):
+                    found_ids = [c.id for c in companies]
+                    missing_ids = [cid for cid in company_ids if cid not in found_ids]
+                    return Response({
+                        'error': 'Invalid companies',
+                        'details': f'Company IDs not found: {missing_ids}'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Validate locations if provided
+            locations = []
+            if location_ids:
+                locations = CompanyLocation.objects.filter(pk__in=location_ids)
+                if len(locations) != len(location_ids):
+                    found_ids = [l.id for l in locations]
+                    missing_ids = [lid for lid in location_ids if lid not in found_ids]
+                    return Response({
+                        'error': 'Invalid locations',
+                        'details': f'Location IDs not found: {missing_ids}'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+            
+            with transaction.atomic():
+                # Create or get user extended permission
+                user_extended_permission, created = UserExtentededPermission.objects.get_or_create(
+                    user=user,
+                    defaults={'is_active': True}
+                )
+                
+                # Add companies and locations using bulk operations
+                if companies:
+                    user_extended_permission.companies.add(*companies)
+                
+                if locations:
+                    user_extended_permission.locations.add(*locations)
+                
+                # Log the operation
+                self.log_action('CREATE' if created else 'UPDATE', user_extended_permission, {
+                    'user_id': user_id,
+                    'username': user.username,
+                    'company_ids': company_ids,
+                    'location_ids': location_ids,
+                    'companies_count': len(companies),
+                    'locations_count': len(locations),
+                    'operation': 'assign_companies_locations_to_user',
+                    'created_new_record': created
+                })
+            
+            return Response({
+                'success': True,
+                'message': 'Companies and locations assigned to user successfully',
+                'data': {
+                    'user_extended_permission_id': user_extended_permission.id,
+                    'user': {
+                        'id': user.id,
+                        'username': user.username
+                    },
+                    'companies_assigned': len(companies),
+                    'locations_assigned': len(locations),
+                    'company_details': [
+                        {
+                            'id': c.id,
+                            'name': c.name
+                        } for c in companies
+                    ],
+                    'location_details': [
+                        {
+                            'id': l.id,
+                            'name': l.name,
+                            'company_name': l.company.name
+                        } for l in locations
+                    ],
+                    'created_new_record': created
+                }
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"User extended permission assignment failed for user {user_id}: {str(e)}", exc_info=True)
+            
+            return Response({
+                'error': 'Internal server error',
+                'message': 'User extended permission assignment failed. Please try again.'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @action(detail=False, methods=['POST'], url_path='remove', url_name='remove')
+    def remove_companies_locations_from_user(self, request):
+        """Removes companies and locations from a user with optimized handling."""
+        # Input validation
+        user_id = request.data.get('user_id')
+        company_ids = request.data.get('company_ids', [])
+        location_ids = request.data.get('location_ids', [])
+        
+        if not user_id:
+            return Response({
+                'error': 'user_id is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        if not company_ids and not location_ids:
+            return Response({
+                'error': 'At least one of company_ids or location_ids must be provided'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            from authentication.models import HRMUser
+            
+            # Get user with optimized query
+            try:
+                # Try employee_id first, then username
+                try:
+                    user = HRMUser.objects.select_related('employee_profile').get(
+                        employee_profile__employee_id=user_id
+                    )
+                except HRMUser.DoesNotExist:
+                    user = HRMUser.objects.get(username=user_id)
+            except HRMUser.DoesNotExist:
+                return Response({
+                    'error': 'User not found',
+                    'details': f'No user found with ID or username: {user_id}'
+                }, status=status.HTTP_404_NOT_FOUND)
+            
+            # Get user extended permission with validation
+            try:
+                user_extended_permission = UserExtentededPermission.objects.get(user=user, is_active=True)
+            except UserExtentededPermission.DoesNotExist:
+                return Response({
+                    'error': 'User extended permission not found',
+                    'details': f'No extended permissions found for user: {user.username}'
+                }, status=status.HTTP_404_NOT_FOUND)
+            
+            # Validate companies to remove
+            companies_to_remove = []
+            if company_ids:
+                companies_to_remove = Company.objects.filter(pk__in=company_ids)
+                if len(companies_to_remove) != len(company_ids):
+                    found_ids = [c.id for c in companies_to_remove]
+                    missing_ids = [cid for cid in company_ids if cid not in found_ids]
+                    return Response({
+                        'error': 'Invalid companies',
+                        'details': f'Company IDs not found: {missing_ids}'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Validate locations to remove
+            locations_to_remove = []
+            if location_ids:
+                locations_to_remove = CompanyLocation.objects.filter(pk__in=location_ids)
+                if len(locations_to_remove) != len(location_ids):
+                    found_ids = [l.id for l in locations_to_remove]
+                    missing_ids = [lid for lid in location_ids if lid not in found_ids]
+                    return Response({
+                        'error': 'Invalid locations',
+                        'details': f'Location IDs not found: {missing_ids}'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+            
+            with transaction.atomic():
+                # Remove companies and locations using bulk operations
+                companies_removed_count = 0
+                locations_removed_count = 0
+                
+                if companies_to_remove:
+                    # Check which companies are actually assigned
+                    assigned_companies = user_extended_permission.companies.filter(
+                        id__in=[c.id for c in companies_to_remove]
+                    )
+                    companies_removed_count = assigned_companies.count()
+                    user_extended_permission.companies.remove(*assigned_companies)
+                
+                if locations_to_remove:
+                    # Check which locations are actually assigned
+                    assigned_locations = user_extended_permission.locations.filter(
+                        id__in=[l.id for l in locations_to_remove]
+                    )
+                    locations_removed_count = assigned_locations.count()
+                    user_extended_permission.locations.remove(*assigned_locations)
+                
+                # Check if user extended permission should be deleted (no companies/locations left)
+                remaining_companies_count = user_extended_permission.companies.count()
+                remaining_locations_count = user_extended_permission.locations.count()
+                user_extended_permission_deleted = False
+                
+                if remaining_companies_count == 0 and remaining_locations_count == 0:
+                    user_extended_permission_id = user_extended_permission.id
+                    user_extended_permission.delete()
+                    user_extended_permission_deleted = True
+                
+                # Log the operation
+                log_data = {
+                    'user_id': user_id,
+                    'username': user.username,
+                    'company_ids': company_ids,
+                    'location_ids': location_ids,
+                    'companies_removed': companies_removed_count,
+                    'locations_removed': locations_removed_count,
+                    'user_extended_permission_deleted': user_extended_permission_deleted,
+                    'remaining_companies': remaining_companies_count,
+                    'remaining_locations': remaining_locations_count,
+                    'operation': 'remove_companies_locations_from_user'
+                }
+                
+                if not user_extended_permission_deleted:
+                    self.log_action('UPDATE', user_extended_permission, log_data)
+                else:
+                    self.log_action('DELETE', None, {
+                        **log_data,
+                        'user_extended_permission_id': user_extended_permission_id
+                    })
+            
+            return Response({
+                'success': True,
+                'message': 'Companies and locations removed from user successfully',
+                'data': {
+                    'user': {
+                        'id': user.id,
+                        'username': user.username
+                    },
+                    'companies_removed': companies_removed_count,
+                    'locations_removed': locations_removed_count,
+                    'user_extended_permission_deleted': user_extended_permission_deleted,
+                    'remaining_companies': remaining_companies_count,
+                    'remaining_locations': remaining_locations_count
+                }
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"User extended permission removal failed for user {user_id}: {str(e)}", exc_info=True)
+            
+            return Response({
+                'error': 'Internal server error',
+                'message': 'User extended permission removal failed. Please try again.'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
     @action(detail=False, methods=['POST'], url_path='assign-bulk', url_name='assign-bulk')
     def assign_bulk_extended_permission(self, request):
         """Assigns extended permissions to multiple users at once."""
