@@ -228,8 +228,8 @@ class UserExtentededPermission(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        verbose_name = 'Role Extended Permission'
-        verbose_name_plural = 'Role Extended Permissions'
+        verbose_name = 'User Extended Permission'
+        verbose_name_plural = 'User Extended Permissions'
         ordering = ['user__employee_profile__employee_id']
 
     def __str__(self):
