@@ -1,7 +1,6 @@
 from authentication.models import HRMUser
 from business_company.models import Company,CompanyLocation
 from manage_permissions.models import UserRole, RoleExtentededPermission, UserExtentededPermission
-from django.db.models import Prefetch
 
 class PrivateUserData:
     def _get_client_ip(request):
@@ -15,69 +14,55 @@ class PrivateUserData:
     
     @staticmethod
     def _get_user_company_and_location(request):
-        """
-        Optimized version with fewer database queries
-        """
+        """Get user company and location from request"""
         user = request.user
-        
-        if not user.is_authenticated:
-            return [], []
-        
-        if user.is_superuser:
-            return list(Company.objects.all()), list(CompanyLocation.objects.all())
-        
-        try:
-            # Single query to get HRMUser with all related data
-            hrm_user = HRMUser.objects.select_related(
-                'employee_profile__employee_company',
-                'employee_profile__employee_working_location'
-            ).prefetch_related(
-                Prefetch(
-                    'user_roles',
-                    queryset=UserRole.objects.filter(is_active=True).prefetch_related(
-                        'role__role_extended_permission__companies',
-                        'role__role_extended_permission__locations'
-                    )
-                ),
-                Prefetch(
-                    'user_extenden_permission',
-                    queryset=UserExtentededPermission.objects.filter(is_active=True).prefetch_related(
-                        'companies',
-                        'locations'
-                    )
-                )
-            ).get(username=user.username)
+        if user.is_authenticated:
+            if user.is_superuser:
+                return list(Company.objects.all()), list(CompanyLocation.objects.all())
             
-        except HRMUser.DoesNotExist:
-            return [], []
-        
-        employee_profile = hrm_user.employee_profile
-        if not employee_profile:
-            return [], []
-        
-        companies = set()
-        locations = set()
-        
-        # Add employee's base company and location
-        if employee_profile.employee_company:
-            companies.add(employee_profile.employee_company)
-        if employee_profile.employee_working_location:
-            locations.add(employee_profile.employee_working_location)
-        
-        # Add companies and locations from role permissions
-        for user_role in hrm_user.user_roles.all():
-            for role in user_role.role.all():
+            hrm_user = HRMUser.objects.filter(username=user.username).first()
+            employee_profile = getattr(hrm_user, 'employee_profile', None)
+            if employee_profile:
+                company_list = []
+                location_list = []
+                company = employee_profile.employee_company
+                if company:
+                    company_list.append(company)
+                location = employee_profile.employee_working_location
+                if location:
+                    location_list.append(location)
+
                 try:
-                    role_permissions = role.role_extended_permission.get(is_active=True)
-                    companies.update(role_permissions.companies.all())
-                    locations.update(role_permissions.locations.all())
-                except RoleExtentededPermission.DoesNotExist:
-                    continue
+                    employee_role = UserRole.objects.get(user=hrm_user)
+                    employee_role = employee_role.role.first()
+                    try:
+                        role_extended_permissions = RoleExtentededPermission.objects.get(role=employee_role)
+                        companies = role_extended_permissions.companies.all()
+                        for comp in companies:
+                            if comp not in company_list:
+                                company_list.append(comp)
+                        locations = role_extended_permissions.locations.all()
+                        for loc in locations:
+                            if loc not in location_list:
+                                location_list.append(loc)
+                    except:
+                        pass
+                except:
+                    pass
+
+                try:
+                    user_extended_permissions = UserExtentededPermission.objects.get(user=hrm_user)
+                    companies = user_extended_permissions.companies.all()
+                    for comp in companies:
+                        if comp not in company_list:
+                            company_list.append(comp)
+                    locations = user_extended_permissions.locations.all()
+                    for loc in locations:
+                        if loc not in location_list:
+                            location_list.append(loc)
+                except:
+                    pass
+
+                return company_list, location_list
         
-        # Add companies and locations from user-specific permissions
-        #user check
-        for user_permission in hrm_user.user_extenden_permission.all():
-            companies.update(user_permission.companies.all())
-            locations.update(user_permission.locations.all())
-        
-        return list(companies), list(locations)
+        return [], []
