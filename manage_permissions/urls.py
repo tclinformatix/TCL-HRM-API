@@ -11,6 +11,8 @@ router.register('role-permission',RolePermissionViewSet,basename='role-permissio
 router.register('user-role',UserRoleViewSet,basename='user-role')
 router.register('user-permission',UserPermissionViewSet,basename='user-permission')
 router.register('permission-check',PermissionCheckViewSet,basename='permission-check')
+router.register('role-extended-permission', RoleExtentededPermissionViewSet, basename='role-extended-permission')
+router.register('user-extended-permission', UserExtentededPermissionViewSet, basename='user-extended-permission')
 
 urlpatterns = [
     path('', include(router.urls)),
