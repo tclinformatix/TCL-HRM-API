@@ -196,7 +196,7 @@ class UserPermission(models.Model):
         if self.effective_to and self.effective_to < self.effective_from:
             raise ValidationError("Effective to date cannot be before effective from date.")
         
-class RoleExtentededPermission:
+class RoleExtentededPermission(models.Model):
 
     role = models.ForeignKey(Role,on_delete=models.CASCADE,blank=False, null=False,related_name='role_extended_permission')
     companies = models.ManyToManyField(Company)
@@ -218,7 +218,7 @@ class RoleExtentededPermission:
         return f"Role - {self.role.name} has permissions to view companies - {company_names} and locations - {location_names}"
     
 
-class UserExtentededPermission:
+class UserExtentededPermission(models.Model):
 
     user = models.ForeignKey(HRMUser, on_delete=models.CASCADE, blank=False, null=False,related_name='user_extenden_permission')
     companies = models.ManyToManyField(Company)
@@ -230,7 +230,7 @@ class UserExtentededPermission:
     class Meta:
         verbose_name = 'Role Extended Permission'
         verbose_name_plural = 'Role Extended Permissions'
-        ordering = ['role__name']
+        ordering = ['user__employee_profile__employee_id']
 
     def __str__(self):
         companies = self.companies.all()
