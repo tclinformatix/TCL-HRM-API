@@ -14,6 +14,7 @@ import os
 from .serializers import AttendanceRecordSerializer
 from service_leave_management.models import LeaveRequest
 from service_payroll.models import OvertimeRecord,OvertimeType,PayPeriod
+from django.core.cache import cache
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -260,6 +261,11 @@ class BiotimeService:
                     # Filter by company if specified
                     if company_id and str(employee.employee_company.pk) != str(company_id):
                         continue
+
+                    lock_key = f"att-processing-{employee.employee_id}-{attendance_date}"
+                    if not cache.add(lock_key, True, timeout=300):  # 5-minute lock
+                        self.logger.warning(f"Skipping {emp_code} on {attendance_date} - already being processed")
+                        continue
                     
                     # Sort punches by time
                     sorted_punches = sorted(punches, key=lambda x: x['punch_time'])
@@ -456,7 +462,6 @@ class BiotimeService:
                             punches_datetime.append(punch_time)
 
                         check_in_time = punches_datetime[0] if len(punches_datetime) > 0 else None
-                        
                         # Determine attendance status based on work shift
                         status = self.determine_attendance_status_with_shift(
                             employee, attendance_date, check_in_time, shift_start_datetime, 
@@ -534,8 +539,8 @@ class BiotimeService:
                                 attendance_record.status = status
                                 attendance_record.check_in_method = 'biometric'
                                 attendance_record.check_out_method = 'biometric' if check_out_time else ''
-                                attendance_record.check_in_location = sorted_punches[0].get('area_alias') or 'Unknown',
-                                attendance_record.check_out_location = sorted_punches[-1].get('area_alias') or 'Unknown',
+                                attendance_record.check_in_location = sorted_punches[0].get('area_alias','Unknown') 
+                                attendance_record.check_out_location = sorted_punches[-1].get('area_alias','Unknown')
                                 attendance_record.is_regularized = False
                                 attendance_record.workhours = working_hours
                                 attendance_record.overtime_hours = overtime_hours
@@ -551,8 +556,8 @@ class BiotimeService:
                                     status=status,
                                     check_in_method='biometric',
                                     check_out_method='biometric' if check_out_time else '',
-                                    check_in_location=sorted_punches[0].get('area_alias') or 'Unknown',
-                                    check_out_location=sorted_punches[-1].get('area_alias') or 'Unknown',
+                                    check_in_location=sorted_punches[0].get('area_alias','Unknown'),
+                                    check_out_location=sorted_punches[-1].get('area_alias','Unknown'),
                                     is_regularized=False,
                                     workhours=working_hours,
                                     overtime_hours=overtime_hours,
