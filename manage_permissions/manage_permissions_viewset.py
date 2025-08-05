@@ -11,14 +11,14 @@ from collections import defaultdict
 
 from .models import (
     Feature, Action, Permission, Role, RolePermission, 
-    UserRole, UserPermission
+    UserRole, UserPermission, RoleExtentededPermission, UserExtentededPermission
 )
 from .serializers import (
     FeatureSerializer, ActionSerializer, PermissionSerializer,
     RoleSerializer, RolePermissionSerializer, UserRoleSerializer,
-    UserPermissionSerializer
+    UserPermissionSerializer, UserExtentededPermissionSerializer, RoleExtentededPermissionSerializer
 )
-from business_company.models import Company
+from business_company.models import Company, CompanyLocation
 from audit.models import CRUDLog
 from system_manager.utils import PrivateUserData
 
@@ -2229,3 +2229,300 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
             })
         
         return permissions
+    
+
+class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for RoleExtentededPermission model providing CRUD operations.
+    Manages company and location access scope for roles.
+    """
+    
+    queryset = RoleExtentededPermission.objects.all()
+    permission_classes = [IsAuthenticated]
+    
+    @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
+    def fetch_all_role_extended_permissions(self, request):
+        """Retrieves all role extended permissions."""
+  
+        role_extended_permissions = RoleExtentededPermission.objects.filter(
+            is_active=True
+        ).select_related('role').prefetch_related('companies', 'locations').order_by('role__name')
+
+        serializer = RoleExtentededPermissionSerializer(role_extended_permissions, many=True)
+        self.log_action('READ', changes={'count': role_extended_permissions.count()})
+        return Response(serializer.data, status=status.HTTP_200_OK)
+    
+    @action(detail=True, methods=['GET'], url_path='fetch-role-extended-permission', url_name='fetch-role-extended-permission')
+    def fetch_role_extended_permission(self, request, pk=None):
+        """Retrieves a single role extended permission by ID."""
+        try:
+            role_extended_permission = RoleExtentededPermission.objects.select_related(
+                'role'
+            ).prefetch_related('companies', 'locations').get(pk=pk)
+            
+            serializer = RoleExtentededPermissionSerializer(role_extended_permission)
+            self.log_action('READ', role_extended_permission)
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except RoleExtentededPermission.DoesNotExist:
+            return Response({'error': 'Role Extended Permission not found'}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['POST'], url_path='create', url_name='create')
+    def create_role_extended_permission(self, request):
+        """Creates a new role extended permission."""
+        serializer = RoleExtentededPermissionSerializer(data=request.data)
+        if serializer.is_valid():
+            try:
+                with transaction.atomic():
+                    instance = serializer.save()
+                    # Handle many-to-many relationships
+                    if 'companies' in request.data:
+                        instance.companies.set(request.data['companies'])
+                    if 'locations' in request.data:
+                        instance.locations.set(request.data['locations'])
+                    
+                    self.log_action('CREATE', instance, serializer.data)
+                return Response(
+                    RoleExtentededPermissionSerializer(instance).data, 
+                    status=status.HTTP_201_CREATED
+                )
+            except IntegrityError as e:
+                return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
+    def update_role_extended_permission(self, request, pk=None):
+        """Updates an existing role extended permission."""
+        try:
+            role_extended_permission = RoleExtentededPermission.objects.get(pk=pk)
+            serializer = RoleExtentededPermissionSerializer(role_extended_permission, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    changes = self.get_changes_dict(role_extended_permission, serializer.validated_data)
+                    instance = serializer.save()
+                    # Handle many-to-many relationships
+                    if 'companies' in request.data:
+                        instance.companies.set(request.data['companies'])
+                    if 'locations' in request.data:
+                        instance.locations.set(request.data['locations'])
+                    
+                    self.log_action('UPDATE', instance, changes)
+                return Response(
+                    RoleExtentededPermissionSerializer(instance).data, 
+                    status=status.HTTP_200_OK
+                )
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except RoleExtentededPermission.DoesNotExist:
+            return Response({'error': 'Role Extended Permission not found'}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
+    def delete_role_extended_permission(self, request, pk=None):
+        """Deletes a role extended permission."""
+        try:
+            role_extended_permission = RoleExtentededPermission.objects.get(pk=pk)
+            role_extended_permission_data = RoleExtentededPermissionSerializer(role_extended_permission).data
+            with transaction.atomic():
+                self.log_action('DELETE', role_extended_permission, role_extended_permission_data)
+                role_extended_permission.delete()
+            return Response(
+                {'message': 'Role Extended Permission deleted successfully'}, 
+                status=status.HTTP_204_NO_CONTENT
+            )
+        except RoleExtentededPermission.DoesNotExist:
+            return Response({'error': 'Role Extended Permission not found'}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['GET'], url_path='by-role/(?P<role_id>[^/.]+)', url_name='by-role')
+    def fetch_by_role(self, request, role_id=None):
+        """Retrieves extended permissions for a specific role."""
+        try:
+            role = Role.objects.get(id=role_id)
+            role_extended_permissions = RoleExtentededPermission.objects.filter(
+                role=role, is_active=True
+            ).select_related('role').prefetch_related('companies', 'locations')
+            
+            serializer = RoleExtentededPermissionSerializer(role_extended_permissions, many=True)
+            self.log_action('READ', changes={
+                'role_id': role_id,
+                'count': role_extended_permissions.count(),
+                'operation': 'fetch_by_role'
+            })
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Role.DoesNotExist:
+            return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
+
+
+class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for UserExtentededPermission model providing CRUD operations.
+    Manages company and location access scope for users.
+    """
+    
+    queryset = UserExtentededPermission.objects.all()
+    permission_classes = [IsAuthenticated]
+    
+    @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
+    def fetch_all_user_extended_permissions(self, request):
+        """Retrieves all user extended permissions."""
+
+        user_extended_permissions = UserExtentededPermission.objects.filter(
+            is_active=True
+        ).select_related('user').prefetch_related('companies', 'locations').order_by('user__username')
+
+        serializer = UserExtentededPermissionSerializer(user_extended_permissions, many=True)
+        self.log_action('READ', changes={'count': user_extended_permissions.count()})
+        return Response(serializer.data, status=status.HTTP_200_OK)
+    
+    @action(detail=True, methods=['GET'], url_path='fetch-user-extended-permission', url_name='fetch-user-extended-permission')
+    def fetch_user_extended_permission(self, request, pk=None):
+        """Retrieves a single user extended permission by ID."""
+        try:
+            user_extended_permission = UserExtentededPermission.objects.select_related(
+                'user'
+            ).prefetch_related('companies', 'locations').get(pk=pk)
+            
+            serializer = UserExtentededPermissionSerializer(user_extended_permission)
+            self.log_action('READ', user_extended_permission)
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except UserExtentededPermission.DoesNotExist:
+            return Response({'error': 'User Extended Permission not found'}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['POST'], url_path='create', url_name='create')
+    def create_user_extended_permission(self, request):
+        """Creates a new user extended permission."""
+        serializer = UserExtentededPermissionSerializer(data=request.data)
+        if serializer.is_valid():
+            try:
+                with transaction.atomic():
+                    instance = serializer.save()
+                    # Handle many-to-many relationships
+                    if 'companies' in request.data:
+                        instance.companies.set(request.data['companies'])
+                    if 'locations' in request.data:
+                        instance.locations.set(request.data['locations'])
+                    
+                    self.log_action('CREATE', instance, serializer.data)
+                return Response(
+                    UserExtentededPermissionSerializer(instance).data, 
+                    status=status.HTTP_201_CREATED
+                )
+            except IntegrityError as e:
+                return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
+    def update_user_extended_permission(self, request, pk=None):
+        """Updates an existing user extended permission."""
+        try:
+            user_extended_permission = UserExtentededPermission.objects.get(pk=pk)
+            serializer = UserExtentededPermissionSerializer(user_extended_permission, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    changes = self.get_changes_dict(user_extended_permission, serializer.validated_data)
+                    instance = serializer.save()
+                    # Handle many-to-many relationships
+                    if 'companies' in request.data:
+                        instance.companies.set(request.data['companies'])
+                    if 'locations' in request.data:
+                        instance.locations.set(request.data['locations'])
+                    
+                    self.log_action('UPDATE', instance, changes)
+                return Response(
+                    UserExtentededPermissionSerializer(instance).data, 
+                    status=status.HTTP_200_OK
+                )
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except UserExtentededPermission.DoesNotExist:
+            return Response({'error': 'User Extended Permission not found'}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
+    def delete_user_extended_permission(self, request, pk=None):
+        """Deletes a user extended permission."""
+        try:
+            user_extended_permission = UserExtentededPermission.objects.get(pk=pk)
+            user_extended_permission_data = UserExtentededPermissionSerializer(user_extended_permission).data
+            with transaction.atomic():
+                self.log_action('DELETE', user_extended_permission, user_extended_permission_data)
+                user_extended_permission.delete()
+            return Response(
+                {'message': 'User Extended Permission deleted successfully'}, 
+                status=status.HTTP_204_NO_CONTENT
+            )
+        except UserExtentededPermission.DoesNotExist:
+            return Response({'error': 'User Extended Permission not found'}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['GET'], url_path='by-user/(?P<user_id>[^/.]+)', url_name='by-user')
+    def fetch_by_user(self, request, user_id=None):
+        """Retrieves extended permissions for a specific user."""
+        try:
+            from authentication.models import HRMUser
+            
+            # Try to get user by employee_id first, then by username
+            try:
+                user = HRMUser.objects.get(employee_profile__employee_id=user_id)
+            except HRMUser.DoesNotExist:
+                user = HRMUser.objects.get(username=user_id)
+            
+            user_extended_permissions = UserExtentededPermission.objects.filter(
+                user=user, is_active=True
+            ).select_related('user').prefetch_related('companies', 'locations')
+            
+            serializer = UserExtentededPermissionSerializer(user_extended_permissions, many=True)
+            self.log_action('READ', changes={
+                'user_id': user_id,
+                'count': user_extended_permissions.count(),
+                'operation': 'fetch_by_user'
+            })
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except HRMUser.DoesNotExist:
+            return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['POST'], url_path='assign-bulk', url_name='assign-bulk')
+    def assign_bulk_extended_permission(self, request):
+        """Assigns extended permissions to multiple users at once."""
+        user_ids = request.data.get('user_ids', [])
+        company_ids = request.data.get('company_ids', [])
+        location_ids = request.data.get('location_ids', [])
+        
+        if not user_ids or not (company_ids or location_ids):
+            return Response({
+                'error': 'user_ids and at least one of company_ids or location_ids are required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            from authentication.models import HRMUser
+            
+            users = HRMUser.objects.filter(pk__in=user_ids)
+            companies = Company.objects.filter(pk__in=company_ids) if company_ids else []
+            locations = CompanyLocation.objects.filter(pk__in=location_ids) if location_ids else []
+            
+            created_permissions = []
+            
+            with transaction.atomic():
+                for user in users:
+                    user_extended_permission, created = UserExtentededPermission.objects.get_or_create(
+                        user=user,
+                        defaults={'is_active': True}
+                    )
+                    
+                    if companies:
+                        user_extended_permission.companies.add(*companies)
+                    if locations:
+                        user_extended_permission.locations.add(*locations)
+                    
+                    created_permissions.append(user_extended_permission)
+                
+                self.log_action('CREATE', None, {
+                    'user_ids': user_ids,
+                    'company_ids': company_ids,
+                    'location_ids': location_ids,
+                    'created_count': len(created_permissions),
+                    'operation': 'assign_bulk_extended_permission'
+                })
+            
+            return Response({
+                'message': 'Extended permissions assigned successfully',
+                'assigned_count': len(created_permissions),
+                'data': UserExtentededPermissionSerializer(created_permissions, many=True).data
+            }, status=status.HTTP_201_CREATED)
+            
+        except Exception as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
