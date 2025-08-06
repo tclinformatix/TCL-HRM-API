@@ -1176,72 +1176,72 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
         self.log_action('read', changes={'count': user_roles.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
     
-    @action(detail=False, methods=['POST'], url_path='assign', url_name='assign')
-    def assign_roles_to_user(self, request):
-        """Assigns roles to a user with hierarchical permission logic."""
-        user_id = request.data.get('user_id')
-        role_ids = request.data.get('role_ids', [])
-        effective_from = request.data.get('effective_from')
-        effective_to = request.data.get('effective_to')
+    # @action(detail=False, methods=['POST'], url_path='assign', url_name='assign')
+    # def assign_roles_to_user(self, request):
+    #     """Assigns roles to a user with hierarchical permission logic."""
+    #     user_id = request.data.get('user_id')
+    #     role_ids = request.data.get('role_ids', [])
+    #     effective_from = request.data.get('effective_from')
+    #     effective_to = request.data.get('effective_to')
         
-        if not user_id or not role_ids:
-            return Response({
-                'error': 'user_id and role_ids are required'
-            }, status=status.HTTP_400_BAD_REQUEST)
+    #     if not user_id or not role_ids:
+    #         return Response({
+    #             'error': 'user_id and role_ids are required'
+    #         }, status=status.HTTP_400_BAD_REQUEST)
         
-        try:
-            from authentication.models import HRMUser
-            user = HRMUser.objects.get(employee_profile__employee_id=user_id)
-            roles = Role.objects.filter(pk__in=role_ids)
+    #     try:
+    #         from authentication.models import HRMUser
+    #         user = HRMUser.objects.get(employee_profile__employee_id=user_id)
+    #         roles = Role.objects.filter(pk__in=role_ids)
             
-            with transaction.atomic():
-                # Create user role assignment
-                user_role,created = UserRole.objects.get_or_create(
-                    user=user
-                )
-                user_role.assigned_by = request.user
-                user_role.effective_from = effective_from or timezone.now()
-                user_role.effective_to = effective_to
+    #         with transaction.atomic():
+    #             # Create user role assignment
+    #             user_role,created = UserRole.objects.get_or_create(
+    #                 user=user
+    #             )
+    #             user_role.assigned_by = request.user
+    #             user_role.effective_from = effective_from or timezone.now()
+    #             user_role.effective_to = effective_to
                 
-                # Add roles
-                user_role.role.clear()
-                user_role.role.add(*roles)
-                user_role.save()
+    #             # Add roles
+    #             user_role.role.clear()
+    #             user_role.role.add(*roles)
+    #             user_role.save()
                 
-                # Handle hierarchical permissions from roles
-                auto_assigned_permissions = []
-                for role in roles:
-                    # Get all permissions for this role
-                    role_permissions = RolePermission.objects.filter(role=role)
-                    for rp in role_permissions:
-                        for permission in rp.permission.all():
-                            # Get companies from the permission
-                            companies = list(permission.company.all())
-                            if companies:
-                                # Assign parent view permissions directly to user
-                                parent_perms = self.assign_parent_permissions_to_user(
-                                    user, permission.feature, companies, 
-                                    request.user, effective_from, effective_to
-                                )
-                                auto_assigned_permissions.extend(parent_perms)
+    #             # Handle hierarchical permissions from roles
+    #             auto_assigned_permissions = []
+    #             for role in roles:
+    #                 # Get all permissions for this role
+    #                 role_permissions = RolePermission.objects.filter(role=role)
+    #                 for rp in role_permissions:
+    #                     for permission in rp.permission.all():
+    #                         # Get companies from the permission
+    #                         companies = list(permission.company.all())
+    #                         if companies:
+    #                             # Assign parent view permissions directly to user
+    #                             parent_perms = self.assign_parent_permissions_to_user(
+    #                                 user, permission.feature, companies, 
+    #                                 request.user, effective_from, effective_to
+    #                             )
+    #                             auto_assigned_permissions.extend(parent_perms)
                 
-                self.log_action('CREATE', user_role, {
-                    'user_id': user_id,
-                    'role_ids': role_ids,
-                    'auto_assigned_permissions': len(auto_assigned_permissions),
-                    'operation': 'assign_roles_with_hierarchy'
-                })
+    #             self.log_action('CREATE', user_role, {
+    #                 'user_id': user_id,
+    #                 'role_ids': role_ids,
+    #                 'auto_assigned_permissions': len(auto_assigned_permissions),
+    #                 'operation': 'assign_roles_with_hierarchy'
+    #             })
             
-            return Response({
-                'message': 'Roles assigned successfully',
-                'user_role': UserRoleSerializer(user_role).data,
-                'auto_assigned_parent_permissions': len(auto_assigned_permissions)
-            }, status=status.HTTP_201_CREATED)
+    #         return Response({
+    #             'message': 'Roles assigned successfully',
+    #             'user_role': UserRoleSerializer(user_role).data,
+    #             'auto_assigned_parent_permissions': len(auto_assigned_permissions)
+    #         }, status=status.HTTP_201_CREATED)
             
-        except HRMUser.DoesNotExist:
-            return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
-        except Exception as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    #     except HRMUser.DoesNotExist:
+    #         return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
+    #     except Exception as e:
+    #         return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
     @action(detail=False, methods=['GET'], url_path='by-user/(?P<user_id>[^/.]+)', url_name='by-user')
     def fetch_user_roles(self, request, user_id=None):
@@ -1310,25 +1310,25 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
         except UserRole.DoesNotExist:
             return Response({'error': 'User role not found'}, status=status.HTTP_404_NOT_FOUND)
         
-    @action(detail=True, methods=['POST'], url_path='delete-user-role', url_name='delete-user-role')
-    def delete_user_role(self, request, pk=None):
-        """Delete a user role assignment."""
-        try:
-            user_role = UserRole.objects.get(pk=pk)
+    # @action(detail=True, methods=['POST'], url_path='delete-user-role', url_name='delete-user-role')
+    # def delete_user_role(self, request, pk=None):
+    #     """Delete a user role assignment."""
+    #     try:
+    #         user_role = UserRole.objects.get(pk=pk)
             
-            with transaction.atomic():
-                self.log_action('DELETE',user_role,{
-                    'operation': 'delete',
-                    'deleted_at': timezone.now().isoformat()
-                })
-                user_role.delete()
+    #         with transaction.atomic():
+    #             self.log_action('DELETE',user_role,{
+    #                 'operation': 'delete',
+    #                 'deleted_at': timezone.now().isoformat()
+    #             })
+    #             user_role.delete()
             
-            return Response({
-                'message': 'User role deleted successfully'
-            }, status=status.HTTP_204_NO_CONTENT)
+    #         return Response({
+    #             'message': 'User role deleted successfully'
+    #         }, status=status.HTTP_204_NO_CONTENT)
             
-        except UserRole.DoesNotExist:
-            return Response({'error': 'User role not found'}, status=status.HTTP_404_NOT_FOUND)
+    #     except UserRole.DoesNotExist:
+    #         return Response({'error': 'User role not found'}, status=status.HTTP_404_NOT_FOUND)
         
     @action(detail=False, methods=['POST'], url_path='add-roles', url_name='add-roles')
     def add_roles_to_user(self, request):
