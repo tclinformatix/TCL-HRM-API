@@ -2198,7 +2198,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             row += 2
             headers = [
                 'SL no.','Employee ID', 'Employee Name', 'Department', 'Designation', 'Location',
-                'Check In', 'Check Out', 'Work Hours', 'Regular Hours', 'Overtime', 'Status'
+                'Check In', 'Check Out', 'Work Hours', 'Regular Hours', 'Overtime', 'Remarks','Status'
             ]
             
             # Add punch details columns if strict attendance is enabled
@@ -2261,6 +2261,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         f"{attendance_record.workhours:.2f}" if attendance_record.workhours else "0.00",
                         f"{max(0, (attendance_record.workhours or 0) - (attendance_record.overtime_hours or 0)):.2f}",
                         f"{attendance_record.overtime_hours:.2f}" if attendance_record.overtime_hours else "0.00",
+                        attendance_record.notes,
                         attendance_record.status.upper()
                     ])
                     
@@ -2322,7 +2323,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     cell.border = border
                     cell.alignment = center_alignment
                     
-                    if col == 12:
+                    if col == 13:
                         # Color coding based on status
                         if attendance_record:
                             if attendance_record.status == 'present':
