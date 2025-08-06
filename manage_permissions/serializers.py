@@ -1,10 +1,10 @@
 from rest_framework import serializers
 from .models import (
     Feature, Action, Permission, Role, RolePermission, 
-    UserRole, UserPermission
+    UserRole, UserPermission, UserExtentededPermission,RoleExtentededPermission
 )
 from authentication.models import HRMUser
-from business_company.models import Company
+from business_company.models import Company,CompanyLocation
 from django.db.models import Q
 from django.utils import timezone
 from business_company.serializers import CompanySerializer
@@ -298,3 +298,121 @@ class UserSerializer(serializers.ModelSerializer):
         model = HRMUser
         fields = ['id', 'username', 'email', 'is_active', 'date_joined']
         read_only_fields = ['id', 'date_joined']
+
+
+class RoleExtentededPermissionSerializer(serializers.ModelSerializer):
+    """Serializer for RoleExtentededPermission model."""
+    
+    role_name = serializers.CharField(source='role.name', read_only=True)
+    companies_detail = CompanySerializer(source='companies', many=True, read_only=True)
+    companies_names = serializers.SerializerMethodField()
+    locations_detail = serializers.SerializerMethodField()
+    locations_names = serializers.SerializerMethodField()
+    companies_count = serializers.SerializerMethodField()
+    locations_count = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = RoleExtentededPermission
+        fields = [
+            'id', 'role', 'role_name', 'companies', 'companies_detail', 
+            'companies_names', 'companies_count', 'locations', 'locations_detail',
+            'locations_names', 'locations_count', 'is_active', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+    
+    def get_companies_names(self, obj):
+        """Get list of company names."""
+        return [company.name for company in obj.companies.all()]
+    
+    def get_locations_detail(self, obj):
+        """Get detailed location information."""
+        locations_data = []
+        for location in obj.locations.all():
+            locations_data.append({
+                'id': location.id,
+                'name': location.name,
+                'location_type': location.get_location_type_display(),
+                'company_name': location.company.name,
+                'city': location.city,
+                'country': str(location.country) if location.country else None
+            })
+        return locations_data
+    
+    def get_locations_names(self, obj):
+        """Get list of location names."""
+        return [location.name for location in obj.locations.all()]
+    
+    def get_companies_count(self, obj):
+        """Get count of companies."""
+        return obj.companies.count()
+    
+    def get_locations_count(self, obj):
+        """Get count of locations."""
+        return obj.locations.count()
+
+
+class UserExtentededPermissionSerializer(serializers.ModelSerializer):
+    """Serializer for UserExtentededPermission model."""
+    
+    username = serializers.CharField(source='user.username', read_only=True)
+    user_email = serializers.CharField(source='user.email', read_only=True)
+    employee_name = serializers.SerializerMethodField()
+    employee_id = serializers.SerializerMethodField()
+    companies_detail = CompanySerializer(source='companies', many=True, read_only=True)
+    companies_names = serializers.SerializerMethodField()
+    locations_detail = serializers.SerializerMethodField()
+    locations_names = serializers.SerializerMethodField()
+    companies_count = serializers.SerializerMethodField()
+    locations_count = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = UserExtentededPermission
+        fields = [
+            'id', 'user', 'username', 'user_email', 'employee_name', 'employee_id',
+            'companies', 'companies_detail', 'companies_names', 'companies_count', 
+            'locations', 'locations_detail', 'locations_names', 'locations_count',
+            'is_active', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+    
+    def get_employee_name(self, obj):
+        """Get employee full name."""
+        if hasattr(obj.user, 'employee_profile') and obj.user.employee_profile:
+            return obj.user.employee_profile.employee_full_name()
+        return None
+    
+    def get_employee_id(self, obj):
+        """Get employee ID."""
+        if hasattr(obj.user, 'employee_profile') and obj.user.employee_profile:
+            return obj.user.employee_profile.employee_id
+        return None
+    
+    def get_companies_names(self, obj):
+        """Get list of company names."""
+        return [company.name for company in obj.companies.all()]
+    
+    def get_locations_detail(self, obj):
+        """Get detailed location information."""
+        locations_data = []
+        for location in obj.locations.all():
+            locations_data.append({
+                'id': location.id,
+                'name': location.name,
+                'location_type': location.get_location_type_display(),
+                'company_name': location.company.name,
+                'city': location.city,
+                'country': str(location.country) if location.country else None
+            })
+        return locations_data
+    
+    def get_locations_names(self, obj):
+        """Get list of location names."""
+        return [location.name for location in obj.locations.all()]
+    
+    def get_companies_count(self, obj):
+        """Get count of companies."""
+        return obj.companies.count()
+    
+    def get_locations_count(self, obj):
+        """Get count of locations."""
+        return obj.locations.count()

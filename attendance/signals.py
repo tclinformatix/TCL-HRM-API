@@ -14,7 +14,6 @@ def attendance_settings_saved(sender, instance, created, **kwargs):
     """
     action = 'created' if created else 'updated'
     logger.info(f"Attendance settings {action} for {instance.company.name}")
-    update_company_attendance_schedule(instance.company.id)
     update_company_auto_lock_schedule(instance.company.id)
 
 
@@ -24,8 +23,11 @@ def attendance_settings_deleted(sender, instance, **kwargs):
     Disable Celery Beat schedule when attendance settings are deleted.
     """
     logger.info(f"Attendance settings deleted for {instance.company.name}")
-    disable_company_attendance_schedule(instance.company.id)
+    company = instance.company
     disable_company_auto_lock_schedule(instance.company.id)
+    workshifts = WorkShift.objects.filter(company=company)  
+    for workshift in workshifts: 
+        disable_company_attendance_schedule(instance.company.id, workshift.pk)
 
 
 @receiver(post_save, sender=WorkShift)
@@ -39,7 +41,7 @@ def workshift_saved(sender, instance, created, **kwargs):
     # Update schedules for all companies associated with this workshift
     for company in instance.company.all():
         logger.info(f"Updating attendance schedule for {company.name} due to workshift change")
-        update_company_attendance_schedule(company.id)
+        update_company_attendance_schedule(company.id,instance.pk)
 
 
 @receiver(post_delete, sender=WorkShift)
@@ -52,8 +54,7 @@ def workshift_deleted(sender, instance, **kwargs):
     # Update schedules for all companies that were associated with this workshift
     for company in instance.company.all():
         logger.info(f"Updating attendance schedule for {company.name} due to workshift deletion")
-        disable_company_attendance_schedule(company.id)
-        disable_company_auto_lock_schedule(company.id)
+        disable_company_attendance_schedule(company.id,instance.pk)
 
 
 @receiver(m2m_changed, sender=WorkShift.company.through)
@@ -70,16 +71,16 @@ def workshift_company_changed(sender, instance, action, pk_set, **kwargs):
             companies = Company.objects.filter(id__in=pk_set)
             for company in companies:
                 logger.info(f"Updating schedule for {company.name} - workshift added")
-                update_company_attendance_schedule(company.id)
+                update_company_attendance_schedule(company.id, instance.pk)  # Added instance.pk
         
         elif action == 'post_remove' and pk_set:
             from business_company.models import Company
             companies = Company.objects.filter(id__in=pk_set)
             for company in companies:
-                logger.info(f"Updating schedule for {company.name} - workshift removed")
-                update_company_attendance_schedule(company.id)
+                logger.info(f"Disabling schedule for {company.name} - workshift removed")
+                disable_company_attendance_schedule(company.id, instance.pk)  # Changed to disable and added instance.pk
         
         elif action == 'post_clear':
             # When all companies are removed from workshift
-            # We need to handle this case if companies were cleared
-            logger.info(f"All companies cleared from workshift '{instance.name}'")
+            logger.info(f"All companies cleared from workshift '{instance.name}' - schedules will be cleaned up automatically")
+            # Note: Tasks will be cleaned up when companies are individually removed or by cleanup functions

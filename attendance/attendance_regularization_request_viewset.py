@@ -837,7 +837,8 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 queryset = queryset.filter(status=status_filter)
             
             # Order by check-in time, then by employee name
-            queryset = queryset.order_by('check_in_time', 'employee__employee_first_name')
+            # queryset = queryset.order_by('check_in_time', 'employee__employee_first_name')
+            queryset = queryset.order_by('employee__employee_id')
             
             serializer = AttendanceRecordSerializer(queryset, many=True)
 
