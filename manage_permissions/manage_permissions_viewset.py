@@ -1329,6 +1329,88 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
             
         except UserRole.DoesNotExist:
             return Response({'error': 'User role not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+    @action(detail=False, methods=['POST'], url_path='add-roles', url_name='add-roles')
+    def add_roles_to_user(self, request):
+        """Add roles to a user without removing existing ones."""
+        user_id = request.data.get('user_id')
+        role_ids = request.data.get('role_ids', [])
+        
+        if not user_id or not role_ids:
+            return Response({
+                'error': 'user_id and role_ids are required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            from authentication.models import HRMUser
+            user = HRMUser.objects.get(employee_profile__employee_id=user_id)
+            roles = Role.objects.filter(pk__in=role_ids)
+            
+            with transaction.atomic():
+                user_role, created = UserRole.objects.get_or_create(
+                    user=user,
+                    defaults={'assigned_by': request.user, 'effective_from': timezone.now()}
+                )
+                
+                # Add new roles to existing ones
+                user_role.role.add(*roles)
+                
+                self.log_action('UPDATE', user_role, {
+                    'user_id': user_id,
+                    'added_role_ids': role_ids,
+                    'operation': 'add_roles_to_user'
+                })
+            
+            return Response({
+                'message': 'Roles added successfully',
+                'user_role': UserRoleSerializer(user_role).data
+            }, status=status.HTTP_200_OK)
+            
+        except HRMUser.DoesNotExist:
+            return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=False, methods=['POST'], url_path='remove-roles', url_name='remove-roles')
+    def remove_roles_from_user(self, request):
+        """Remove specific roles from a user."""
+        user_id = request.data.get('user_id')
+        role_ids = request.data.get('role_ids', [])
+        
+        if not user_id or not role_ids:
+            return Response({
+                'error': 'user_id and role_ids are required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            from authentication.models import HRMUser
+            user = HRMUser.objects.get(employee_profile__employee_id=user_id)
+            roles = Role.objects.filter(pk__in=role_ids)
+            
+            with transaction.atomic():
+                try:
+                    user_role = UserRole.objects.get(user=user, is_active=True)
+                    user_role.role.remove(*roles)
+                    
+                    # If no roles left, deactivate user_role
+                    if not user_role.role.exists():
+                        user_role.is_active = False
+                        user_role.effective_to = timezone.now()
+                        user_role.save()
+                    
+                    self.log_action('UPDATE', user_role, {
+                        'user_id': user_id,
+                        'removed_role_ids': role_ids,
+                        'operation': 'remove_roles_from_user'
+                    })
+                    
+                except UserRole.DoesNotExist:
+                    return Response({'error': 'User has no role assignments'}, status=status.HTTP_404_NOT_FOUND)
+            
+            return Response({
+                'message': 'Roles removed successfully'
+            }, status=status.HTTP_200_OK)
+            
+        except HRMUser.DoesNotExist:
+            return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
 
 
 class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewSet):
@@ -1752,7 +1834,7 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
                     'action': action_name,
                     'company_id': company_id,
                     'has_permission': True,
-                    'details': details
+                    'details': {'source': 'superuser', 'reason': 'User is a superuser'}
                 }, status=status.HTTP_200_OK)
 
             
@@ -2187,11 +2269,12 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
     #     return permissions
 
     def _get_all_user_permissions_with_hierarchy(self, user):
-
+        """Get all effective permissions for a user with hierarchy info - includes both direct and role-based."""
         current_time = timezone.now()
+        permissions = []
         
-        # Single query that joins all tables and returns flat data
-        permission_data = UserPermission.objects.filter(
+        # Get direct permissions
+        direct_permission_data = UserPermission.objects.filter(
             user=user,
             is_active=True,
             effective_from__lte=current_time
@@ -2207,9 +2290,8 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
             'permission__company__id'
         ).distinct()
         
-        permissions = []
-        for data in permission_data:
-            # Skip if no action (shouldn't happen with proper data)
+        # Process direct permissions
+        for data in direct_permission_data:
             if not data['permission__actions__name']:
                 continue
                 
@@ -2225,6 +2307,41 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
                 'permission_type': data['permission_type'],
                 'source': 'direct',
                 'source_detail': source_detail,
+                'is_auto_generated': is_auto_generated
+            })
+        
+        # Get role-based permissions
+        role_permission_data = UserRole.objects.filter(
+            user=user,
+            is_active=True,
+            effective_from__lte=current_time
+        ).filter(
+            Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+        ).values(
+            'role__name',
+            'role__role_permissions__permission__feature__name',
+            'role__role_permissions__permission__permission_name',
+            'role__role_permissions__permission__actions__name',
+            'role__role_permissions__permission__company__name',
+            'role__role_permissions__permission__company__id'
+        ).distinct()
+        
+        # Process role-based permissions
+        for data in role_permission_data:
+            if not data['role__role_permissions__permission__actions__name']:
+                continue
+                
+            is_auto_generated = (data['role__role_permissions__permission__permission_name'] and 
+                            data['role__role_permissions__permission__permission_name'].startswith('[Auto]'))
+            
+            permissions.append({
+                'feature': data['role__role_permissions__permission__feature__name'],
+                'action': data['role__role_permissions__permission__actions__name'],
+                'company': data['role__role_permissions__permission__company__name'],
+                'company_id': data['role__role_permissions__permission__company__id'],
+                'permission_type': 'GRANT',  # Role permissions are always grants
+                'source': 'role',
+                'source_detail': f"Role: {data['role__name']}",
                 'is_auto_generated': is_auto_generated
             })
         
