@@ -1389,7 +1389,9 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
                 try:
                     user_role = UserRole.objects.get(user=user, is_active=True)
                     user_role.role.remove(*roles)
-                    
+
+                    if user_role.role.count() == 0:
+                        user_role.delete()
                     
                     self.log_action('UPDATE', user_role, {
                         'user_id': user_id,
