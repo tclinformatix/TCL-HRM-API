@@ -467,9 +467,9 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            if LeaveRequestApproval.objects.filter(leave_request=leave_request).exists():
+            if LeaveRequestApproval.objects.filter(leave_request=leave_request,status__in=['Approved','Rejected']).exists():
                 return Response(
-                    {"error": f"Cannot update leave request now, as already approved by signatory layers"},
+                    {"error": f"Cannot update leave request now, as already approved/rejected by signatory layers"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
@@ -511,9 +511,9 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            if LeaveRequestApproval.objects.filter(leave_request=leave_request).exists():
+            if LeaveRequestApproval.objects.filter(leave_request=leave_request,status__in=['Approved','Rejected']).exists():
                 return Response(
-                    {"error": f"Cannot update leave request now, as already approved by signatory layers"},
+                    {"error": f"Cannot update leave request now, as already approved/rejected by signatory layers"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
@@ -1486,8 +1486,8 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     {"error": f"Cannot update leave request with status '{leave_request.status}'"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
-            
-            if LeaveRequestApproval.objects.filter(leave_request=leave_request).exists():
+
+            if LeaveRequestApproval.objects.filter(leave_request=leave_request,status__in=['Approved','Rejected']).exists():
                 return Response(
                     {"error": f"Cannot update leave request now, as already approved by signatory layers"},
                     status=status.HTTP_400_BAD_REQUEST
@@ -1538,9 +1538,9 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            if LeaveRequestApproval.objects.filter(leave_request=leave_request).exists():
+            if LeaveRequestApproval.objects.filter(leave_request=leave_request,status__in=['Approved','Rejected']).exists():
                 return Response(
-                    {"error": f"Cannot cancel leave request now, as already approved by signatory layers"},
+                    {"error": f"Cannot update leave request now, as already approved/rejected by signatory layers"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
