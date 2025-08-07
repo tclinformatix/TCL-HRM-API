@@ -318,7 +318,8 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                     stats_data['leave_balance_details'] = leave_details
                 
                 else:
-
+                    
+                    leave_details = []
                     unused_leave_policies = CompanyLeavePolicy.objects.filter(company=employee.employee_company).aggregate(Sum('leave_days_per_year'))
                     leave_details.append({
                             'leave_type': None,
