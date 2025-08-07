@@ -372,7 +372,23 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         employee_id = data.get('employee')
         if not employee_id:
             return Response({"error": "Employee ID is required."}, status=status.HTTP_400_BAD_REQUEST)
+        company_leave_policy_id = data.get('leave_policy')
+        if not company_leave_policy_id:
+            return Response({"error": "Company Leave Policy ID is required."}, status=status.HTTP_400_BAD_REQUEST)
+        
         serializer = LeaveRequestSerializer(data=request.data)
+
+        employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+        company_leave_policy = CompanyLeavePolicy.objects.get(id=company_leave_policy_id)
+        if not EmployeeLeaveBalance.objects.filter(employee=employee).exists():
+            current_year = timezone.now().year
+            EmployeeLeaveBalance.objects.create(
+                employee=employee,
+                leave_policy=company_leave_policy,
+                year=current_year,
+                total_used_days=0,
+                leave_balance=0
+            )
         
         if serializer.is_valid():
             with transaction.atomic():
@@ -384,7 +400,6 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 else:
                     link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
                 
-                employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
                 employee_title = "Leave Request Submitted"
                 employee_notification = notification_service.create_notification(
                     title=employee_title,
