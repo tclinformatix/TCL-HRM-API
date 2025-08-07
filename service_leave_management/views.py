@@ -215,19 +215,22 @@ class CompanyLeaveSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         serializer = CompanyLeaveSignatoryLayerSerializer(data=request.data)
         
         if serializer.is_valid():
-            with transaction.atomic():
-                layer = serializer.save()
-                
-                # Log the create action
-                self.log_action(
-                    request=request,
-                    action='CREATE',
-                    model_name='CompanyLeaveSignatoryLayer',
-                    record_id=str(layer.id),
-                    changes=serializer.data
-                )
-                
-                return Response(serializer.data, status=status.HTTP_201_CREATED)
+            try:
+                with transaction.atomic():
+                    layer = serializer.save()
+                    
+                    # Log the create action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='CompanyLeaveSignatoryLayer',
+                        record_id=str(layer.id),
+                        changes=serializer.data
+                    )
+                    
+                    return Response(serializer.data, status=status.HTTP_201_CREATED)
+            except ValidationError as e:
+                return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
     @action(detail=True, methods=['put'])
@@ -241,23 +244,26 @@ class CompanyLeaveSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
             
             serializer = CompanyLeaveSignatoryLayerSerializer(layer, data=request.data)
             if serializer.is_valid():
-                with transaction.atomic():
-                    serializer.save()
-                    
-                    # Get new data and compare for changes
-                    new_data = serializer.data
-                    changes = self._get_changes(old_data, new_data)
-                    
-                    # Log the update action
-                    self.log_action(
-                        request=request,
-                        action='UPDATE',
-                        model_name='CompanyLeaveSignatoryLayer',
-                        record_id=pk,
-                        changes=changes
-                    )
-                    
-                    return Response(serializer.data)
+                try:
+                    with transaction.atomic():
+                        serializer.save()
+                        
+                        # Get new data and compare for changes
+                        new_data = serializer.data
+                        changes = self._get_changes(old_data, new_data)
+                        
+                        # Log the update action
+                        self.log_action(
+                            request=request,
+                            action='UPDATE',
+                            model_name='CompanyLeaveSignatoryLayer',
+                            record_id=pk,
+                            changes=changes
+                        )
+                        
+                        return Response(serializer.data)
+                except ValidationError as e:
+                    return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
@@ -1321,10 +1327,13 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             try:
                 with transaction.atomic():
                     leave_request = serializer.save()
+                    
+                    # Send confirmation to employee
                     if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
                         link = 'http://localhost:3000/leave-management/employee-leave'
                     else:
                         link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
+                    
                     employee_title = "Leave Request Submitted"
                     employee_notification = notification_service.create_notification(
                         title=employee_title,
@@ -1334,25 +1343,28 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     )
                     notification_service.send_to_user(employee_notification, employee.employee_id)
                     
-                    """Get all signatory layers for this leave policy"""
-                    signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(
-                        company_leave_policy=leave_request.leave_policy
-                    ).order_by('signatory_layer')
+                    # Get the created approval records (which now include dept head logic)
+                    approvals = LeaveRequestApproval.objects.filter(
+                        leave_request=leave_request
+                    ).select_related('signatory__signatory', 'signatory__signatory_department')
                     
-                    """If no specific layers exist for this policy, get default company layers"""
-                    if not signatory_layers.exists():
-                        signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(
-                            company_leave_policy__company=leave_request.leave_policy.company
-                        ).order_by('signatory_layer')
-                    
-                    """Send notifications to all signatories"""
-                    for layer in signatory_layers:
-                        signatory_title = "New Leave Request for Approval"
-                        signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval."
+                    # Send notifications to relevant approvers
+                    for approval in approvals:
+                        layer = approval.signatory
+                        
+                        # Determine notification content based on layer
+                        if layer.signatory_layer == 1 and leave_request.leave_policy.is_department_lead_first_signatory:
+                            signatory_title = "Department Leave Request for Approval"
+                            signatory_description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_first_name} {leave_request.employee.employee_last_name}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval as department head."
+                        else:
+                            signatory_title = "New Leave Request for Approval"
+                            signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {layer.signatory_layer}."
+                        
                         if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
                             link = 'http://localhost:3000/leave-management/leave-approval'
                         else:
                             link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
+                            
                         signatory_notification = notification_service.create_notification(
                             title=signatory_title,
                             link=link,  
@@ -1360,27 +1372,20 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                             company=employee.employee_company
                         )
                         
-                        """Send to specific signatory if assigned"""
+                        # Send to specific signatory if assigned
                         if layer.signatory:
                             notification_service.send_to_user(
                                 signatory_notification, 
                                 layer.signatory.employee_id
                             )
                         elif layer.signatory_department:
-
                             department_employees = layer.signatory_department.employees.all()
                             for dept_employee in department_employees:
                                 notification_service.send_to_user(
                                     signatory_notification,
                                     dept_employee.employee_id
                                 )
-                        
-                            return {
-                                'success': True,
-                                'leave_request': leave_request,
-                                'message': f'Leave request created successfully. Notifications sent to {signatory_layers.count()} signatory layers.'
-                            }
-                        
+                    
                     # Log the create action
                     self.log_action(
                         request=request,
@@ -1392,7 +1397,6 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     return Response(serializer.data, status=status.HTTP_201_CREATED)
             except ValidationError as e:
-                # Handle validation errors properly
                 return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
