@@ -11,7 +11,7 @@ class CompanyLeavePolicyAdmin(admin.ModelAdmin):
 
 @admin.register(CompanyLeaveSignatoryLayer)
 class CompanyLeaveSignatoryLayerAdmin(admin.ModelAdmin):
-    list_display = ('company_leave_policy', 'signatory', 'signatory_department', 'signatory_layer')
+    list_display = ('company_leave_policy', 'signatory','signatory_department','signatory_layer')
     search_fields = ('company_leave_policy__company__name', 'signatory__employee_id', 'signatory_department__department_name')
     list_filter = ('company_leave_policy__company', 'signatory_department','signatory')
     ordering = ('company_leave_policy', 'signatory_layer')
@@ -30,7 +30,7 @@ class LeaveRequestAdmin(admin.ModelAdmin):
     
 @admin.register(LeaveRequestApproval)
 class LeaveRequestApprovalAdmin(admin.ModelAdmin):
-    list_display = ('id','leave_request', 'signatory', 'status', 'updated_at')
+    list_display = ('id','leave_request', 'signatory', 'department_lead', 'status', 'updated_at')
     search_fields = ('leave_request__employee__employee_id', 'signatory__signatory__employee_id', 'status')
     list_filter = ('leave_request', 'signatory', 'status')
     ordering = ('leave_request', 'signatory')
