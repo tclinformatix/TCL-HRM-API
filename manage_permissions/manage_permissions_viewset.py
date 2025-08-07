@@ -1390,8 +1390,6 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
                     user_role = UserRole.objects.get(user=user, is_active=True)
                     user_role.role.remove(*roles)
 
-                    if user_role.role.count() == 0:
-                        user_role.delete()
                     
                     self.log_action('UPDATE', user_role, {
                         'user_id': user_id,
@@ -1399,6 +1397,9 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
                         'operation': 'remove_roles_from_user'
                     })
                     
+                    if user_role.role.count() == 0:
+                        user_role.delete()
+                        
                 except UserRole.DoesNotExist:
                     return Response({'error': 'User has no role assignments'}, status=status.HTTP_404_NOT_FOUND)
             
