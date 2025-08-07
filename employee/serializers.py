@@ -325,7 +325,6 @@ class EmployeeDetailSerializer(serializers.ModelSerializer):
     police_case_information = serializers.SerializerMethodField()
     bank_information = serializers.SerializerMethodField()
     employee_photo = serializers.SerializerMethodField()
-    employee_full_name = serializers.SerializerMethodField()
 
     class Meta:
         model = EmployeeBasicInformation
@@ -338,9 +337,6 @@ class EmployeeDetailSerializer(serializers.ModelSerializer):
             return EmployeePersonalInformationSerializer(personal_info,context={'request': request}).data
         except EmployeePersonalInformation.DoesNotExist:
             return None
-        
-    def get_employee_full_name(self, obj):
-        return f"{obj.employee_first_name} {obj.employee_middle_name or ''} {obj.employee_last_name}".strip()
     
     def get_educational_information(self, obj):
         request = self.context.get('request')
