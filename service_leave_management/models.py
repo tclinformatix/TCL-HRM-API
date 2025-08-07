@@ -362,7 +362,7 @@ class LeaveRequestApproval(models.Model):
             if not self._can_user_act_now():
                 # Prevent the save if it's not their turn (except for highest layer)
                 return
-        
+            
         super().save(*args, **kwargs)
         
         # Get all layers for this leave request's policy
@@ -373,16 +373,16 @@ class LeaveRequestApproval(models.Model):
         highest_layer = all_layers.last() if all_layers.exists() else None
         is_highest_layer = (highest_layer and self.signatory == highest_layer)
         
+    
         # If this approval was changed to 'Approved'
         if (is_new or old_status != 'Approved') and self.status == 'Approved':
             if is_highest_layer:
                 # Highest layer approval - approve entire request and all lower layers
                 self._highest_layer_approve_override()
+
             else:
-                # Lower layer approval - notify next layer and check completion
-                self._notify_next_layer_if_needed()
                 self._check_sequential_completion()
-        
+
         # If this approval was changed to 'Rejected'
         if (is_new or old_status != 'Rejected') and self.status == 'Rejected':
             if is_highest_layer:
@@ -397,13 +397,22 @@ class LeaveRequestApproval(models.Model):
     def _can_user_act_now(self):
         """Check if this user can approve/reject at this time"""
 
+        if LeaveRequestApproval.objects.filter(leave_request=self.leave_request,status='Rejected').exists():
+            # If the request is rejected, only the highest layer can act
+            all_layers = CompanyLeaveSignatoryLayer.objects.filter(
+                company_leave_policy=self.leave_request.leave_policy
+            ).order_by('signatory_layer')
+            highest_layer = all_layers.last()
+            if not (highest_layer and self.signatory == highest_layer):
+                return False
+
         if self.department_lead:
             # Department head can always approve if department lead approval is required
             return self.leave_request.leave_policy.is_department_lead_first_signatory
         
         if not self.signatory:
             return False
-        
+ 
         all_layers = CompanyLeaveSignatoryLayer.objects.filter(
             company_leave_policy=self.leave_request.leave_policy
         ).order_by('signatory_layer')
@@ -415,13 +424,20 @@ class LeaveRequestApproval(models.Model):
             return True
         
         if self.leave_request.leave_policy.is_department_lead_first_signatory:
-            dept_head_approved = LeaveRequestApproval.objects.filter(
+            if not LeaveRequestApproval.objects.filter(
                 leave_request=self.leave_request,
-                department_lead__isnull=False,
-                status='Approved'
-            ).exists()
-            if not dept_head_approved:
-                return False
+                department_lead=self.leave_request.employee
+            ).exists():
+                # No department head in approval flow, assume it's the applicant themselves
+                pass
+            else:
+                dept_head_approved = LeaveRequestApproval.objects.filter(
+                    leave_request=self.leave_request,
+                    department_lead__isnull=False,
+                    status='Approved'
+                ).exists()
+                if not dept_head_approved:
+                    return False
         
         # For lower layers, check if it's their turn
         return self._is_users_turn()
@@ -455,66 +471,16 @@ class LeaveRequestApproval(models.Model):
         
         return True
 
-    def _notify_next_layer_if_needed(self):
-        """Notify the next layer that it's now their turn"""
-        all_layers = CompanyLeaveSignatoryLayer.objects.filter(
-            company_leave_policy=self.leave_request.leave_policy
-        ).order_by('signatory_layer')
-        
-        current_layer_num = self.signatory.signatory_layer
-        
-        # Find the IMMEDIATE next layer in sequence (don't exclude highest layer)
-        next_layer = all_layers.filter(
-            signatory_layer__gt=current_layer_num
-        ).first()  # Get the very next layer
-        
-        print(f"Current layer: {current_layer_num}")
-        print(f"Next layer found: {next_layer.signatory_layer if next_layer else 'None'}")
-        
-        if next_layer:
-            print(f"Notifying layer {next_layer.signatory_layer}")
-            # Notify the next layer signatory (could be highest or intermediate)
-            self._send_notification_to_layer(next_layer)
-        else:
-            print("No next layer found to notify")
-
-    def _send_notification_to_layer(self, layer):
-        """Send notification to the next layer signatory - PROTOTYPE"""
-        print("herer123123213")
-        if layer.signatory:
-            print("here454545")
-            self._send_notification_to_employee(
-                employee=layer.signatory,
-                leave_request=self.leave_request,
-                notification_type='LEAVE_APPROVAL_TURN'
-            )
-        elif layer.signatory_department:
-            self._send_notification_to_department(
-                department=layer.signatory_department,
-                leave_request=self.leave_request,
-                notification_type='LEAVE_APPROVAL_TURN'
-            )
-
-    def _send_notification_to_employee(self, employee, leave_request, notification_type):
-        pass
-        
-
-    def _send_notification_to_department(self, department, leave_request, notification_type):
-        """Send notification to department - PROTOTYPE"""
-        # TODO: Implement department notification
-        pass
-
     def _highest_layer_approve_override(self):
         """Highest layer approved - override all lower layers and approve request"""
         # Mark all other pending approvals as approved
         LeaveRequestApproval.objects.filter(
             leave_request=self.leave_request,
-            status='Pending'
+            status__in=['Pending','Rejected']
         ).exclude(id=self.id).update(  # Exclude current approval to avoid updating itself
             status='Approved',
             comments='Auto-approved due to highest layer override'
         )
-        
         # Approve the leave request
         if self.leave_request.status != 'Approved':
             self.leave_request.status = 'Approved'
@@ -527,7 +493,7 @@ class LeaveRequestApproval(models.Model):
         # Mark all other pending approvals as rejected
         LeaveRequestApproval.objects.filter(
             leave_request=self.leave_request,
-            status='Pending'
+            status__in=['Pending','Approved']
         ).exclude(id=self.id).update(  # Exclude current approval to avoid updating itself
             status='Rejected',
             comments='Auto-rejected due to highest layer override'
