@@ -369,12 +369,64 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
 
         data = request.data.copy()
         data['created_by_hr'] = True
+        employee_id = data.get('employee')
+        if not employee_id:
+            return Response({"error": "Employee ID is required."}, status=status.HTTP_400_BAD_REQUEST)
         serializer = LeaveRequestSerializer(data=request.data)
         
         if serializer.is_valid():
             with transaction.atomic():
                 leave_request = serializer.save()
+
+                # Send confirmation to employee
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    link = 'http://localhost:3000/leave-management/employee-leave'
+                else:
+                    link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
                 
+                employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+                employee_title = "Leave Request Submitted"
+                employee_notification = notification_service.create_notification(
+                    title=employee_title,
+                    link=link,
+                    description=f"Your {leave_request.leave_policy.leave_type} leave request for {leave_request.leave_days} days has been submitted and is pending approval. Leave Request created by HR.",
+                    company=employee.employee_company  
+                )
+                notification_service.send_to_user(employee_notification, employee.employee_id)
+                
+                # Get the created approval records
+                approval = LeaveRequestApproval.objects.filter(
+                    leave_request=leave_request
+                ).select_related('signatory__signatory', 'signatory__signatory_department', 'department_lead').order_by('pk').first()
+
+                # Send notifications to relevant approvers
+                    
+                if approval.signatory:
+                    # This is a signatory approval
+                    layer = approval.signatory
+                    
+                    signatory_title = "New Leave Request for Approval"
+                    signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {layer.signatory_layer}."
+                    
+                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                        link = 'http://localhost:3000/leave-management/leave-approval'
+                    else:
+                        link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
+                        
+                    signatory_notification = notification_service.create_notification(
+                        title=signatory_title,
+                        link=link,  
+                        description=signatory_description,
+                        company=employee.employee_company
+                    )
+                    
+                    # Send to specific signatory if assigned
+                    if layer.signatory:
+                        notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
+                    elif layer.signatory_department:
+                        department_employees = layer.signatory_department.employees.all()
+                        for dept_employee in department_employees:
+                            notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
                 
                 # Log the create action
                 self.log_action(
@@ -468,168 +520,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(status=status.HTTP_204_NO_CONTENT)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-    
-    @action(detail=True, methods=['post'])
-    def approve_request(self, request, pk=None):
-        """Admin direct approval of a leave request (bypassing workflow)"""
-        try:
-            leave_request = get_object_or_404(LeaveRequest, pk=pk)
-            
-            # Don't update if already approved
-            if leave_request.status == 'Approved':
-                return Response({"message": "Leave request is already approved"})
-            
-            # Get old data for change tracking
-            old_data = LeaveRequestSerializer(leave_request).data
-            
-            with transaction.atomic():
-                # Add a custom flag to the request object to prevent double updates
-                # This doesn't require a model change, just a runtime attribute
-                leave_request._balance_updated = True
-                
-                # Update employee leave balance first
-                try:
-                    balance = EmployeeLeaveBalance.objects.get(
-                        employee=leave_request.employee,
-                        leave_policy=leave_request.leave_policy,
-                        year=timezone.now().year
-                    )
-                    balance.total_used_days += leave_request.leave_days
-                    balance.save()
-                except EmployeeLeaveBalance.DoesNotExist:
-                    # Create new balance
-                    EmployeeLeaveBalance.objects.create(
-                        employee=leave_request.employee,
-                        leave_policy=leave_request.leave_policy,
-                        year=timezone.now().year,
-                        total_used_days=leave_request.leave_days
-                    )
-                
-                # Monkey patch the _update_leave_balance method to do nothing
-                original_update_balance = leave_request._update_leave_balance
-                
-                def no_op_update_balance():
-                    pass
-                
-                leave_request._update_leave_balance = no_op_update_balance
-                
-                # Now update the status
-                leave_request.status = 'Approved'
-                leave_request.save()
-                
-                # Restore the original method
-                leave_request._update_leave_balance = original_update_balance
-                
-                # Update all approval records
-                # Monkey patch each approval's _check_all_approvals method
-                approvals = LeaveRequestApproval.objects.filter(leave_request=leave_request)
-                for approval in approvals:
-                    original_check_approvals = approval._check_all_approvals
-                    
-                    def no_op_check_approvals(self):
-                        pass
-                    
-                    approval._check_all_approvals = lambda: no_op_check_approvals(approval)
-                    approval.status = 'Approved'
-                    approval.comments = f"Auto-approved by admin: {request.user.username}"
-                    approval.save()
-                    
-                    # Restore original method
-                    approval._check_all_approvals = original_check_approvals
-                
-                # Get updated data
-                new_data = LeaveRequestSerializer(leave_request).data
-                changes = self._get_changes(old_data, new_data)
 
-                employee=leave_request.employee
-                leave_dates=f"{leave_request.leave_start_date} to {leave_request.leave_end_date}"
-                title="Leave Request approved"
-                description=f"Your leave request from {leave_dates} has been directly approved"
-
-                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = 'http://localhost:3000/leave-management/employee-leave'
-                else:
-                    link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
-
-                notification=notification_service.create_notification(
-                    title=title,
-                    description=description,
-                    link=link,
-                    company=employee.employee_company
-                )
-                notification_service.send_to_user(notification,employee.employee_id)
-                
-                # Log the update action
-                self.log_action(
-                    request=request,
-                    action='UPDATE',
-                    model_name='LeaveRequest',
-                    record_id=pk,
-                    changes=changes
-                )
-                
-                return Response({"message": "Leave request approved successfully"})
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-    
-    @action(detail=True, methods=['post'])
-    def reject_request(self, request, pk=None):
-        """Admin direct rejection of a leave request (bypassing workflow)"""
-        try:
-            leave_request = get_object_or_404(LeaveRequest, pk=pk)
-            
-            # Get old data for change tracking
-            old_data = LeaveRequestSerializer(leave_request).data
-            
-            # Get rejection reason from request data
-            reason = request.data.get('reason', 'Rejected by admin')
-            
-            with transaction.atomic():
-                # Update request status
-                leave_request.status = 'Rejected'
-                leave_request.save()
-                
-                # Update all approval records
-                approvals = LeaveRequestApproval.objects.filter(leave_request=leave_request)
-                for approval in approvals:
-                    approval.status = 'Rejected'
-                    approval.comments = f"Rejected by admin: {reason}"
-                    approval.save()
-                
-                # Get updated data
-                new_data = LeaveRequestSerializer(leave_request).data
-                changes = self._get_changes(old_data, new_data)
-
-                employee=leave_request.employee
-                leave_dates=f"{leave_request.leave_start_date} to {leave_request.leave_end_date}"
-                title="Leave Request directly rejected"
-                description=f"Your leave request from {leave_dates} has been directly rejected"
-
-                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = 'http://localhost:3000/leave-management/employee-leave'
-                else:
-                    link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
-
-                notification=notification_service.create_notification(
-                    title=title,
-                    description=description,
-                    link=link,
-                    employee=employee.employee_company
-                )
-                notification_service.send_to_user(notification, employee.employee_id)
-                
-                # Log the update action
-                self.log_action(
-                    request=request,
-                    action='UPDATE',
-                    model_name='LeaveRequest',
-                    record_id=pk,
-                    changes=changes
-                )
-                
-                return Response({"message": "Leave request rejected successfully"})
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     """
