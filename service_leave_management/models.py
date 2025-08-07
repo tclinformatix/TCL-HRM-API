@@ -486,7 +486,7 @@ class LeaveRequestApproval(models.Model):
         if self.leave_request.status != 'Approved':
             self.leave_request.status = 'Approved'
             self.leave_request.save()
-            self._update_leave_balance_for_approval()
+            # self._update_leave_balance_for_approval()
 
 
     def _highest_layer_reject_override(self):
@@ -540,7 +540,7 @@ class LeaveRequestApproval(models.Model):
             if self.leave_request.status != 'Approved':
                 self.leave_request.status = 'Approved'
                 self.leave_request.save()
-                self._update_leave_balance_for_approval()
+                # self._update_leave_balance_for_approval()
 
 
     def _update_leave_balance_for_approval(self):
