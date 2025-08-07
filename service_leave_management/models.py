@@ -1,10 +1,11 @@
 from django.db import models
 from django.core.exceptions import ValidationError
 from django.utils import timezone
-from business_company.models import Company, CompanyDepartment, Holiday 
+from business_company.models import Company, CompanyDepartment
 from employee.models import EmployeeBasicInformation
 from django.db.models import Q
-from datetime import timedelta
+# from notification.service import notification_service
+# import os
 # Create your models here.
 
 class CompanyLeavePolicy(models.Model):
@@ -117,15 +118,6 @@ class LeaveRequest(models.Model):
         if self.leave_end_date < self.leave_start_date:
             raise ValidationError("Leave end date cannot be before start date.")
         
-        working_days = self._calculate_working_days()
-        if working_days == 0:
-            non_working_dates = self._get_non_working_dates_in_range()
-            non_working_dates_str = ", ".join([date.strftime('%Y-%m-%d (%A)') for date in non_working_dates])
-            raise ValidationError(
-                f"Your selected date range contains only company holidays or non-working days: {non_working_dates_str}. "
-                f"Please select dates that include at least one working day."
-            )
-        
         overlapping_requests = LeaveRequest.objects.filter(
             employee=self.employee,
             status__in=['Pending', 'Approved'],  # Only consider active leave requests
@@ -151,9 +143,11 @@ class LeaveRequest(models.Model):
                 if self.pk is None or (self.status == 'Approved' and 
                                       LeaveRequest.objects.get(pk=self.pk).status != 'Approved'):
                     
-
+                    # Calculate days 
+                    delta = self.leave_end_date - self.leave_start_date
+                    days = delta.days + 1
                     
-                    if working_days > balance.get_available_balance():
+                    if days > balance.get_available_balance():
                         raise ValidationError(f"Insufficient leave balance. Available: {balance.get_available_balance()}, Requested: {days}")
             except EmployeeLeaveBalance.DoesNotExist:
                 # If no balance record exists, we might want to create one or raise an error
@@ -168,7 +162,8 @@ class LeaveRequest(models.Model):
         self.clean()
         
         # Calculate inclusive days
-        self.leave_days = self._calculate_working_days()
+        delta = self.leave_end_date - self.leave_start_date
+        self.leave_days = delta.days + 1
         
         # Detect status change from non-approved to approved
         if not is_new:
@@ -289,53 +284,7 @@ class LeaveRequest(models.Model):
                 status='Pending'
             )
        
-    def _calculate_working_days(self):
 
-        if not self.employee or not self.employee.employee_company:
-            # Fallback to simple calculation if no company context
-            delta = self.leave_end_date - self.leave_start_date
-            return delta.days + 1
-        
-        company = self.employee.employee_company
-        working_days = 0
-        current_date = self.leave_start_date
-        
-        while current_date <= self.leave_end_date:
-            if not Holiday.is_date_off(company, current_date):
-                working_days += 1
-            current_date += timedelta(days=1)
-        
-        return working_days
-
-    def _get_non_working_dates_in_range(self):
-        """Get list of non-working dates in the leave request range"""
-        if not self.employee or not self.employee.employee_company:
-            return []
-        
-        company = self.employee.employee_company
-        non_working_dates = []
-        current_date = self.leave_start_date
-        
-        while current_date <= self.leave_end_date:
-            if Holiday.is_date_off(company, current_date):
-                non_working_dates.append(current_date)
-            current_date += timedelta(days=1)
-        
-        return non_working_dates
-
-    def get_excluded_days_info(self):
-        """Get information about excluded non-working days for user notification"""
-        non_working_dates = self._get_non_working_dates_in_range()
-        calendar_days = (self.leave_end_date - self.leave_start_date).days + 1
-        working_days = self._calculate_working_days()
-        
-        return {
-            'total_calendar_days': calendar_days,
-            'working_days_applied': working_days,
-            'excluded_days_count': len(non_working_dates),
-            'excluded_dates': non_working_dates,
-            'excluded_dates_formatted': [date.strftime('%Y-%m-%d (%A)') for date in non_working_dates]
-        }
 
     class Meta:
         verbose_name = "Leave Request"

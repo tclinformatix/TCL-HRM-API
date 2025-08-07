@@ -27,11 +27,14 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             data['hierarchy_level'] = hierarchy_level
             data['employee_photo'] = empl_data.get('employee_photo')
             data['employee_id'] = empl_data.get('employee_id')
+            data['status'] = empl_data.get('employee_status')
 
             # Safely extract full name
             personal_info = empl_data.get('personal_information') or {}
             employee_id_details = personal_info.get('employee_id_details') or {}
             data['employee_full_name'] = employee_id_details.get('employee_full_name')
+            if employee_id_details == {}:
+                data['employee_full_name'] = f"{employee_obj.employee_first_name} {employee_obj.employee_middle_name or ''} {employee_obj.employee_last_name}".strip()
 
             company_id = empl_data.get('employee_company')
             data['employee_company'] = Company.objects.filter(pk=company_id).values_list('name', flat=True).first()
