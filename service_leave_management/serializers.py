@@ -37,6 +37,7 @@ class CompanyLeaveSignatoryLayerSerializer(serializers.ModelSerializer):
 class LeaveRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     leave_type = serializers.SerializerMethodField()
+    excluded_days_info = serializers.SerializerMethodField()
     
     class Meta:
         model = LeaveRequest
@@ -48,6 +49,11 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
     
     def get_leave_type(self, obj):
         return obj.leave_policy.leave_type
+    
+    def get_excluded_days_info(self, obj):
+        if obj.leave_start_date and obj.leave_end_date and obj.employee and obj.employee.employee_company:
+            return obj.get_excluded_days_info()
+        return None
 
 class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
     signatory_layer = serializers.SerializerMethodField()
