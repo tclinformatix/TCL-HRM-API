@@ -1390,11 +1390,6 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
                     user_role = UserRole.objects.get(user=user, is_active=True)
                     user_role.role.remove(*roles)
                     
-                    # If no roles left, deactivate user_role
-                    if not user_role.role.exists():
-                        user_role.is_active = False
-                        user_role.effective_to = timezone.now()
-                        user_role.save()
                     
                     self.log_action('UPDATE', user_role, {
                         'user_id': user_id,
