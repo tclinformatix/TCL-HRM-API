@@ -8,10 +8,11 @@ from django.utils.dateparse import parse_date
 from datetime import datetime, timedelta
 from calendar import monthrange
 from collections import defaultdict
-from django.db.models import Q
+from django.db.models import Q, Sum
 from employee.models import EmployeeReportingHierarchy
 from employee.serializers import EmployeeDetailSerializer
 from business_company.models import Company,Designation,CompanyDepartment
+from service_leave_management.models import CompanyLeavePolicy
 
 class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
@@ -295,25 +296,40 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                     employee=employee,
                     year=current_year
                 ).select_related('leave_policy')
+
+                if len(leave_balances)>0:
                 
-                total_remaining_balance = 0
-                leave_details = []
-                
-                for balance in leave_balances:
-                    available_balance = balance.get_available_balance()
-                    total_remaining_balance += available_balance
+                    total_remaining_balance = 0
+                    leave_details = []
                     
+                    for balance in leave_balances:
+                        available_balance = balance.get_available_balance()
+                        total_remaining_balance += available_balance
+                        
+                        leave_details.append({
+                            'leave_type': balance.leave_policy.leave_type,
+                            'available_balance': available_balance,
+                            'total_allocated': balance.leave_policy.leave_days_per_year,
+                            'used_days': balance.total_used_days,
+                            'carry_forward': balance.carry_forward_balance
+                        })
+                    
+                    stats_data['leave_balance_remaining'] = total_remaining_balance
+                    stats_data['leave_balance_details'] = leave_details
+                
+                else:
+
+                    unused_leave_policies = CompanyLeavePolicy.objects.filter(company=employee.employee_company).aggregate(Sum('leave_days_per_year'))
                     leave_details.append({
-                        'leave_type': balance.leave_policy.leave_type,
-                        'available_balance': available_balance,
-                        'total_allocated': balance.leave_policy.leave_days_per_year,
-                        'used_days': balance.total_used_days,
-                        'carry_forward': balance.carry_forward_balance
-                    })
-                
-                stats_data['leave_balance_remaining'] = total_remaining_balance
-                stats_data['leave_balance_details'] = leave_details
-                
+                            'leave_type': None,
+                            'available_balance': unused_leave_policies['leave_days_per_year__sum'] if unused_leave_policies['leave_days_per_year__sum'] else 0,
+                            'total_allocated': 0,
+                            'used_days': 0,
+                            'carry_forward': 0
+                        })
+                    stats_data['leave_balance_remaining'] = unused_leave_policies['leave_days_per_year__sum'] if unused_leave_policies['leave_days_per_year__sum'] else 0
+                    stats_data['leave_balance_details'] = leave_details
+
             except ImportError:
                 stats_data['leave_balance_remaining'] = "Leave management module not available"
             except Exception as e:
@@ -351,7 +367,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 stats_data['current_month_attendance'].update({
                     'attendance_rate': round(attendance_rate, 2),
-                    'present_days': present_days,
+                    'present_days': effective_present_days,
                     'total_working_days': total_working_days,
                     'absent_days': absent_days,
                     'late_days': late_days,
