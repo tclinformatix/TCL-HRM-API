@@ -667,6 +667,9 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 for key, value in status_counts.items()
             }
             
+            total_attendance = status_counts['present'] + status_counts['late'] + status_counts['half_day'] 
+            status_counts['total_attendance'] = total_attendance
+
             # Prepare response data
             response_data = {
                 'period_info': {
