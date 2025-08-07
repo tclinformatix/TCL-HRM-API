@@ -366,11 +366,15 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['post'])
     def create_request(self, request):
         """Create a new leave request (HR on behalf of employee)"""
+
+        data = request.data.copy()
+        data['created_by_hr'] = True
         serializer = LeaveRequestSerializer(data=request.data)
         
         if serializer.is_valid():
             with transaction.atomic():
                 leave_request = serializer.save()
+                
                 
                 # Log the create action
                 self.log_action(
@@ -389,6 +393,18 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         """Update an existing leave request"""
         try:
             leave_request = get_object_or_404(LeaveRequest, pk=pk)
+            
+            if leave_request.status != 'Pending':
+                return Response(
+                    {"error": f"Cannot update leave request with status '{leave_request.status}'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if LeaveRequestApproval.objects.filter(leave_request=leave_request).exists():
+                return Response(
+                    {"error": f"Cannot update leave request now, as already approved by signatory layers"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             
             # Get old data for change tracking
             old_data = LeaveRequestSerializer(leave_request).data
@@ -421,6 +437,18 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         """Delete a leave request (admin function)"""
         try:
             leave_request = get_object_or_404(LeaveRequest, pk=pk)
+
+            if leave_request.status != 'Pending':
+                return Response(
+                    {"error": f"Cannot update leave request with status '{leave_request.status}'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if LeaveRequestApproval.objects.filter(leave_request=leave_request).exists():
+                return Response(
+                    {"error": f"Cannot update leave request now, as already approved by signatory layers"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             
             # Get data for logging before deleting
             request_data = LeaveRequestSerializer(leave_request).data
