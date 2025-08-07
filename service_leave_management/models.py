@@ -153,7 +153,7 @@ class LeaveRequest(models.Model):
                     
                     
                     if working_days > balance.get_available_balance():
-                        raise ValidationError(f"Insufficient leave balance. Available: {balance.get_available_balance()}, Requested: {days}")
+                        raise ValidationError(f"Insufficient leave balance. Available: {balance.get_available_balance()}, Requested: {working_days}")
             except EmployeeLeaveBalance.DoesNotExist:
                 # If no balance record exists, we might want to create one or raise an error
                 raise ValidationError("No leave balance record exists for this employee and leave type.")
