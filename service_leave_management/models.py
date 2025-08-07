@@ -104,6 +104,7 @@ class LeaveRequest(models.Model):
         choices=STATUS_CHOICES,
     )
     balance_already_updated = models.BooleanField(default=False, editable=False)
+    created_by_hr = models.BooleanField(default=False, help_text="Indicates if this leave request was created by HR")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -252,7 +253,7 @@ class LeaveRequest(models.Model):
         if self.leave_policy.is_department_lead_first_signatory:
             department_head = self.get_department_head()
             
-            if department_head and department_head != self.employee:
+            if department_head and department_head != self.employee and not self.created_by_hr:
                 dept_approval = LeaveRequestApproval.objects.create(
                     leave_request=self,
                     department_lead=department_head,
