@@ -775,6 +775,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         - company: Company ID (optional)
         - locations: Comma-separated location IDs (optional)
         - payroll_run: Payroll run ID (optional)
+        - employee_id: Employee ID (optional)
         - start_date: Start date for filtering (YYYY-MM-DD)
         - end_date: End date for filtering (YYYY-MM-DD)
         """
@@ -785,6 +786,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             company_id = request.query_params.get('company')
             location_ids = request.query_params.get('locations', '').split(',') if request.query_params.get('locations') else []
             payroll_run_id = request.query_params.get('payroll_run')
+            employee_id = request.query_params.get('employee_id')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
             
@@ -869,7 +871,18 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         {"error": "Payroll run not found"},
                         status=status.HTTP_404_NOT_FOUND
                     )
-            
+
+            # Filter by employee ID if provided
+            if employee_id:
+                try:
+                    employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+                    query &= Q(employee=employee)
+                except EmployeeBasicInformation.DoesNotExist:
+                    return Response(
+                        {"error": "Employee not found"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+
             # Filter by date range if provided
             if start_date:
                 try:
