@@ -19,6 +19,7 @@ from manage_permissions.models import Permission
 from manage_permissions.utils import ManagePermission
 from business_company.models import Company,CompanyLocation
 from business_company.serializers import CompanyLocationSerializer
+import os
 
 class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
     """
@@ -213,11 +214,16 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     }
                 )
 
-                permissions = Permission.objects.filter(feature__name='attendance-regularization-reques',actions__name=['approve', 'reject'])
+                permissions = Permission.objects.filter(feature__name='attendance-regularization-request',actions__name__in=['approve', 'reject'])
                 users = ManagePermission.get_users_with_permission(permissions)
 
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    link = 'http://localhost:3000/attendance/attendance-regularization-request'
+                else:
+                    link = 'https://hrm.tclinformatix.com/attendance/attendance-regularization-request'
+
                 notification = notification_service.create_notification(title=f"Attendance Regularization Request",description=f"A New Attendance Regularization Request Has Been Made",
-                                                                    link="",company=employee.employee_company)
+                                                                    link=link,company=employee.employee_company)
                 notification_service.send_to_multiple_users(notification=notification,users=users)
                 # Serialize and return response
                 serializer = AttendanceRegularizationRequestSerializer(regularization_request)
@@ -557,15 +563,20 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 
                 # Serialize and return response
                 serializer = AttendanceRegularizationRequestSerializer(regularization_request)
+
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    link = 'http://localhost:3000/attendance/attendance-regularization-request'
+                else:
+                    link = 'https://hrm.tclinformatix.com/attendance/attendance-regularization-request'
                 
-                response_message = f"Regularization request {action_type}d successfully."
+                response_message = f"Regularization request {action_type} successfully."
                 if action_type == 'approve':
                     response_message += " Attendance record has been updated and marked as regularized."
                 elif action_type == 'reject':
                     response_message += " The request has been rejected."
 
                 notification = notification_service.create_notification(title=f"Attendance Regularization Request Approved",description=f"Your requested regularization has been approved.",
-                                                                    link="",company=regularization_request.employee.employee_company)
+                                                                    link=link,company=regularization_request.employee.employee_company)
                 notification_service.send_to_user(notification,regularization_request.employee.employee_id)
                 
                 return Response({
