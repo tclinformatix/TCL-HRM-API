@@ -590,10 +590,14 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 response_message = f"Regularization request {action_type} successfully."
                 if action_type == 'approve':
                     response_message += " Attendance record has been updated and marked as regularized."
+                    title= "Attendance Regularization Request Approved"
+                    description = "Your requested regularization has been approved."
                 elif action_type == 'reject':
                     response_message += " The request has been rejected."
+                    title = "Attendance Regularization Request Rejected"
+                    description = "Your requested regularization has been rejected."
 
-                notification = notification_service.create_notification(title=f"Attendance Regularization Request Approved",description=f"Your requested regularization has been approved.",
+                notification = notification_service.create_notification(title=title, description=description,
                                                                     link=link,company=regularization_request.employee.employee_company)
                 notification_service.send_to_user(notification,regularization_request.employee.employee_id)
                 
