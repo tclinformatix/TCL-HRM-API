@@ -506,6 +506,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
         # Import models as needed
         if 'attendance' in event_types:
             from attendance.models import AttendanceRecord
+            from business_company.models import Holiday
             attendance_records = AttendanceRecord.objects.filter(
                 employee=employee,
                 date__gte=start_date,
@@ -529,6 +530,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
         if 'leaves' in event_types:
             try:
                 from service_leave_management.models import LeaveRequest
+                from business_company.models import Holiday
                 leave_requests = LeaveRequest.objects.filter(
                     employee=employee,
                     leave_start_date__lte=end_date,
