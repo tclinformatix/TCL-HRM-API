@@ -185,6 +185,12 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         status=status.HTTP_400_BAD_REQUEST
                     )
                 
+                if attendance_record.is_locked:
+                    return Response(
+                        {"detail": "This attendance record is locked and cannot be modified."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
                 # Create regularization request
                 regularization_request = AttendanceRegularizationRequest.objects.create(
                     attendance_record=attendance_record,
@@ -269,6 +275,12 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         status=status.HTTP_400_BAD_REQUEST
                     )
                 
+                if regularization_request.attendance_record.is_locked:
+                    return Response(
+                        {"detail": "This attendance record is locked and cannot be modified."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
                 # Extract and validate request data
                 requested_check_in_str = request.data.get('requested_check_in_time')
                 requested_check_out_str = request.data.get('requested_check_out_time')
@@ -425,7 +437,13 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         {"detail": "This regularization request has already been reviewed."},
                         status=status.HTTP_400_BAD_REQUEST
                     )
-                
+
+                if regularization_request.attendance_record.is_locked:
+                    return Response(
+                        {"detail": "This attendance record is locked and cannot be modified."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
                 # Store original state for logging
                 original_state = {
                     'status': regularization_request.status,
