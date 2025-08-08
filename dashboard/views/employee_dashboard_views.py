@@ -513,17 +513,18 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             ).order_by('date')
             
             for record in attendance_records:
-                event = {
-                    'type': 'attendance',
-                    'status': record.status,
-                    'check_in_time': record.check_in_time.strftime('%H:%M') if record.check_in_time else None,
-                    'check_out_time': record.check_out_time.strftime('%H:%M') if record.check_out_time else None,
-                    'work_hours': float(record.workhours) if record.workhours else 0,
-                    'overtime_hours': float(record.overtime_hours) if record.overtime_hours else 0,
-                    'is_regularized': record.is_regularized,
-                    'notes': record.notes
-                }
-                events_by_date[record.date.strftime('%Y-%m-%d')].append(event)
+                if not Holiday.is_date_off(employee.employee_company, record.date):
+                    event = {
+                        'type': 'attendance',
+                        'status': record.status,
+                        'check_in_time': record.check_in_time.strftime('%H:%M') if record.check_in_time else None,
+                        'check_out_time': record.check_out_time.strftime('%H:%M') if record.check_out_time else None,
+                        'work_hours': float(record.workhours) if record.workhours else 0,
+                        'overtime_hours': float(record.overtime_hours) if record.overtime_hours else 0,
+                        'is_regularized': record.is_regularized,
+                        'notes': record.notes
+                    }
+                    events_by_date[record.date.strftime('%Y-%m-%d')].append(event)
         
         if 'leaves' in event_types:
             try:
@@ -540,17 +541,18 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                     leave_end = min(leave.leave_end_date, end_date)
                     
                     while current_date <= leave_end:
-                        event = {
-                            'type': 'leave',
-                            'leave_type': leave.leave_policy.leave_type if leave.leave_policy else 'Unknown',
-                            'status': leave.status,
-                            'reason': leave.leave_reason,
-                            'is_start_date': current_date == leave.leave_start_date,
-                            'is_end_date': current_date == leave.leave_end_date,
-                            'total_leave_days': leave.leave_days
-                        }
-                        events_by_date[current_date.strftime('%Y-%m-%d')].append(event)
-                        current_date += timedelta(days=1)
+                        if not Holiday.is_date_off(employee.employee_company, current_date):
+                            event = {
+                                'type': 'leave',
+                                'leave_type': leave.leave_policy.leave_type if leave.leave_policy else 'Unknown',
+                                'status': leave.status,
+                                'reason': leave.leave_reason,
+                                'is_start_date': current_date == leave.leave_start_date,
+                                'is_end_date': current_date == leave.leave_end_date,
+                                'total_leave_days': leave.leave_days
+                            }
+                            events_by_date[current_date.strftime('%Y-%m-%d')].append(event)
+                            current_date += timedelta(days=1)
             except ImportError:
                 pass  # Leave management module not available
         
