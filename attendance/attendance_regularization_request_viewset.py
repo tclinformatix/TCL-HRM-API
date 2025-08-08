@@ -588,14 +588,14 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     link = 'https://hrm.tclinformatix.com/attendance/attendance-regularization-request'
                 
                 response_message = f"Regularization request {action_type} successfully."
-                if action_type == 'approve':
+                if action_type == 'approved':
                     response_message += " Attendance record has been updated and marked as regularized."
                     title= "Attendance Regularization Request Approved"
                     description = "Your requested regularization has been approved."
-                elif action_type == 'reject':
+                elif action_type == 'rejected':
                     response_message += " The request has been rejected."
                     title = "Attendance Regularization Request Rejected"
-                    description = "Your requested regularization has been rejected."
+                    description = "Your requested regularization has been rejected"
 
                 notification = notification_service.create_notification(title=title, description=description,
                                                                     link=link,company=regularization_request.employee.employee_company)
