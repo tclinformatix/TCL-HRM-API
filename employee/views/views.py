@@ -52,7 +52,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         if company_id:
             try:
                 company = Company.objects.get(pk=company_id)
-                queryset = queryset.filter(employee_company=company)
+                queryset = queryset.filter(employee_company=company).order_by('employee_id')
             except:
                 pass
 

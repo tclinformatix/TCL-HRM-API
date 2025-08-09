@@ -409,18 +409,18 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['post'])
     def deactivate_hierarchy(self, request):
         """Deactivate employee reporting hierarchy"""
-        employee_id = request.data.get('employee_id')
+        pk = request.data.get('pk')
         
-        if not employee_id:
+        if not pk:
             return Response(
-                {"error": "employee_id is required"}, 
+                {"error": "pk is required"}, 
                 status=status.HTTP_400_BAD_REQUEST
             )
         
         try:
             hierarchy = get_object_or_404(
                 EmployeeReportingHierarchy, 
-                employee_id=employee_id, 
+                pk=pk,
                 is_active=True
             )
             
@@ -547,3 +547,230 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         )
         
         return Response(employees_by_level)
+    
+    @action(detail=False, methods=['get'])
+    def filtered_hierarchy_tree(self, request):
+        """
+        Get hierarchical tree structure of employees based on filter parameters
+        Query params: company, location, department, employee
+        """
+        # Get query parameters
+        company_id = request.query_params.get('company')
+        location_id = request.query_params.get('location')
+        department_id = request.query_params.get('department')
+        employee_id = request.query_params.get('employee')
+        
+        # Validate required company parameter
+        if not company_id:
+            return Response(
+                {"error": "company parameter is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            # Start with base queryset of active hierarchies
+            hierarchy_queryset = self.get_queryset().filter(is_active=True)
+            
+            # Filter employees based on company
+            employee_filter = Q(employee__employee_company_id=company_id)
+            
+            # Add location filter if provided
+            if location_id:
+                employee_filter &= (
+                    Q(employee__employee_appointment_location_id=location_id) |
+                    Q(employee__employee_working_location_id=location_id)
+                )
+            
+            # Add department filter if provided
+            if department_id:
+                employee_filter &= Q(employee__employee_department_id=department_id)
+            
+            # Add specific employee filter if provided
+            if employee_id:
+                employee_filter &= Q(employee__employee_id=employee_id)
+            
+            # Apply filters to get relevant hierarchies
+            filtered_hierarchies = hierarchy_queryset.filter(employee_filter)
+            
+            # Get set of filtered employee IDs
+            filtered_employee_ids = set(
+                filtered_hierarchies.values_list('employee__employee_id', flat=True)
+            )
+            
+            # If we have a specific employee, return their hierarchy chain
+            if employee_id:
+                tree_data = self._build_employee_hierarchy_chain(employee_id, filtered_hierarchies)
+            else:
+                # Find top-level employees in the filtered set
+                # (those whose managers are not in the filtered set or have no manager)
+                top_level_hierarchies = []
+                
+                for hierarchy in filtered_hierarchies:
+                    if (not hierarchy.manager or 
+                        hierarchy.manager.employee_id not in filtered_employee_ids):
+                        top_level_hierarchies.append(hierarchy)
+                
+                # Build tree for each top-level employee
+                tree_data = []
+                for hierarchy in top_level_hierarchies:
+                    tree_node = self._build_filtered_tree_node(
+                        hierarchy, filtered_hierarchies, filtered_employee_ids
+                    )
+                    tree_data.append(tree_node)
+            
+            # Prepare response metadata
+            response_data = {
+                'filters_applied': {
+                    'company_id': company_id,
+                    'location_id': location_id,
+                    'department_id': department_id,
+                    'employee_id': employee_id
+                },
+                'total_employees_in_tree': len(filtered_employee_ids),
+                'tree_data': tree_data
+            }
+            
+            # Log the read action
+            filter_description = f"company_{company_id}"
+            if location_id:
+                filter_description += f"_location_{location_id}"
+            if department_id:
+                filter_description += f"_department_{department_id}"
+            if employee_id:
+                filter_description += f"_employee_{employee_id}"
+                
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeReportingHierarchy',
+                record_id=f'filtered_hierarchy_tree_{filter_description}'
+            )
+            
+            return Response(response_data)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Error building hierarchy tree: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+        
+    def _build_filtered_tree_node(self, employee_hierarchy, all_filtered_hierarchies, filtered_employee_ids):
+        """
+        Recursively build hierarchy tree node for filtered employees
+        """
+        # Get subordinates within the filtered set
+        subordinates_hierarchies = [
+            h for h in all_filtered_hierarchies 
+            if (h.manager and 
+                h.manager.employee_id == employee_hierarchy.employee.employee_id and
+                h.employee.employee_id in filtered_employee_ids)
+        ]
+        
+        # Build tree node
+        tree_node = {
+            'employee_id': employee_hierarchy.employee.employee_id,
+            'employee_name': employee_hierarchy.employee.employee_full_name(),
+            'hierarchy_level': employee_hierarchy.hierarchy_level,
+            'is_active': employee_hierarchy.is_active,
+            'company_name': employee_hierarchy.employee.employee_company.name if employee_hierarchy.employee.employee_company else None,
+            'department_name': employee_hierarchy.employee.employee_department.name if employee_hierarchy.employee.employee_department else None,
+            'appointment_location': employee_hierarchy.employee.employee_appointment_location.name if employee_hierarchy.employee.employee_appointment_location else None,
+            'working_location': employee_hierarchy.employee.employee_working_location.name if employee_hierarchy.employee.employee_working_location else None,
+            'designation': employee_hierarchy.employee.employee_designation.title if employee_hierarchy.employee.employee_designation else None,
+            'subordinates': [],
+            'direct_subordinates_count': len(subordinates_hierarchies),
+            'total_subordinates_count': 0
+        }
+        
+        # Recursively build subordinate nodes
+        total_subordinates = 0
+        for sub_hierarchy in subordinates_hierarchies:
+            sub_node = self._build_filtered_tree_node(
+                sub_hierarchy, all_filtered_hierarchies, filtered_employee_ids
+            )
+            tree_node['subordinates'].append(sub_node)
+            total_subordinates += 1 + sub_node['total_subordinates_count']
+        
+        tree_node['total_subordinates_count'] = total_subordinates
+        
+        return tree_node
+
+    def _build_employee_hierarchy_chain(self, employee_id, filtered_hierarchies):
+        """
+        Build hierarchy chain for a specific employee (upward and downward)
+        """
+        try:
+            # Get the specific employee's hierarchy
+            employee_hierarchy = filtered_hierarchies.filter(
+                employee__employee_id=employee_id
+            ).first()
+            
+            if not employee_hierarchy:
+                return {
+                    'employee_id': employee_id,
+                    'message': 'Employee not found in hierarchy or not active',
+                    'upward_chain': [],
+                    'employee_details': None,
+                    'downward_tree': []
+                }
+            
+            # Build upward chain (managers)
+            upward_chain = []
+            current_hierarchy = employee_hierarchy
+            visited_managers = set()
+            
+            while current_hierarchy.manager and current_hierarchy.manager.employee_id not in visited_managers:
+                visited_managers.add(current_hierarchy.manager.employee_id)
+                
+                # Get manager's hierarchy info
+                manager_hierarchy = EmployeeReportingHierarchy.objects.filter(
+                    employee=current_hierarchy.manager,
+                    is_active=True
+                ).first()
+                
+                if manager_hierarchy:
+                    upward_chain.append({
+                        'employee_id': manager_hierarchy.employee.employee_id,
+                        'employee_name': manager_hierarchy.employee.employee_full_name(),
+                        'hierarchy_level': manager_hierarchy.hierarchy_level,
+                        'designation': manager_hierarchy.employee.employee_designation.title if manager_hierarchy.employee.employee_designation else None,
+                        'department_name': manager_hierarchy.employee.employee_department.name if manager_hierarchy.employee.employee_department else None
+                    })
+                    current_hierarchy = manager_hierarchy
+                else:
+                    break
+            
+            # Get filtered employee IDs for building downward tree
+            filtered_employee_ids = set(
+                filtered_hierarchies.values_list('employee__employee_id', flat=True)
+            )
+            
+            # Build downward tree (subordinates)
+            downward_tree = self._build_filtered_tree_node(
+                employee_hierarchy, filtered_hierarchies, filtered_employee_ids
+            )
+            
+            return {
+                'employee_id': employee_id,
+                'upward_chain': list(reversed(upward_chain)),  # Reverse to show top-down
+                'employee_details': {
+                    'employee_id': employee_hierarchy.employee.employee_id,
+                    'employee_name': employee_hierarchy.employee.employee_full_name(),
+                    'hierarchy_level': employee_hierarchy.hierarchy_level,
+                    'designation': employee_hierarchy.employee.employee_designation.title if employee_hierarchy.employee.employee_designation else None,
+                    'department_name': employee_hierarchy.employee.employee_department.name if employee_hierarchy.employee.employee_department else None,
+                    'company_name': employee_hierarchy.employee.employee_company.name if employee_hierarchy.employee.employee_company else None
+                },
+                'downward_tree': downward_tree['subordinates']  # Only show subordinates, not the employee itself
+            }
+            
+        except Exception as e:
+            return {
+                'employee_id': employee_id,
+                'error': f"Error building employee hierarchy chain: {str(e)}",
+                'upward_chain': [],
+                'employee_details': None,
+                'downward_tree': []
+            }
+        
+        

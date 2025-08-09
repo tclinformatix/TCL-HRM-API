@@ -170,6 +170,7 @@ employee_hierarchy_routes = [
     # Analytics and reporting
     path('analytics/', EmployeeReportingHierarchyViewSet.as_view({'get': 'hierarchy_analytics'}), name='employee-hierarchy-analytics'),
     path('employees-by-level/', EmployeeReportingHierarchyViewSet.as_view({'get': 'employees_by_level'}), name='employee-hierarchy-by-level'),
+    path('filter-hierarchy/',EmployeeReportingHierarchyViewSet.as_view({'get':'filtered_hierarchy_tree'}), name='employee-hierarchy-filter')
 ]
 
 external_scripts_routes = [

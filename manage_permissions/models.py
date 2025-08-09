@@ -1,7 +1,7 @@
 from django.db import models
 from django.core.exceptions import ValidationError
 from authentication.models import HRMUser
-from business_company.models import Company
+from business_company.models import Company,CompanyLocation
 
 # Create your models here.
 
@@ -195,3 +195,46 @@ class UserPermission(models.Model):
     def clean(self):
         if self.effective_to and self.effective_to < self.effective_from:
             raise ValidationError("Effective to date cannot be before effective from date.")
+        
+class RoleExtentededPermission(models.Model):
+
+    role = models.ForeignKey(Role,on_delete=models.CASCADE,blank=False, null=False,related_name='role_extended_permission')
+    companies = models.ManyToManyField(Company)
+    locations = models.ManyToManyField(CompanyLocation)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Role Extended Permission'
+        verbose_name_plural = 'Role Extended Permissions'
+        ordering = ['role__name']
+
+    def __str__(self):
+        companies = self.companies.all()
+        company_names = [comp.name for comp in companies]
+        locations = self.locations.all()
+        location_names = [loc.name for loc in locations]
+        return f"Role - {self.role.name} has permissions to view companies - {company_names} and locations - {location_names}"
+    
+
+class UserExtentededPermission(models.Model):
+
+    user = models.ForeignKey(HRMUser, on_delete=models.CASCADE, blank=False, null=False,related_name='user_extenden_permission')
+    companies = models.ManyToManyField(Company)
+    locations = models.ManyToManyField(CompanyLocation)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'User Extended Permission'
+        verbose_name_plural = 'User Extended Permissions'
+        ordering = ['user__employee_profile__employee_id']
+
+    def __str__(self):
+        companies = self.companies.all()
+        company_names = [comp.name for comp in companies]
+        locations = self.locations.all()
+        location_names = [loc.name for loc in locations]
+        return f"Employee - {self.user.employee_profile.employee_first_name}({self.user.employee_profile.employee_id}) has permissions to view companies - {company_names} and locations - {location_names}"

@@ -14,6 +14,7 @@ class EmployeeBasicInformationAdmin(admin.ModelAdmin):
         'employee_designation',
         'employee_joining_date',
         'employee_status',
+        'employee_photo'
     )
     search_fields=(
         'employee_id',

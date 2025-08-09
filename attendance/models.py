@@ -98,6 +98,16 @@ class WorkShift(models.Model):
             return f"WorkShift: {self.name} - {', '.join(company_names)} - {', '.join(department_names)}"
         except:
             return f"WorkShift: {self.name}"
+        
+    def clean(self):
+        super().clean()
+
+        if WorkShift.objects.filter(name=self.name).exclude(pk=self.pk).exists():
+            raise ValidationError({"Workshift with this name already exists"})
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        return super().save(*args, **kwargs)
          
     class Meta:
         verbose_name="WorkShift"
@@ -161,6 +171,13 @@ class AttendanceRecord(models.Model):
     class Meta:
         verbose_name="AttendanceRecord"
         verbose_name_plural="AttendanceRecords"
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=['employee', 'date'],
+                name='unique_employee_date_attendance'
+            )
+        ]
 
 class AttendanceRegularizationRequest(models.Model):
     """

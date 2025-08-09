@@ -19,6 +19,7 @@ from manage_permissions.models import Permission
 from manage_permissions.utils import ManagePermission
 from business_company.models import Company,CompanyLocation
 from business_company.serializers import CompanyLocationSerializer
+import os
 
 class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
     """
@@ -184,6 +185,12 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         status=status.HTTP_400_BAD_REQUEST
                     )
                 
+                if attendance_record.is_locked:
+                    return Response(
+                        {"detail": "This attendance record is locked and cannot be modified."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
                 # Create regularization request
                 regularization_request = AttendanceRegularizationRequest.objects.create(
                     attendance_record=attendance_record,
@@ -213,12 +220,17 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     }
                 )
 
-                permissions = Permission.objects.filter(feature__name='attendance-regularization-reques',actions__name=['approve', 'reject'])
+                permissions = Permission.objects.filter(feature__name='attendance-regularization-request',actions__name__in=['approve', 'reject'])
                 users = ManagePermission.get_users_with_permission(permissions)
 
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    link = 'http://localhost:3000/attendance/attendance-regularization-request'
+                else:
+                    link = 'https://hrm.tclinformatix.com/attendance/attendance-regularization-request'
+
                 notification = notification_service.create_notification(title=f"Attendance Regularization Request",description=f"A New Attendance Regularization Request Has Been Made",
-                                                                    link="",company=employee.employee_company)
-                notification_service.send_to_user(notification=notification,users=users)
+                                                                    link=link,company=employee.employee_company)
+                notification_service.send_to_multiple_users(notification=notification,users=users)
                 # Serialize and return response
                 serializer = AttendanceRegularizationRequestSerializer(regularization_request)
                 return Response({
@@ -263,6 +275,12 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         status=status.HTTP_400_BAD_REQUEST
                     )
                 
+                if regularization_request.attendance_record.is_locked:
+                    return Response(
+                        {"detail": "This attendance record is locked and cannot be modified."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
                 # Extract and validate request data
                 requested_check_in_str = request.data.get('requested_check_in_time')
                 requested_check_out_str = request.data.get('requested_check_out_time')
@@ -419,7 +437,13 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         {"detail": "This regularization request has already been reviewed."},
                         status=status.HTTP_400_BAD_REQUEST
                     )
-                
+
+                if regularization_request.attendance_record.is_locked:
+                    return Response(
+                        {"detail": "This attendance record is locked and cannot be modified."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
                 # Store original state for logging
                 original_state = {
                     'status': regularization_request.status,
@@ -557,15 +581,24 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 
                 # Serialize and return response
                 serializer = AttendanceRegularizationRequestSerializer(regularization_request)
-                
-                response_message = f"Regularization request {action_type}d successfully."
-                if action_type == 'approve':
-                    response_message += " Attendance record has been updated and marked as regularized."
-                elif action_type == 'reject':
-                    response_message += " The request has been rejected."
 
-                notification = notification_service.create_notification(title=f"Attendance Regularization Request Approved",description=f"Your requested regularization has been approved.",
-                                                                    link="",company=regularization_request.employee.employee_company)
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    link = 'http://localhost:3000/attendance/attendance-regularization-request'
+                else:
+                    link = 'https://hrm.tclinformatix.com/attendance/attendance-regularization-request'
+                
+                response_message = f"Regularization request {action_type} successfully."
+                if action_type == 'approved':
+                    response_message += " Attendance record has been updated and marked as regularized."
+                    title= "Attendance Regularization Request Approved"
+                    description = f"Your requested regularization has been approved by {request.user}"
+                elif action_type == 'rejected':
+                    response_message += " The request has been rejected."
+                    title = "Attendance Regularization Request Rejected"
+                    description = f"Your requested regularization has been rejected by {request.user}"
+
+                notification = notification_service.create_notification(title=title, description=description,
+                                                                    link=link,company=regularization_request.employee.employee_company)
                 notification_service.send_to_user(notification,regularization_request.employee.employee_id)
                 
                 return Response({
@@ -837,7 +870,8 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 queryset = queryset.filter(status=status_filter)
             
             # Order by check-in time, then by employee name
-            queryset = queryset.order_by('check_in_time', 'employee__employee_first_name')
+            # queryset = queryset.order_by('check_in_time', 'employee__employee_first_name')
+            queryset = queryset.order_by('employee__employee_id')
             
             serializer = AttendanceRecordSerializer(queryset, many=True)
 
