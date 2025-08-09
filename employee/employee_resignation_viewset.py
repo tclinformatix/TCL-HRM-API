@@ -485,12 +485,14 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
                                 signatory_title = "Company Termination Request - Approval Required"
                                 signatory_description = f"Company termination request for {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at signatory layer {layer.signatory_layer}."
                             
-                            # Set the link for approvers
-                            approval_link = 'https://hrm.tclinformatix.com/termination/company-termination-approval'
+                            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                                link = 'http://localhost:3000/employees/termination-approval'
+                            else:
+                                link = 'https://hrm.tclinformatix.com/employees/termination-approval'
                             
                             signatory_notification = notification_service.create_notification(
                                 title=signatory_title,
-                                link="",
+                                link=link,
                                 description=signatory_description,
                                 company=employee.employee_company
                             )
