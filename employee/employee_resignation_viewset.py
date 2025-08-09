@@ -852,16 +852,71 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     ViewSet for managing termination approvals (employee resignations & company terminations)
     """
     permission_classes = [IsAuthenticated]
+
+    def _can_user_approve_at_layer(self, user, approval, allow_override=True):
+        """Check if user can approve at this layer or override from higher layer"""
+        from authentication.models import HRMUser
+        
+        try:
+            # Get current user's employee profile
+            hrm_user = HRMUser.objects.get(username=user.username)
+            current_employee = hrm_user.employee_profile
+            
+            if not current_employee:
+                return False, "User has no employee profile"
+            
+            # Check if user is the designated signatory for this layer
+            signatory_layer = TerminationSignatoryLayer.objects.filter(
+                signatory_layer=approval.sequence_order,
+                signatory=current_employee
+            ).first()
+            
+            if signatory_layer:
+                return True, "User is designated signatory for this layer"
+            
+            # Check if user can override from higher layer
+            if allow_override:
+                higher_layers = TerminationSignatoryLayer.objects.filter(
+                    signatory_layer__gt=approval.sequence_order,
+                    signatory=current_employee
+                )
+                
+                if higher_layers.exists():
+                    return True, "User can override from higher layer"
+            
+            return False, "User is not authorized to approve at this layer"
+            
+        except Exception as e:
+            return False, f"Error checking authorization: {str(e)}"
     
     def get_queryset(self,request):
-        companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return TerminationApproval.objects.filter(employee_resignation__employee__employee_company__in=companies,employee_resignation__employee__employee_working_location__in=locations,
-                                                  company_termination__employee__employee_company__in=companies,company_termination__employee__employee_working_location__in=locations).select_related(
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
+        
+        if not companies:
+            return TerminationApproval.objects.none()
+        
+        # Build base filter: if either resignation or termination employee belongs to user's companies
+        base_filter = Q(
+            employee_resignation__employee__employee_company__in=companies
+        ) | Q(
+            company_termination__employee__employee_company__in=companies
+        )
+        
+        # Add location filter if locations are specified
+        if locations:
+            location_filter = Q(
+                employee_resignation__employee__employee_working_location__in=locations
+            ) | Q(
+                company_termination__employee__employee_working_location__in=locations
+            )
+            base_filter &= location_filter
+        
+        return TerminationApproval.objects.filter(base_filter).select_related(
             'employee_resignation__employee',
             'company_termination__employee',
             'approved_by'
-        )
-    
+        ).distinct()
+        
     @action(detail=False, methods=['post'], url_path='create-approval-workflow')
     def create_approval_workflow(self, request):
         """Create approval workflow for termination"""
@@ -997,6 +1052,14 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             approval = get_object_or_404(TerminationApproval, pk=pk)
             
+            # Check if user can approve at this layer
+            can_approve, message = self._can_user_approve_at_layer(request.user, approval)
+            if not can_approve:
+                return Response({
+                    'success': False,
+                    'message': f'Not authorized: {message}'
+                }, status=status.HTTP_403_FORBIDDEN)
+            
             comments = request.data.get('comments', '')
             
             if approval.approval_status != 'pending':
@@ -1071,13 +1134,15 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             approval = get_object_or_404(TerminationApproval, pk=pk)
             
-            comments = request.data.get('comments', '')
-            
-            if approval.approval_status != 'pending':
+            # Check if user can approve at this layer
+            can_approve, message = self._can_user_approve_at_layer(request.user, approval)
+            if not can_approve:
                 return Response({
                     'success': False,
-                    'message': f'Cannot reject approval that is already {approval.approval_status}'
-                }, status=status.HTTP_400_BAD_REQUEST)
+                    'message': f'Not authorized: {message}'
+                }, status=status.HTTP_403_FORBIDDEN)
+            
+            comments = request.data.get('comments', '')
             
             with transaction.atomic():
                 # Update approval
@@ -1192,6 +1257,25 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch all termination approvals with filtering"""
         try:
             queryset = self.get_queryset(request)
+
+            if not request.user.is_superuser:
+                from authentication.models import HRMUser
+                try:
+                    hrm_user = HRMUser.objects.get(username=request.user.username)
+                    current_employee = hrm_user.employee_profile
+                    
+                    if current_employee:
+                        # Get layers where user is signatory
+                        user_layers = TerminationSignatoryLayer.objects.filter(
+                            signatory=current_employee
+                        ).values_list('signatory_layer', flat=True)
+                        
+                        if user_layers:
+                            # Show approvals at user's layers or lower layers that user can override
+                            min_layer = min(user_layers)
+                            queryset = queryset.filter(sequence_order__gte=min_layer)
+                except:
+                    pass
             
             # Apply filters
             approval_status = request.query_params.get('approval_status')
