@@ -1158,22 +1158,80 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 approval.approval_date = timezone.now()
                 approval.save()
                 
-                # Check if all approvals are completed
+                # Get termination instance and employee
                 termination_instance = approval.employee_resignation or approval.company_termination
+                employee = termination_instance.employee
+                
+                # Check if all approvals are completed
                 all_approvals = TerminationApproval.objects.filter(
                     Q(employee_resignation=approval.employee_resignation) |
                     Q(company_termination=approval.company_termination)
-                )
+                ).order_by('sequence_order')
                 
-                if not all_approvals.filter(approval_status='pending').exists():
+                pending_approvals = all_approvals.filter(approval_status='pending')
+                
+                if not pending_approvals.exists():
                     # All approvals completed
                     if all_approvals.filter(approval_status='approved').count() == all_approvals.count():
-                        # All approved
+                        # All approved - send final approval notification to employee
                         termination_instance.status = 'approved'
+                        termination_instance.save()
+                        
+                        # Send final approval notification to employee
+                        # link = 'https://hrm.tclinformatix.com/termination/employee-resignation'
+                        
+                        final_approval_title = "Resignation Request Approved"
+                        final_approval_notification = notification_service.create_notification(
+                            title=final_approval_title,
+                            link="",
+                            description=f"Your resignation request has been fully approved by all signatory layers. Your last working day is scheduled for {termination_instance.last_working_day}.",
+                            company=employee.employee_company
+                        )
+                        notification_service.send_to_user(final_approval_notification, employee.employee_id)
+                        
                     else:
                         # At least one rejected
                         termination_instance.status = 'rejected'
-                    termination_instance.save()
+                        termination_instance.save()
+                else:
+                    # Send notification to next layer
+                    next_pending_approval = pending_approvals.first()
+                    if next_pending_approval:
+                        # Get the next signatory layer
+                        next_layer = TerminationSignatoryLayer.objects.filter(
+                            signatory_layer=next_pending_approval.sequence_order
+                        ).first()
+                        
+                        if next_layer:
+                            # Create notification for next layer
+                            if next_layer.is_hr:
+                                next_signatory_title = "Employee Resignation Request - HR Approval Required"
+                                next_signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) has been approved by previous layer and now requires HR approval."
+                                
+                            elif next_layer.is_management:
+                                next_signatory_title = "Employee Resignation Request - Management Approval Required"
+                                next_signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) has been approved by HR and now requires final management approval."
+                                
+                            else:
+                                next_signatory_title = "Employee Resignation Request - Approval Required"
+                                next_signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at layer {next_layer.signatory_layer}."
+                            
+                            # approval_link = 'https://hrm.tclinformatix.com/termination/resignation-approval'
+                            
+                            next_signatory_notification = notification_service.create_notification(
+                                title=next_signatory_title,
+                                link="",
+                                description=next_signatory_description,
+                                company=employee.employee_company
+                            )
+                            
+                            # Send notification to next layer signatory
+                            if next_layer.signatory:
+                                notification_service.send_to_user(next_signatory_notification, next_layer.signatory.employee_id)
+                            elif next_layer.signatory_department:
+                                department_employees = next_layer.signatory_department.employees.all()
+                                for dept_employee in department_employees:
+                                    notification_service.send_to_user(next_signatory_notification, dept_employee.employee_id)
                 
                 # Log the action
                 self.log_action(
@@ -1235,6 +1293,19 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 termination_instance.status = 'rejected'
                 termination_instance.save()
                 
+                # Send rejection notification to employee
+                employee = termination_instance.employee
+                
+                rejection_title = "Resignation Request Rejected"
+                rejection_description = f"Your resignation request has been rejected. Reason: {comments if comments else 'No specific reason provided'}."
+                
+                rejection_notification = notification_service.create_notification(
+                    title=rejection_title,
+                    description=rejection_description,
+                    company=employee.employee_company
+                )
+                notification_service.send_to_user(rejection_notification, employee.employee_id)
+                
                 # Log the action
                 self.log_action(
                     request=request,
@@ -1259,9 +1330,21 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     
     @action(detail=True, methods=['patch'], url_path='reverse-termination-request')
     def reverse_termination_request(self, request, pk=None):
-        """Reverse a termination approval (back to pending)"""
+        """Reverse a termination approval (back to pending) - Only for highest layer"""
         try:
             approval = get_object_or_404(TerminationApproval, pk=pk)
+            
+            # Check if this is the highest layer (only highest layer can reverse)
+            highest_layer_approval = TerminationApproval.objects.filter(
+                Q(employee_resignation=approval.employee_resignation) |
+                Q(company_termination=approval.company_termination)
+            ).order_by('-sequence_order').first()
+            
+            if approval.id != highest_layer_approval.id:
+                return Response({
+                    'success': False,
+                    'message': 'Only the highest signatory layer can reverse decisions'
+                }, status=status.HTTP_403_FORBIDDEN)
             
             comments = request.data.get('comments', '')
             
@@ -1298,6 +1381,19 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 termination_instance = approval.employee_resignation or approval.company_termination
                 termination_instance.status = 'pending_approval'
                 termination_instance.save()
+                
+                # Send reversal notification to employee
+                employee = termination_instance.employee
+                
+                reversal_title = "Resignation Request Status Reversed"
+                reversal_description = f"The status of your resignation request has been reversed and is now pending review again. Reason: {comments if comments else 'Decision under review'}."
+                
+                reversal_notification = notification_service.create_notification(
+                    title=reversal_title,
+                    description=reversal_description,
+                    company=employee.employee_company
+                )
+                notification_service.send_to_user(reversal_notification, employee.employee_id)
                 
                 # Log the action
                 self.log_action(
