@@ -1553,14 +1553,12 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch all termination approvals with filtering"""
         try:
             queryset = self.get_queryset(request)
-
             # Filter to only show approvals user can actually act on
             if not request.user.is_superuser:
                 from authentication.models import HRMUser
                 try:
                     hrm_user = HRMUser.objects.get(username=request.user.username)
                     current_employee = hrm_user.employee_profile
-                    
                     if current_employee:
                         # Get layers where user is signatory
                         user_layers = TerminationSignatoryLayer.objects.filter(
@@ -1571,27 +1569,28 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                             actionable_approval_ids = []
                             
                             for approval in queryset:
-                                can_act, _ = self._can_user_approve_at_layer(request.user, approval)
-                                
-                                # Only include if user can act AND it's their turn or they can override
-                                if can_act:
-                                    # Check if it's their turn (all previous layers completed)
-                                    if approval and approval.sequence_order in user_layers:
-                                        # Check if all previous approvals are completed
-                                        previous_pending = TerminationApproval.objects.filter(
-                                            Q(employee_resignation=approval.employee_resignation) |
-                                            Q(company_termination=approval.company_termination),
-                                            sequence_order__lt=approval.sequence_order,
-                                            approval_status='pending'
-                                        ).exists()
-                                        
-                                        # Include if no previous pending approvals (it's their turn)
-                                        if not previous_pending:
-                                            actionable_approval_ids.append(approval.id)
+                                if approval:
+                                    can_act, _ = self._can_user_approve_at_layer(request.user, approval)
                                     
-                                    # OR if they can override from higher layer
-                                    elif any(layer > approval.sequence_order for layer in user_layers):
-                                        actionable_approval_ids.append(approval.id)
+                                    # Only include if user can act AND it's their turn or they can override
+                                    if can_act:
+                                        # Check if it's their turn (all previous layers completed)
+                                        if approval.sequence_order in user_layers:
+                                            # Check if all previous approvals are completed
+                                            previous_pending = TerminationApproval.objects.filter(
+                                                Q(employee_resignation=approval.employee_resignation) |
+                                                Q(company_termination=approval.company_termination),
+                                                sequence_order__lt=approval.sequence_order,
+                                                approval_status='pending'
+                                            ).exists()
+                                            
+                                            # Include if no previous pending approvals (it's their turn)
+                                            if not previous_pending:
+                                                actionable_approval_ids.append(approval.id)
+                                        
+                                        # OR if they can override from higher layer
+                                        elif any(layer > approval.sequence_order for layer in user_layers):
+                                            actionable_approval_ids.append(approval.id)
                             
                             # Filter queryset to only actionable approvals
                             queryset = queryset.filter(id__in=actionable_approval_ids)
@@ -1631,14 +1630,13 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             # Ordering
             ordering = request.query_params.get('ordering', '-created_at')
             queryset = queryset.order_by(ordering)
-            
             serializer = TerminationApprovalSerializer(queryset, many=True)
             
             return Response({
                 'success': True,
                 'message': 'Termination approvals retrieved successfully',
                 'data': serializer.data,
-                'highest_layer': TerminationApproval.objects.order_by('-sequence_order').first().sequence_order,
+                'highest_layer': TerminationApproval.objects.order_by('-sequence_order').first().sequence_order if TerminationApproval.objects.order_by('-sequence_order').exists(),
                 'total_count': queryset.count()
             }, status=status.HTTP_200_OK)
             
