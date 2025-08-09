@@ -854,14 +854,33 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
     
     def get_queryset(self,request):
-        companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return TerminationApproval.objects.filter(employee_resignation__employee__employee_company__in=companies,employee_resignation__employee__employee_working_location__in=locations,
-                                                  company_termination__employee__employee_company__in=companies,company_termination__employee__employee_working_location__in=locations).select_related(
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
+        
+        if not companies:
+            return TerminationApproval.objects.none()
+        
+        # Build base filter: if either resignation or termination employee belongs to user's companies
+        base_filter = Q(
+            employee_resignation__employee__employee_company__in=companies
+        ) | Q(
+            company_termination__employee__employee_company__in=companies
+        )
+        
+        # Add location filter if locations are specified
+        if locations:
+            location_filter = Q(
+                employee_resignation__employee__employee_working_location__in=locations
+            ) | Q(
+                company_termination__employee__employee_working_location__in=locations
+            )
+            base_filter &= location_filter
+        
+        return TerminationApproval.objects.filter(base_filter).select_related(
             'employee_resignation__employee',
             'company_termination__employee',
             'approved_by'
-        )
-    
+        ).distinct()
+        
     @action(detail=False, methods=['post'], url_path='create-approval-workflow')
     def create_approval_workflow(self, request):
         """Create approval workflow for termination"""
