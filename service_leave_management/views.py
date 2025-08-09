@@ -368,7 +368,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         """Create a new leave request (HR on behalf of employee)"""
 
         data = request.data.copy()
-        data['created_by_hr'] = "true"
+        data['created_by_hr'] = True
         employee_id = data.get('employee')
         if not employee_id:
             return Response({"error": "Employee ID is required."}, status=status.HTTP_400_BAD_REQUEST)
@@ -376,7 +376,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         if not company_leave_policy_id:
             return Response({"error": "Company Leave Policy ID is required."}, status=status.HTTP_400_BAD_REQUEST)
         
-        serializer = LeaveRequestSerializer(data=request.data)
+        serializer = LeaveRequestSerializer(data=data)
 
         employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
         company_leave_policy = CompanyLeavePolicy.objects.get(id=company_leave_policy_id)
