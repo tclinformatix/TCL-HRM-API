@@ -11,6 +11,7 @@ from django.shortcuts import get_object_or_404
 from django.db import transaction
 from django.utils import timezone
 from system_manager.utils import PrivateUserData
+from notification.service import notification_service
 
 
 class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
@@ -40,7 +41,7 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
     
     @action(detail=False, methods=['post'], url_path='create')
     def create_resignation_request(self, request):
-        """Creates a new resignation request"""
+        """Creates a new resignation request with notifications to signatory layers"""
         try:
             data = request.data.copy()
             
@@ -58,21 +59,89 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
             serializer = EmployeeResignationSerializer(data=data)
             
             if serializer.is_valid():
-                resignation = serializer.save()
-                
-                self.log_action(
-                    request,
-                    'CREATE',
-                    'EmployeeResignation',
-                    resignation.id,
-                    request.data
-                )
-                
-                return Response({
-                    'success': True,
-                    'message': 'Resignation request created successfully',
-                    'data': EmployeeResignationSerializer(resignation).data
-                }, status=status.HTTP_201_CREATED)
+                try:
+                    with transaction.atomic():
+                        resignation = serializer.save()
+                        
+                        # Create approval records for signatory layers
+                        signatory_layers = TerminationSignatoryLayer.objects.all().order_by('signatory_layer')
+                        
+                        for layer in signatory_layers:
+                            approval_type = 'hr' if layer.is_hr else 'management'
+                            
+                            TerminationApproval.objects.create(
+                                employee_resignation=resignation,
+                                approval_type=approval_type,
+                                approval_status='pending',
+                                is_required=True,
+                                sequence_order=layer.signatory_layer
+                            )
+                        
+                        # Send confirmation notification to employee
+                        
+                        employee_title = "Resignation Request Submitted"
+                        employee_notification = notification_service.create_notification(
+                            title=employee_title,
+                            description=f"Your resignation request has been submitted successfully and is pending approval. Reason: {resignation.get_resignation_reason_display()}.",
+                            company=employee.employee_company  
+                        )
+                        notification_service.send_to_user(employee_notification, employee.employee_id)
+                        
+                        # Send notifications to signatory layers (HR and Management)
+                        for layer in signatory_layers:
+                            # Create notification for each signatory layer
+                            if layer.is_hr:
+                                signatory_title = "Employee Resignation Request - HR Approval"
+                                signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires HR approval. Reason: {resignation.get_resignation_reason_display()}, Notice Period: {resignation.standard_notice_period_days} days."
+                                
+                            elif layer.is_management:
+                                signatory_title = "Employee Resignation Request - Management Approval"
+                                signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires management approval at layer {layer.signatory_layer}. Reason: {resignation.get_resignation_reason_display()}."
+                                
+                            else:
+                                signatory_title = "Employee Resignation Request for Approval"
+                                signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at signatory layer {layer.signatory_layer}."
+                            
+                            
+                            
+                            signatory_notification = notification_service.create_notification(
+                                title=signatory_title,
+
+                                description=signatory_description,
+                                company=employee.employee_company
+                            )
+                            
+                            # Send notification based on signatory assignment
+                            if layer.signatory:
+                                # Send to specific signatory employee
+                                notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
+                                
+                            elif layer.signatory_department:
+                                # Send to all employees in the signatory department
+                                department_employees = layer.signatory_department.employees.all()
+                                for dept_employee in department_employees:
+                                    notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
+                        
+                        # Log the action
+                        self.log_action(
+                            request,
+                            'CREATE',
+                            'EmployeeResignation',
+                            resignation.id,
+                            request.data
+                        )
+                        
+                        return Response({
+                            'success': True,
+                            'message': 'Resignation request created successfully and notifications sent to approvers',
+                            'data': EmployeeResignationSerializer(resignation).data
+                        }, status=status.HTTP_201_CREATED)
+                        
+                except ValidationError as e:
+                    return Response({
+                        'success': False,
+                        'message': f'Validation error: {str(e)}'
+                    }, status=status.HTTP_400_BAD_REQUEST)
             
             else:
                 return Response({
