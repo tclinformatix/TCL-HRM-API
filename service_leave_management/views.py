@@ -376,7 +376,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         if not company_leave_policy_id:
             return Response({"error": "Company Leave Policy ID is required."}, status=status.HTTP_400_BAD_REQUEST)
         
-        serializer = LeaveRequestSerializer(data=request.data)
+        serializer = LeaveRequestSerializer(data=data)
 
         employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
         company_leave_policy = CompanyLeavePolicy.objects.get(id=company_leave_policy_id)
