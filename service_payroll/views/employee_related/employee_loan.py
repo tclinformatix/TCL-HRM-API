@@ -303,66 +303,6 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    @action(detail=True, methods=['post'])
-    def activate_loan(self, request, pk=None):
-        """Activate an approved loan"""
-        try:
-            loan = get_object_or_404(
-                self.get_queryset(request).filter(status='APPROVED'), 
-                pk=pk
-            )
-
-            # Get old data for change tracking
-            old_data = EmployeeLoanSerializer(loan).data
-
-            with transaction.atomic():
-                loan.status = 'ACTIVE'
-                
-                # Add activation note to remarks
-                current_remarks = loan.remarks or ""
-                timestamp = timezone.now().strftime("%Y-%m-%d %H:%M")
-                
-                try:
-                    if hasattr(request.user, 'employee_profile') and request.user.employee_profile:
-                        activator = request.user.employee_profile.employee_first_name
-                    else:
-                        activator = request.user.username
-                except:
-                    activator = "System"
-                
-                activation_note = f"[{timestamp}] Loan activated by {activator}"
-                
-                if current_remarks:
-                    loan.remarks = f"{current_remarks}\n\n{activation_note}"
-                else:
-                    loan.remarks = activation_note
-                
-                loan.save()
-
-                # Get new data
-                new_data = EmployeeLoanSerializer(loan).data
-                changes = self._get_changes(old_data, new_data)
-
-                # Log the activation action
-                self.log_action(
-                    request=request,
-                    action='ACTIVATE',
-                    model_name='EmployeeLoan',
-                    record_id=pk,
-                    changes=changes
-                )
-
-                return Response({
-                    'message': 'Loan activated successfully',
-                    'loan': new_data
-                })
-        except EmployeeLoan.DoesNotExist:
-            return Response(
-                {"error": "Approved loan not found"},
-                status=status.HTTP_404_NOT_FOUND
-            )
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @action(detail=False, methods=['post'])
     def bulk_approve(self, request):

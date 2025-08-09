@@ -128,6 +128,7 @@ class PayrollUtils:
                 ).order_by('-effective_from').first()
 
                 if not salary_structure:
+                    print(f"skipping employee {employee.employee_id} - no active salary structure found")
                     return None
 
                 # Get salary details
@@ -395,6 +396,7 @@ class PayrollUtils:
                 return payroll_record
 
         except Exception as e:
+            print(f"Error calculating payroll for employee {employee.employee_id}: {str(e)}")
             raise Exception(f"Error calculating payroll for employee {employee.employee_id}: {str(e)}")
 
     @staticmethod
