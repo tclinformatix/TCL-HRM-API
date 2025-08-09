@@ -218,7 +218,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
 
                 notification = notification_service.create_notification(title=f"Attendance Regularization Request",description=f"A New Attendance Regularization Request Has Been Made",
                                                                     link="",company=employee.employee_company)
-                notification_service.send_to_multiple_users(notification=notification,users=users)
+                notification_service.send_to_user(notification=notification,users=users)
                 # Serialize and return response
                 serializer = AttendanceRegularizationRequestSerializer(regularization_request)
                 return Response({
