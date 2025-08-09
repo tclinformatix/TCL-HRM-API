@@ -11,6 +11,7 @@ from django.shortcuts import get_object_or_404
 from django.db import transaction
 from django.utils import timezone
 from system_manager.utils import PrivateUserData
+from notification.service import notification_service
 
 
 class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
@@ -40,7 +41,7 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
     
     @action(detail=False, methods=['post'], url_path='create')
     def create_resignation_request(self, request):
-        """Creates a new resignation request"""
+        """Creates a new resignation request with notifications to signatory layers"""
         try:
             data = request.data.copy()
             
@@ -58,21 +59,89 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
             serializer = EmployeeResignationSerializer(data=data)
             
             if serializer.is_valid():
-                resignation = serializer.save()
-                
-                self.log_action(
-                    request,
-                    'CREATE',
-                    'EmployeeResignation',
-                    resignation.id,
-                    request.data
-                )
-                
-                return Response({
-                    'success': True,
-                    'message': 'Resignation request created successfully',
-                    'data': EmployeeResignationSerializer(resignation).data
-                }, status=status.HTTP_201_CREATED)
+                try:
+                    with transaction.atomic():
+                        resignation = serializer.save()
+                        
+                        # Create approval records for signatory layers
+                        signatory_layers = TerminationSignatoryLayer.objects.all().order_by('signatory_layer')
+                        
+                        for layer in signatory_layers:
+                            approval_type = 'hr' if layer.is_hr else 'management'
+                            
+                            TerminationApproval.objects.create(
+                                employee_resignation=resignation,
+                                approval_type=approval_type,
+                                approval_status='pending',
+                                is_required=True,
+                                sequence_order=layer.signatory_layer
+                            )
+                        
+                        # Send confirmation notification to employee
+                        
+                        employee_title = "Resignation Request Submitted"
+                        employee_notification = notification_service.create_notification(
+                            title=employee_title,
+                            description=f"Your resignation request has been submitted successfully and is pending approval. Reason: {resignation.get_resignation_reason_display()}.",
+                            company=employee.employee_company  
+                        )
+                        notification_service.send_to_user(employee_notification, employee.employee_id)
+                        
+                        # Send notifications to signatory layers (HR and Management)
+                        for layer in signatory_layers:
+                            # Create notification for each signatory layer
+                            if layer.is_hr:
+                                signatory_title = "Employee Resignation Request - HR Approval"
+                                signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires HR approval. Reason: {resignation.get_resignation_reason_display()}, Notice Period: {resignation.standard_notice_period_days} days."
+                                
+                            elif layer.is_management:
+                                signatory_title = "Employee Resignation Request - Management Approval"
+                                signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires management approval at layer {layer.signatory_layer}. Reason: {resignation.get_resignation_reason_display()}."
+                                
+                            else:
+                                signatory_title = "Employee Resignation Request for Approval"
+                                signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at signatory layer {layer.signatory_layer}."
+                            
+                            
+                            
+                            signatory_notification = notification_service.create_notification(
+                                title=signatory_title,
+
+                                description=signatory_description,
+                                company=employee.employee_company
+                            )
+                            
+                            # Send notification based on signatory assignment
+                            if layer.signatory:
+                                # Send to specific signatory employee
+                                notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
+                                
+                            elif layer.signatory_department:
+                                # Send to all employees in the signatory department
+                                department_employees = layer.signatory_department.employees.all()
+                                for dept_employee in department_employees:
+                                    notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
+                        
+                        # Log the action
+                        self.log_action(
+                            request,
+                            'CREATE',
+                            'EmployeeResignation',
+                            resignation.id,
+                            request.data
+                        )
+                        
+                        return Response({
+                            'success': True,
+                            'message': 'Resignation request created successfully and notifications sent to approvers',
+                            'data': EmployeeResignationSerializer(resignation).data
+                        }, status=status.HTTP_201_CREATED)
+                        
+                except ValidationError as e:
+                    return Response({
+                        'success': False,
+                        'message': f'Validation error: {str(e)}'
+                    }, status=status.HTTP_400_BAD_REQUEST)
             
             else:
                 return Response({
@@ -1089,22 +1158,80 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 approval.approval_date = timezone.now()
                 approval.save()
                 
-                # Check if all approvals are completed
+                # Get termination instance and employee
                 termination_instance = approval.employee_resignation or approval.company_termination
+                employee = termination_instance.employee
+                
+                # Check if all approvals are completed
                 all_approvals = TerminationApproval.objects.filter(
                     Q(employee_resignation=approval.employee_resignation) |
                     Q(company_termination=approval.company_termination)
-                )
+                ).order_by('sequence_order')
                 
-                if not all_approvals.filter(approval_status='pending').exists():
+                pending_approvals = all_approvals.filter(approval_status='pending')
+                
+                if not pending_approvals.exists():
                     # All approvals completed
                     if all_approvals.filter(approval_status='approved').count() == all_approvals.count():
-                        # All approved
+                        # All approved - send final approval notification to employee
                         termination_instance.status = 'approved'
+                        termination_instance.save()
+                        
+                        # Send final approval notification to employee
+                        # link = 'https://hrm.tclinformatix.com/termination/employee-resignation'
+                        
+                        final_approval_title = "Resignation Request Approved"
+                        final_approval_notification = notification_service.create_notification(
+                            title=final_approval_title,
+                            link="",
+                            description=f"Your resignation request has been fully approved by all signatory layers. Your last working day is scheduled for {termination_instance.last_working_day}.",
+                            company=employee.employee_company
+                        )
+                        notification_service.send_to_user(final_approval_notification, employee.employee_id)
+                        
                     else:
                         # At least one rejected
                         termination_instance.status = 'rejected'
-                    termination_instance.save()
+                        termination_instance.save()
+                else:
+                    # Send notification to next layer
+                    next_pending_approval = pending_approvals.first()
+                    if next_pending_approval:
+                        # Get the next signatory layer
+                        next_layer = TerminationSignatoryLayer.objects.filter(
+                            signatory_layer=next_pending_approval.sequence_order
+                        ).first()
+                        
+                        if next_layer:
+                            # Create notification for next layer
+                            if next_layer.is_hr:
+                                next_signatory_title = "Employee Resignation Request - HR Approval Required"
+                                next_signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) has been approved by previous layer and now requires HR approval."
+                                
+                            elif next_layer.is_management:
+                                next_signatory_title = "Employee Resignation Request - Management Approval Required"
+                                next_signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) has been approved by HR and now requires final management approval."
+                                
+                            else:
+                                next_signatory_title = "Employee Resignation Request - Approval Required"
+                                next_signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at layer {next_layer.signatory_layer}."
+                            
+                            # approval_link = 'https://hrm.tclinformatix.com/termination/resignation-approval'
+                            
+                            next_signatory_notification = notification_service.create_notification(
+                                title=next_signatory_title,
+                                link="",
+                                description=next_signatory_description,
+                                company=employee.employee_company
+                            )
+                            
+                            # Send notification to next layer signatory
+                            if next_layer.signatory:
+                                notification_service.send_to_user(next_signatory_notification, next_layer.signatory.employee_id)
+                            elif next_layer.signatory_department:
+                                department_employees = next_layer.signatory_department.employees.all()
+                                for dept_employee in department_employees:
+                                    notification_service.send_to_user(next_signatory_notification, dept_employee.employee_id)
                 
                 # Log the action
                 self.log_action(
@@ -1166,6 +1293,19 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 termination_instance.status = 'rejected'
                 termination_instance.save()
                 
+                # Send rejection notification to employee
+                employee = termination_instance.employee
+                
+                rejection_title = "Resignation Request Rejected"
+                rejection_description = f"Your resignation request has been rejected. Reason: {comments if comments else 'No specific reason provided'}."
+                
+                rejection_notification = notification_service.create_notification(
+                    title=rejection_title,
+                    description=rejection_description,
+                    company=employee.employee_company
+                )
+                notification_service.send_to_user(rejection_notification, employee.employee_id)
+                
                 # Log the action
                 self.log_action(
                     request=request,
@@ -1190,9 +1330,21 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     
     @action(detail=True, methods=['patch'], url_path='reverse-termination-request')
     def reverse_termination_request(self, request, pk=None):
-        """Reverse a termination approval (back to pending)"""
+        """Reverse a termination approval (back to pending) - Only for highest layer"""
         try:
             approval = get_object_or_404(TerminationApproval, pk=pk)
+            
+            # Check if this is the highest layer (only highest layer can reverse)
+            highest_layer_approval = TerminationApproval.objects.filter(
+                Q(employee_resignation=approval.employee_resignation) |
+                Q(company_termination=approval.company_termination)
+            ).order_by('-sequence_order').first()
+            
+            if approval.id != highest_layer_approval.id:
+                return Response({
+                    'success': False,
+                    'message': 'Only the highest signatory layer can reverse decisions'
+                }, status=status.HTTP_403_FORBIDDEN)
             
             comments = request.data.get('comments', '')
             
@@ -1230,6 +1382,19 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 termination_instance.status = 'pending_approval'
                 termination_instance.save()
                 
+                # Send reversal notification to employee
+                employee = termination_instance.employee
+                
+                reversal_title = "Resignation Request Status Reversed"
+                reversal_description = f"The status of your resignation request has been reversed and is now pending review again. Reason: {comments if comments else 'Decision under review'}."
+                
+                reversal_notification = notification_service.create_notification(
+                    title=reversal_title,
+                    description=reversal_description,
+                    company=employee.employee_company
+                )
+                notification_service.send_to_user(reversal_notification, employee.employee_id)
+                
                 # Log the action
                 self.log_action(
                     request=request,
@@ -1258,6 +1423,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             queryset = self.get_queryset(request)
 
+            # Filter to only show approvals user can actually act on
             if not request.user.is_superuser:
                 from authentication.models import HRMUser
                 try:
@@ -1271,13 +1437,44 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                         ).values_list('signatory_layer', flat=True)
                         
                         if user_layers:
-                            # Show approvals at user's layers or lower layers that user can override
-                            min_layer = min(user_layers)
-                            queryset = queryset.filter(sequence_order__gte=min_layer)
+                            actionable_approval_ids = []
+                            
+                            for approval in queryset:
+                                can_act, _ = self._can_user_approve_at_layer(request.user, approval)
+                                
+                                # Only include if user can act AND it's their turn or they can override
+                                if can_act:
+                                    # Check if it's their turn (all previous layers completed)
+                                    if approval.sequence_order in user_layers:
+                                        # Check if all previous approvals are completed
+                                        previous_pending = TerminationApproval.objects.filter(
+                                            Q(employee_resignation=approval.employee_resignation) |
+                                            Q(company_termination=approval.company_termination),
+                                            sequence_order__lt=approval.sequence_order,
+                                            approval_status='pending'
+                                        ).exists()
+                                        
+                                        # Include if no previous pending approvals (it's their turn)
+                                        if not previous_pending:
+                                            actionable_approval_ids.append(approval.id)
+                                    
+                                    # OR if they can override from higher layer
+                                    elif any(layer > approval.sequence_order for layer in user_layers):
+                                        actionable_approval_ids.append(approval.id)
+                            
+                            # Filter queryset to only actionable approvals
+                            queryset = queryset.filter(id__in=actionable_approval_ids)
+                        else:
+                            # User has no signatory layers, show nothing
+                            queryset = queryset.none()
+                    else:
+                        # User has no employee profile, show nothing
+                        queryset = queryset.none()
                 except:
-                    pass
+                    # Error getting user info, show nothing
+                    queryset = queryset.none()
             
-            # Apply filters
+            # Apply additional filters
             approval_status = request.query_params.get('approval_status')
             if approval_status:
                 queryset = queryset.filter(approval_status=approval_status)
