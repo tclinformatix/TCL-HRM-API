@@ -1423,6 +1423,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             queryset = self.get_queryset(request)
 
+            # Filter to only show approvals user can actually act on
             if not request.user.is_superuser:
                 from authentication.models import HRMUser
                 try:
@@ -1436,13 +1437,44 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                         ).values_list('signatory_layer', flat=True)
                         
                         if user_layers:
-                            # Show approvals at user's layers or lower layers that user can override
-                            min_layer = min(user_layers)
-                            queryset = queryset.filter(sequence_order__gte=min_layer)
+                            actionable_approval_ids = []
+                            
+                            for approval in queryset:
+                                can_act, _ = self._can_user_approve_at_layer(request.user, approval)
+                                
+                                # Only include if user can act AND it's their turn or they can override
+                                if can_act:
+                                    # Check if it's their turn (all previous layers completed)
+                                    if approval.sequence_order in user_layers:
+                                        # Check if all previous approvals are completed
+                                        previous_pending = TerminationApproval.objects.filter(
+                                            Q(employee_resignation=approval.employee_resignation) |
+                                            Q(company_termination=approval.company_termination),
+                                            sequence_order__lt=approval.sequence_order,
+                                            approval_status='pending'
+                                        ).exists()
+                                        
+                                        # Include if no previous pending approvals (it's their turn)
+                                        if not previous_pending:
+                                            actionable_approval_ids.append(approval.id)
+                                    
+                                    # OR if they can override from higher layer
+                                    elif any(layer > approval.sequence_order for layer in user_layers):
+                                        actionable_approval_ids.append(approval.id)
+                            
+                            # Filter queryset to only actionable approvals
+                            queryset = queryset.filter(id__in=actionable_approval_ids)
+                        else:
+                            # User has no signatory layers, show nothing
+                            queryset = queryset.none()
+                    else:
+                        # User has no employee profile, show nothing
+                        queryset = queryset.none()
                 except:
-                    pass
+                    # Error getting user info, show nothing
+                    queryset = queryset.none()
             
-            # Apply filters
+            # Apply additional filters
             approval_status = request.query_params.get('approval_status')
             if approval_status:
                 queryset = queryset.filter(approval_status=approval_status)
