@@ -114,7 +114,7 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                             
                             signatory_notification = notification_service.create_notification(
                                 title=signatory_title,
-
+                                link=link,
                                 description=signatory_description,
                                 company=employee.employee_company
                             )
