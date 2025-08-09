@@ -1507,6 +1507,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'success': True,
                 'message': 'Termination approvals retrieved successfully',
                 'data': serializer.data,
+                'highest_layer': TerminationApproval.objects.order_by('-sequence_order').first().sequence_order,
                 'total_count': queryset.count()
             }, status=status.HTTP_200_OK)
             
