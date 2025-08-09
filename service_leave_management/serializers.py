@@ -37,6 +37,7 @@ class CompanyLeaveSignatoryLayerSerializer(serializers.ModelSerializer):
 class LeaveRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     leave_type = serializers.SerializerMethodField()
+    excluded_days_info = serializers.SerializerMethodField()
     
     class Meta:
         model = LeaveRequest
@@ -48,6 +49,11 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
     
     def get_leave_type(self, obj):
         return obj.leave_policy.leave_type
+    
+    def get_excluded_days_info(self, obj):
+        if obj.leave_start_date and obj.leave_end_date and obj.employee and obj.employee.employee_company:
+            return obj.get_excluded_days_info()
+        return None
 
 class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
     signatory_layer = serializers.SerializerMethodField()
@@ -60,15 +66,26 @@ class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
         read_only_fields = ('created_at', 'updated_at')
     
     def get_signatory_layer(self, obj):
-        return obj.signatory.signatory_layer
+        """Get the signatory layer number, or 'Department Head' for dept head approvals"""
+        if obj.signatory:
+            return obj.signatory.signatory_layer
+        elif obj.department_lead:
+            return "Department Head"
+        return None
     
     def get_signatory_name(self, obj):
-        if obj.signatory.signatory:
+        """Get the name of the person who needs to approve"""
+        if obj.signatory and obj.signatory.signatory:
             signatory = obj.signatory.signatory
             return f"{signatory.employee_first_name} {signatory.employee_last_name}".strip()
+        elif obj.department_lead:
+            return f"{obj.department_lead.employee_first_name} {obj.department_lead.employee_last_name}".strip()
+        elif obj.signatory and obj.signatory.signatory_department:
+            return f"Department: {obj.signatory.signatory_department.name}"
         return None
     
     def get_leave_request_details(self, obj):
+        """Get detailed information about the leave request"""
         leave_request = obj.leave_request
         return {
             "id": leave_request.id,
@@ -78,7 +95,9 @@ class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
             "start_date": leave_request.leave_start_date,
             "end_date": leave_request.leave_end_date,
             "days": leave_request.leave_days,
-            "status": leave_request.status
+            "reason": leave_request.leave_reason,
+            "status": leave_request.status,
+            "created_at": leave_request.created_at
         }
 
 
@@ -129,3 +148,5 @@ class EmployeeLeaveBalanceSerializer(serializers.ModelSerializer):
     
     def get_available_balance(self, obj):
         return obj.get_available_balance()
+    
+    

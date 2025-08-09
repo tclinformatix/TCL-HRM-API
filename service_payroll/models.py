@@ -610,6 +610,13 @@ class OvertimeRecord(models.Model):
         verbose_name = "Overtime Record"
         verbose_name_plural = "Overtime Records"
         ordering = ['-overtime_date']
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=['employee', 'overtime_type', 'overtime_date'],
+                name='unique_employee_overtime_date'
+            )
+        ]
     
     def save(self, *args, **kwargs):
         # Calculate total amount

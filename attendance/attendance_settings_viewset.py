@@ -11,6 +11,7 @@ from rest_framework.permissions import IsAuthenticated
 from decimal import Decimal
 from business_company.models import Company
 from system_manager.utils import PrivateUserData
+from .celery_beat import disable_company_attendance_schedule
 
 class AttendanceSettingsViewSet(viewsets.ModelViewSet):
     """
@@ -281,6 +282,7 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
                 # Delete the instance
                 workshifts_of_this_attendace_settings = WorkShift.objects.filter(company=instance.company)
                 for workshift in workshifts_of_this_attendace_settings:
+                    disable_company_attendance_schedule(instance.company.id, workshift.pk)
                     workshift.delete()
                 instance.delete()
                 

@@ -90,7 +90,9 @@ class BulkEmployeeAddViewset(AuditLogMixin,viewsets.ViewSet):
             self.log_action(
                 request=request,
                 action='CREATE',
-                operation='DOWNLOAD'
+                operation='DOWNLOAD',
+                model_name='EmployeeBasicInformation',
+                record_id=company_pk
             )
             
             return response

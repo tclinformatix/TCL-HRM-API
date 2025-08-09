@@ -4,7 +4,7 @@ import datetime
 import logging
 from typing import List, Dict, Tuple, Optional
 from django.conf import settings
-from django.db import transaction
+from django.db import transaction, IntegrityError
 from django.utils import timezone
 import time
 from .models import AttendanceRecord, AttendanceSettings, WorkShift,BioTime
@@ -14,6 +14,7 @@ import os
 from .serializers import AttendanceRecordSerializer
 from service_leave_management.models import LeaveRequest
 from service_payroll.models import OvertimeRecord,OvertimeType,PayPeriod
+from django.core.cache import cache
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -260,6 +261,11 @@ class BiotimeService:
                     # Filter by company if specified
                     if company_id and str(employee.employee_company.pk) != str(company_id):
                         continue
+
+                    lock_key = f"att-processing-{employee.employee_id}-{attendance_date}"
+                    if not cache.add(lock_key, True, timeout=300):  # 5-minute lock
+                        self.logger.warning(f"Skipping {emp_code} on {attendance_date} - already being processed")
+                        continue
                     
                     # Sort punches by time
                     sorted_punches = sorted(punches, key=lambda x: x['punch_time'])
@@ -335,7 +341,7 @@ class BiotimeService:
                         # Determine attendance status based on work shift
                         status = self.determine_attendance_status_with_shift(
                             employee, attendance_date, check_in_time, shift_start_datetime, 
-                            grace_time, is_holiday
+                            grace_time, is_holiday, work_schedule.workshift if work_schedule else None
                         ) if check_in_time else ('holiday' if is_holiday else 'absent')
 
                         on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=date, leave_end_date__gte=date, status='Approved').exists()
@@ -456,11 +462,10 @@ class BiotimeService:
                             punches_datetime.append(punch_time)
 
                         check_in_time = punches_datetime[0] if len(punches_datetime) > 0 else None
-                        
                         # Determine attendance status based on work shift
                         status = self.determine_attendance_status_with_shift(
                             employee, attendance_date, check_in_time, shift_start_datetime, 
-                            grace_time, is_holiday
+                            grace_time, is_holiday, work_schedule.workshift if work_schedule else None
                         ) if check_in_time else ('holiday' if is_holiday else 'absent')
 
                         on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=date, leave_end_date__gte=date, status='Approved').exists()
@@ -521,26 +526,53 @@ class BiotimeService:
                                 status = "present"
 
                     # Create or update attendance record
-                    attendance_record, created = AttendanceRecord.objects.update_or_create(
-                        employee=employee,
-                        date=attendance_date,
-                        defaults={
-                            'check_in_time': check_in_time,
-                            'check_out_time': check_out_time,
-                            'status': status,
-                            'check_in_method': 'biometric',
-                            'check_out_method': 'biometric' if check_out_time else '',
-                            'check_in_location': sorted_punches[0].get('area_alias', 'Unknown') if sorted_punches else 'Unknown',
-                            'check_out_location': sorted_punches[-1].get('area_alias', 'Unknown') if len(sorted_punches) > 1 else 'Unknown',
-                            'is_regularized': False,
-                            'workhours': working_hours,
-                            'overtime_hours': overtime_hours,
-                            'notes': notes
-                        }
-                    )
-                    attendance_record_serilizer = AttendanceRecordSerializer(attendance_record).data
-                    processed_count += 1
-                    self.logger.info(f"{'Created' if created else 'Updated'} attendance for {emp_code}")
+                    try:
+                        with transaction.atomic():
+                            try:
+                                attendance_record = AttendanceRecord.objects.select_for_update().get(
+                                    employee=employee,
+                                    date=attendance_date
+                                )
+                                # Update fields
+                                attendance_record.check_in_time = check_in_time
+                                attendance_record.check_out_time = check_out_time
+                                attendance_record.status = status
+                                attendance_record.check_in_method = 'biometric'
+                                attendance_record.check_out_method = 'biometric' if check_out_time else ''
+                                attendance_record.check_in_location = sorted_punches[0].get('area_alias','Unknown') 
+                                attendance_record.check_out_location = sorted_punches[-1].get('area_alias','Unknown')
+                                attendance_record.is_regularized = False
+                                attendance_record.workhours = working_hours
+                                attendance_record.overtime_hours = overtime_hours
+                                attendance_record.notes = notes
+                                attendance_record.save()
+                                created = False
+                            except AttendanceRecord.DoesNotExist:
+                                attendance_record = AttendanceRecord.objects.create(
+                                    employee=employee,
+                                    date=attendance_date,
+                                    check_in_time=check_in_time,
+                                    check_out_time=check_out_time,
+                                    status=status,
+                                    check_in_method='biometric',
+                                    check_out_method='biometric' if check_out_time else '',
+                                    check_in_location=sorted_punches[0].get('area_alias','Unknown'),
+                                    check_out_location=sorted_punches[-1].get('area_alias','Unknown'),
+                                    is_regularized=False,
+                                    workhours=working_hours,
+                                    overtime_hours=overtime_hours,
+                                    notes=notes
+                                )
+                                created = True
+
+                        attendance_record_serilizer = AttendanceRecordSerializer(attendance_record).data
+                        processed_count += 1
+                        self.logger.info(f"{'Created' if created else 'Updated'} attendance for {emp_code}")
+
+                    except IntegrityError:
+                        # You can log it here or raise to be caught by Celery for retry
+                        self.logger.error(f"Race condition could not be resolved for {emp_code} on {attendance_date}")
+                        raise
 
                 except Exception as e:
                     self.logger.error(f"Error processing attendance for {emp_code}: {str(e)}")
@@ -594,7 +626,7 @@ class BiotimeService:
             'attendance_record_serilizer': attendance_record_serilizer
         }
     
-    def determine_attendance_status_with_shift(self, employee, date, check_in_time, shift_start_datetime, grace_time, is_holiday):
+    def determine_attendance_status_with_shift(self, employee, date, check_in_time, shift_start_datetime, grace_time, is_holiday, workshift=None):
         """Determine attendance status based on work shift and check-in time."""
         try:
             if is_holiday:
@@ -607,7 +639,10 @@ class BiotimeService:
             if check_in_time <= grace_time:
                 return 'present'
             else:
-                return 'late'
+                if workshift and workshift.flexible_hours:
+                    return 'present'
+                else:
+                    return 'late'
                     
         except Exception as e:
             self.logger.error(f"Error determining attendance status: {str(e)}")
@@ -640,16 +675,12 @@ class BiotimeService:
             
             #type of overtime
             employee_company = employee.employee_company
-            pay_period = PayPeriod.objects.get(company=employee_company,start_date__lte=attendance_date,end_date__gte=attendance_date,
-                                               status='OPEN')
+            attendance_settings = AttendanceSettings.objects.get(company = employee_company)
+            pay_period = PayPeriod.objects.filter(company=employee_company,start_date__lte=attendance_date,end_date__gte=attendance_date,
+                                               status='OPEN').first()
 
             # Calculate break time taken (for strict mode with sessions)
             if not is_holiday:
-                overtime_type,created = OvertimeType.objects.get_or_create(
-                    company = employee_company,
-                    overtime_name = "Regular Overtime",
-                    overtime_code = "TCL-OT-RG"
-                )
                 break_minutes = 0
                 if len(work_sessions) > 1:
                     for i in range(len(work_sessions) - 1):
@@ -666,35 +697,80 @@ class BiotimeService:
 
                 # Calculate overtime (only if not live calculation for current date)
                 overtime_hours = 0
-                if attendance_date != current_date or any(session.get('out') for session in work_sessions if session.get('out') != timezone.now()):
-                    overtime_hours = max(0, working_hours - standard_work_hours)
+                if attendance_settings.overtime_enabled:
+                    if attendance_date != current_date or any(session.get('out') for session in work_sessions if session.get('out') != timezone.now()):
+                        overtime_hours = max(0, working_hours - standard_work_hours)
 
-                if overtime_hours > 0:
-                    ovetime_record = OvertimeRecord.objects.create(
-                        employee = employee,
-                        overtime_type = overtime_type,
-                        pay_period = pay_period,
-                        overtime_date = attendance_date,
-                        hours_worked = overtime_hours,
-                        hourly_rate = 15 #for now
-                    )
+                    if overtime_hours > 0:
+                        overtime_type,created = OvertimeType.objects.get_or_create(
+                            company = employee_company,
+                            overtime_name = "Non-Paid Overtime",
+                            overtime_code = "NP-OT"
+                        )
+                        try:
+                            with transaction.atomic():
+                                try:
+                                    overtime_record = OvertimeRecord.objects.select_for_update().get(
+                                        employee = employee,
+                                        overtime_type = overtime_type,
+                                        pay_period = pay_period,
+                                        overtime_date = attendance_date,
+                                    )
+                                    overtime_record.hours_worked = overtime_hours
+                                    overtime_record.hourly_rate = 0
+                                    overtime_record.save()
+                                    created=False
+                                except OvertimeRecord.DoesNotExist:
+                                    overtime_record = OvertimeRecord.objects.create(
+                                        employee = employee,
+                                        overtime_type = overtime_type,
+                                        pay_period = pay_period,
+                                        overtime_date = attendance_date,
+                                        hours_worked = overtime_hours,
+                                        hourly_rate = 0
+                                    )
+                                    created=True
+                        except IntegrityError:
+                            self.logger.error(f"Race condition could not be resolved")
+                            raise
             else:
                 break_minutes = 0
                 working_hours = total_working_minutes / 60
-                overtime_hours = total_working_minutes / 60
-                overtime_type,created = OvertimeType.objects.get_or_create(
-                    company = employee_company,
-                    overtime_name = "Holiday Overtime",
-                    overtime_code = "TCL-OT-HD"
-                )
-                ovetime_record = OvertimeRecord.objects.create(
-                    employee = employee,
-                    overtime_type = overtime_type,
-                    pay_period = pay_period,
-                    overtime_date = attendance_date,
-                    hours_worked = overtime_hours,
-                    hourly_rate = 15 #for now
-                )
+                overtime_hours = 0
+                if attendance_settings.overtime_enabled:
+                    overtime_hours = total_working_minutes / 60
+                    overtime_type,created = OvertimeType.objects.get_or_create(
+                            company = employee_company,
+                            overtime_name = "Non-Paid Overtime",
+                            overtime_code = "NP-OT"
+                    )
+                    try:
+                        with transaction.atomic():
+                            try:
+                                overtime_record = OvertimeRecord.objects.select_for_update().get(
+                                    employee = employee,
+                                    overtime_type = overtime_type,
+                                    pay_period = pay_period,
+                                    overtime_date = attendance_date,
+                                )
+                                overtime_record.hours_worked = overtime_hours
+                                overtime_record.hourly_rate = 0
+                                overtime_record.save()
+                                created=False
+                            except OvertimeRecord.DoesNotExist:
+                                overtime_record = OvertimeRecord.objects.create(
+                                    employee = employee,
+                                    overtime_type = overtime_type,
+                                    pay_period = pay_period,
+                                    overtime_date = attendance_date,
+                                    hours_worked = overtime_hours,
+                                    hourly_rate = 0
+                                )
+                                created=True
+                    except IntegrityError:
+                        # You can log it here or raise to be caught by Celery for retry
+                        self.logger.error(f"Race condition could not be resolved")
+                        raise
             
             return round(working_hours, 2), round(overtime_hours, 2), break_minutes
             
@@ -759,7 +835,10 @@ class BiotimeService:
             if check_in_time <= grace_time:
                 return 'present'
             else:
-                return 'late'
+                if workshift.flexible_hours:
+                    return 'present'
+                else:
+                    return 'late'
                     
         except Exception as e:
             self.logger.error(f"Error determining attendance status: {str(e)}")

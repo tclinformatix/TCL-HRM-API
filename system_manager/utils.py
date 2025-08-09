@@ -1,5 +1,7 @@
 from authentication.models import HRMUser
 from business_company.models import Company,CompanyLocation
+from manage_permissions.models import UserRole, RoleExtentededPermission, UserExtentededPermission
+from django.utils import timezone
 
 class PrivateUserData:
     def _get_client_ip(request):
@@ -22,8 +24,48 @@ class PrivateUserData:
             hrm_user = HRMUser.objects.filter(username=user.username).first()
             employee_profile = getattr(hrm_user, 'employee_profile', None)
             if employee_profile:
+                company_list = []
+                location_list = []
                 company = employee_profile.employee_company
+                if company:
+                    company_list.append(company)
                 location = employee_profile.employee_working_location
-                return [company] if company else [], [location] if location else []
+                if location:
+                    location_list.append(location)
+
+                try:
+                    current_time = timezone.now()
+                    employee_role = UserRole.objects.get(user=hrm_user,is_active=True,effective_from__lte=current_time)
+                    employee_roles = employee_role.role.all()
+                    for role in employee_roles:
+                        try:
+                            role_extended_permissions = RoleExtentededPermission.objects.get(role=role)
+                            companies = role_extended_permissions.companies.all()
+                            for comp in companies:
+                                if comp not in company_list:
+                                    company_list.append(comp)
+                            locations = role_extended_permissions.locations.all()
+                            for loc in locations:
+                                if loc not in location_list:
+                                    location_list.append(loc)
+                        except:
+                            continue
+                except:
+                    pass
+
+                try:
+                    user_extended_permissions = UserExtentededPermission.objects.get(user=hrm_user)
+                    companies = user_extended_permissions.companies.all()
+                    for comp in companies:
+                        if comp not in company_list:
+                            company_list.append(comp)
+                    locations = user_extended_permissions.locations.all()
+                    for loc in locations:
+                        if loc not in location_list:
+                            location_list.append(loc)
+                except:
+                    pass
+
+                return company_list, location_list
         
         return [], []
