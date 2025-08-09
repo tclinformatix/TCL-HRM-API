@@ -1,6 +1,7 @@
 from authentication.models import HRMUser
 from business_company.models import Company,CompanyLocation
 from manage_permissions.models import UserRole, RoleExtentededPermission, UserExtentededPermission
+from django.utils import timezone
 
 class PrivateUserData:
     def _get_client_ip(request):
@@ -33,20 +34,22 @@ class PrivateUserData:
                     location_list.append(location)
 
                 try:
-                    employee_role = UserRole.objects.get(user=hrm_user)
-                    employee_role = employee_role.role.first()
-                    try:
-                        role_extended_permissions = RoleExtentededPermission.objects.get(role=employee_role)
-                        companies = role_extended_permissions.companies.all()
-                        for comp in companies:
-                            if comp not in company_list:
-                                company_list.append(comp)
-                        locations = role_extended_permissions.locations.all()
-                        for loc in locations:
-                            if loc not in location_list:
-                                location_list.append(loc)
-                    except:
-                        pass
+                    current_time = timezone.now()
+                    employee_role = UserRole.objects.get(user=hrm_user,is_active=True,effective_from__lte=current_time)
+                    employee_roles = employee_role.role.all()
+                    for role in employee_roles:
+                        try:
+                            role_extended_permissions = RoleExtentededPermission.objects.get(role=role)
+                            companies = role_extended_permissions.companies.all()
+                            for comp in companies:
+                                if comp not in company_list:
+                                    company_list.append(comp)
+                            locations = role_extended_permissions.locations.all()
+                            for loc in locations:
+                                if loc not in location_list:
+                                    location_list.append(loc)
+                        except:
+                            continue
                 except:
                     pass
 

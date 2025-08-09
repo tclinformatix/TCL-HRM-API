@@ -69,7 +69,6 @@ INSTALLED_APPS = [
     'service_payroll',
     'notification',
     'manage_permissions',
-    'service_inventory',
     'service_recruitment_management',
     'core_hr'
 ]
