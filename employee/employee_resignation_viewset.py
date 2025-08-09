@@ -398,37 +398,134 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
     
     @action(detail=False, methods=['post'], url_path='create-company-resignation-request')
     def create_company_resignation_request(self, request):
-        """Creates a new company termination request"""
+        """Creates a new company termination request with notifications to signatory layers"""
         try:
             data = request.data.copy()
             
-            # Set the user who initiated
+            # Validate required fields
+            if 'employee' not in data:
+                return Response({
+                    'success': False,
+                    'message': 'Employee ID is required'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            if 'termination_type' not in data:
+                return Response({
+                    'success': False,
+                    'message': 'Termination type is required'
+                }, status=status.HTTP_400_BAD_REQUEST)
+                
+            if 'termination_reason' not in data:
+                return Response({
+                    'success': False,
+                    'message': 'Termination reason is required'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Verify employee exists
+            try:
+                from .models import EmployeeBasicInformation
+                employee = EmployeeBasicInformation.objects.get(employee_id=data['employee'])
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response({
+                    'success': False,
+                    'message': f'Employee with ID {data["employee"]} not found'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Set the user who initiated the termination
             data['initiated_by_user'] = request.user.id
+            
+            # Set default values if not provided
+            if 'status' not in data:
+                data['status'] = 'initiated'
+                
+            if 'initiated_by' not in data:
+                data['initiated_by'] = 'hr_department'  # Default to HR
             
             serializer = CompanyTerminationSerializer(data=data)
 
             if serializer.is_valid():
-                termination = serializer.save()
+                try:
+                    with transaction.atomic():
+                        termination = serializer.save()
+                        
+                        # Create approval records for signatory layers
+                        signatory_layers = TerminationSignatoryLayer.objects.all().order_by('signatory_layer')
+                        
+                        for layer in signatory_layers:
+                            approval_type = 'hr' if layer.is_hr else 'management'
+                            
+                            TerminationApproval.objects.create(
+                                company_termination=termination,
+                                approval_type=approval_type,
+                                approval_status='pending',
+                                is_required=True,
+                                sequence_order=layer.signatory_layer
+                            )
+                        
+                        # Send notifications only to signatory layers (HR and Management)
+                        for layer in signatory_layers:
+                            # Create notification for each signatory layer
+                            if layer.is_hr:
+                                signatory_title = "Company Termination Request - HR Approval Required"
+                                signatory_description = f"Company termination request for {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires HR approval. Type: {termination.get_termination_type_display()}, Reason: {termination.get_termination_reason_display()}."
+                                
+                            elif layer.is_management:
+                                signatory_title = "Company Termination Request - Management Approval Required"
+                                signatory_description = f"Company termination request for {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires management approval at layer {layer.signatory_layer}. Type: {termination.get_termination_type_display()}."
+                                
+                            else:
+                                signatory_title = "Company Termination Request - Approval Required"
+                                signatory_description = f"Company termination request for {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at signatory layer {layer.signatory_layer}."
+                            
+                            # Set the link for approvers
+                            approval_link = 'https://hrm.tclinformatix.com/termination/company-termination-approval'
+                            
+                            signatory_notification = notification_service.create_notification(
+                                title=signatory_title,
+                                link="",
+                                description=signatory_description,
+                                company=employee.employee_company
+                            )
+                            
+                            # Send notification based on signatory assignment
+                            if layer.signatory:
+                                # Send to specific signatory employee
+                                notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
+                                
+                            elif layer.signatory_department:
+                                # Send to all employees in the signatory department
+                                department_employees = layer.signatory_department.employees.all()
+                                for dept_employee in department_employees:
+                                    notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
 
-                self.log_action(
-                    request,
-                    'CREATE',
-                    'CompanyTermination',
-                    termination.id,
-                    request.data
-                )
+                        # Log the action
+                        self.log_action(
+                            request,
+                            'CREATE',
+                            'CompanyTermination',
+                            termination.id,
+                            request.data
+                        )
 
-                return Response({
-                    'success': True,
-                    'message': 'Company termination request created successfully',
-                    'data': CompanyTerminationSerializer(termination).data
-                }, status=status.HTTP_201_CREATED)
+                        return Response({
+                            'success': True,
+                            'message': 'Company termination request created successfully and notifications sent to approvers',
+                            'data': CompanyTerminationSerializer(termination).data
+                        }, status=status.HTTP_201_CREATED)
+                        
+                except ValidationError as e:
+                    return Response({
+                        'success': False,
+                        'message': f'Validation error: {str(e)}'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                    
             else:
                 return Response({
                     'success': False,
                     'message': 'Validation failed',
                     'errors': serializer.errors
                 }, status=status.HTTP_400_BAD_REQUEST)
+                
         except Exception as e:
             return Response({
                 'success': False,

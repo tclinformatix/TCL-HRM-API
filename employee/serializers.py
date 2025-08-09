@@ -594,9 +594,9 @@ class CompanyTerminationSerializer(serializers.ModelSerializer):
         model = CompanyTermination
         fields = [
             'id', 'employee', 'employee_name', 'employee_id_display',
-            'termination_type', 'termination_type_display',
+            'termination_type', 'termination_type_display','initiated_by',
             'termination_reason', 'termination_reason_display', 'reason_details',
-            'initiated_by', 'initiated_by_display', 'initiated_by_user',
+            'initiated_by_display', 'initiated_by_user',
             'status', 'status_display', 'initiation_date',
             'notice_period_type', 'notice_period_type_display',
             'standard_notice_period_days', 'actual_notice_period_days',

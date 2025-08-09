@@ -308,7 +308,7 @@ class EmployeeResignationAdmin(admin.ModelAdmin):
 @admin.register(CompanyTermination)
 class CompanyTerminationAdmin(admin.ModelAdmin):
     list_display = (
-        'employee', 'termination_type', 'termination_reason', 
+        'id','employee', 'termination_type', 'termination_reason', 
         'status', 'initiated_by', 'initiation_date', 'effective_date'
     )
     list_filter = (
