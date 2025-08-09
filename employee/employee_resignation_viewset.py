@@ -78,11 +78,16 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                             )
                         
                         # Send confirmation notification to employee
+                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                            link = 'http://localhost:3000/employees/employee-resignation'
+                        else:
+                            link = 'https://hrm.tclinformatix.com/employees/employee-resignation'
                         
                         employee_title = "Resignation Request Submitted"
                         employee_notification = notification_service.create_notification(
                             title=employee_title,
                             description=f"Your resignation request has been submitted successfully and is pending approval. Reason: {resignation.get_resignation_reason_display()}.",
+                            link=link,
                             company=employee.employee_company  
                         )
                         notification_service.send_to_user(employee_notification, employee.employee_id)
@@ -102,11 +107,14 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                                 signatory_title = "Employee Resignation Request for Approval"
                                 signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at signatory layer {layer.signatory_layer}."
                             
-                            
+                            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                                link = 'http://localhost:3000/employees/termination-approval'
+                            else:
+                                link = 'https://hrm.tclinformatix.com/employees/termination-approval'
                             
                             signatory_notification = notification_service.create_notification(
                                 title=signatory_title,
-
+                                link=link,
                                 description=signatory_description,
                                 company=employee.employee_company
                             )
@@ -398,37 +406,134 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
     
     @action(detail=False, methods=['post'], url_path='create-company-resignation-request')
     def create_company_resignation_request(self, request):
-        """Creates a new company termination request"""
+        """Creates a new company termination request with notifications to signatory layers"""
         try:
             data = request.data.copy()
             
-            # Set the user who initiated
+            # Validate required fields
+            if 'employee' not in data:
+                return Response({
+                    'success': False,
+                    'message': 'Employee ID is required'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            if 'termination_type' not in data:
+                return Response({
+                    'success': False,
+                    'message': 'Termination type is required'
+                }, status=status.HTTP_400_BAD_REQUEST)
+                
+            if 'termination_reason' not in data:
+                return Response({
+                    'success': False,
+                    'message': 'Termination reason is required'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Verify employee exists
+            try:
+                from .models import EmployeeBasicInformation
+                employee = EmployeeBasicInformation.objects.get(employee_id=data['employee'])
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response({
+                    'success': False,
+                    'message': f'Employee with ID {data["employee"]} not found'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Set the user who initiated the termination
             data['initiated_by_user'] = request.user.id
+            
+            # Set default values if not provided
+            if 'status' not in data:
+                data['status'] = 'initiated'
+                
+            if 'initiated_by' not in data:
+                data['initiated_by'] = 'hr_department'  # Default to HR
             
             serializer = CompanyTerminationSerializer(data=data)
 
             if serializer.is_valid():
-                termination = serializer.save()
+                try:
+                    with transaction.atomic():
+                        termination = serializer.save()
+                        
+                        # Create approval records for signatory layers
+                        signatory_layers = TerminationSignatoryLayer.objects.all().order_by('signatory_layer')
+                        
+                        for layer in signatory_layers:
+                            approval_type = 'hr' if layer.is_hr else 'management'
+                            
+                            TerminationApproval.objects.create(
+                                company_termination=termination,
+                                approval_type=approval_type,
+                                approval_status='pending',
+                                is_required=True,
+                                sequence_order=layer.signatory_layer
+                            )
+                        
+                        # Send notifications only to signatory layers (HR and Management)
+                        for layer in signatory_layers:
+                            # Create notification for each signatory layer
+                            if layer.is_hr:
+                                signatory_title = "Company Termination Request - HR Approval Required"
+                                signatory_description = f"Company termination request for {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires HR approval. Type: {termination.get_termination_type_display()}, Reason: {termination.get_termination_reason_display()}."
+                                
+                            elif layer.is_management:
+                                signatory_title = "Company Termination Request - Management Approval Required"
+                                signatory_description = f"Company termination request for {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires management approval at layer {layer.signatory_layer}. Type: {termination.get_termination_type_display()}."
+                                
+                            else:
+                                signatory_title = "Company Termination Request - Approval Required"
+                                signatory_description = f"Company termination request for {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at signatory layer {layer.signatory_layer}."
+                            
+                            # Set the link for approvers
+                            approval_link = 'https://hrm.tclinformatix.com/termination/company-termination-approval'
+                            
+                            signatory_notification = notification_service.create_notification(
+                                title=signatory_title,
+                                link="",
+                                description=signatory_description,
+                                company=employee.employee_company
+                            )
+                            
+                            # Send notification based on signatory assignment
+                            if layer.signatory:
+                                # Send to specific signatory employee
+                                notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
+                                
+                            elif layer.signatory_department:
+                                # Send to all employees in the signatory department
+                                department_employees = layer.signatory_department.employees.all()
+                                for dept_employee in department_employees:
+                                    notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
 
-                self.log_action(
-                    request,
-                    'CREATE',
-                    'CompanyTermination',
-                    termination.id,
-                    request.data
-                )
+                        # Log the action
+                        self.log_action(
+                            request,
+                            'CREATE',
+                            'CompanyTermination',
+                            termination.id,
+                            request.data
+                        )
 
-                return Response({
-                    'success': True,
-                    'message': 'Company termination request created successfully',
-                    'data': CompanyTerminationSerializer(termination).data
-                }, status=status.HTTP_201_CREATED)
+                        return Response({
+                            'success': True,
+                            'message': 'Company termination request created successfully and notifications sent to approvers',
+                            'data': CompanyTerminationSerializer(termination).data
+                        }, status=status.HTTP_201_CREATED)
+                        
+                except ValidationError as e:
+                    return Response({
+                        'success': False,
+                        'message': f'Validation error: {str(e)}'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                    
             else:
                 return Response({
                     'success': False,
                     'message': 'Validation failed',
                     'errors': serializer.errors
                 }, status=status.HTTP_400_BAD_REQUEST)
+                
         except Exception as e:
             return Response({
                 'success': False,
@@ -1177,13 +1282,15 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                         termination_instance.status = 'approved'
                         termination_instance.save()
                         
-                        # Send final approval notification to employee
-                        # link = 'https://hrm.tclinformatix.com/termination/employee-resignation'
+                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                            link = 'http://localhost:3000/employees/employee-resignation'
+                        else:
+                            link = 'https://hrm.tclinformatix.com/employees/employee-resignation'
                         
                         final_approval_title = "Resignation Request Approved"
                         final_approval_notification = notification_service.create_notification(
                             title=final_approval_title,
-                            link="",
+                            link=link,
                             description=f"Your resignation request has been fully approved by all signatory layers. Your last working day is scheduled for {termination_instance.last_working_day}.",
                             company=employee.employee_company
                         )
@@ -1216,11 +1323,14 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                 next_signatory_title = "Employee Resignation Request - Approval Required"
                                 next_signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at layer {next_layer.signatory_layer}."
                             
-                            # approval_link = 'https://hrm.tclinformatix.com/termination/resignation-approval'
+                            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                                link = 'http://localhost:3000/employees/termination-approval'
+                            else:
+                                link = 'https://hrm.tclinformatix.com/employees/termination-approval'
                             
                             next_signatory_notification = notification_service.create_notification(
                                 title=next_signatory_title,
-                                link="",
+                                link=link,
                                 description=next_signatory_description,
                                 company=employee.employee_company
                             )
@@ -1298,11 +1408,17 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 rejection_title = "Resignation Request Rejected"
                 rejection_description = f"Your resignation request has been rejected. Reason: {comments if comments else 'No specific reason provided'}."
+
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    link = 'http://localhost:3000/employees/employee-resignation'
+                else:
+                    link = 'https://hrm.tclinformatix.com/employees/employee-resignation'
                 
                 rejection_notification = notification_service.create_notification(
                     title=rejection_title,
                     description=rejection_description,
-                    company=employee.employee_company
+                    company=employee.employee_company,
+                    link=link
                 )
                 notification_service.send_to_user(rejection_notification, employee.employee_id)
                 
@@ -1387,11 +1503,17 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 reversal_title = "Resignation Request Status Reversed"
                 reversal_description = f"The status of your resignation request has been reversed and is now pending review again. Reason: {comments if comments else 'Decision under review'}."
+
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    link = 'http://localhost:3000/employees/employee-resignation'
+                else:
+                    link = 'https://hrm.tclinformatix.com/employees/employee-resignation'
                 
                 reversal_notification = notification_service.create_notification(
                     title=reversal_title,
                     description=reversal_description,
-                    company=employee.employee_company
+                    company=employee.employee_company,
+                    link=link
                 )
                 notification_service.send_to_user(reversal_notification, employee.employee_id)
                 
@@ -1683,28 +1805,97 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     def get_approval_statistics(self, request):
         """Get statistics for termination approvals"""
         try:
+            # Get companies and locations for filtering
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            
+            if not companies:
+                # Return zero statistics if no companies
+                statistics = {
+                    'resignations': {
+                        'total': 0,
+                        'pending_approval': 0,
+                        'approved': 0,
+                        'rejected': 0
+                    },
+                    'company_terminations': {
+                        'total': 0,
+                        'pending_approval': 0,
+                        'approved': 0,
+                        'rejected': 0
+                    },
+                    'approvals': {
+                        'total': 0,
+                        'pending': 0,
+                        'approved': 0,
+                        'rejected': 0
+                    }
+                }
+                return Response({
+                    'success': True,
+                    'message': 'Approval statistics retrieved successfully',
+                    'data': statistics
+                }, status=status.HTTP_200_OK)
+            
+            # Build base filter for resignations
+            resignation_filter = Q(employee__employee_company__in=companies)
+            if locations:
+                resignation_filter &= Q(employee__employee_working_location__in=locations)
+            
+            # Build base filter for company terminations
+            termination_filter = Q(employee__employee_company__in=companies)
+            if locations:
+                termination_filter &= Q(employee__employee_working_location__in=locations)
+            
+            # Build base filter for approval workflow statistics
+            approval_base_filter = Q(
+                employee_resignation__employee__employee_company__in=companies
+            ) | Q(
+                company_termination__employee__employee_company__in=companies
+            )
+            
+            if locations:
+                approval_location_filter = Q(
+                    employee_resignation__employee__employee_working_location__in=locations
+                ) | Q(
+                    company_termination__employee__employee_working_location__in=locations
+                )
+                approval_base_filter &= approval_location_filter
+            
             # Get resignation statistics
-            companies,locations = PrivateUserData._get_user_company_and_location(request)
-            total_resignations = EmployeeResignation.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).count()
-            pending_resignations = EmployeeResignation.objects.filter(status__in=['initiated', 'pending_approval'],employee__employee_company__in=companies,employee__employee_working_location__in=locations).count()
-            approved_resignations = EmployeeResignation.objects.filter(status='approved',employee__employee_company__in=companies,employee__employee_working_location__in=locations).count()
-            rejected_resignations = EmployeeResignation.objects.filter(status='rejected',employee__employee_company__in=companies,employee__employee_working_location__in=locations).count()
+            total_resignations = EmployeeResignation.objects.filter(resignation_filter).count()
+            pending_resignations = EmployeeResignation.objects.filter(
+                resignation_filter, status__in=['initiated', 'pending_approval']
+            ).count()
+            approved_resignations = EmployeeResignation.objects.filter(
+                resignation_filter, status='approved'
+            ).count()
+            rejected_resignations = EmployeeResignation.objects.filter(
+                resignation_filter, status='rejected'
+            ).count()
             
             # Get company termination statistics
-            total_terminations = CompanyTermination.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).count()
-            pending_terminations = CompanyTermination.objects.filter(status__in=['initiated', 'pending_approval'],employee__employee_company__in=companies,employee__employee_working_location__in=locations).count()
-            approved_terminations = CompanyTermination.objects.filter(status='approved',employee__employee_company__in=companies,employee__employee_working_location__in=locations).count()
-            rejected_terminations = CompanyTermination.objects.filter(status='rejected',employee__employee_company__in=companies,employee__employee_working_location__in=locations).count()
+            total_terminations = CompanyTermination.objects.filter(termination_filter).count()
+            pending_terminations = CompanyTermination.objects.filter(
+                termination_filter, status__in=['initiated', 'pending_approval']
+            ).count()
+            approved_terminations = CompanyTermination.objects.filter(
+                termination_filter, status='approved'
+            ).count()
+            rejected_terminations = CompanyTermination.objects.filter(
+                termination_filter, status='rejected'
+            ).count()
             
             # Get approval workflow statistics
-            total_approvals = TerminationApproval.objects.filter(employee_resignation__employee__employee_company__in=companies,employee_resignation__employee__employee_working_location__in=locations,
-                                                  company_termination__employee__employee_company__in=companies,company_termination__employee__employee_working_location__in=locations).count()
-            pending_approvals = TerminationApproval.objects.filter(approval_status='pending',employee_resignation__employee__employee_company__in=companies,employee_resignation__employee__employee_working_location__in=locations,
-                                                  company_termination__employee__employee_company__in=companies,company_termination__employee__employee_working_location__in=locations).count()
-            approved_approvals = TerminationApproval.objects.filter(approval_status='approved',employee_resignation__employee__employee_company__in=companies,employee_resignation__employee__employee_working_location__in=locations,
-                                                  company_termination__employee__employee_company__in=companies,company_termination__employee__employee_working_location__in=locations).count()
-            rejected_approvals = TerminationApproval.objects.filter(approval_status='rejected',employee_resignation__employee__employee_company__in=companies,employee_resignation__employee__employee_working_location__in=locations,
-                                                  company_termination__employee__employee_company__in=companies,company_termination__employee__employee_working_location__in=locations).count()
+            total_approvals = TerminationApproval.objects.filter(approval_base_filter).count()
+            pending_approvals = TerminationApproval.objects.filter(
+                approval_base_filter, approval_status='pending'
+            ).count()
+            approved_approvals = TerminationApproval.objects.filter(
+                approval_base_filter, approval_status='approved'
+            ).count()
+            rejected_approvals = TerminationApproval.objects.filter(
+                approval_base_filter, approval_status='rejected'
+            ).count()
             
             statistics = {
                 'resignations': {
