@@ -299,25 +299,27 @@ loan_type_routes = [
 from service_payroll.views.employee_related.employee_loan import EmployeeLoanViewSet
 from service_payroll.views.employee_related.my_loan import MyLoanViewSet
 employee_loan_routes = [
+    # Reviewer/Admin loan management
     path('fetch-all/', EmployeeLoanViewSet.as_view({'get': 'fetch_all'}), name='employee-loan-fetch-all'),
+    path('pending-for-review/', EmployeeLoanViewSet.as_view({'get': 'pending_for_review'}), name='employee-loan-pending-review'),
     path('<int:pk>/fetch-loan/', EmployeeLoanViewSet.as_view({'get': 'fetch_loan'}), name='employee-loan-fetch'),
     path('<int:pk>/fetch-loan-detail/', EmployeeLoanViewSet.as_view({'get': 'fetch_loan_detail'}), name='employee-loan-fetch-detail'),
-    path('fetch-by-employee/', EmployeeLoanViewSet.as_view({'get': 'fetch_by_employee'}), name='employee-loan-fetch-by-employee'),
-    path('fetch-by-status/', EmployeeLoanViewSet.as_view({'get': 'fetch_by_status'}), name='employee-loan-fetch-by-status'),
-    path('create/', EmployeeLoanViewSet.as_view({'post': 'create_loan'}), name='employee-loan-create'),
-    path('<int:pk>/update/', EmployeeLoanViewSet.as_view({'put': 'update_loan'}), name='employee-loan-update'),
     path('<int:pk>/approve/', EmployeeLoanViewSet.as_view({'post': 'approve_loan'}), name='employee-loan-approve'),
     path('<int:pk>/reject/', EmployeeLoanViewSet.as_view({'post': 'reject_loan'}), name='employee-loan-reject'),
     path('<int:pk>/activate/', EmployeeLoanViewSet.as_view({'post': 'activate_loan'}), name='employee-loan-activate'),
-    path('<int:pk>/delete/', EmployeeLoanViewSet.as_view({'delete': 'delete_loan'}), name='employee-loan-delete'),
+    path('bulk-approve/', EmployeeLoanViewSet.as_view({'post': 'bulk_approve'}), name='employee-loan-bulk-approve'),
+    path('bulk-reject/', EmployeeLoanViewSet.as_view({'post': 'bulk_reject'}), name='employee-loan-bulk-reject'),
+    path('review-dashboard/', EmployeeLoanViewSet.as_view({'get': 'review_dashboard'}), name='employee-loan-review-dashboard'),
     path('summary/', EmployeeLoanViewSet.as_view({'get': 'loan_summary'}), name='employee-loan-summary'),
 
-    #employee loan requests
-    path('my-loans/',MyLoanViewSet.as_view({'get':'my_loans'}),name='my-loans'),
-    path('my-pending-requests/',MyLoanViewSet.as_view({'get': 'pending_requests'}),name='my-pending-requests'),
-    path('request-loan/',MyLoanViewSet.as_view({'post':'request_loan'}),name='request-loan'),
-    path('<int:pk>/update-loan-request/',MyLoanViewSet.as_view({'put':'update_loan_request'}),name='update-loan-request'),
-    path('<int:pk>/cancel-loan-request/',MyLoanViewSet.as_view({'delete':'cancel_loan_request'}),name='cancel-loan-request')
+    # Employee loan requests (My Loans)
+    path('my-loans/', MyLoanViewSet.as_view({'get': 'my_loans'}), name='my-loans'),
+    path('my-pending-requests/', MyLoanViewSet.as_view({'get': 'pending_requests'}), name='my-pending-requests'),
+    path('available-loan-types/', MyLoanViewSet.as_view({'get': 'available_loan_types'}), name='available-loan-types'),
+    path('request-loan/', MyLoanViewSet.as_view({'post': 'request_loan'}), name='request-loan'),
+    path('<int:pk>/update-loan-request/', MyLoanViewSet.as_view({'put': 'update_loan_request'}), name='update-loan-request'),
+    path('<int:pk>/cancel-loan-request/', MyLoanViewSet.as_view({'delete': 'cancel_loan_request'}), name='cancel-loan-request'),
+    path('my-loan-summary/', MyLoanViewSet.as_view({'get': 'loan_summary'}), name='my-loan-summary'),
 ]
 
 # Loan Repayment routes

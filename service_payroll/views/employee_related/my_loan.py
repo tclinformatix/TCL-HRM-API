@@ -1,4 +1,3 @@
-
 from django.db import transaction
 from django.db.models import Sum, Q
 from django.shortcuts import get_object_or_404
@@ -21,20 +20,22 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
 
     def get_employee_queryset(self, request):
-        """Get loans for the current employee only"""
+        """Get loans for the current employee or all loans if admin"""
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
         try:
             employee_username = request.user.username
             employee = EmployeeBasicInformation.objects.get(employee_id=employee_username)
-            return EmployeeLoan.objects.filter(employee=employee).select_related('loan_type', 'approved_by')
-        except AttributeError:
-            if request.user.is_superuser:
-                return EmployeeLoan.objects.all()
-            else:
-                return EmployeeLoan.objects.none()
+            return EmployeeLoan.objects.filter(
+                employee=employee,
+                employee__employee_company__in=companies,
+                employee__employee_working_location__in=locations
+            ).select_related('loan_type', 'approved_by')
+        except EmployeeBasicInformation.DoesNotExist:
+            return EmployeeLoan.objects.none()
         
     @action(detail=False, methods=['GET'])
     def my_loans(self, request):
-        """Fetch loans for the current employee"""
+        """Fetch loans for the current employee or all loans if admin"""
         try:
             queryset = self.get_employee_queryset(request)
             serializer = EmployeeLoanSerializer(queryset, many=True)
@@ -49,11 +50,11 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
 
             return Response(serializer.data)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
     @action(detail=False, methods=['GET'])
     def pending_requests(self, request):
-        """Fetch pending loan requests for the current employee"""
+        """Fetch pending loan requests for the current employee or all pending if admin"""
         try:
             queryset = self.get_employee_queryset(request).filter(status='PENDING')
             serializer = EmployeeLoanSerializer(queryset, many=True)
@@ -68,21 +69,76 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
 
             return Response(serializer.data)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @action(detail=False, methods=['GET'])
+    def available_loan_types(self, request):
+        """Get available loan types for the employee's company"""
+        try:
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            
+            loan_types = LoanType.objects.filter(
+                company__in=companies,
+                is_active=True
+            )
+            
+            serializer = LoanTypeSerializer(loan_types, many=True)
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanType',
+                record_id='available_types'
+            )
+
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
     @action(detail=False, methods=['POST'])
     def request_loan(self, request):
-
+        """Create a new loan request"""
         try:
-            employee_username = request.user.username
-            try:
-                employee = EmployeeBasicInformation.objects.get(employee_id=employee_username)
-            except:
-                return Response({'error':"No employee found with this Employee ID"},status=status.HTTP_400_BAD_REQUEST)
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            
+            if request.user.is_superuser:
+                # Admin can create loan for any employee
+                employee_id = request.data.get('employee')
+                if not employee_id:
+                    return Response(
+                        {"error": "Employee ID is required for admin"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                try:
+                    employee = EmployeeBasicInformation.objects.get(
+                        employee_id=employee_id,
+                        employee_company__in=companies,
+                        employee_working_location__in=locations
+                    )
+                except EmployeeBasicInformation.DoesNotExist:
+                    return Response(
+                        {"error": "Employee not found or not in your scope"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            else:
+                # Regular employee creates loan for themselves
+                employee_username = request.user.username
+                try:
+                    employee = EmployeeBasicInformation.objects.get(
+                        employee_id=employee_username,
+                        employee_company__in=companies,
+                        employee_working_location__in=locations
+                    )
+                except EmployeeBasicInformation.DoesNotExist:
+                    return Response(
+                        {"error": "No employee found with this Employee ID in your scope"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
 
             request_data = request.data.copy()
             request_data['employee'] = employee.employee_id
-            request_data['status'] = 'PENDING' 
+            request_data['status'] = 'PENDING'
             
             # Validate that employee doesn't have too many pending requests
             pending_count = EmployeeLoan.objects.filter(
@@ -90,26 +146,47 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 status='PENDING'
             ).count()
             
-            if pending_count >= 3:  # Configurable limit
+            if pending_count >= 3:
                 return Response(
-                    {"error": "You cannot have more than 3 pending loan requests"},
+                    {"error": "Cannot have more than 3 pending loan requests"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Check loan type exists and validate max amount
+            loan_type_id = request_data.get('loan_type')
+            loan_amount = Decimal(str(request_data.get('loan_amount', 0)))
+            
+            try:
+                loan_type = LoanType.objects.get(
+                    id=loan_type_id,
+                    company__in=companies,
+                    is_active=True
+                )
+                if loan_amount > loan_type.max_loan_amount:
+                    return Response(
+                        {"error": f"Loan amount cannot exceed maximum limit of {loan_type.max_loan_amount}"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            except LoanType.DoesNotExist:
+                return Response(
+                    {"error": "Invalid loan type"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
             # Check if employee has active loans of the same type
-            loan_type_id = request_data.get('loan_type')
-            if loan_type_id:
-                existing_active = EmployeeLoan.objects.filter(
-                    employee=employee,
-                    loan_type_id=loan_type_id,
-                    status__in=['APPROVED', 'ACTIVE']
-                ).exists()
-                
-                if existing_active:
-                    return Response(
-                        {"error": "You already have an active loan of this type"},
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
+            existing_active = EmployeeLoan.objects.filter(
+                employee=employee,
+                loan_type_id=loan_type_id,
+                status__in=['APPROVED', 'ACTIVE']
+            ).exists()
+            
+            if existing_active:
+                return Response(
+                    {"error": "Employee already has an active loan of this type"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            request_data['interest_rate'] = loan_type.interest_rate
 
             serializer = EmployeeLoanSerializer(data=request_data)
 
@@ -129,39 +206,65 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     return Response(serializer.data, status=status.HTTP_201_CREATED)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
             
-        except AttributeError:
-            return Response(
-                {"error": "User does not have an employee profile"},
-                status=status.HTTP_400_BAD_REQUEST
-            )
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
     @action(detail=True, methods=['PUT'])
     def update_loan_request(self, request, pk=None):
+        """Update a pending loan request"""
         try:
-            employee_username = request.user.username
-            try:
-                employee = EmployeeBasicInformation.objects.get(employee_id=employee_username)
-            except:
-                return Response({'error':"No employee found with this Employee ID"},status=status.HTTP_400_BAD_REQUEST)
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
             
-            loan = get_object_or_404(
-                EmployeeLoan, 
-                pk=pk, 
-                employee=employee, 
-                status='PENDING'
-            )
+            if request.user.is_superuser:
+                # Admin can update any loan in their scope
+                loan = get_object_or_404(
+                    EmployeeLoan.objects.filter(
+                        employee__employee_company__in=companies,
+                        employee__employee_working_location__in=locations
+                    ), 
+                    pk=pk, 
+                    status='PENDING'
+                )
+            else:
+                # Regular employee can only update their own loans
+                employee_username = request.user.username
+                try:
+                    employee = EmployeeBasicInformation.objects.get(
+                        employee_id=employee_username,
+                        employee_company__in=companies,
+                        employee_working_location__in=locations
+                    )
+                except EmployeeBasicInformation.DoesNotExist:
+                    return Response(
+                        {"error": "No employee found with this Employee ID in your scope"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                
+                loan = get_object_or_404(
+                    EmployeeLoan, 
+                    pk=pk, 
+                    employee=employee, 
+                    status='PENDING'
+                )
 
             # Get old data for change tracking
             old_data = EmployeeLoanSerializer(loan).data
 
-            # Ensure employee cannot change certain fields
-            restricted_fields = ['employee', 'status', 'approved_by', 'approved_at']
+            # Ensure certain fields cannot be changed
+            restricted_fields = ['employee', 'status', 'approved_by', 'approved_at', 'total_paid', 'remaining_balance']
             request_data = request.data.copy()
             for field in restricted_fields:
                 if field in request_data:
                     del request_data[field]
+
+            # Validate loan amount against loan type if changed
+            if 'loan_amount' in request_data:
+                loan_amount = Decimal(str(request_data['loan_amount']))
+                if loan_amount > loan.loan_type.max_loan_amount:
+                    return Response(
+                        {"error": f"Loan amount cannot exceed maximum limit of {loan.loan_type.max_loan_amount}"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
 
             serializer = EmployeeLoanSerializer(loan, data=request_data, partial=True)
             if serializer.is_valid():
@@ -184,34 +287,51 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     return Response(serializer.data)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
             
-        except AttributeError:
-            return Response(
-                {"error": "User does not have an employee profile"},
-                status=status.HTTP_400_BAD_REQUEST
-            )
         except EmployeeLoan.DoesNotExist:
             return Response(
                 {"error": "Loan request not found or cannot be modified"},
                 status=status.HTTP_404_NOT_FOUND
             )
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
     @action(detail=True, methods=['DELETE'])
     def cancel_loan_request(self, request, pk=None):
-
+        """Cancel/delete a pending loan request"""
         try:
-            employee_username = request.user.username
-            try:
-                employee = EmployeeBasicInformation.objects.get(employee_id=employee_username)
-            except:
-                return Response({'error':"No employee found with this Employee ID"},status=status.HTTP_400_BAD_REQUEST)
-            loan = get_object_or_404(
-                EmployeeLoan, 
-                pk=pk, 
-                employee=employee, 
-                status='PENDING'
-            )
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            
+            if request.user.is_superuser:
+                # Admin can delete any pending loan in their scope
+                loan = get_object_or_404(
+                    EmployeeLoan.objects.filter(
+                        employee__employee_company__in=companies,
+                        employee__employee_working_location__in=locations
+                    ), 
+                    pk=pk, 
+                    status='PENDING'
+                )
+            else:
+                # Regular employee can only delete their own pending loans
+                employee_username = request.user.username
+                try:
+                    employee = EmployeeBasicInformation.objects.get(
+                        employee_id=employee_username,
+                        employee_company__in=companies,
+                        employee_working_location__in=locations
+                    )
+                except EmployeeBasicInformation.DoesNotExist:
+                    return Response(
+                        {"error": "No employee found with this Employee ID in your scope"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                
+                loan = get_object_or_404(
+                    EmployeeLoan, 
+                    pk=pk, 
+                    employee=employee, 
+                    status='PENDING'
+                )
 
             # Get data for logging before deleting
             loan_data = EmployeeLoanSerializer(loan).data
@@ -233,15 +353,45 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_204_NO_CONTENT
                 )
                 
-        except AttributeError:
-            return Response(
-                {"error": "User does not have an employee profile"},
-                status=status.HTTP_400_BAD_REQUEST
-            )
         except EmployeeLoan.DoesNotExist:
             return Response(
                 {"error": "Loan request not found or cannot be cancelled"},
                 status=status.HTTP_404_NOT_FOUND
             )
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @action(detail=False, methods=['GET'])
+    def loan_summary(self, request):
+        """Get loan summary for current employee or all employees if admin"""
+        try:
+            queryset = self.get_employee_queryset(request)
+            
+            summary_data = {
+                'total_loans': queryset.count(),
+                'pending_loans': queryset.filter(status='PENDING').count(),
+                'approved_loans': queryset.filter(status='APPROVED').count(),
+                'active_loans': queryset.filter(status='ACTIVE').count(),
+                'completed_loans': queryset.filter(status='COMPLETED').count(),
+                'rejected_loans': queryset.filter(status='REJECTED').count(),
+                'total_loan_amount': queryset.aggregate(
+                    total=Sum('loan_amount'))['total'] or Decimal('0'),
+                'total_outstanding': queryset.filter(
+                    status__in=['APPROVED', 'ACTIVE']
+                ).aggregate(
+                    total=Sum('remaining_balance'))['total'] or Decimal('0'),
+                'total_paid': queryset.aggregate(
+                    total=Sum('total_paid'))['total'] or Decimal('0'),
+            }
+
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeLoan',
+                record_id='loan_summary'
+            )
+
+            return Response(summary_data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
