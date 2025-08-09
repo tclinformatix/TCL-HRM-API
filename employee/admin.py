@@ -361,7 +361,7 @@ class CompanyTerminationAdmin(admin.ModelAdmin):
 @admin.register(TerminationApproval)
 class TerminationApprovalAdmin(admin.ModelAdmin):
     list_display = (
-        'get_employee_id', 'get_employee_name', 'get_termination_type',
+        'id','get_employee_id', 'get_employee_name', 'get_termination_type',
         'approval_type', 'approval_status', 'approved_by', 'approval_date', 'sequence_order'
     )
     list_filter = (
