@@ -368,7 +368,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         """Create a new leave request (HR on behalf of employee)"""
 
         data = request.data.copy()
-        data['created_by_hr'] = True
+        data['created_by_hr'] = "true"
         employee_id = data.get('employee')
         if not employee_id:
             return Response({"error": "Employee ID is required."}, status=status.HTTP_400_BAD_REQUEST)
