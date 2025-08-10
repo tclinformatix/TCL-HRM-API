@@ -260,7 +260,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             # Validate loan amount against loan type if changed
             if 'loan_amount' in request_data:
                 loan_amount = Decimal(str(request_data['loan_amount']))
-                if loan_amount > loan.loan_type.max_loan_amount:
+                if loan_amount > Decimal(loan.loan_type.max_loan_amount):
                     return Response(
                         {"error": f"Loan amount cannot exceed maximum limit of {loan.loan_type.max_loan_amount}"},
                         status=status.HTTP_400_BAD_REQUEST

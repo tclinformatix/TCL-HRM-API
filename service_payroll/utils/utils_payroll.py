@@ -947,6 +947,29 @@ class PayrollUtils:
             'loan_deductions': loan_deductions,
             'line_items': line_items
         }
+    
+    @staticmethod
+    def _create_loan_repayment_record(loan, pay_period, deduction_amount):
+        """Create a loan repayment record for tracking the payment"""
+        from service_payroll.models import LoanRepayment
+        
+        try:
+            # Create loan repayment record
+            loan_repayment = LoanRepayment.objects.create(
+                loan=loan,
+                pay_period=pay_period,
+                repayment_date=pay_period.payment_date,
+                amount_paid=deduction_amount,
+                principal_amount=deduction_amount,
+                interest_amount=Decimal('0.00'),   
+                remarks=f"Payroll deduction for {pay_period.period_name}"
+            )
+            
+            return loan_repayment
+            
+        except Exception as e:
+            print(f"Error creating loan repayment record: {str(e)}")
+            return None
 
     @staticmethod
     def _calculate_monthly_loan_deduction(loan, pay_period):
@@ -1095,6 +1118,26 @@ class PayrollUtils:
             'advance_deductions': advance_deductions,
             'line_items': line_items
         }
+    
+    @staticmethod
+    def _update_advance_recovery(advance, pay_period, deduction_amount):
+        try:
+            # Update advance totals
+            advance.total_recovered += deduction_amount
+            advance.remaining_balance -= deduction_amount
+            
+            # Check if advance is fully recovered
+            if advance.remaining_balance <= 0:
+                advance.status = 'RECOVERED'
+                advance.remaining_balance = Decimal('0.00')
+            
+            advance.save()
+            
+            return True
+            
+        except Exception as e:
+            print(f"Error updating advance recovery: {str(e)}")
+            return False
 
     @staticmethod
     def _calculate_monthly_advance_deduction(advance, pay_period):
@@ -1146,6 +1189,31 @@ class PayrollUtils:
             installment = min(advance.installment_amount, advance.remaining_balance)
         
         return installment.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    
+    @staticmethod
+    def _get_pay_period_number_in_month(pay_period):
+        """Get the sequence number of pay period within the month"""
+        try:
+            # Get the start of the month for the pay period
+            month_start = pay_period.start_date.replace(day=1)
+            
+            # Count how many pay periods have started before this one in the same month
+            from service_payroll.models import PayPeriod
+            
+            earlier_periods = PayPeriod.objects.filter(
+                company=pay_period.company,
+                start_date__gte=month_start,
+                start_date__lt=pay_period.start_date,
+                start_date__month=pay_period.start_date.month,
+                start_date__year=pay_period.start_date.year
+            ).count()
+            
+            # Return 1-based index
+            return earlier_periods + 1
+            
+        except Exception as e:
+            print(f"Error getting pay period number: {str(e)}")
+            return 1
 
     @staticmethod
     def _calculate_annual_advance_deduction(advance, fiscal_year_start, fiscal_year_end, months_in_fiscal_year):
