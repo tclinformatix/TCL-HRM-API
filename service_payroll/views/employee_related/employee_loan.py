@@ -6,10 +6,11 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-
+import os
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
+from notification.service import notification_service
 
 
 class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -221,6 +222,23 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     changes=changes
                 )
 
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    link = 'http://localhost:3000/employees/employee-loans'
+                else:
+                    link = 'https://hrm.tclinformatix.com/employees/my-loan-requests'
+
+                title = f"Loan Approved"
+                description = f"Your requested loan amount - {loan.loan_amount} has been approved"
+                
+                notification = notification_service.create_notification(
+                    title=title,
+                    description=description,
+                    link=link,
+                    company=employee.employee_company
+                )
+
+                notification_service.send_to_user(notification, employee.employee_id)
+
                 return Response({
                     'message': 'Loan approved successfully',
                     'loan': new_data
@@ -290,6 +308,23 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     record_id=pk,
                     changes=changes
                 )
+
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    link = 'http://localhost:3000/employees/employee-loans'
+                else:
+                    link = 'https://hrm.tclinformatix.com/employees/my-loan-requests'
+
+                title = f"Loan Rejected"
+                description = f"Your requested loan amount - {loan.loan_amount} has been rejected"
+                
+                notification = notification_service.create_notification(
+                    title=title,
+                    description=description,
+                    link=link,
+                    company=loan.employee.employee_company
+                )
+
+                notification_service.send_to_user(notification, loan.employee.employee_id)
 
                 return Response({
                     'message': 'Loan rejected successfully',

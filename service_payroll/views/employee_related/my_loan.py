@@ -11,7 +11,10 @@ from decimal import Decimal
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
-
+import os
+from notification.service import notification_service
+from manage_permissions.models import Permission
+from manage_permissions.utils import ManagePermission
 
 class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -203,13 +206,16 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                         changes=serializer.data
                     )
 
+                    permissions = Permission.objects.filter(feature__name='employee-loans',actions__name__in=['approve', 'reject'])
+                    users = ManagePermission.get_users_with_permission(permissions)
+
                     if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
                         link = 'http://localhost:3000/employees/employee-loans'
                     else:
                         link = 'https://hrm.tclinformatix.com/employees/employee-loans'
 
-                    title = f"Employee ({employee.employee_id}, request for a loan)"
-                    description = f""
+                    title = f"Employee ({employee.employee_id}), requested for a loan"
+                    description = f"Loan amount requested - {loan_amount}."
                     
                     notification = notification_service.create_notification(
                         title=title,
@@ -218,7 +224,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                         company=employee.employee_company
                     )
                     
-                    notification_service.send_to_user(notification, employee.employee_id)
+                    notification_service.send_to_multiple_users(notification=notification,users=users)
 
                     return Response(serializer.data, status=status.HTTP_201_CREATED)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
