@@ -1366,12 +1366,7 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             df = df[~df['employee_id'].astype(str).str.startswith('#')]
             df = df.dropna(subset=['employee_id'])
             
-            # Get user's accessible companies and locations
-            companies, locations = PrivateUserData._get_user_company_and_location(request)
-            accessible_employees = EmployeeBasicInformation.objects.filter(
-                employee_company__in=companies,
-                employee_working_location__in=locations
-            )
+            accessible_employees = EmployeeBasicInformation.objects.filter(employee_status='Active')
             
             results = {
                 'total_rows': len(df),

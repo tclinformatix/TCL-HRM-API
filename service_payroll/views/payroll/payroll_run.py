@@ -2370,6 +2370,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                                 'Payment Date': run_info['pay_period']['payment_date'],
                                 'Employee ID': employee['employee_id'],
                                 'Employee Name': employee['employee_name'],
+                                'Bank Name': employee['bank_name'],
+                                'Account Number': employee['account_number'],
                                 'Department': employee['department']['name'],
                                 'Designation': employee['designation']['title'],
                                 'Gross Salary': employee['salary_info']['gross_salary'],
