@@ -1842,7 +1842,7 @@ class LoanRepaymentSerializer(serializers.ModelSerializer):
     
     employee_id = serializers.CharField(source='loan.employee.employee_id', read_only=True)
     loan_type_name = serializers.CharField(source='loan.loan_type.loan_name', read_only=True)
-    pay_period_name = serializer.SerializerMethodField()
+    pay_period_name = serializers.SerializerMethodField()
     
     class Meta:
         model = LoanRepayment
