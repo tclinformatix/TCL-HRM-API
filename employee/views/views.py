@@ -1408,7 +1408,6 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                         
                         # Prepare bank data
                         bank_data = {
-                            'employee_id': employee.pk,
                             'bank_name': str(row.get('bank_name', '')).strip() or None,
                             'branch_name': str(row.get('branch_name', '')).strip() or None,
                             'bank_address': str(row.get('bank_address', '')).strip() or None,
