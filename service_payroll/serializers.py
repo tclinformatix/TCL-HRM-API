@@ -1817,7 +1817,7 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
         # Calculate installment amount if loan_amount and total_installments are provided
         loan_amount = data.get('loan_amount')
         total_installments = data.get('total_installments')
-        interest_rate = data.get('interest_rate', 0)
+        interest_rate = Decimal(str(data.get('interest_rate', 0)))
         
         if loan_amount and total_installments:
             # Simple calculation: (loan_amount + interest) / installments
