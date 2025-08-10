@@ -257,14 +257,48 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 if field in request_data:
                     del request_data[field]
 
+            # Handle loan_type change and update interest_rate accordingly
+            loan_type_changed = False
+            if 'loan_type' in request_data:
+                new_loan_type_id = request_data['loan_type']
+                if str(new_loan_type_id) != str(loan.loan_type_id):
+                    loan_type_changed = True
+                    # Validate the new loan type
+                    try:
+                        new_loan_type = LoanType.objects.get(
+                            id=new_loan_type_id,
+                            company__in=companies,
+                            is_active=True
+                        )
+                        # Update interest rate to match new loan type
+                        request_data['interest_rate'] = new_loan_type.interest_rate
+                    except LoanType.DoesNotExist:
+                        return Response(
+                            {"error": "Invalid loan type"},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+
             # Validate loan amount against loan type if changed
             if 'loan_amount' in request_data:
                 loan_amount = Decimal(str(request_data['loan_amount']))
-                if loan_amount > loan.loan_type.max_loan_amount:
+                
+                # Use the new loan type if it was changed, otherwise use the current one
+                if loan_type_changed:
+                    max_amount = new_loan_type.max_loan_amount
+                else:
+                    max_amount = loan.loan_type.max_loan_amount
+                    
+                if loan_amount > max_amount:
                     return Response(
-                        {"error": f"Loan amount cannot exceed maximum limit of {loan.loan_type.max_loan_amount}"},
+                        {"error": f"Loan amount cannot exceed maximum limit of {max_amount}"},
                         status=status.HTTP_400_BAD_REQUEST
                     )
+
+            # Ensure all numeric fields are properly converted to Decimal
+            numeric_fields = ['loan_amount', 'interest_rate']
+            for field in numeric_fields:
+                if field in request_data and request_data[field] is not None:
+                    request_data[field] = Decimal(str(request_data[field]))
 
             serializer = EmployeeLoanSerializer(loan, data=request_data, partial=True)
             if serializer.is_valid():
