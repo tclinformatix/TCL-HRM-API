@@ -2882,9 +2882,18 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             emp_details = run_data[comp_run.id]['employees'][emp_id]
                 
                 if emp_details:
+                    try:
+                        bank_info = emp_details['record'].employee.employeebankinformation
+                        bank_name = bank_info.bank_name or "Not Available"
+                        account_number = bank_info.account_number or "Not Available"
+                    except:
+                        bank_name = "Not Available"
+                        account_number = "Not Available"
                     employee_movements['new_joinings'].append({
                         'employee_id': emp_id,
                         'employee_name': emp_details['employee_info']['name'],
+                        'bank_name': bank_name,
+                        'account_number': account_number,
                         'department': emp_details['employee_info']['department'],
                         'designation': emp_details['employee_info']['designation'],
                         'location': emp_details['employee_info']['location'],
@@ -2894,10 +2903,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Get details for departed employees
             for emp_id in departed_employees:
+                try:
+                    bank_info = base_run_data['employees'][emp_id]['record'].employee.employeebankinformation
+                    bank_name = bank_info.bank_name or "Not Available"
+                    account_number = bank_info.account_number or "Not Available"
+                except:
+                    bank_name = "Not Available"
+                    account_number = "Not Available"
+
                 emp_details = base_run_data['employees'][emp_id]
                 employee_movements['departures'].append({
                     'employee_id': emp_id,
                     'employee_name': emp_details['employee_info']['name'],
+                    'bank_name': bank_name,
+                    'account_number': account_number,
                     'department': emp_details['employee_info']['department'],
                     'designation': emp_details['employee_info']['designation'],
                     'location': emp_details['employee_info']['location'],
@@ -3268,6 +3287,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Movement Type': 'New Joining',
                     'Employee ID': emp['employee_id'],
                     'Employee Name': emp['employee_name'],
+                    'Bank Name': emp['bank_name'],
+                    'Account Number': emp['account_number'],
                     'Department': emp['department'],
                     'Designation': emp['designation'],
                     'Location': emp['location'],
