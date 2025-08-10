@@ -1421,17 +1421,15 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                         bank_data = {k: v for k, v in bank_data.items() if v is not None}
                         
                         # Check if bank info already exists
-                        bank_info, created = EmployeeBankInformation.objects.get_or_create(
-                            employee_id=employee,
-                            defaults=bank_data
-                        )
-                        
-                        if not created:
-                            # Update existing record
+                        try:
+                            bank_info = EmployeeBankInformation.objects.get(employee_id=employee)
+                            # Update existing
                             for key, value in bank_data.items():
-                                if key != 'employee_id':
-                                    setattr(bank_info, key, value)
+                                setattr(bank_info, key, value)
                             bank_info.save()
+                        except EmployeeBankInformation.DoesNotExist:
+                            # Create new
+                            bank_info = EmployeeBankInformation.objects.create(employee_id=employee, **bank_data)
                         
                         results['successful'] += 1
                         
