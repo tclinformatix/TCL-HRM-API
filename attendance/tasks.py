@@ -94,12 +94,12 @@ def process_company_attendance(company_id: str, date: str = None):
         logger.info(f"Completed attendance processing for company {company.name}: {result}")
         result['processed'] = True
 
-        email_status, email_message, log_id = email_service.send_email(
-                to_emails=['sahamimsak@gmail.com'],
-                subject="HRM CELERY - FINISHED RUNNING ATASK PROCESS COMPANY ATTENDANCE",
-                text_content=f"FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE for HRM, company id = {company_id}",
-                purpose='auth'
-            )
+        # email_status, email_message, log_id = email_service.send_email(
+        #         to_emails=[''],
+        #         subject="HRM CELERY - FINISHED RUNNING ATASK PROCESS COMPANY ATTENDANCE",
+        #         text_content=f"FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE for HRM, company id = {company_id}",
+        #         purpose='auth'
+        #     )
         print("FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE\n\n")
         return result
         
