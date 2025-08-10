@@ -33,6 +33,8 @@ from business_company.models import Company
 from system_manager.utils import PrivateUserData
 from authentication.models import HRMUser
 from django.http import HttpResponse
+import csv
+import pandas as pd
 
 
 class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -1351,6 +1353,12 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         if 'file' not in request.FILES:
             return Response({"error": "No file provided"}, status=status.HTTP_400_BAD_REQUEST)
         
+        company_id = request.query_params.get('comapny_id')
+        if not company_id:
+            return Response({'error':'Company Id is required'})
+        
+        company = Company.objects.get(pk=company_id)
+        
         file = request.FILES['file']
         
         if not file.name.endswith(('.csv', '.xlsx', '.xls')):
@@ -1367,7 +1375,7 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             df = df[~df['employee_id'].astype(str).str.startswith('#')]
             df = df.dropna(subset=['employee_id'])
             
-            accessible_employees = EmployeeBasicInformation.objects.filter(employee_status='Active')
+            accessible_employees = EmployeeBasicInformation.objects.filter(employee_company=company,employee_status='Active')
             
             results = {
                 'total_rows': len(df),
