@@ -755,7 +755,7 @@ class EmployeeLoan(models.Model):
     interest_rate = models.DecimalField(max_digits=5, decimal_places=2, validators=[MinValueValidator(0)])
     
     loan_date = models.DateField()
-    repayment_start_date = models.DateField()
+    repayment_start_date = models.DateField(null=True,blank=True)
     
     total_installments = models.IntegerField(validators=[MinValueValidator(1)])
     installment_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])

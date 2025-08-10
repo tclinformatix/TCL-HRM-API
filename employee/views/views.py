@@ -32,6 +32,9 @@ import json,os
 from business_company.models import Company
 from system_manager.utils import PrivateUserData
 from authentication.models import HRMUser
+from django.http import HttpResponse
+import csv
+import pandas as pd
 
 
 class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -1298,3 +1301,161 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(status=status.HTTP_204_NO_CONTENT)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+
+    @action(detail=False, methods=['get'])
+    def download_template(self, request):
+        """Download CSV template for bulk bank information upload"""
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="bank_information_template.csv"'
+        
+        writer = csv.writer(response)
+        
+        # Write headers
+        headers = [
+            'employee_id',
+            'bank_name',
+            'branch_name', 
+            'bank_address',
+            'account_holder_name',
+            'account_number',
+            'account_type'
+        ]
+        writer.writerow(headers)
+        
+        # Write sample data row with account type options as comment
+        writer.writerow([
+            'EMP001',
+            'Sample Bank',
+            'Main Branch',
+            'Sample Address',
+            'John Doe',
+            '1234567890',
+            'Salary'
+        ])
+        
+        # Write account type options as comments
+        writer.writerow(['# Account Type Options: Savings, Salary, Joint, Business, Corporate, NRI, Student, Zero Balance, Recurring Deposit, Current, Fixed Deposit'])
+        
+        # Log the template download
+        self.log_action(
+            request=request,
+            action='DOWNLOAD_TEMPLATE',
+            model_name='EmployeeBankInformation',
+            record_id='template'
+        )
+        
+        return response
+
+    @action(detail=False, methods=['post'])
+    def bulk_upload(self, request):
+        """Bulk upload bank information from CSV/Excel file"""
+        if 'file' not in request.FILES:
+            return Response({"error": "No file provided"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        company_id = request.query_params.get('comapny_id')
+        if not company_id:
+            return Response({'error':'Company Id is required'})
+        
+        company = Company.objects.get(pk=company_id)
+        
+        file = request.FILES['file']
+        
+        if not file.name.endswith(('.csv', '.xlsx', '.xls')):
+            return Response({"error": "File must be CSV or Excel format"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            # Read file based on format
+            if file.name.endswith('.csv'):
+                df = pd.read_csv(file)
+            else:
+                df = pd.read_excel(file)
+            
+            # Remove comment rows and empty rows
+            df = df[~df['employee_id'].astype(str).str.startswith('#')]
+            df = df.dropna(subset=['employee_id'])
+            
+            accessible_employees = EmployeeBasicInformation.objects.filter(employee_company=company,employee_status='Active')
+            
+            results = {
+                'total_rows': len(df),
+                'successful': 0,
+                'failed': 0,
+                'errors': []
+            }
+            
+            account_type_choices = [choice[0] for choice in EmployeeBankInformation.ACCOUNT_TYPE]
+            
+            with transaction.atomic():
+                for index, row in df.iterrows():
+                    try:
+                        employee_id = str(row['employee_id']).strip()
+                        
+                        # Check if employee exists and is accessible
+                        try:
+                            employee = accessible_employees.get(employee_id=employee_id)
+                        except EmployeeBasicInformation.DoesNotExist:
+                            results['errors'].append(f"Row {index + 2}: Employee {employee_id} not found or not accessible")
+                            results['failed'] += 1
+                            continue
+                        
+                        # Validate account type
+                        account_type = str(row.get('account_type', '')).strip()
+                        if account_type and account_type not in account_type_choices:
+                            results['errors'].append(f"Row {index + 2}: Invalid account type '{account_type}' for employee {employee_id}")
+                            results['failed'] += 1
+                            continue
+                        
+                        # Prepare bank data
+                        bank_data = {
+                            'employee_id': employee.pk,
+                            'bank_name': str(row.get('bank_name', '')).strip() or None,
+                            'branch_name': str(row.get('branch_name', '')).strip() or None,
+                            'bank_address': str(row.get('bank_address', '')).strip() or None,
+                            'account_holder_name': str(row.get('account_holder_name', '')).strip() or None,
+                            'account_number': str(row.get('account_number', '')).strip() or None,
+                            'account_type': account_type or 'Salary'
+                        }
+                        
+                        # Remove None values except for optional fields
+                        bank_data = {k: v for k, v in bank_data.items() if v is not None}
+                        
+                        # Check if bank info already exists
+                        bank_info, created = EmployeeBankInformation.objects.get_or_create(
+                            employee_id=employee,
+                            defaults=bank_data
+                        )
+                        
+                        if not created:
+                            # Update existing record
+                            for key, value in bank_data.items():
+                                if key != 'employee_id':
+                                    setattr(bank_info, key, value)
+                            bank_info.save()
+                        
+                        results['successful'] += 1
+                        
+                    except Exception as e:
+                        results['errors'].append(f"Row {index + 2}: {str(e)}")
+                        results['failed'] += 1
+            
+            # Log the bulk upload action
+            self.log_action(
+                request=request,
+                action='BULK_UPLOAD',
+                model_name='EmployeeBankInformation',
+                record_id='bulk',
+                changes={
+                    'total_rows': results['total_rows'],
+                    'successful': results['successful'], 
+                    'failed': results['failed']
+                }
+            )
+            
+            return Response(results, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Error processing file: {str(e)}"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
