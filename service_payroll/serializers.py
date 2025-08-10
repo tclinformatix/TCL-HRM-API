@@ -1889,9 +1889,12 @@ class LoanRepaymentSerializer(serializers.ModelSerializer):
         return data
 
     def get_pay_period_name(self,obj):
-        if obj:
-            return str(obj.pay_period.payroll_run.run_name)
-        else:
+        try:
+            if obj:
+                return str(obj.pay_period.payroll_run.run_name)
+            else:
+                return ""
+        except:
             return ""
 
 class EmployeeLoanDetailSerializer(EmployeeLoanSerializer):
