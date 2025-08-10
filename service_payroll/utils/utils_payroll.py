@@ -902,7 +902,7 @@ class PayrollUtils:
         # Get active loans for the employee
         active_loans = EmployeeLoan.objects.filter(
             employee=employee,
-            status='ACTIVE',  
+            status='APPROVED',  
             remaining_balance__gt=0,
             repayment_start_date__lte=end_date
         ).select_related('loan_type')
