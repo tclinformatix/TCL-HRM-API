@@ -2,6 +2,7 @@ import uuid
 
 from django.contrib.auth import get_user_model
 from django.db import models
+from django.utils import timezone
 from business_company.models import Company,CompanyDepartment
 # Create your models here.
 
@@ -199,7 +200,122 @@ class QuestionOption(models.Model):
     
     def __str__(self):
         return f"Option {self.order} for {self.question.question_text[:50]}..." if len(self.question.question_text) > 50 else f"Option {self.order} for {self.question.question_text}"
+
+class JobSpecificQuestionnaireResponse(models.Model):
+    '''Complete response to a questionnaire'''
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    questionnaire=models.ForeignKey(JobSpecificQuestionnaireSections,null=False,blank=False,on_delete=models.CASCADE)
     
+    # Respondent information
+    respondent_email=models.EmailField(null=False,blank=False)
+    respondent_ip_address = models.GenericIPAddressField(null=True, blank=True)
+    respondent_user_agent = models.TextField(blank=True, null=True)
+    
+    submitted_at=models.DateTimeField(null=True,blank=True)
+    last_updated_at=models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['-submitted_at', '-last_updated_at']
+
+    def __str__(self):
+        return f"Response ID:{self.id} - Questionnaire Title: {self.questionnaire.title} - Respondent Email: {self.respondent_email}"
+    
+    def save(self,*args, **kwargs):
+        self.submitted_at=timezone.now()
+        super().save(*args, **kwargs)
+
+def get_questionnaire_file_responses_path(questionnaire_id,question_id):
+    return f"questionnaire_responses/{questionnaire_id}/{question_id}/"
+
+class FileUploadAnswers(models.Model):
+    '''File upload for answers which requires to upload files'''
+    question=models.ForeignKey(Question,null=False,blank=False,on_delete=models.CASCADE)
+    file=models.FileField(upload_to=get_questionnaire_file_responses_path)
+    class Meta:
+        verbose_name = 'File Upload Answer'
+        verbose_name_plural = 'File Upload Answers'
+    def __str__(self):
+        return f"Question: {self.question.id} - File: {self.file.path}"
+
+class QuestionResponse(models.Model):
+    """
+    Individual answer to a question
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    questionnaire_response=models.ForeignKey(JobSpecificQuestionnaireResponse,null=False,blank=False,on_delete=models.CASCADE)
+    question=models.ForeignKey(Question,null=False,blank=False,on_delete=models.CASCADE)
+    
+    # Response data for different question types
+    text_response = models.TextField(null=True, blank=True)
+    selected_options = models.ManyToManyField(QuestionOption, blank=True, help_text="For multiple choice, checkboxes, dropdown")
+    
+    # File answer handling
+    uploaded_files=models.ManyToManyField(FileUploadAnswers,null=True,blank=True)
+    
+    # Grid responses stored as JSON: {row_id: [option_ids]} for checkbox grid or {row_id: option_id} for choice grid
+    grid_response = models.JSONField(null=True, blank=True)
+    
+    # Scale response
+    scale_value = models.IntegerField(null=True, blank=True)
+    
+    # Date/time responses
+    date_response = models.DateField(null=True, blank=True)
+    time_response = models.TimeField(null=True, blank=True)
+    
+    # Number response
+    number_response = models.FloatField(null=True, blank=True)
+    
+    # Other option text
+    other_text = models.TextField(null=True, blank=True)
+    
+    answered_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        unique_together = ['questionnaire_response', 'question']
+    
+    def __str__(self):
+        return f"Response to: {self.question.question_text[:50]}"
+    
+    def get_display_value(self):
+        """
+        Get human-readable response value based on question type
+        """
+        question_type = self.question.question_type
+        
+        if question_type in ['SHORT_TEXT', 'LONG_TEXT', 'EMAIL', 'URL', 'PHONE']:
+            return self.text_response
+        
+        elif question_type in ['MULTIPLE_CHOICE', 'DROPDOWN']:
+            selected = self.selected_options.first()
+            if selected:
+                return selected.text + (f" ({self.other_text})" if self.other_text else "")
+            return None
+        
+        elif question_type == 'CHECKBOXES':
+            options = list(self.selected_options.values_list('text', flat=True))
+            if self.other_text:
+                options.append(f"Other: {self.other_text}")
+            return options
+        
+        elif question_type == 'LINEAR_SCALE':
+            return self.scale_value
+        
+        elif question_type in ['MULTIPLE_CHOICE_GRID', 'CHECKBOX_GRID']:
+            return self.grid_response
+        
+        elif question_type == 'FILE_UPLOAD':
+            return self.uploaded_files
+        
+        elif question_type == 'DATE':
+            return self.date_response
+        
+        elif question_type == 'TIME':
+            return self.time_response
+        
+        elif question_type == 'NUMBER':
+            return self.number_response
+        
+        return None
     
     
 
