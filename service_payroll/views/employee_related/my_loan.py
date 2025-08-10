@@ -203,6 +203,23 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                         changes=serializer.data
                     )
 
+                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                        link = 'http://localhost:3000/employees/employee-loans'
+                    else:
+                        link = 'https://hrm.tclinformatix.com/employees/employee-loans'
+
+                    title = f"Employee ({employee.employee_id}, request for a loan)"
+                    description = f""
+                    
+                    notification = notification_service.create_notification(
+                        title=title,
+                        description=description,
+                        link=link,
+                        company=employee.employee_company
+                    )
+                    
+                    notification_service.send_to_user(notification, employee.employee_id)
+
                     return Response(serializer.data, status=status.HTTP_201_CREATED)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
             

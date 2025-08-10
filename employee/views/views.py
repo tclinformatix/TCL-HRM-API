@@ -32,6 +32,7 @@ import json,os
 from business_company.models import Company
 from system_manager.utils import PrivateUserData
 from authentication.models import HRMUser
+from django.http import HttpResponse
 
 
 class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
