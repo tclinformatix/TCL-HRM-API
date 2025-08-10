@@ -234,10 +234,10 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     title=title,
                     description=description,
                     link=link,
-                    company=employee.employee_company
+                    company=loan.employee.employee_company
                 )
 
-                notification_service.send_to_user(notification, employee.employee_id)
+                notification_service.send_to_user(notification, loan.employee.employee_id)
 
                 return Response({
                     'message': 'Loan approved successfully',
