@@ -1875,7 +1875,7 @@ class LoanRepaymentAdmin(admin.ModelAdmin):
     list_display = [
         'loan_display', 'employee_name', 'repayment_date',
         'amount_paid', 'principal_amount', 'interest_amount',
-        'remaining_balance_after', 'pay_period'
+        'remaining_balance_after', 'pay_period_display'
     ]
     list_filter = [
         'repayment_date', 'loan__status', 'loan__loan_type',
@@ -1921,46 +1921,178 @@ class LoanRepaymentAdmin(admin.ModelAdmin):
 
     def loan_display(self, obj):
         """Display loan information with link"""
-        url = reverse('admin:payroll_employeeloan_change', args=[obj.loan.id])
-        return format_html(
-            '<a href="{}">{} - {}</a>',
-            url, obj.loan.employee.employee_id, obj.loan.loan_type.loan_name
-        )
+        try:
+            if obj.loan and obj.loan.employee and obj.loan.loan_type:
+                url = reverse('admin:payroll_employeeloan_change', args=[obj.loan.id])
+                return format_html(
+                    '<a href="{}">{} - {}</a>',
+                    url, 
+                    obj.loan.employee.employee_id or 'Unknown ID', 
+                    obj.loan.loan_type.loan_name or 'Unknown Loan Type'
+                )
+            else:
+                return "Invalid Loan Reference"
+        except Exception:
+            return "Error Loading Loan"
 
     loan_display.short_description = 'Loan'
 
     def employee_name(self, obj):
         """Display employee name"""
-        return f"{obj.loan.employee.employee_first_name} {obj.loan.employee.employee_last_name}"
+        try:
+            if obj.loan and obj.loan.employee:
+                first_name = obj.loan.employee.employee_first_name or ''
+                last_name = obj.loan.employee.employee_last_name or ''
+                full_name = f"{first_name} {last_name}".strip()
+                return full_name if full_name else 'Unknown Employee'
+            else:
+                return "No Employee"
+        except Exception:
+            return "Error Loading Employee"
 
     employee_name.short_description = 'Employee'
 
     def remaining_balance_after(self, obj):
         """Display loan remaining balance after this payment"""
-        return obj.loan.remaining_balance
+        try:
+            if obj.loan and hasattr(obj.loan, 'remaining_balance'):
+                balance = obj.loan.remaining_balance
+                if balance is not None:
+                    return f"{balance:,.2f}"
+                else:
+                    return "N/A"
+            else:
+                return "No Loan Data"
+        except Exception:
+            return "Error"
 
     remaining_balance_after.short_description = 'Remaining Balance'
 
+    def pay_period_display(self, obj):
+        """Display pay period name"""
+        try:
+            if obj.pay_period:
+                return obj.pay_period.period_name or f"Period {obj.pay_period.id}"
+            else:
+                return "No Pay Period"
+        except Exception:
+            return "Error"
+
+    pay_period_display.short_description = 'Pay Period'
+
     def loan_status_display(self, obj):
         """Display current loan status"""
-        status = obj.loan.status
-        color_map = {
-            'PENDING': 'orange',
-            'APPROVED': 'blue',
-            'ACTIVE': 'green',
-            'COMPLETED': 'grey',
-            'REJECTED': 'red',
-            'CANCELLED': 'red'
-        }
-        color = color_map.get(status, 'black')
-        return format_html(
-            '<span style="color: {}; font-weight: bold;">{}</span>',
-            color, status
-        )
+        try:
+            if obj.loan:
+                status = obj.loan.status
+                color_map = {
+                    'PENDING': 'orange',
+                    'APPROVED': 'blue',
+                    'ACTIVE': 'green',
+                    'COMPLETED': 'grey',
+                    'REJECTED': 'red',
+                    'CANCELLED': 'red'
+                }
+                color = color_map.get(status, 'black')
+                return format_html(
+                    '<span style="color: {}; font-weight: bold;">{}</span>',
+                    color, status
+                )
+            else:
+                return "No Loan"
+        except Exception:
+            return "Error"
 
     loan_status_display.short_description = 'Loan Status'
 
     def get_queryset(self, request):
-        return super().get_queryset(request).select_related(
-            'loan', 'loan__employee', 'loan__loan_type', 'pay_period'
+        """Optimize queryset with proper error handling"""
+        try:
+            return super().get_queryset(request).select_related(
+                'loan', 
+                'loan__employee', 
+                'loan__loan_type', 
+                'pay_period'
+            )
+        except Exception:
+            # Fallback to basic queryset if select_related fails
+            return super().get_queryset(request)
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        """Customize foreign key fields with proper filtering"""
+        try:
+            if db_field.name == "loan":
+                # Only show active loans
+                kwargs["queryset"] = EmployeeLoan.objects.select_related(
+                    'employee', 'loan_type'
+                ).filter(
+                    status__in=['APPROVED', 'ACTIVE']
+                ).order_by('employee__employee_id')
+            elif db_field.name == "pay_period":
+                # Only show open or processing pay periods
+                kwargs["queryset"] = PayPeriod.objects.filter(
+                    status__in=['OPEN', 'PROCESSING']
+                ).order_by('-start_date')
+        except Exception:
+            # If filtering fails, use default queryset
+            pass
+        
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def save_model(self, request, obj, form, change):
+        """Custom save with validation"""
+        try:
+            # Validate that the loan exists and is active
+            if obj.loan and obj.loan.status not in ['APPROVED', 'ACTIVE']:
+                raise ValidationError("Can only create repayments for approved or active loans.")
+            
+            # Validate repayment amount doesn't exceed remaining balance
+            if obj.loan and obj.amount_paid > obj.loan.remaining_balance:
+                raise ValidationError("Repayment amount cannot exceed remaining loan balance.")
+            
+            super().save_model(request, obj, form, change)
+            
+            # Update loan balance after saving repayment
+            if obj.loan:
+                obj.loan.save()  # This will trigger the loan's save method to recalculate balance
+                
+        except ValidationError:
+            raise
+        except Exception as e:
+            from django.contrib import messages
+            messages.error(request, f"Error saving loan repayment: {str(e)}")
+            raise
+
+    def has_delete_permission(self, request, obj=None):
+        """Restrict deletion of repayments for completed loans"""
+        if obj and obj.loan and obj.loan.status == 'COMPLETED':
+            return False
+        return super().has_delete_permission(request, obj)
+
+    def get_readonly_fields(self, request, obj=None):
+        """Make certain fields readonly based on loan status"""
+        readonly_fields = list(self.readonly_fields)
+        
+        if obj and obj.loan and obj.loan.status == 'COMPLETED':
+            # Make most fields readonly for completed loans
+            readonly_fields.extend(['loan', 'amount_paid', 'principal_amount', 'interest_amount', 'repayment_date'])
+        
+        return readonly_fields
+
+    actions = ['recalculate_loan_balances']
+
+    def recalculate_loan_balances(self, request, queryset):
+        """Bulk action to recalculate loan balances"""
+        updated_loans = set()
+        
+        for repayment in queryset:
+            if repayment.loan:
+                repayment.loan.save()  # This will recalculate the balance
+                updated_loans.add(repayment.loan.id)
+        
+        self.message_user(
+            request,
+            f"Recalculated balances for {len(updated_loans)} loan(s)."
         )
+
+    recalculate_loan_balances.short_description = "Recalculate loan balances"
