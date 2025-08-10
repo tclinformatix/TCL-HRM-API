@@ -936,6 +936,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Employee info
                 employee_name = f"{record.employee.employee_first_name or ''} {record.employee.employee_last_name or ''}".strip()
+
+                try:
+                    bank_info = record.employee.employeebankinformation
+                    bank_name = bank_info.bank_name or "Not Available"
+                    account_number = bank_info.account_number or "Not Available"
+                except:
+                    bank_name = "Not Available"
+                    account_number = "Not Available"
                 
                 row_data = {
                     'Employee ID': record.employee.employee_id,
@@ -965,6 +973,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Is Paid': 'Yes' if record.is_paid else 'No',
                     'Payment Date': record.payment_date.strftime('%Y-%m-%d') if record.payment_date else '',
                     'Created At': record.created_at.strftime('%Y-%m-%d %H:%M:%S') if record.created_at else '',
+                    'Bank Name': bank_name,
+                    'Account Number': account_number,
                 }
                 export_data.append(row_data)
             
@@ -1278,10 +1288,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         'amount': float(item.amount)
                     })
                 
+                try:
+                    bank_info = record.employee.employeebankinformation
+                    bank_name = bank_info.bank_name or "Not Available"
+                    account_number = bank_info.account_number or "Not Available"
+                except:
+                    bank_name = "Not Available"
+                    account_number = "Not Available"
+
                 # Employee record data
                 employee_record = {
                     'employee_id': record.employee.employee_id,
                     'employee_name': employee_name,
+                    'bank_name': bank_name,
+                    'account_number': account_number,
                     'company': {
                         'id': record.employee.employee_company.id if record.employee.employee_company else None,
                         'name': record.employee.employee_company.name if record.employee.employee_company else ''
