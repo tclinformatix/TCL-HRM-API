@@ -47,24 +47,28 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
 
             return data
 
-        # NEW: Recursive function to get all subordinates
-        def get_all_subordinates(manager_employee, current_level=1):
-            """Recursively get all subordinates at all levels below"""
-            subordinates = []
+        # NEW: Recursive function to get all subordinates at all levels
+        def get_all_subordinates_recursive(manager_employee, current_level=1):
+            """Recursively get all subordinates and their subordinates at all levels below"""
+            all_subordinates = []
             
-            # Get direct reports
-            direct_reports = EmployeeReportingHierarchy.objects.filter(manager=manager_employee, is_active=True)
+            # Get direct reports for this manager
+            direct_reports = EmployeeReportingHierarchy.objects.filter(
+                manager=manager_employee, 
+                is_active=True
+            )
             
             for report in direct_reports:
                 # Add the direct report
                 subordinate_data = build_employee_summary(report.employee, current_level)
-                subordinates.append(subordinate_data)
+                subordinate_data['reports_to_employee_id'] = manager_employee.employee_id  # Track who they report to
+                all_subordinates.append(subordinate_data)
                 
-                # Recursively get their subordinates
-                sub_subordinates = get_all_subordinates(report.employee, current_level + 1)
-                subordinates.extend(sub_subordinates)
+                # RECURSIVELY get all their subordinates (and their subordinates, etc.)
+                deeper_subordinates = get_all_subordinates_recursive(report.employee, current_level + 1)
+                all_subordinates.extend(deeper_subordinates)
             
-            return subordinates
+            return all_subordinates
 
         try:
             employee_id = request.query_params.get('employee_id')
@@ -76,28 +80,27 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             except EmployeeBasicInformation.DoesNotExist:
                 return Response({'error': 'No Employee With this ID found'}, status=status.HTTP_400_BAD_REQUEST)
 
-            # MODIFIED: Get only direct manager (not recursive upward)
-            employee_direct_manager = EmployeeReportingHierarchy.objects.filter(
+            # MODIFIED: Get only DIRECT managers (can be multiple, but only direct level)
+            employee_direct_managers = EmployeeReportingHierarchy.objects.filter(
                 employee=employee, 
                 is_active=True
-            ).first()  # Only get the direct manager
+            )  # Get all direct managers, but don't go up further
 
-            # Build manager data (only direct manager)
-            employee_managers_data = []
-            if employee_direct_manager:
-                employee_managers_data.append(
-                    build_employee_summary(employee_direct_manager.manager, employee_direct_manager.hierarchy_level)
-                )
+            # Build direct managers data only
+            employee_managers_data = [
+                build_employee_summary(item.manager, item.hierarchy_level) 
+                for item in employee_direct_managers
+            ]
 
-            # MODIFIED: Get all subordinates recursively (all levels down)
-            employee_reporter_data = get_all_subordinates(employee)
+            # MODIFIED: Get ALL subordinates recursively (all levels down)
+            employee_reporter_data = get_all_subordinates_recursive(employee)
 
             current_employee_data = build_employee_summary(employee, 0)  # Current employee at level 0
 
             return Response({
                 'current_employee': current_employee_data,
-                'report_to': employee_managers_data,  # Only direct manager
-                'report_from': employee_reporter_data  # All levels of subordinates
+                'report_to': employee_managers_data,  # Only DIRECT managers
+                'report_from': employee_reporter_data  # ALL levels of subordinates recursively
             }, status=status.HTTP_200_OK)
 
         except Exception as e:
