@@ -1876,11 +1876,6 @@ class LoanRepaymentSerializer(serializers.ModelSerializer):
         principal_amount = data.get('principal_amount', 0)
         interest_amount = data.get('interest_amount', 0)
         
-        if amount_paid and (principal_amount + interest_amount) != amount_paid:
-            raise serializers.ValidationError(
-                "Principal amount + Interest amount must equal Amount paid."
-            )
-        
         # Validate against loan remaining balance
         loan = data.get('loan')
         if loan and amount_paid:
