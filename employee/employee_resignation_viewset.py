@@ -92,20 +92,20 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                         )
                         notification_service.send_to_user(employee_notification, employee.employee_id)
                         
-                        # Send notifications to signatory layers (HR and Management)
-                        for layer in signatory_layers:
-                            # Create notification for each signatory layer
-                            if layer.is_hr:
+                        first_layer = signatory_layers.order_by('signatory_layer').first()
+                        if first_layer:
+                            # Create notification for first signatory layer only
+                            if first_layer.is_hr:
                                 signatory_title = "Employee Resignation Request - HR Approval"
                                 signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires HR approval. Reason: {resignation.get_resignation_reason_display()}, Notice Period: {resignation.standard_notice_period_days} days."
                                 
-                            elif layer.is_management:
+                            elif first_layer.is_management:
                                 signatory_title = "Employee Resignation Request - Management Approval"
-                                signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires management approval at layer {layer.signatory_layer}. Reason: {resignation.get_resignation_reason_display()}."
+                                signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires management approval at layer {first_layer.signatory_layer}. Reason: {resignation.get_resignation_reason_display()}."
                                 
                             else:
                                 signatory_title = "Employee Resignation Request for Approval"
-                                signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at signatory layer {layer.signatory_layer}."
+                                signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at signatory layer {first_layer.signatory_layer}."
                             
                             if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
                                 link = 'http://localhost:3000/employees/termination-approval'
@@ -114,19 +114,16 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                             
                             signatory_notification = notification_service.create_notification(
                                 title=signatory_title,
-
+                                link=link,
                                 description=signatory_description,
                                 company=employee.employee_company
                             )
                             
-                            # Send notification based on signatory assignment
-                            if layer.signatory:
-                                # Send to specific signatory employee
-                                notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
-                                
-                            elif layer.signatory_department:
-                                # Send to all employees in the signatory department
-                                department_employees = layer.signatory_department.employees.all()
+                            # Send notification to first layer signatory
+                            if first_layer.signatory:
+                                notification_service.send_to_user(signatory_notification, first_layer.signatory.employee_id)
+                            elif first_layer.signatory_department:
+                                department_employees = first_layer.signatory_department.employees.all()
                                 for dept_employee in department_employees:
                                     notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
                         
@@ -406,37 +403,133 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
     
     @action(detail=False, methods=['post'], url_path='create-company-resignation-request')
     def create_company_resignation_request(self, request):
-        """Creates a new company termination request"""
+        """Creates a new company termination request with notifications to signatory layers"""
         try:
             data = request.data.copy()
             
-            # Set the user who initiated
+            # Validate required fields
+            if 'employee' not in data:
+                return Response({
+                    'success': False,
+                    'message': 'Employee ID is required'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            if 'termination_type' not in data:
+                return Response({
+                    'success': False,
+                    'message': 'Termination type is required'
+                }, status=status.HTTP_400_BAD_REQUEST)
+                
+            if 'termination_reason' not in data:
+                return Response({
+                    'success': False,
+                    'message': 'Termination reason is required'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Verify employee exists
+            try:
+                from .models import EmployeeBasicInformation
+                employee = EmployeeBasicInformation.objects.get(employee_id=data['employee'])
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response({
+                    'success': False,
+                    'message': f'Employee with ID {data["employee"]} not found'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Set the user who initiated the termination
             data['initiated_by_user'] = request.user.id
+            
+            # Set default values if not provided
+            if 'status' not in data:
+                data['status'] = 'initiated'
+                
+            if 'initiated_by' not in data:
+                data['initiated_by'] = 'hr_department'  # Default to HR
             
             serializer = CompanyTerminationSerializer(data=data)
 
             if serializer.is_valid():
-                termination = serializer.save()
+                try:
+                    with transaction.atomic():
+                        termination = serializer.save()
+                        
+                        # Create approval records for signatory layers
+                        signatory_layers = TerminationSignatoryLayer.objects.all().order_by('signatory_layer')
+                        
+                        for layer in signatory_layers:
+                            approval_type = 'hr' if layer.is_hr else 'management'
+                            
+                            TerminationApproval.objects.create(
+                                company_termination=termination,
+                                approval_type=approval_type,
+                                approval_status='pending',
+                                is_required=True,
+                                sequence_order=layer.signatory_layer
+                            )
+                        
+                        first_layer = signatory_layers.order_by('signatory_layer').first()
+                        if first_layer:
+                            # Create notification for first signatory layer only
+                            if first_layer.is_hr:
+                                signatory_title = "Company Termination Request - HR Approval Required"
+                                signatory_description = f"Company termination request for {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires HR approval. Type: {termination.get_termination_type_display()}, Reason: {termination.get_termination_reason_display()}."
+                                
+                            elif first_layer.is_management:
+                                signatory_title = "Company Termination Request - Management Approval Required"
+                                signatory_description = f"Company termination request for {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires management approval at layer {first_layer.signatory_layer}. Type: {termination.get_termination_type_display()}."
+                                
+                            else:
+                                signatory_title = "Company Termination Request - Approval Required"
+                                signatory_description = f"Company termination request for {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at signatory layer {first_layer.signatory_layer}."
+                            
+                            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                                link = 'http://localhost:3000/employees/termination-approval'
+                            else:
+                                link = 'https://hrm.tclinformatix.com/employees/termination-approval'
+                            
+                            signatory_notification = notification_service.create_notification(
+                                title=signatory_title,
+                                link=link,
+                                description=signatory_description,
+                                company=employee.employee_company
+                            )
+                            
+                            # Send notification to first layer signatory
+                            if first_layer.signatory:
+                                notification_service.send_to_user(signatory_notification, first_layer.signatory.employee_id)
+                            elif first_layer.signatory_department:
+                                department_employees = first_layer.signatory_department.employees.all()
+                                for dept_employee in department_employees:
+                                    notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
 
-                self.log_action(
-                    request,
-                    'CREATE',
-                    'CompanyTermination',
-                    termination.id,
-                    request.data
-                )
+                        # Log the action
+                        self.log_action(
+                            request,
+                            'CREATE',
+                            'CompanyTermination',
+                            termination.id,
+                            request.data
+                        )
 
-                return Response({
-                    'success': True,
-                    'message': 'Company termination request created successfully',
-                    'data': CompanyTerminationSerializer(termination).data
-                }, status=status.HTTP_201_CREATED)
+                        return Response({
+                            'success': True,
+                            'message': 'Company termination request created successfully and notifications sent to approvers',
+                            'data': CompanyTerminationSerializer(termination).data
+                        }, status=status.HTTP_201_CREATED)
+                        
+                except ValidationError as e:
+                    return Response({
+                        'success': False,
+                        'message': f'Validation error: {str(e)}'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                    
             else:
                 return Response({
                     'success': False,
                     'message': 'Validation failed',
                     'errors': serializer.errors
                 }, status=status.HTTP_400_BAD_REQUEST)
+                
         except Exception as e:
             return Response({
                 'success': False,
@@ -1151,11 +1244,24 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 Q(company_termination=approval.company_termination),
                 sequence_order__lt=approval.sequence_order
             ).exclude(id=approval.id)
-            
+
+            # Check if any previous approvals are pending
             if previous_approvals.filter(approval_status='pending').exists():
                 return Response({
                     'success': False,
                     'message': 'Previous approvals must be completed first'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            if previous_approvals.filter(approval_status='rejected').exists():
+                return Response({
+                    'success': False,
+                    'message': 'Cannot approve as previous approval was rejected'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            if previous_approvals.exists() and not previous_approvals.filter(approval_status='approved').count() == previous_approvals.count():
+                return Response({
+                    'success': False,
+                    'message': 'All previous approvals must be approved before this layer can approve'
                 }, status=status.HTTP_400_BAD_REQUEST)
                 
             with transaction.atomic():
@@ -1447,14 +1553,12 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch all termination approvals with filtering"""
         try:
             queryset = self.get_queryset(request)
-
             # Filter to only show approvals user can actually act on
             if not request.user.is_superuser:
                 from authentication.models import HRMUser
                 try:
                     hrm_user = HRMUser.objects.get(username=request.user.username)
                     current_employee = hrm_user.employee_profile
-                    
                     if current_employee:
                         # Get layers where user is signatory
                         user_layers = TerminationSignatoryLayer.objects.filter(
@@ -1465,27 +1569,28 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                             actionable_approval_ids = []
                             
                             for approval in queryset:
-                                can_act, _ = self._can_user_approve_at_layer(request.user, approval)
-                                
-                                # Only include if user can act AND it's their turn or they can override
-                                if can_act:
-                                    # Check if it's their turn (all previous layers completed)
-                                    if approval.sequence_order in user_layers:
-                                        # Check if all previous approvals are completed
-                                        previous_pending = TerminationApproval.objects.filter(
-                                            Q(employee_resignation=approval.employee_resignation) |
-                                            Q(company_termination=approval.company_termination),
-                                            sequence_order__lt=approval.sequence_order,
-                                            approval_status='pending'
-                                        ).exists()
-                                        
-                                        # Include if no previous pending approvals (it's their turn)
-                                        if not previous_pending:
-                                            actionable_approval_ids.append(approval.id)
+                                if approval:
+                                    can_act, _ = self._can_user_approve_at_layer(request.user, approval)
                                     
-                                    # OR if they can override from higher layer
-                                    elif any(layer > approval.sequence_order for layer in user_layers):
-                                        actionable_approval_ids.append(approval.id)
+                                    # Only include if user can act AND it's their turn or they can override
+                                    if can_act:
+                                        # Check if it's their turn (all previous layers completed)
+                                        if approval.sequence_order in user_layers:
+                                            # Check if all previous approvals are completed
+                                            previous_pending = TerminationApproval.objects.filter(
+                                                Q(employee_resignation=approval.employee_resignation) |
+                                                Q(company_termination=approval.company_termination),
+                                                sequence_order__lt=approval.sequence_order,
+                                                approval_status='pending'
+                                            ).exists()
+                                            
+                                            # Include if no previous pending approvals (it's their turn)
+                                            if not previous_pending:
+                                                actionable_approval_ids.append(approval.id)
+                                        
+                                        # OR if they can override from higher layer
+                                        elif any(layer > approval.sequence_order for layer in user_layers):
+                                            actionable_approval_ids.append(approval.id)
                             
                             # Filter queryset to only actionable approvals
                             queryset = queryset.filter(id__in=actionable_approval_ids)
@@ -1525,14 +1630,13 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             # Ordering
             ordering = request.query_params.get('ordering', '-created_at')
             queryset = queryset.order_by(ordering)
-            
             serializer = TerminationApprovalSerializer(queryset, many=True)
             
             return Response({
                 'success': True,
                 'message': 'Termination approvals retrieved successfully',
                 'data': serializer.data,
-                'highest_layer': TerminationApproval.objects.order_by('-sequence_order').first().sequence_order,
+                'highest_layer': TerminationApproval.objects.order_by('-sequence_order').first().sequence_order if TerminationApproval.objects.order_by('-sequence_order').exists() else 0,
                 'total_count': queryset.count()
             }, status=status.HTTP_200_OK)
             

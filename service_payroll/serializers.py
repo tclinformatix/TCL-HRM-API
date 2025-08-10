@@ -1817,7 +1817,7 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
         # Calculate installment amount if loan_amount and total_installments are provided
         loan_amount = data.get('loan_amount')
         total_installments = data.get('total_installments')
-        interest_rate = data.get('interest_rate', 0)
+        interest_rate = Decimal(str(data.get('interest_rate', 0)))
         
         if loan_amount and total_installments:
             # Simple calculation: (loan_amount + interest) / installments
@@ -1842,11 +1842,12 @@ class LoanRepaymentSerializer(serializers.ModelSerializer):
     
     employee_id = serializers.CharField(source='loan.employee.employee_id', read_only=True)
     loan_type_name = serializers.CharField(source='loan.loan_type.loan_name', read_only=True)
+    pay_period_name = serializers.SerializerMethodField()
     
     class Meta:
         model = LoanRepayment
         fields = [
-            'id', 'loan', 'employee_id', 'loan_type_name', 'pay_period',
+            'id', 'loan', 'employee_id', 'loan_type_name', 'pay_period','pay_period_name',
             'repayment_date', 'amount_paid', 'principal_amount', 'interest_amount',
             'remarks', 'created_at', 'updated_at'
         ]
@@ -1876,11 +1877,6 @@ class LoanRepaymentSerializer(serializers.ModelSerializer):
         principal_amount = data.get('principal_amount', 0)
         interest_amount = data.get('interest_amount', 0)
         
-        if amount_paid and (principal_amount + interest_amount) != amount_paid:
-            raise serializers.ValidationError(
-                "Principal amount + Interest amount must equal Amount paid."
-            )
-        
         # Validate against loan remaining balance
         loan = data.get('loan')
         if loan and amount_paid:
@@ -1892,6 +1888,14 @@ class LoanRepaymentSerializer(serializers.ModelSerializer):
         
         return data
 
+    def get_pay_period_name(self,obj):
+        try:
+            if obj:
+                return str(obj.pay_period.payroll_run.run_name)
+            else:
+                return ""
+        except:
+            return ""
 
 class EmployeeLoanDetailSerializer(EmployeeLoanSerializer):
     """Detailed serializer for EmployeeLoan with repayment history"""
@@ -2650,7 +2654,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         ]
 
     def get_employee_name(self, obj):
-        return f"{obj.employee.employee_first_name} {obj.employee.employee_last_name}"
+        return f"{obj.employee.employee_full_name()}"
     
     def get_employee_working_location(self, obj):
         return f"{obj.employee.employee_working_location}"
