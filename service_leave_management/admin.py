@@ -11,7 +11,7 @@ class CompanyLeavePolicyAdmin(admin.ModelAdmin):
 
 @admin.register(CompanyLeaveSignatoryLayer)
 class CompanyLeaveSignatoryLayerAdmin(admin.ModelAdmin):
-    list_display = ('company_leave_policy', 'signatory','signatory_department','signatory_layer')
+    list_display = ('company_leave_policy', 'signatory','signatory_location','signatory_department','signatory_layer')
     search_fields = ('company_leave_policy__company__name', 'signatory__employee_id', 'signatory_department__department_name')
     list_filter = ('company_leave_policy__company', 'signatory_department','signatory')
     ordering = ('company_leave_policy', 'signatory_layer')

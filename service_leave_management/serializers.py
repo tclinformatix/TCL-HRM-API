@@ -18,6 +18,7 @@ class CompanyLeavePolicySerializer(serializers.ModelSerializer):
 class CompanyLeaveSignatoryLayerSerializer(serializers.ModelSerializer):
     signatory_name = serializers.SerializerMethodField()
     signatory_department_name = serializers.SerializerMethodField()
+    signatory_location_name = serializers.SerializerMethodField()
     
     class Meta:
         model = CompanyLeaveSignatoryLayer
@@ -32,6 +33,11 @@ class CompanyLeaveSignatoryLayerSerializer(serializers.ModelSerializer):
     def get_signatory_department_name(self, obj):
         if obj.signatory_department:
             return obj.signatory_department.name
+        return None
+
+    def get_signatory_location_name(self, obj):
+        if obj.signatory_location:
+            return obj.signatory_location.name
         return None
 
 class LeaveRequestSerializer(serializers.ModelSerializer):
