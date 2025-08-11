@@ -40,6 +40,43 @@ class JobPosting(models.Model):
     def __str__(self):
         return f"{self.title} at {self.company.name if self.company else 'No Company'}"
 
+def get_cv_upload_path(instance,filename):
+    job_posting_title=instance.job_posting.title
+    return f"job_posting/questionnaire_responses/{job_posting_title}/{filename}"
+
+def get_cover_letter_upload_path(instance,filename):
+    job_posting_title=instance.job_posting.title
+    return f"job_posting/questionnaire_responses/{job_posting_title}/{filename}"
+class JobDefaultQuestionAnswer(models.Model):
+    
+    GENDER_OPTIONS=(
+        ('male', 'Male'),
+        ('female', 'Female'),
+    )
+    
+    id=models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    job_posting = models.ForeignKey(JobPosting, on_delete=models.CASCADE, related_name='default_question')
+    
+    # Questions
+    first_name=models.CharField(null=False,blank=False,max_length=150)
+    last_name=models.CharField(null=False,blank=False,max_length=150)
+    email=models.EmailField(null=False,blank=False)
+    phone=models.CharField(null=False,blank=False,max_length=25)
+    
+    # Files
+    resume_or_cv=models.FileField(upload_to=get_cv_upload_path,null=False,blank=False)
+    cover_letter=models.FileField(upload_to=get_cover_letter_upload_path,null=True,blank=True)
+    
+    gender=models.CharField(choices=GENDER_OPTIONS,null=False,blank=False)
+    
+    class Meta:
+        verbose_name = 'Default Question Answer'
+        verbose_name_plural = 'Default Question Answers'
+    
+    def __str__(self):
+        return f"Email: {self.email} - Job Posting: {self.job_posting.title}"
+    
+
 class JobSpecificQuestionnaireSections(models.Model):
     """Main Questionnaire model for job-specific questions. This is basically the Sections within a form (Like Google Forms)."""
     
@@ -224,8 +261,11 @@ class JobSpecificQuestionnaireResponse(models.Model):
         self.submitted_at=timezone.now()
         super().save(*args, **kwargs)
 
-def get_questionnaire_file_responses_path(questionnaire_id,question_id):
-    return f"questionnaire_responses/{questionnaire_id}/{question_id}/"
+def get_questionnaire_file_responses_path(instance, filename):
+    questionnaire_id = instance.question.questionnaire.id
+    question_id = instance.question.id
+    job_posting_title=instance.question.questionnaire.job_posting.title
+    return f"job_posting/questionnaire_responses/{job_posting_title}/{questionnaire_id}/{question_id}/{filename}"
 
 class FileUploadAnswers(models.Model):
     '''File upload for answers which requires to upload files'''
