@@ -21,6 +21,7 @@ import pandas as pd
 from io import BytesIO
 import os
 from django.conf import settings
+from datetime import date
 
 class PayrollUtils:
 
@@ -123,8 +124,10 @@ class PayrollUtils:
             with transaction.atomic():
                 salary_structure = EmployeeSalaryStructure.objects.filter(
                     employee=employee,
+                    employee__employee_status='Active',
                     is_active=True,
-                    effective_from__lte=payroll_run.pay_period.end_date
+                    effective_from__gt = date(2000, 1, 1),
+                    effective_to__gt = date.today()
                 ).order_by('-effective_from').first()
 
                 if not salary_structure:
