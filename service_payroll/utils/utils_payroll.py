@@ -126,9 +126,8 @@ class PayrollUtils:
                     employee=employee,
                     employee__employee_status='Active',
                     is_active=True,
-                    effective_from__gt = date(2000, 1, 1),
-                    effective_to__gt = date.today()
-                ).order_by('-effective_from').first()
+                    effective_from__gt = date(2000, 1, 1)).filter(
+                    Q(effective_to__isnull=True) | Q(effective_to__gt = date.today())).order_by('-effective_from').first()
 
                 if not salary_structure:
                     print(f"skipping employee {employee.employee_id} - no active salary structure found")
