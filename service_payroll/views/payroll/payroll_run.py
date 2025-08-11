@@ -956,10 +956,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Payroll Run': record.payroll_run.run_name,
                     'Base Salary': float(record.base_salary or 0),
                     'Total Allowances': float(record.total_allowances or 0),
-                    'Total Overtime': float(record.total_overtime or 0),
+                    'Total Overtime Amount': float(record.total_overtime or 0),
                     'Total Bonuses': float(record.total_bonuses or 0),
                     'Gross Salary': float(record.gross_salary or 0),
-                    'Total Deductions': float(record.total_deductions or 0),
+                    'Total Deductions (without Tax)': float(record.total_deductions or 0),
                     'Tax Deductions': float(record.tax_deductions or 0),
                     'Loan Deductions': float(record.loan_deductions or 0),
                     'Advance Deductions': float(record.advance_deductions or 0),
@@ -977,10 +977,40 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Account Number': account_number,
                 }
                 export_data.append(row_data)
+
+            total_employees = len(export_data)
+            total_gross_salary = sum(row['Gross Salary'] for row in export_data)
+            total_bonuses = sum(row['Total Bonuses'] for row in export_data)
+            total_tax_deductions = sum(row['Tax Deductions'] for row in export_data)
+            total_deductions_without_tax = sum(row['Total Deductions (without Tax)'] for row in export_data)
+            total_overtime_hours = sum(row['Overtime Hours'] for row in export_data)
+            total_overtime_amount = sum(row['Total Overtime Amount'] for row in export_data)
+            total_net_salary = sum(row['Net Salary'] for row in export_data)
+
+            deduction_totals = {}
+            for record in payroll_records:
+                deduction_line_items = record.line_items.filter(line_item_type='DEDUCTION')
+                for item in deduction_line_items:
+                    deduction_type = item.deduction_type.deduction_name if item.deduction_type else 'Other Deduction'
+                    if deduction_type not in deduction_totals:
+                        deduction_totals[deduction_type] = Decimal('0')
+                    deduction_totals[deduction_type] += Decimal(item.amount)
+
+            totals_data = {
+                'total_employees': total_employees,
+                'total_gross_salary': total_gross_salary,
+                'total_bonuses': total_bonuses,
+                'total_tax_deductions': total_tax_deductions,
+                'total_deductions_without_tax': total_deductions_without_tax,
+                'total_overtime_hours': total_overtime_hours,
+                'total_overtime_amount': total_overtime_amount,
+                'total_net_salary': total_net_salary,
+                'deduction_totals': deduction_totals
+            }
             
             # Generate filename
             timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
-            filename_base = f"payroll_export_{timestamp}"
+            filename_base = f"Payroll_{payroll_run.run_name}_export_{timestamp}"
             
             # Log successful export
             self.log_action(
@@ -1004,11 +1034,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Export based on format
             if export_format == 'csv':
-                return self._export_csv(export_data, filename_base)
+                return self._export_csv(export_data, filename_base,totals_data)
             elif export_format == 'excel':
-                return self._export_excel(export_data, filename_base)
+                return self._export_excel(export_data, filename_base,totals_data)
             elif export_format == 'pdf':
-                return self._export_pdf(export_data, filename_base)
+                return self._export_pdf(export_data, filename_base,totals_data)
             
         except Exception as e:
             # Log export failure
@@ -2406,9 +2436,36 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     
-    def _export_csv(self, data, filename_base):
+    def _export_csv(self, data, filename_base,totals_data=None):
         """Export data as CSV"""
         df = pd.DataFrame(data)
+
+        if totals_data:
+            totals_rows = []
+            totals_rows.append({col: '' for col in df.columns})
+            
+            # Add totals
+            totals_rows.append({
+                'Total Employees': f"{totals_data['total_employees']}",
+                'Total Gross Salary': totals_data['total_gross_salary'],
+                'Total Bonuses': totals_data['total_bonuses'],
+                'Total Tax Deductions': totals_data['total_tax_deductions'],
+                'Total Deduction without Tax': totals_data['total_deductions_without_tax'],
+                'Total Overtime': totals_data['total_overtime_amount'],
+                'Total Overtime Hours': totals_data['total_overtime_hours'],
+                'Total Net Payable Salary': totals_data['total_net_salary']
+            })
+            
+            # Add deduction type totals
+            for deduction_type, amount in totals_data['deduction_totals'].items():
+                totals_rows.append({
+                    'Deduction Type': deduction_type,
+                    'Net Salary': amount
+                })
+            
+            # Append totals to dataframe
+            totals_df = pd.DataFrame(totals_rows)
+            df = pd.concat([df, totals_df], ignore_index=True)
         
         # Create CSV response
         response = HttpResponse(content_type='text/csv')
@@ -2418,7 +2475,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         df.to_csv(response, index=False)
         return response
     
-    def _export_excel(self, data, filename_base):
+    def _export_excel(self, data, filename_base,totals_data=None):
         """Export data as Excel"""
         df = pd.DataFrame(data)
         
@@ -2435,6 +2492,53 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Get the workbook and worksheet
             workbook = writer.book
             worksheet = writer.sheets['Payroll Data']
+
+            from openpyxl.styles import PatternFill, Font
+            header_fill = PatternFill(start_color='366092', end_color='366092', fill_type='solid')
+            header_font = Font(color='FFFFFF', bold=True)
+
+            for cell in worksheet[1]:
+                cell.fill = header_fill
+                cell.font = header_font
+
+            if totals_data:
+                start_row = len(df) + 3  # Leave one empty row
+                
+                # Add totals header
+                worksheet[f'A{start_row}'] = 'SUMMARY TOTALS'
+                worksheet[f'A{start_row}'].font = Font(bold=True, size=12)
+                start_row += 1
+                
+                # Add totals
+                totals_data_rows = [
+                    ('Total Employees:', totals_data['total_employees']),
+                    ('Total Gross Salary:', totals_data['total_gross_salary']),
+                    ('Total Bonuses:', totals_data['total_bonuses']),
+                    ('Total Tax Deductions:', totals_data['total_tax_deductions']),
+                    ('Total Deductions (without Tax):', totals_data['total_deductions_without_tax']),
+                    ('Total Overtime Hours:', totals_data['total_overtime_hours']),
+                    ('Total Overtime Amount:', totals_data['total_overtime_amount']),
+                    ('Total Net Payable Salary:', totals_data['total_net_salary']),
+                ]
+                
+                for label, value in totals_data_rows:
+                    worksheet[f'A{start_row}'] = label
+                    worksheet[f'B{start_row}'] = value
+                    worksheet[f'A{start_row}'].font = Font(bold=True)
+                    start_row += 1
+                
+                # Add deduction type totals
+                if totals_data['deduction_totals']:
+                    start_row += 1
+                    worksheet[f'A{start_row}'] = 'DEDUCTION TYPE TOTALS'
+                    worksheet[f'A{start_row}'].font = Font(bold=True, size=12)
+                    start_row += 1
+                    
+                    for deduction_type, amount in totals_data['deduction_totals'].items():
+                        worksheet[f'A{start_row}'] = f'{deduction_type}:'
+                        worksheet[f'B{start_row}'] = amount
+                        worksheet[f'A{start_row}'].font = Font(bold=True)
+                        start_row += 1
             
             # Auto-adjust column widths
             for column in worksheet.columns:
@@ -2468,8 +2572,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         return response
 
 
-    
-    def _export_pdf(self, data, filename_base):
+
+    def _export_pdf(self, data, filename_base, totals_data=None):
         """Export data as PDF"""
         buffer = io.BytesIO()
         doc = SimpleDocTemplate(buffer, pagesize=landscape(letter), 
@@ -2541,6 +2645,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     else:
                         row_data.append(str(value))
                 table_data.append(row_data)
+
+            if totals_data:
+                table_data.append([''] * len(available_columns))
+                
+                # Add totals row
+                totals_row = ['TOTALS', f"Employees: {totals_data['total_employees']}", '', '', '', 
+                            f"${totals_data['total_gross_salary']:,.2f}", 
+                            f"${totals_data['total_deductions_without_tax']:,.2f}",
+                            f"${totals_data['total_net_salary']:,.2f}"] + [''] * (len(available_columns) - 8)
+                table_data.append(totals_row[:len(available_columns)])
             
             # Create table
             table = Table(table_data, repeatRows=1)
@@ -2559,6 +2673,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ('GRID', (0, 0), (-1, -1), 1, colors.black),
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ])
+
+            if totals_data:
+                totals_row_idx = len(table_data) - 1
+                table_style.add('BACKGROUND', (0, totals_row_idx), (-1, totals_row_idx), colors.lightblue)
+                table_style.add('FONTNAME', (0, totals_row_idx), (-1, totals_row_idx), 'Helvetica-Bold')
             
             # Alternate row colors
             for i in range(1, len(table_data)):
