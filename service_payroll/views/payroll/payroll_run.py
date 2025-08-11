@@ -991,7 +991,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             for record in payroll_records:
                 deduction_line_items = record.line_items.filter(line_item_type='DEDUCTION')
                 for item in deduction_line_items:
-                    deduction_type = item.deduction_type.deduction_name if item.deduction_type else item.deduction_name
+                    deduction_type = item.deduction_type.deduction_name if item.deduction_type else item.description
                     if deduction_type not in deduction_totals:
                         deduction_totals[deduction_type] = Decimal('0')
                     deduction_totals[deduction_type] += Decimal(item.amount)
