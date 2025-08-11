@@ -19,6 +19,7 @@ from .employee_work_schedule_views import EmployeeWorkScheduleViewSet
 from .employee_resignation_viewset import EmployeeResignationViewset,CompanyTerminationViewset,TerminationSignatoryLayerViewSet,TerminationApprovalViewSet
 from core_hr.reports.employee_information_download_viewsets import EmployeeAllInformationDownloadViewSet
 from .employee_document_file_upload_viewset import EmployeeDocumentFileViewset
+from .views.employee_attendance_records import EmployeeAttendanceRecordViewset
 # Create the URL patterns for each viewset
 
 # Employee Basic Information routes
@@ -29,6 +30,8 @@ employee_basic_info_routes = [
     path('create/', EmployeeBasicInformationViewSet.as_view({'post': 'create_employee'}), name='employee-create'),
     path('<str:pk>/update/', EmployeeBasicInformationViewSet.as_view({'put': 'update_employee'}), name='employee-update'),
     path('<str:pk>/delete/', EmployeeBasicInformationViewSet.as_view({'delete': 'delete_employee'}), name='employee-delete'),
+    path('my-attendance-record/',EmployeeAttendanceRecordViewset.as_view({'get': 'my_attendance'}), name='my-attendance'),
+    path('download-attendance-report',EmployeeAttendanceRecordViewset.as_view({'get': 'download_report'}), name='download-report'),
 ]
 
 # Employee Personal Information routes

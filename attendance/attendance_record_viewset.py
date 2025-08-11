@@ -20,6 +20,7 @@ from openpyxl.utils import get_column_letter
 from django.http import HttpResponse
 import io
 from notification.service import notification_service
+from system_manager.utils import PrivateUserData
 
 class AttendanceRecordViewSet(viewsets.ModelViewSet):
     """
@@ -2086,7 +2087,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 employee_queryset = employee_queryset.filter(employee_working_location=location)
             if department:
                 employee_queryset = employee_queryset.filter(employee_department=department)
-            
+
+            companies,locations = PrivateUserData._get_user_company_and_location(request)
+            if not location:
+                employee_queryset = employee_queryset.filter(employee_working_location__in=locations)
+
             # Order by employee_id
             employee_queryset = employee_queryset.order_by(
                 'employee_id'
@@ -2827,12 +2832,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 employee_queryset = employee_queryset.filter(employee_working_location=location)
             if department:
                 employee_queryset = employee_queryset.filter(employee_department=department)
+
+            companies,locations = PrivateUserData._get_user_company_and_location(request)
+            if not location:
+                employee_queryset = employee_queryset.filter(employee_working_location__in=locations)
             
             # Order by department and employee name
             employee_queryset = employee_queryset.order_by(
-                'employee_department__name',
-                'employee_first_name',
-                'employee_last_name'
+                'employee_id',
             )
             
             if not employee_queryset.exists():
