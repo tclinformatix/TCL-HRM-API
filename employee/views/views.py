@@ -383,6 +383,246 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(status=status.HTTP_204_NO_CONTENT)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @action(detail=False, methods=['get'])
+    def download_template(self, request):
+        """Download CSV template for bulk personal information upload"""
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="personal_information_template.csv"'
+        
+        writer = csv.writer(response)
+        
+        # Write headers
+        headers = [
+            'employee_id',
+            'employee_gender',
+            'employee_fathers_name',
+            'employee_mothers_name',
+            'employee_marital_status',
+            'employee_spouse_name',
+            'employee_blood_group',
+            'employee_date_of_birth'
+        ]
+        writer.writerow(headers)
+        
+        # Write sample data row
+        writer.writerow([
+            'EMP001',
+            'male',
+            'John Doe Sr.',
+            'Jane Doe',
+            'Single',
+            '',  # spouse_name optional for single
+            'A+',
+            '1990-01-15'
+        ])
+        
+        # Write choice options as comments
+        writer.writerow(['# Gender Options: male, female, other, prefer_not_to_say'])
+        writer.writerow(['# Marital Status Options: Single, Married, Divorced, Widowed, Widower'])
+        writer.writerow(['# Blood Group Options: A+, A-, B+, B-, AB+, AB-, O+, O-'])
+        writer.writerow(['# Date Format: YYYY-MM-DD (e.g., 1990-01-15)'])
+        writer.writerow(['# Note: employee_spouse_name is optional and can be left empty for non-married status'])
+        
+        # Log the template download
+        self.log_action(
+            request=request,
+            action='DOWNLOAD_TEMPLATE',
+            model_name='EmployeePersonalInformation',
+            record_id='template'
+        )
+        
+        return response
+
+    @action(detail=False, methods=['post'])
+    def bulk_upload(self, request):
+        """Bulk upload personal information from CSV/Excel file"""
+        if 'file' not in request.FILES:
+            return Response({"error": "No file provided"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        company_id = request.query_params.get('company_id')
+        if not company_id:
+            return Response({'error': 'Company ID is required'}, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            company = Company.objects.get(pk=company_id)
+        except Company.DoesNotExist:
+            return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+        file = request.FILES['file']
+        
+        if not file.name.endswith(('.csv', '.xlsx', '.xls')):
+            return Response({"error": "File must be CSV or Excel format"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            # Read file based on format
+            if file.name.endswith('.csv'):
+                df = pd.read_csv(file)
+            else:
+                df = pd.read_excel(file)
+            
+            # Remove comment rows and empty rows
+            df = df[~df['employee_id'].astype(str).str.startswith('#')]
+            df = df.dropna(subset=['employee_id'])
+            
+            accessible_employees = EmployeeBasicInformation.objects.filter(
+                employee_company=company,
+                employee_status='Active'
+            )
+            
+            results = {
+                'total_rows': len(df),
+                'successful': 0,
+                'failed': 0,
+                'errors': []
+            }
+            
+            # Get choice options from model
+            gender_choices = [choice[0] for choice in EmployeePersonalInformation.GENDER_CHOICE_LIST]
+            marital_status_choices = [choice[0] for choice in EmployeePersonalInformation.MARITAL_STATUS_CHOICE_LIST]
+            blood_group_choices = [choice[0] for choice in EmployeePersonalInformation.BLOOD_GROUP_CHOICE_LIST]
+            
+            with transaction.atomic():
+                for index, row in df.iterrows():
+                    try:
+                        employee_id = str(row['employee_id']).strip()
+                        
+                        # Check if employee exists and is accessible
+                        try:
+                            employee = accessible_employees.get(employee_id=employee_id)
+                        except EmployeeBasicInformation.DoesNotExist:
+                            results['errors'].append(f"Row {index + 2}: Employee {employee_id} not found or not accessible")
+                            results['failed'] += 1
+                            continue
+                        
+                        # Validate gender
+                        gender = str(row.get('employee_gender', '')).strip().lower()
+                        if gender and gender not in gender_choices:
+                            results['errors'].append(f"Row {index + 2}: Invalid gender '{gender}' for employee {employee_id}")
+                            results['failed'] += 1
+                            continue
+                        
+                        # Validate marital status
+                        marital_status = str(row.get('employee_marital_status', '')).strip()
+                        if marital_status and marital_status not in marital_status_choices:
+                            results['errors'].append(f"Row {index + 2}: Invalid marital status '{marital_status}' for employee {employee_id}")
+                            results['failed'] += 1
+                            continue
+                        
+                        # Validate blood group
+                        blood_group = str(row.get('employee_blood_group', '')).strip()
+                        if blood_group and blood_group not in blood_group_choices:
+                            results['errors'].append(f"Row {index + 2}: Invalid blood group '{blood_group}' for employee {employee_id}")
+                            results['failed'] += 1
+                            continue
+                        
+                        # Validate and parse date of birth
+                        date_of_birth = None
+                        dob_str = str(row.get('employee_date_of_birth', '')).strip()
+                        if dob_str and dob_str.lower() not in ['', 'nan', 'none']:
+                            try:
+                                # Try different date formats
+                                from datetime import datetime
+                                for date_format in ['%Y-%m-%d', '%m/%d/%Y', '%d/%m/%Y', '%Y/%m/%d']:
+                                    try:
+                                        date_of_birth = datetime.strptime(dob_str, date_format).date()
+                                        break
+                                    except ValueError:
+                                        continue
+                                
+                                if date_of_birth is None:
+                                    results['errors'].append(f"Row {index + 2}: Invalid date format '{dob_str}' for employee {employee_id}. Use YYYY-MM-DD format")
+                                    results['failed'] += 1
+                                    continue
+                                    
+                            except Exception as e:
+                                results['errors'].append(f"Row {index + 2}: Error parsing date '{dob_str}' for employee {employee_id}: {str(e)}")
+                                results['failed'] += 1
+                                continue
+                        
+                        # Validate required fields
+                        fathers_name = str(row.get('employee_fathers_name', '')).strip()
+                        mothers_name = str(row.get('employee_mothers_name', '')).strip()
+                        
+                        if not fathers_name:
+                            results['errors'].append(f"Row {index + 2}: Father's name is required for employee {employee_id}")
+                            results['failed'] += 1
+                            continue
+                        
+                        if not mothers_name:
+                            results['errors'].append(f"Row {index + 2}: Mother's name is required for employee {employee_id}")
+                            results['failed'] += 1
+                            continue
+                        
+                        if not date_of_birth:
+                            results['errors'].append(f"Row {index + 2}: Date of birth is required for employee {employee_id}")
+                            results['failed'] += 1
+                            continue
+                        
+                        # Handle spouse name based on marital status
+                        spouse_name = str(row.get('employee_spouse_name', '')).strip()
+                        if marital_status == 'Married' and not spouse_name:
+                            results['errors'].append(f"Row {index + 2}: Spouse name is required for married employee {employee_id}")
+                            results['failed'] += 1
+                            continue
+                        
+                        # If not married, clear spouse name
+                        if marital_status != 'Married':
+                            spouse_name = None
+                        
+                        # Prepare personal data
+                        personal_data = {
+                            'employee_gender': gender or 'male',
+                            'employee_fathers_name': fathers_name,
+                            'employee_mothers_name': mothers_name,
+                            'employee_marital_status': marital_status or 'Single',
+                            'employee_spouse_name': spouse_name,
+                            'employee_blood_group': blood_group or 'A+',
+                            'employee_date_of_birth': date_of_birth
+                        }
+                        
+                        # Remove None values for optional fields
+                        personal_data = {k: v for k, v in personal_data.items() if v is not None}
+                        
+                        # Check if personal info already exists
+                        personal_info, created = EmployeePersonalInformation.objects.get_or_create(
+                            employee_id=employee,
+                            defaults=personal_data
+                        )
+                        
+                        if not created:
+                            # Update existing record
+                            for key, value in personal_data.items():
+                                if key != 'employee_id':
+                                    setattr(personal_info, key, value)
+                            personal_info.save()
+                        
+                        results['successful'] += 1
+                        
+                    except Exception as e:
+                        results['errors'].append(f"Row {index + 2}: {str(e)}")
+                        results['failed'] += 1
+            
+            # Log the bulk upload action
+            self.log_action(
+                request=request,
+                action='BULK_UPLOAD',
+                model_name='EmployeePersonalInformation',
+                record_id='bulk',
+                changes={
+                    'total_rows': results['total_rows'],
+                    'successful': results['successful'], 
+                    'failed': results['failed']
+                }
+            )
+            
+            return Response(results, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Error processing file: {str(e)}"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
 
 class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
