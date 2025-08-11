@@ -41,6 +41,8 @@ employee_personal_info_routes = [
     path('create/', EmployeePersonalInformationViewSet.as_view({'post': 'create_personal_info'}), name='employee-personal-create'),
     path('<str:pk>/update/', EmployeePersonalInformationViewSet.as_view({'put': 'update_personal_info'}), name='employee-personal-update'),
     path('<str:pk>/delete/', EmployeePersonalInformationViewSet.as_view({'delete': 'delete_personal_info'}), name='employee-personal-delete'),
+    path('personal-information-bulk-template-download/', EmployeePersonalInformationViewSet.as_view({'get': 'download_template'}), name='download-template'),
+    path('personal-information-bulk-upload/', EmployeePersonalInformationViewSet.as_view({'post': 'bulk_upload'}), name='bulk-upload'),
 ]
 
 # Employee Educational Information routes
