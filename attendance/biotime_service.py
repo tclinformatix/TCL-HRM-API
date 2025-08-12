@@ -585,7 +585,6 @@ class BiotimeService:
                         'employee_id': emp_code,
                         'error': str(e)
                     })
-                    cache.delete(lock_key)
                     error_count += 1
 
             #marking others as absent for the company employees if not holiday
