@@ -1170,6 +1170,210 @@ class EmployeeContactInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(status=status.HTTP_204_NO_CONTENT)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+        
+    @action(detail=False, methods=['get'])
+    def download_template(self, request):
+        """Download CSV template for bulk contact information upload"""
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="contact_information_template.csv"'
+        
+        writer = csv.writer(response)
+        
+        # Write headers
+        headers = [
+            'employee_id',
+            'employee_personal_contact_no',
+            'employee_alternative_contact_no',
+            'employee_office_contact_no',
+            'employee_personal_email',
+            'employee_office_email',
+            'employee_present_address',
+            'employee_permanent_address'
+        ]
+        writer.writerow(headers)
+        
+        # Write sample data row
+        writer.writerow([
+            'EMP001',
+            '+1234567890',
+            '+0987654321',
+            '+1111111111',
+            'john.doe@email.com',
+            'john.doe@company.com',
+            '123 Main St, City, State, 12345',
+            '456 Home St, Hometown, State, 67890'
+        ])
+        
+        # Write instructions as comments
+        writer.writerow(['# Required fields: employee_id, employee_personal_contact_no, employee_personal_email, employee_present_address, employee_permanent_address'])
+        writer.writerow(['# Optional fields: employee_alternative_contact_no, employee_office_contact_no, employee_office_email'])
+        writer.writerow(['# Email format: valid email address (e.g., user@domain.com)'])
+        writer.writerow(['# Phone format: include country code if international'])
+        
+        # Log the template download
+        self.log_action(
+            request=request,
+            action='DOWNLOAD_TEMPLATE',
+            model_name='EmployeeContactInformation',
+            record_id='template'
+        )
+        
+        return response
+    
+    @action(detail=False, methods=['post'])
+    def bulk_upload(self, request):
+        """Bulk upload contact information from CSV/Excel file"""
+        if 'file' not in request.FILES:
+            return Response({"error": "No file provided"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        company_id = request.query_params.get('company_id')
+        if not company_id:
+            return Response({'error': 'Company ID is required'}, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            company = Company.objects.get(pk=company_id)
+        except Company.DoesNotExist:
+            return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+        file = request.FILES['file']
+        
+        if not file.name.endswith(('.csv', '.xlsx', '.xls')):
+            return Response({"error": "File must be CSV or Excel format"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            # Read file based on format
+            if file.name.endswith('.csv'):
+                df = pd.read_csv(file)
+            else:
+                df = pd.read_excel(file)
+            
+            # Remove comment rows and empty rows
+            df = df[~df['employee_id'].astype(str).str.startswith('#')]
+            df = df.dropna(subset=['employee_id'])
+            
+            accessible_employees = EmployeeBasicInformation.objects.filter(
+                employee_company=company,
+                employee_status='Active'
+            )
+            
+            results = {
+                'total_rows': len(df),
+                'successful': 0,
+                'failed': 0,
+                'errors': []
+            }
+            
+            with transaction.atomic():
+                for index, row in df.iterrows():
+                    try:
+                        employee_id = str(row['employee_id']).strip()
+                        
+                        # Check if employee exists and is accessible
+                        try:
+                            employee = accessible_employees.get(employee_id=employee_id)
+                        except EmployeeBasicInformation.DoesNotExist:
+                            results['errors'].append(f"Row {index + 2}: Employee {employee_id} not found or not accessible")
+                            results['failed'] += 1
+                            continue
+                        
+                        # Validate required fields
+                        personal_contact = str(row.get('employee_personal_contact_no', '')).strip()
+                        personal_email = str(row.get('employee_personal_email', '')).strip()
+                        present_address = str(row.get('employee_present_address', '')).strip()
+                        permanent_address = str(row.get('employee_permanent_address', '')).strip()
+                        
+                        if not personal_contact:
+                            results['errors'].append(f"Row {index + 2}: Personal contact number is required for employee {employee_id}")
+                            results['failed'] += 1
+                            continue
+                        
+                        if not personal_email:
+                            results['errors'].append(f"Row {index + 2}: Personal email is required for employee {employee_id}")
+                            results['failed'] += 1
+                            continue
+                        
+                        if not present_address:
+                            results['errors'].append(f"Row {index + 2}: Present address is required for employee {employee_id}")
+                            results['failed'] += 1
+                            continue
+                        
+                        if not permanent_address:
+                            results['errors'].append(f"Row {index + 2}: Permanent address is required for employee {employee_id}")
+                            results['failed'] += 1
+                            continue
+                        
+                        # Validate email format
+                        import re
+                        email_pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+                        if not re.match(email_pattern, personal_email):
+                            results['errors'].append(f"Row {index + 2}: Invalid personal email format '{personal_email}' for employee {employee_id}")
+                            results['failed'] += 1
+                            continue
+                        
+                        # Validate office email if provided
+                        office_email = str(row.get('employee_office_email', '')).strip()
+                        if office_email and not re.match(email_pattern, office_email):
+                            results['errors'].append(f"Row {index + 2}: Invalid office email format '{office_email}' for employee {employee_id}")
+                            results['failed'] += 1
+                            continue
+                        
+                        # Get optional fields
+                        alternative_contact = str(row.get('employee_alternative_contact_no', '')).strip() or None
+                        office_contact = str(row.get('employee_office_contact_no', '')).strip() or None
+                        
+                        # Prepare contact data
+                        contact_data = {
+                            'employee_personal_contact_no': personal_contact,
+                            'employee_alternative_contact_no': alternative_contact,
+                            'employee_office_contact_no': office_contact,
+                            'employee_personal_email': personal_email,
+                            'employee_office_email': office_email if office_email else None,
+                            'employee_present_address': present_address,
+                            'employee_permanent_address': permanent_address
+                        }
+                        
+                        # Remove None values for optional fields
+                        contact_data = {k: v for k, v in contact_data.items() if v is not None}
+                        
+                        # Check if contact info already exists
+                        contact_info, created = EmployeeContactInformation.objects.get_or_create(
+                            employee_id=employee,
+                            defaults=contact_data
+                        )
+                        
+                        if not created:
+                            # Update existing record
+                            for key, value in contact_data.items():
+                                if key != 'employee_id':
+                                    setattr(contact_info, key, value)
+                            contact_info.save()
+                        
+                        results['successful'] += 1
+                        
+                    except Exception as e:
+                        results['errors'].append(f"Row {index + 2}: {str(e)}")
+                        results['failed'] += 1
+            
+            # Log the bulk upload action
+            self.log_action(
+                request=request,
+                action='BULK_UPLOAD',
+                model_name='EmployeeContactInformation',
+                record_id='bulk',
+                changes={
+                    'total_rows': results['total_rows'],
+                    'successful': results['successful'], 
+                    'failed': results['failed']
+                }
+            )
+            
+            return Response(results, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Error processing file: {str(e)}"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
 class EmployeeMedicalHistoryViewSet(AuditLogMixin, viewsets.ViewSet):
     """

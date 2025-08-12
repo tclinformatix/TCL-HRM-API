@@ -31,7 +31,7 @@ employee_basic_info_routes = [
     path('<str:pk>/update/', EmployeeBasicInformationViewSet.as_view({'put': 'update_employee'}), name='employee-update'),
     path('<str:pk>/delete/', EmployeeBasicInformationViewSet.as_view({'delete': 'delete_employee'}), name='employee-delete'),
     path('my-attendance-record/',EmployeeAttendanceRecordViewset.as_view({'get': 'my_attendance'}), name='my-attendance'),
-    path('download-attendance-report',EmployeeAttendanceRecordViewset.as_view({'get': 'download_report'}), name='download-report'),
+    path('download-attendance-report/',EmployeeAttendanceRecordViewset.as_view({'get': 'download_report'}), name='download-report'),
 ]
 
 # Employee Personal Information routes
@@ -79,6 +79,8 @@ employee_contact_info_routes = [
     path('create/', EmployeeContactInformationViewSet.as_view({'post': 'create_contact_info'}), name='employee-contact-create'),
     path('<str:pk>/update/', EmployeeContactInformationViewSet.as_view({'put': 'update_contact_info'}), name='employee-contact-update'),
     path('<str:pk>/delete/', EmployeeContactInformationViewSet.as_view({'delete': 'delete_contact_info'}), name='employee-contact-delete'),
+    path('contact-information-bulk-template-download/', EmployeeContactInformationViewSet.as_view({'get': 'download_template'}), name='download-template'),
+    path('contact-information-bulk-upload/', EmployeeContactInformationViewSet.as_view({'post': 'bulk_upload'}), name='bulk-upload'),
 ]
 
 # Employee Medical History routes
