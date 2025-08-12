@@ -6,7 +6,7 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated,AllowAny
-from django.db.models import Q
+from django.db.models import Q,Max
 from employee.models import EmployeeBasicInformation
 
 from .models import (
@@ -807,7 +807,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                         company_leave_policy=leave_request.leave_policy,
                                         signatory_location__isnull=True
                                     )
-                                highest_layer_num = all_layers.aggregate(models.Max('signatory_layer'))['signatory_layer__max']
+                                highest_layer_num = all_layers.aggregate(Max('signatory_layer'))['signatory_layer__max']
                                 is_final_layer = (next_layer_number == highest_layer_num)
                                 
                                 # Send notifications to ALL signatories in next layer
@@ -849,7 +849,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                             signatory_location__isnull=True
                                         )
                                     
-                                    highest_layer_num = all_layers.aggregate(models.Max('signatory_layer'))['signatory_layer__max']
+                                    highest_layer_num = all_layers.aggregate(Max('signatory_layer'))['signatory_layer__max']
                                     highest_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
                                         company_leave_policy=leave_request.leave_policy,
                                         signatory_location=employee_location,
