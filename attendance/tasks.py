@@ -98,7 +98,7 @@ def process_company_attendance(self, company_id: str, date: str = None):
         
         # Try to acquire lock
         if not cache.add(company_lock_key, True, timeout=1800):  # 30-minute lock
-            logger.warning(f"⏰ Another task is already processing attendance for {company.company_name} on {date}")
+            logger.warning(f"⏰ Another task is already processing attendance for {company.name} on {date}")
             
             # Retry logic for lock acquisition
             if self.request.retries < self.max_retries:
@@ -106,17 +106,17 @@ def process_company_attendance(self, company_id: str, date: str = None):
                 logger.info(f"🔄 Retrying in {retry_delay} seconds... (Attempt {self.request.retries + 1}/{self.max_retries + 1})")
                 raise self.retry(countdown=retry_delay)
             else:
-                logger.error(f"❌ Max retries reached for company {company.company_name} on {date}")
+                logger.error(f"❌ Max retries reached for company {company.name} on {date}")
                 return {
                     'success': False,
                     'error': f'Could not acquire processing lock after {self.max_retries} attempts',
                     'lock_failed': True,
-                    'company_name': company.company_name,
+                    'company_name': company.name,
                     'date': date
                 }
         
         try:
-            logger.info(f"🔒 Acquired processing lock for {company.company_name} on {date}")
+            logger.info(f"🔒 Acquired processing lock for {company.name} on {date}")
             
             # Initialize BioTime service and process attendance
             biotime_service = BiotimeService(company_id)
@@ -124,22 +124,22 @@ def process_company_attendance(self, company_id: str, date: str = None):
             
             # Add additional context to result
             result['processed'] = True
-            result['company_name'] = company.company_name
+            result['company_name'] = company.name
             result['date'] = date
             result['task_retries'] = self.request.retries
             
             if result.get('success'):
-                logger.info(f"✅ Successfully processed attendance for {company.company_name} on {date}")
+                logger.info(f"✅ Successfully processed attendance for {company.name} on {date}")
                 logger.info(f"📊 Processed: {result.get('processed_count', 0)}, Errors: {result.get('error_count', 0)}")
             else:
-                logger.error(f"❌ Failed to process attendance for {company.company_name}: {result.get('error')}")
+                logger.error(f"❌ Failed to process attendance for {company.name}: {result.get('error')}")
             
             return result
             
         finally:
             # Always release the lock
             cache.delete(company_lock_key)
-            logger.info(f"🔓 Released processing lock for {company.company_name} on {date}")
+            logger.info(f"🔓 Released processing lock for {company.name} on {date}")
         
     except Exception as e:
         logger.error(f"❌ Unexpected error processing attendance for company {company_id}: {str(e)}")
