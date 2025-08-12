@@ -409,39 +409,48 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
                 notification_service.send_to_user(employee_notification, employee.employee_id)
                 
-                # Get the created approval records
-                approval = LeaveRequestApproval.objects.filter(
-                    leave_request=leave_request
-                ).select_related('signatory__signatory', 'signatory__signatory_department', 'department_lead').order_by('pk').first()
-
                 # Send notifications to relevant approvers
-                    
-                if approval.signatory:
-                    # This is a signatory approval
-                    layer = approval.signatory
+                employee_location = leave_request.employee.employee_working_location
+                
+                # Get ALL signatories in first layer and notify them
+                first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+                    company_leave_policy=leave_request.leave_policy,
+                    signatory_location=employee_location
+                ).order_by('signatory_layer')
+
+                if not first_layer_signatories.exists():
+                    first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+                        company_leave_policy=leave_request.leave_policy,
+                        signatory_location__isnull=True
+                    ).order_by('signatory_layer')
+
+                # Get first layer number and notify ALL signatories in that layer
+                if first_layer_signatories.exists():
+                    first_layer_num = first_layer_signatories.first().signatory_layer
+                    first_layer_all = first_layer_signatories.filter(signatory_layer=first_layer_num)
                     
                     signatory_title = "New Leave Request for Approval"
-                    signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {layer.signatory_layer}."
+                    signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {first_layer_num}."
                     
                     if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                        link = 'http://localhost:3000/leave-management/leave-approval'
+                        signatory_link = 'http://localhost:3000/leave-management/leave-approval'
                     else:
-                        link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
+                        signatory_link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
                         
                     signatory_notification = notification_service.create_notification(
                         title=signatory_title,
-                        link=link,  
+                        link=signatory_link,  
                         description=signatory_description,
                         company=employee.employee_company
                     )
                     
-                    # Send to specific signatory if assigned
-                    if layer.signatory:
-                        notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
-                    elif layer.signatory_department:
-                        department_employees = layer.signatory_department.employees.all()
-                        for dept_employee in department_employees:
-                            notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
+                    for layer in first_layer_all:
+                        if layer.signatory and layer.signatory != leave_request.employee:
+                            notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
+                        elif layer.signatory_department:
+                            department_employees = layer.signatory_department.employees.all()
+                            for dept_employee in department_employees:
+                                notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
                 
                 # Log the create action
                 self.log_action(
@@ -681,20 +690,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 leave_request = approval.leave_request
                 employee = leave_request.employee
                 leave_dates = f"{leave_request.leave_start_date} to {leave_request.leave_end_date}"
-                
-                # Get all layers for this policy to determine workflow
-                all_layers = CompanyLeaveSignatoryLayer.objects.filter(
-                    company_leave_policy=leave_request.leave_policy
-                ).order_by('signatory_layer')
-                
-                # If no policy-specific layers, use company-wide layers
-                if not all_layers.exists():
-                    all_layers = CompanyLeaveSignatoryLayer.objects.filter(
-                        company_leave_policy__company=leave_request.leave_policy.company
-                    ).order_by('signatory_layer')
-                
-                highest_layer = all_layers.last() if all_layers.exists() else None
-                is_highest_layer = (highest_layer and approval.signatory == highest_layer) if approval.signatory else False
+                employee_location = employee.employee_working_location
                 
                 # Update approval status
                 approval.status = 'Approved'
@@ -706,14 +702,9 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 pending_approvals = all_approvals.filter(status='Pending')
                 all_approvals_complete = not pending_approvals.exists()
                 
-                # Debug information
-                print(f"DEBUG: {current_layer_info} approved by {approver_name}")
-                print(f"DEBUG: Total approvals: {all_approvals.count()}, Pending: {pending_approvals.count()}")
-                print(f"DEBUG: All approvals complete: {all_approvals_complete}")
-                print(f"DEBUG: Is highest layer: {is_highest_layer}")
-                
                 # Refresh to get updated status
                 leave_request.refresh_from_db()
+                
                 # Handle notifications based on ACTUAL approval completion
                 if all_approvals_complete:
                     # FINAL APPROVAL - Send success notification to employee
@@ -769,127 +760,135 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     # 2. Notify next approval layers
                     try:
-                        # Debug the layers first
-                        print(f"=== NOTIFICATION DEBUG ===")
-                        print(f"Current approver: {approver_type}")
-                        print(f"All signatory layers: {[layer.signatory_layer for layer in all_layers]}")
-                        print(f"Highest layer: {highest_layer.signatory_layer if highest_layer else 'None'}")
-                        
-                        # Find remaining pending approval layers - SEPARATE dept head and signatory approvals
                         pending_dept_approvals = pending_approvals.filter(department_lead__isnull=False)
                         pending_signatory_approvals = pending_approvals.filter(signatory__isnull=False)
                         
-                        print(f"Pending department approvals: {pending_dept_approvals.count()}")
-                        print(f"Pending signatory approvals: {pending_signatory_approvals.count()}")
-                        
                         if pending_approvals.exists():
-                            # Determine next approvers to notify
-                            next_approvers_to_notify = []
+                            next_layer_number = None
                             
-                            # If current approval was department head, notify first signatory layer
+                            # Find next layer to notify
                             if approval.department_lead:
-                                # Look for the first signatory layer (only among signatory approvals)
-                                first_signatory_approval = pending_signatory_approvals.order_by('signatory__signatory_layer').first()
-                                
-                                if first_signatory_approval:
-                                    next_approvers_to_notify.append(first_signatory_approval)
+                                # Department head approved, notify first signatory layer
+                                next_layer_approval = pending_signatory_approvals.order_by('signatory__signatory_layer').first()
+                                if next_layer_approval:
+                                    next_layer_number = next_layer_approval.signatory.signatory_layer
                             else:
-                                # Current approval was signatory, find next in sequence
+                                # Signatory approved, find next layer
                                 current_layer_num = approval.signatory.signatory_layer
-                                next_signatory_approval = pending_signatory_approvals.filter(
+                                next_layer_approvals = pending_signatory_approvals.filter(
                                     signatory__signatory_layer__gt=current_layer_num
-                                ).order_by('signatory__signatory_layer').first()
+                                ).order_by('signatory__signatory_layer')
                                 
-                                if next_signatory_approval:
-                                    next_approvers_to_notify.append(next_signatory_approval)
+                                if next_layer_approvals.exists():
+                                    next_layer_number = next_layer_approvals.first().signatory.signatory_layer
                             
-                            # Send notifications to next approvers
-                            for next_approval in next_approvers_to_notify:
-                                if next_approval.department_lead:
-                                    # This shouldn't happen in our current flow, but handle it
-                                    title = "Leave Approval Required - Department Head"
-                                    description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval as department head."
-                                    
-                                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                        link = 'http://localhost:3000/leave-management/leave-approval'
-                                    else:
-                                        link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
-                                    
-                                    notification = notification_service.create_notification(
-                                        title=title,
-                                        description=description,
-                                        link=link,
-                                        company=leave_request.employee.employee_company
+                            if next_layer_number:
+                                # Get ALL signatories in next layer
+                                next_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+                                    company_leave_policy=leave_request.leave_policy,
+                                    signatory_location=employee_location,
+                                    signatory_layer=next_layer_number
+                                )
+                                
+                                if not next_layer_signatories.exists():
+                                    next_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+                                        company_leave_policy=leave_request.leave_policy,
+                                        signatory_location__isnull=True,
+                                        signatory_layer=next_layer_number
                                     )
-                                    
-                                    notification_service.send_to_user(notification, next_approval.department_lead.employee_id)
-                                    print(f"Notification sent to department head {next_approval.department_lead.employee_id}")
-                                    
-                                elif next_approval.signatory:
-                                    next_layer = next_approval.signatory
-                                    
-                                    # Check if this is the highest/final layer
-                                    if highest_layer and next_layer == highest_layer:
-                                        title = "Leave Approval Required - Final Approval"
-                                        description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your final approval at layer {next_layer.signatory_layer}."
-                                        print("Sending final approval notification to highest layer")
-                                    else:
-                                        title = "Leave Approval Required - Your Turn"
-                                        description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your approval at layer {next_layer.signatory_layer}."
-                                        print(f"Sending approval notification to layer {next_layer.signatory_layer}")
-
-                                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                        link = 'http://localhost:3000/leave-management/leave-approval'
-                                    else:
-                                        link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
-                                    
-                                    notification = notification_service.create_notification(
-                                        title=title,
-                                        description=description,
-                                        link=link,
-                                        company=leave_request.employee.employee_company
+                                
+                                # Check if this is highest layer
+                                all_layers = CompanyLeaveSignatoryLayer.objects.filter(
+                                    company_leave_policy=leave_request.leave_policy,
+                                    signatory_location=employee_location
+                                )
+                                if not all_layers.exists():
+                                    all_layers = CompanyLeaveSignatoryLayer.objects.filter(
+                                        company_leave_policy=leave_request.leave_policy,
+                                        signatory_location__isnull=True
                                     )
-                                    
-                                    # Send to specific signatory or department
-                                    if next_layer.signatory:
-                                        notification_service.send_to_user(notification, next_layer.signatory.employee_id)
-                                        print(f"Notification sent to signatory {next_layer.signatory.employee_id} at layer {next_layer.signatory_layer}")
-                                    elif next_layer.signatory_department:
-                                        department_employees = next_layer.signatory_department.employees.all()
+                                highest_layer_num = all_layers.aggregate(models.Max('signatory_layer'))['signatory_layer__max']
+                                is_final_layer = (next_layer_number == highest_layer_num)
+                                
+                                # Send notifications to ALL signatories in next layer
+                                title = "Leave Approval Required - Final Approval" if is_final_layer else "Leave Approval Required - Your Turn"
+                                description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your approval at layer {next_layer_number}."
+                                
+                                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                                    notification_link = 'http://localhost:3000/leave-management/leave-approval'
+                                else:
+                                    notification_link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
+                                
+                                notification = notification_service.create_notification(
+                                    title=title,
+                                    description=description,
+                                    link=notification_link,
+                                    company=leave_request.employee.employee_company
+                                )
+                                
+                                for layer in next_layer_signatories:
+                                    if layer.signatory:
+                                        notification_service.send_to_user(notification, layer.signatory.employee_id)
+                                        print(f"Notification sent to signatory {layer.signatory.employee_id} at layer {layer.signatory_layer}")
+                                    elif layer.signatory_department:
+                                        department_employees = layer.signatory_department.employees.all()
                                         for dept_employee in department_employees:
                                             notification_service.send_to_user(notification, dept_employee.employee_id)
-                                        print(f"Notification sent to {len(department_employees)} employees in department {next_layer.signatory_department.name}")
+                                        print(f"Notification sent to {len(department_employees)} employees in department {layer.signatory_department.name}")
                             
-                            # If there are multiple remaining signatory layers, notify highest layer about override capability
-                            if pending_signatory_approvals.count() > 1 and highest_layer:
+                            # Notify highest layer about override capability if there are multiple pending layers
+                            if pending_signatory_approvals.count() > 1:
                                 try:
+                                    all_layers = CompanyLeaveSignatoryLayer.objects.filter(
+                                        company_leave_policy=leave_request.leave_policy,
+                                        signatory_location=employee_location
+                                    )
+                                    if not all_layers.exists():
+                                        all_layers = CompanyLeaveSignatoryLayer.objects.filter(
+                                            company_leave_policy=leave_request.leave_policy,
+                                            signatory_location__isnull=True
+                                        )
+                                    
+                                    highest_layer_num = all_layers.aggregate(models.Max('signatory_layer'))['signatory_layer__max']
+                                    highest_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+                                        company_leave_policy=leave_request.leave_policy,
+                                        signatory_location=employee_location,
+                                        signatory_layer=highest_layer_num
+                                    )
+                                    
+                                    if not highest_layer_signatories.exists():
+                                        highest_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+                                            company_leave_policy=leave_request.leave_policy,
+                                            signatory_location__isnull=True,
+                                            signatory_layer=highest_layer_num
+                                        )
+                                    
                                     override_title = "Leave Approval Available - Override Capability"
                                     override_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is progressing through approvals. As the highest-level approver, you can review and approve this request at any time to override the sequential workflow."
                                     
                                     if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                        link = 'http://localhost:3000/leave-management/leave-approval'
+                                        override_link = 'http://localhost:3000/leave-management/leave-approval'
                                     else:
-                                        link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
+                                        override_link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
                                     
                                     override_notification = notification_service.create_notification(
                                         title=override_title,
                                         description=override_description,
-                                        link=link,
+                                        link=override_link,
                                         company=leave_request.employee.employee_company
                                     )
                                     
-                                    if highest_layer.signatory:
-                                        notification_service.send_to_user(override_notification, highest_layer.signatory.employee_id)
-                                        print(f"Override notification sent to highest layer signatory {highest_layer.signatory.employee_id}")
-                                    elif highest_layer.signatory_department:
-                                        department_employees = highest_layer.signatory_department.employees.all()
-                                        for dept_employee in department_employees:
-                                            notification_service.send_to_user(override_notification, dept_employee.employee_id)
-                                        print(f"Override notification sent to highest layer department {highest_layer.signatory_department.name}")
+                                    for layer in highest_layer_signatories:
+                                        if layer.signatory:
+                                            notification_service.send_to_user(override_notification, layer.signatory.employee_id)
+                                            print(f"Override notification sent to highest layer signatory {layer.signatory.employee_id}")
+                                        elif layer.signatory_department:
+                                            department_employees = layer.signatory_department.employees.all()
+                                            for dept_employee in department_employees:
+                                                notification_service.send_to_user(override_notification, dept_employee.employee_id)
+                                            print(f"Override notification sent to highest layer department {layer.signatory_department.name}")
                                 except Exception as e:
                                     print(f"Error sending override notification: {str(e)}")
-                        else:
-                            print("No remaining pending approvals found")
                             
                     except Exception as e:
                         print(f"Error notifying next approval layers: {str(e)}")
@@ -1405,58 +1404,68 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     )
                     notification_service.send_to_user(employee_notification, employee.employee_id)
                     
-                    # Get the created approval records
-                    approval = LeaveRequestApproval.objects.filter(
-                        leave_request=leave_request
-                    ).select_related('signatory__signatory', 'signatory__signatory_department', 'department_lead').order_by('pk').first()
-
                     # Send notifications to relevant approvers
-
-                    if approval.department_lead:
-                        # This is a department head approval
-                        dept_head_title = "Department Leave Request for Approval"
-                        dept_head_description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_first_name} {leave_request.employee.employee_last_name}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval as department head."
-                        
-                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                            link = 'http://localhost:3000/leave-management/leave-approval'
-                        else:
-                            link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
+                    employee_location = leave_request.employee.employee_working_location
+                    
+                    # Notify department head if required
+                    if leave_request.leave_policy.is_department_lead_first_signatory:
+                        department_head = leave_request.get_department_head()
+                        if department_head and department_head != leave_request.employee:
+                            dept_head_title = "Department Leave Request for Approval"
+                            dept_head_description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_first_name} {leave_request.employee.employee_last_name}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval as department head."
                             
-                        dept_head_notification = notification_service.create_notification(
-                            title=dept_head_title,
-                            link=link,  
-                            description=dept_head_description,
-                            company=employee.employee_company
-                        )
-                        
-                        notification_service.send_to_user(dept_head_notification, approval.department_lead.employee_id)
-                        
-                    elif approval.signatory:
-                        # This is a signatory approval
-                        layer = approval.signatory
+                            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                                dept_link = 'http://localhost:3000/leave-management/leave-approval'
+                            else:
+                                dept_link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
+                                
+                            dept_head_notification = notification_service.create_notification(
+                                title=dept_head_title,
+                                link=dept_link,  
+                                description=dept_head_description,
+                                company=employee.employee_company
+                            )
+                            notification_service.send_to_user(dept_head_notification, department_head.employee_id)
+                    
+                    # Get ALL signatories in first layer and notify them
+                    first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+                        company_leave_policy=leave_request.leave_policy,
+                        signatory_location=employee_location
+                    ).order_by('signatory_layer')
+
+                    if not first_layer_signatories.exists():
+                        first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+                            company_leave_policy=leave_request.leave_policy,
+                            signatory_location__isnull=True
+                        ).order_by('signatory_layer')
+
+                    # Get first layer number and notify ALL signatories in that layer
+                    if first_layer_signatories.exists():
+                        first_layer_num = first_layer_signatories.first().signatory_layer
+                        first_layer_all = first_layer_signatories.filter(signatory_layer=first_layer_num)
                         
                         signatory_title = "New Leave Request for Approval"
-                        signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {layer.signatory_layer}."
+                        signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {first_layer_num}."
                         
                         if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                            link = 'http://localhost:3000/leave-management/leave-approval'
+                            signatory_link = 'http://localhost:3000/leave-management/leave-approval'
                         else:
-                            link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
+                            signatory_link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
                             
                         signatory_notification = notification_service.create_notification(
                             title=signatory_title,
-                            link=link,  
+                            link=signatory_link,  
                             description=signatory_description,
                             company=employee.employee_company
                         )
                         
-                        # Send to specific signatory if assigned
-                        if layer.signatory:
-                            notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
-                        elif layer.signatory_department:
-                            department_employees = layer.signatory_department.employees.all()
-                            for dept_employee in department_employees:
-                                notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
+                        for layer in first_layer_all:
+                            if layer.signatory and layer.signatory != leave_request.employee:
+                                notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
+                            elif layer.signatory_department:
+                                department_employees = layer.signatory_department.employees.all()
+                                for dept_employee in department_employees:
+                                    notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
                 
                     # Log the create action
                     self.log_action(
