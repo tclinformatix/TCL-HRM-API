@@ -31,7 +31,7 @@ employee_basic_info_routes = [
     path('<str:pk>/update/', EmployeeBasicInformationViewSet.as_view({'put': 'update_employee'}), name='employee-update'),
     path('<str:pk>/delete/', EmployeeBasicInformationViewSet.as_view({'delete': 'delete_employee'}), name='employee-delete'),
     path('my-attendance-record/',EmployeeAttendanceRecordViewset.as_view({'get': 'my_attendance'}), name='my-attendance'),
-    path('download-attendance-report',EmployeeAttendanceRecordViewset.as_view({'get': 'download_report'}), name='download-report'),
+    path('download-attendance-report/',EmployeeAttendanceRecordViewset.as_view({'get': 'download_report'}), name='download-report'),
 ]
 
 # Employee Personal Information routes
