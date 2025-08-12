@@ -227,44 +227,43 @@ class BiotimeService:
         # Process each employee's punches
         with transaction.atomic():
             for emp_code, punches in employee_punches.items():
-                try:
+                lock_key = f"att-processing-{employee.employee_id}-{attendance_date}"
+                with cache.lock(lock_key, timeout=300, blocking_timeout=10):
                     try:
-                        employee = self._find_employee_by_numeric_id(emp_code)
-                        all_company_employees.exclude(employee_id=employee.employee_id)
-                        if not employee:
-                            raise EmployeeBasicInformation.DoesNotExist()
-                    except EmployeeBasicInformation.DoesNotExist:
-                        self.logger.warning(f"Employee {emp_code} not found in database")
-                        errors.append({
-                            'employee_id': emp_code,
-                            'error': 'Employee not found in database'
-                        })
-                        error_count += 1
-                        continue
+                        try:
+                            employee = self._find_employee_by_numeric_id(emp_code)
+                            all_company_employees.exclude(employee_id=employee.employee_id)
+                            if not employee:
+                                raise EmployeeBasicInformation.DoesNotExist()
+                        except EmployeeBasicInformation.DoesNotExist:
+                            self.logger.warning(f"Employee {emp_code} not found in database")
+                            errors.append({
+                                'employee_id': emp_code,
+                                'error': 'Employee not found in database'
+                            })
+                            error_count += 1
+                            continue
 
-                    existing_record = AttendanceRecord.objects.filter(
-                        employee=employee,
-                        date=attendance_date,
-                        is_locked=True
-                    ).first()
+                        existing_record = AttendanceRecord.objects.filter(
+                            employee=employee,
+                            date=attendance_date,
+                            is_locked=True
+                        ).first()
 
-                    if existing_record:
-                        self.logger.warning(f"Attendance Date: {attendance_date} is locked. Cannot change now")
-                        errors.append({
-                            'employee_id': emp_code,
-                            'error': f'Attendance Date: {attendance_date} is locked. Cannot change now'
-                        })
-                        print(f'Attendance Date: {attendance_date} is locked. Cannot change now')
-                        error_count += 1
-                        continue
-                    
-                    # Filter by company if specified
-                    if company_id and str(employee.employee_company.pk) != str(company_id):
-                        continue
-
-                    lock_key = f"att-processing-{employee.employee_id}-{attendance_date}"
-                    with cache.lock(lock_key, timeout=300, blocking_timeout=10):
-                    
+                        if existing_record:
+                            self.logger.warning(f"Attendance Date: {attendance_date} is locked. Cannot change now")
+                            errors.append({
+                                'employee_id': emp_code,
+                                'error': f'Attendance Date: {attendance_date} is locked. Cannot change now'
+                            })
+                            print(f'Attendance Date: {attendance_date} is locked. Cannot change now')
+                            error_count += 1
+                            continue
+                        
+                        # Filter by company if specified
+                        if company_id and str(employee.employee_company.pk) != str(company_id):
+                            continue
+                
                         # Sort punches by time
                         sorted_punches = sorted(punches, key=lambda x: x['punch_time'])
                         
@@ -572,13 +571,13 @@ class BiotimeService:
                             self.logger.error(f"Race condition could not be resolved for {emp_code} on {attendance_date}")
                             raise
 
-                except Exception as e:
-                    self.logger.error(f"Error processing attendance for {emp_code}: {str(e)}")
-                    errors.append({
-                        'employee_id': emp_code,
-                        'error': str(e)
-                    })
-                    error_count += 1
+                    except Exception as e:
+                        self.logger.error(f"Error processing attendance for {emp_code}: {str(e)}")
+                        errors.append({
+                            'employee_id': emp_code,
+                            'error': str(e)
+                        })
+                        error_count += 1
 
             #marking others as absent for the company employees if not holiday
             if not is_holiday:
