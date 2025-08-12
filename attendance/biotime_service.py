@@ -10,11 +10,13 @@ import time
 from .models import AttendanceRecord, AttendanceSettings, WorkShift,BioTime
 from employee.models import EmployeeBasicInformation, EmployeeWorkSchedule
 from business_company.models import Company,Holiday
-import os
+import os,pytz
 from .serializers import AttendanceRecordSerializer
 from service_leave_management.models import LeaveRequest
 from service_payroll.models import OvertimeRecord,OvertimeType,PayPeriod
 from django.core.cache import cache
+import warnings
+warnings.filterwarnings('ignore', message='.*naive datetime.*')
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -261,6 +263,11 @@ class BiotimeService:
                     # Filter by company if specified
                     if company_id and str(employee.employee_company.pk) != str(company_id):
                         continue
+
+                    lock_key = f"att-processing-{employee.employee_id}-{attendance_date}"
+                    if not cache.add(lock_key, True, timeout=300):  # 5-minute lock
+                        self.logger.warning(f"Skipping {emp_code} on {attendance_date} - already being processed")
+                        continue
                     
                     # Sort punches by time
                     sorted_punches = sorted(punches, key=lambda x: x['punch_time'])
@@ -330,8 +337,7 @@ class BiotimeService:
 
                         print(check_ins)
                         print(check_outs)
-                        check_in_time = ''
-                        check_out_time = ''
+                        
                         check_in_time = check_ins[0] if check_ins else None
                         
                         # Determine attendance status based on work shift
