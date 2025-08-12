@@ -26,7 +26,7 @@ def sent_email_test():
     )
 
 @shared_task(bind=True, max_retries=2, default_retry_delay=300)  # 5 minute retry delay
-def process_company_attendance2(self, company_id: str, date: str = None):
+def process_company_attendance(self, company_id: str, date: str = None):
     """
     Process attendance for a specific company on a given date with distributed locking.
     If no date is provided, uses today's date.
@@ -165,7 +165,7 @@ def process_company_attendance2(self, company_id: str, date: str = None):
         }
     
 @shared_task
-def process_company_attendance(company_id: str, date: str = None):
+def process_company_attendance2(company_id: str, date: str = None):
     """
     Process attendance for a specific company on a given date.
     If no date is provided, uses today's date.
