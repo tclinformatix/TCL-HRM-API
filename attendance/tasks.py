@@ -26,7 +26,7 @@ def sent_email_test():
     )
 
 @shared_task(bind=True, max_retries=2, default_retry_delay=300)  # 5 minute retry delay
-def process_company_attendance(self, company_id: str, date: str = None):
+def process_company_attendance2(self, company_id: str, date: str = None):
     """
     Process attendance for a specific company on a given date with distributed locking.
     If no date is provided, uses today's date.
@@ -163,8 +163,9 @@ def process_company_attendance(self, company_id: str, date: str = None):
             'date': date,
             'task_retries': self.request.retries
         }
-
-def process_company_attendance2(company_id: str, date: str = None):
+    
+@shared_task
+def process_company_attendance(company_id: str, date: str = None):
     """
     Process attendance for a specific company on a given date.
     If no date is provided, uses today's date.
@@ -233,12 +234,12 @@ def process_company_attendance2(company_id: str, date: str = None):
         logger.info(f"Completed attendance processing for company {company.name}: {result}")
         result['processed'] = True
 
-        # email_status, email_message, log_id = email_service.send_email(
-        #         to_emails=[''],
-        #         subject="HRM CELERY - FINISHED RUNNING ATASK PROCESS COMPANY ATTENDANCE",
-        #         text_content=f"FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE for HRM, company id = {company_id}",
-        #         purpose='auth'
-        #     )
+        email_status, email_message, log_id = email_service.send_email(
+                to_emails=['sahamimsak@gmail.com'],
+                subject="HRM CELERY - FINISHED RUNNING ATASK PROCESS COMPANY ATTENDANCE",
+                text_content=f"FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE for HRM, company id = {company_id}",
+                purpose='auth'
+            )
         print("FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE\n\n")
         return result
         
