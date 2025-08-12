@@ -420,6 +420,10 @@ payroll_run_routes = [
     # Bulk operations
     path('bulk-action/', PayrollRunViewSet.as_view({'post': 'bulk_action'}), name='payroll-run-bulk-action'),
     path('export-payroll/',PayrollRunViewSet.as_view({'get':'export_payroll_run'}),name='export_payroll_run'),
+    path('export-main-report/',PayrollRunViewSet.as_view({'get':'export_main_report'}),name='export-main-report'),
+    path('export-location-reports/',PayrollRunViewSet.as_view({'get':'export_location_reports'}),name='export-location-reports'),
+    path('get-tax-report-by-location/',PayrollRunViewSet.as_view({'get':'get_tax_report_by_location'}),name='get-tax-report-by-location'),
+    path('compare-payroll-runs/',PayrollRunViewSet.as_view({'get':'compare_payroll_runs'}),name='compare-payroll-runs'),
 ]
 
 # PayrollRecord routes
