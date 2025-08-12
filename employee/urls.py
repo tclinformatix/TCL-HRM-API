@@ -79,6 +79,8 @@ employee_contact_info_routes = [
     path('create/', EmployeeContactInformationViewSet.as_view({'post': 'create_contact_info'}), name='employee-contact-create'),
     path('<str:pk>/update/', EmployeeContactInformationViewSet.as_view({'put': 'update_contact_info'}), name='employee-contact-update'),
     path('<str:pk>/delete/', EmployeeContactInformationViewSet.as_view({'delete': 'delete_contact_info'}), name='employee-contact-delete'),
+    path('contact-information-bulk-template-download/', EmployeeContactInformationViewSet.as_view({'get': 'download_template'}), name='download-template'),
+    path('contact-information-bulk-upload/', EmployeeContactInformationViewSet.as_view({'post': 'bulk_upload'}), name='bulk-upload'),
 ]
 
 # Employee Medical History routes
