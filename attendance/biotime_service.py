@@ -335,7 +335,8 @@ class BiotimeService:
 
                         print(check_ins)
                         print(check_outs)
-                        
+                        check_in_time = ''
+                        check_out_time = ''
                         check_in_time = check_ins[0] if check_ins else None
                         
                         # Determine attendance status based on work shift
@@ -381,6 +382,7 @@ class BiotimeService:
                                     else:
                                         # No checkout found between check-ins, skip this session
                                         print(f"Session {i+1}: CheckIn {session_in.strftime('%H:%M:%S')} -> No valid checkout found between check-ins, skipping session")
+                                        cache.delete(lock_key)
                                         continue
                                         
                                 else:
@@ -405,6 +407,7 @@ class BiotimeService:
                                                 print(f"Last Session: CheckIn {session_in.strftime('%H:%M:%S')} -> Using determined checkout {session_out.strftime('%H:%M:%S')}")
                                             else:
                                                 print(f"Last Session: CheckIn {session_in.strftime('%H:%M:%S')} -> No checkout available, skipping session")
+                                                cache.delete(lock_key)
                                                 continue
                                 
                                 if session_out and session_out > session_in:
@@ -565,6 +568,7 @@ class BiotimeService:
                                 )
                                 created = True
 
+                        cache.delete(lock_key)
                         attendance_record_serilizer = AttendanceRecordSerializer(attendance_record).data
                         processed_count += 1
                         self.logger.info(f"{'Created' if created else 'Updated'} attendance for {emp_code}")
@@ -572,6 +576,7 @@ class BiotimeService:
                     except IntegrityError:
                         # You can log it here or raise to be caught by Celery for retry
                         self.logger.error(f"Race condition could not be resolved for {emp_code} on {attendance_date}")
+                        cache.delete(lock_key)
                         raise
 
                 except Exception as e:
@@ -580,6 +585,7 @@ class BiotimeService:
                         'employee_id': emp_code,
                         'error': str(e)
                     })
+                    cache.delete(lock_key)
                     error_count += 1
 
             #marking others as absent for the company employees if not holiday
