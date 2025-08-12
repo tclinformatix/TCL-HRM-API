@@ -59,6 +59,15 @@ class CompanyLeaveSignatoryLayer(models.Model):
                 "Signatory layer must be more than 0"
             )
         
+        if CompanyLeaveSignatoryLayer.objects.filter(
+            company_leave_policy=self.company_leave_policy,
+            signatory_layer=self.signatory_layer,
+            signatory_location=self.signatory_location
+        ).exclude(pk=self.pk).exists():
+            raise ValidationError(
+                f"A signatory layer with number {self.signatory_layer} already exists for this policy and location."
+            )
+        
     def save(self, *args, **kwargs):
         self.clean()
         super().save(*args, **kwargs)
