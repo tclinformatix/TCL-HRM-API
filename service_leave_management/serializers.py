@@ -22,9 +22,9 @@ class CompanyLeaveSignatoryLayerSerializer(serializers.ModelSerializer):
     
     class Meta:
         model = CompanyLeaveSignatoryLayer
-        fields = '__all__'
-        read_only_fields = ('created_at', 'updated_at')
-    
+        fields = ['company_leave_policy','signatory_layer','signatory_location','signatory_department',
+                  'signatory','created_at','updated_at','signatory_name','signatory_department_name','signatory_location_name']
+   
     def get_signatory_name(self, obj):
         if obj.signatory:
             return f"{obj.signatory.employee_first_name} {obj.signatory.employee_last_name}".strip()
