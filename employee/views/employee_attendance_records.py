@@ -275,7 +275,7 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
         # Get query parameters
         period = request.query_params.get('period')
         reference_date = request.query_params.get('date')
-        file_format = request.query_params.get('format', '').lower()
+        file_type = request.query_params.get('format', '').lower()
         
         if not period:
             return Response(
@@ -283,7 +283,7 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
-        if file_format not in ['excel', 'csv', 'pdf']:
+        if file_type not in ['excel', 'csv', 'pdf']:
             return Response(
                 {'error': 'Format parameter is required (excel, csv, pdf)'}, 
                 status=status.HTTP_400_BAD_REQUEST
@@ -305,11 +305,11 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             # Generate filename
             filename = f"attendance_report_{employee.employee_id}_{period}_{start_date}_to_{end_date}"
             
-            if file_format == 'excel':
+            if file_type == 'excel':
                 return self._generate_excel_report(attendance_records, summary, employee, period, start_date, end_date, filename)
-            elif file_format == 'csv':
+            elif file_type == 'csv':
                 return self._generate_csv_report(attendance_records, summary, employee, period, start_date, end_date, filename)
-            elif file_format == 'pdf':
+            elif file_type == 'pdf':
                 return self._generate_pdf_report(attendance_records, summary, employee, period, start_date, end_date, filename)
                 
         except ValidationError as e:
