@@ -275,7 +275,7 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
         # Get query parameters
         period = request.query_params.get('period')
         reference_date = request.query_params.get('date')
-        file_type = request.query_params.get('file_type', '').lower()
+        file_type = request.query_params.get('format', '').lower()
         
         if not period:
             return Response(
