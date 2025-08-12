@@ -235,10 +235,10 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             return Response({'error': f'An error occurred: {str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @action(detail=False, methods=['get'])
-    def download_report(self, request):
+    def attendance_report_download(self, request):
         """
         Download attendance report in various formats
-        
+    
         Query Parameters:
         - period: daily, weekly, monthly, yearly (required)
         - date: YYYY-MM-DD format (optional, defaults to today)
