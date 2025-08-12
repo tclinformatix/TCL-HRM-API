@@ -46,8 +46,8 @@ def process_company_attendance(self, company_id: str, date: str = None):
         try:
             attendance_settings = AttendanceSettings.objects.get(company=company)
         except AttendanceSettings.DoesNotExist:
-            logger.error(f"❌ No attendance settings found for company {company.company_name}")
-            return {'success': False, 'error': f'No attendance settings for company {company.company_name}'}
+            logger.error(f"❌ No attendance settings found for company {company.name}")
+            return {'success': False, 'error': f'No attendance settings for company {company.name}'}
         
         # Use provided date or today
         if not date:
@@ -61,36 +61,36 @@ def process_company_attendance(self, company_id: str, date: str = None):
         
         # Check if the date is a holiday
         if Holiday.is_date_off(company, check_date):
-            logger.info(f"🏖️ {date} is a holiday for company {company.company_name}")
+            logger.info(f"🏖️ {date} is a holiday for company {company.name}")
             return {
                 'success': True,
                 'message': f'{date} is a holiday',
                 'holiday': True,
                 'processed': False,
-                'company_name': company.company_name
+                'company_name': company.name
             }
         
         # Check if today is a working day
         weekday = check_date.strftime('%A').lower()
         if weekday not in attendance_settings.working_days:
-            logger.info(f"📅 {date} is not a working day for company {company.company_name}")
+            logger.info(f"📅 {date} is not a working day for company {company.name}")
             return {
                 'success': True,
                 'message': f'{date} is not a working day',
                 'working_days': list(attendance_settings.working_days),
                 'processed': False,
-                'company_name': company.company_name
+                'company_name': company.name
             }
         
         # Check if biometric tracking is enabled
         if 'biometric' not in attendance_settings.tracking_methods:
-            logger.info(f"📱 Biometric tracking not enabled for company {company.company_name}")
+            logger.info(f"📱 Biometric tracking not enabled for company {company.name}")
             return {
                 'success': True,
                 'message': 'Biometric tracking not enabled',
                 'tracking_methods': list(attendance_settings.tracking_methods),
                 'processed': False,
-                'company_name': company.company_name
+                'company_name': company.name
             }
         
         # 🔒 COMPANY-LEVEL LOCK: Prevent parallel processing for same company-date
