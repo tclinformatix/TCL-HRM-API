@@ -227,357 +227,360 @@ class BiotimeService:
         # Process each employee's punches
         with transaction.atomic():
             for emp_code, punches in employee_punches.items():
-                lock_key = f"att-processing-{emp_code}-{attendance_date}"
-                with cache.lock(lock_key, timeout=300, blocking_timeout=10):
+                try:
                     try:
-                        try:
-                            employee = self._find_employee_by_numeric_id(emp_code)
-                            all_company_employees.exclude(employee_id=employee.employee_id)
-                            if not employee:
-                                raise EmployeeBasicInformation.DoesNotExist()
-                        except EmployeeBasicInformation.DoesNotExist:
-                            self.logger.warning(f"Employee {emp_code} not found in database")
-                            errors.append({
-                                'employee_id': emp_code,
-                                'error': 'Employee not found in database'
-                            })
-                            error_count += 1
-                            continue
-
-                        existing_record = AttendanceRecord.objects.filter(
-                            employee=employee,
-                            date=attendance_date,
-                            is_locked=True
-                        ).first()
-
-                        if existing_record:
-                            self.logger.warning(f"Attendance Date: {attendance_date} is locked. Cannot change now")
-                            errors.append({
-                                'employee_id': emp_code,
-                                'error': f'Attendance Date: {attendance_date} is locked. Cannot change now'
-                            })
-                            print(f'Attendance Date: {attendance_date} is locked. Cannot change now')
-                            error_count += 1
-                            continue
-                        
-                        # Filter by company if specified
-                        if company_id and str(employee.employee_company.pk) != str(company_id):
-                            continue
-                        
-                        # Sort punches by time
-                        sorted_punches = sorted(punches, key=lambda x: x['punch_time'])
-                        
-                        # Get work schedule and shift information
-                        work_schedule = EmployeeWorkSchedule.objects.filter(
-                            employee=employee,
-                            is_current=True,
-                            effective_from__lte=attendance_date,
-                            effective_to__gte=attendance_date
-                        ).first()
-
-                        # Determine work shift times
-                        if work_schedule and work_schedule.workshift:
-                            work_shift = work_schedule.workshift
-                            shift_start_time = work_shift.start_time
-                            shift_end_time = work_shift.end_time
-                            is_night_shift = work_shift.is_night_shift
-                            grace_period_minutes = work_shift.grace_period_minutes
-                            break_duration_minutes = work_shift.break_duration_minutes
-                        else:
-                            # Default work shift (10AM - 6PM)
-                            shift_start_time = datetime.time(10, 0)
-                            shift_end_time = datetime.time(18, 0)
-                            is_night_shift = False
-                            grace_period_minutes = 15  # Default grace period
-                            break_duration_minutes = 60  # Default break duration
-
-                        # Create shift datetime objects for the attendance date
-                        shift_start_datetime = timezone.make_aware(datetime.datetime.combine(attendance_date, shift_start_time))
-                        shift_end_datetime = timezone.make_aware(datetime.datetime.combine(attendance_date, shift_end_time))
-                        
-                        # Handle night shifts that cross midnight
-                        if is_night_shift and shift_end_time <= shift_start_time:
-                            shift_end_datetime = shift_end_datetime + datetime.timedelta(days=1)
-                        
-                        # Calculate grace time
-                        grace_time = shift_start_datetime + datetime.timedelta(minutes=grace_period_minutes)
-                        
-                        
-                        if strict_attendance:
-                            # STRICT ATTENDANCE MODE - Handle multiple check-ins/outs with sessions
-                            check_ins = []
-                            check_outs = []
-
-                            # Assume odd punches are IN, even punches are OUT
-                            for i, punch in enumerate(sorted_punches):
-                                punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
-                                print(punch_time)
-                                if timezone.is_naive(punch_time):
-                                    punch_time = timezone.make_aware(punch_time)
-
-                                punch_state = int(punch.get('punch_state', None))
-                                print(punch_state)
-        
-                                if punch_state == 0:  #CHECK IN
-                                    if not check_ins or (punch_time - check_ins[-1]).total_seconds() >= 60:
-                                        check_ins.append(punch_time)
-                                    else:
-                                        print(f"Skipping duplicate check-in at {punch_time.strftime('%H:%M:%S')} - too close to previous check-in")
-                                        
-                                elif punch_state == 1:  # Check OUT
-                                    if not check_outs or (punch_time - check_outs[-1]).total_seconds() >= 60:
-                                        check_outs.append(punch_time)
-                                    else:
-                                        print(f"Skipping duplicate check-out at {punch_time.strftime('%H:%M:%S')} - too close to previous check-out")
-
-                            print(check_ins)
-                            print(check_outs)
-                            
-                            check_in_time = check_ins[0] if check_ins else None
-                            
-                            # Determine attendance status based on work shift
-                            status = self.determine_attendance_status_with_shift(
-                                employee, attendance_date, check_in_time, shift_start_datetime, 
-                                grace_time, is_holiday, work_schedule.workshift if work_schedule else None
-                            ) if check_in_time else ('holiday' if is_holiday else 'absent')
-
-                            on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=date, leave_end_date__gte=date, status='Approved').exists()
-                            if on_leave:
-                                status = 'on leave'
-
-                            check_out_time = None
-                            if check_in_time:
-                                # Determine the final checkout time
-                                if len(check_outs) > 0:
-                                    check_out_time = check_outs[-1]  # Use the last checkout
-                                else:
-                                    # No checkout punches found - handle missing checkout
-                                    check_out_time = self.determine_missing_checkout_time(
-                                        attendance_date, current_date, current_time, 
-                                        shift_end_datetime, check_in_time
-                                    )
-
-                            total_working_minutes = 0
-                            work_sessions = []
-
-                            # Calculate work sessions with new pairing logic
-                            if check_out_time is not None or (attendance_date == current_date and check_in_time):
-                                for i in range(len(check_ins)):
-                                    session_in = check_ins[i]
-                                    session_out = None
-                                    
-                                    if i < len(check_ins) - 1:  # Not the last check-in
-                                        # Find checkout times between this check-in and the next check-in
-                                        next_checkin = check_ins[i + 1]
-                                        valid_checkouts = [co for co in check_outs if session_in < co < next_checkin]
-                                        
-                                        if valid_checkouts:
-                                            # Use the latest checkout between the two check-ins
-                                            session_out = min(valid_checkouts)
-                                            print(f"Session {i+1}: CheckIn {session_in.strftime('%H:%M:%S')} -> CheckOut {session_out.strftime('%H:%M:%S')} (latest among {len(valid_checkouts)} checkouts)")
-                                        else:
-                                            # No checkout found between check-ins, skip this session
-                                            print(f"Session {i+1}: CheckIn {session_in.strftime('%H:%M:%S')} -> No valid checkout found between check-ins, skipping session")
-                                            continue
-                                            
-                                    else:
-                                        # This is the last check-in
-                                        # Find checkouts after this check-in
-                                        valid_checkouts = [co for co in check_outs if co > session_in]
-                                        
-                                        if valid_checkouts:
-                                            # Use the last checkout available
-                                            session_out = max(valid_checkouts)
-                                            print(f"Last Session: CheckIn {session_in.strftime('%H:%M:%S')} -> CheckOut {session_out.strftime('%H:%M:%S')} (last available checkout)")
-                                        else:
-                                            # No checkout found, handle based on attendance date
-                                            if attendance_date == current_date:
-                                                # Still working today - use current time
-                                                session_out = current_time
-                                                print(f"Last Session: CheckIn {session_in.strftime('%H:%M:%S')} -> Still working (using current time {session_out.strftime('%H:%M:%S')})")
-                                            else:
-                                                # Past date with no checkout - use the determined checkout time or skip
-                                                if check_out_time:
-                                                    session_out = check_out_time
-                                                    print(f"Last Session: CheckIn {session_in.strftime('%H:%M:%S')} -> Using determined checkout {session_out.strftime('%H:%M:%S')}")
-                                                else:
-                                                    print(f"Last Session: CheckIn {session_in.strftime('%H:%M:%S')} -> No checkout available, skipping session")
-                                                    continue
-                                    
-                                    if session_out and session_out > session_in:
-                                        session_minutes = ((session_out - session_in).total_seconds() / 60)
-                                        total_working_minutes += session_minutes
-                                        work_sessions.append({
-                                            'in': session_in,
-                                            'out': session_out,
-                                            'minutes': session_minutes
-                                        })
-                                        print(f"Session working minutes: {session_minutes:.2f}, Total so far: {total_working_minutes:.2f}")
-                                    else:
-                                        print(f"Invalid session: checkout time not greater than check-in time")
-
-                            print(f"Final total working minutes: {total_working_minutes}")
-                            print(f"Total sessions created: {len(work_sessions)}")
-
-                            # Calculate working hours and overtime
-                            working_hours, overtime_hours, break_minutes = self.calculate_work_hours_with_shift(
-                                employee,total_working_minutes, work_sessions, shift_start_datetime, 
-                                shift_end_datetime, break_duration_minutes, attendance_date, current_date,
-                                is_holiday
-                            )
-
-                            # Build session details for notes
-                            session_details = []
-                            for session in work_sessions:
-                                if (attendance_date == current_date and 
-                                    session == work_sessions[-1] and 
-                                    check_out_time is None):
-                                    # Live session - show as ongoing
-                                    session_details.append(f"{session['in'].strftime('%H:%M')}-ongoing")
-                                else:
-                                    session_details.append(f"{session['in'].strftime('%H:%M')}-{session['out'].strftime('%H:%M')}")
-
-                            notes = f"Auto-imported from BioTime. Sessions: {', '.join(session_details) if session_details else 'None'}. "
-                            notes += f"Total punches: {len(sorted_punches)} (IN: {len(check_ins)}, OUT: {len(check_outs)}). "
-
-                            if attendance_date == current_date and check_out_time is None:
-                                notes += f"Still working (live calculation)"
-                            elif len(check_outs) == 0:
-                                notes += f"Missing checkout - assumed shift end"
-                            else:
-                                notes += f"Break time: {break_minutes} minutes"
-
-                            print(notes)
-
-                        else:
-                            # NON-STRICT ATTENDANCE MODE - Simple first IN, last OUT logic
-                            punches_datetime = []
-                            for punch in sorted_punches:
-                                punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
-                                if timezone.is_naive(punch_time):
-                                    punch_time = timezone.make_aware(punch_time)
-                                punches_datetime.append(punch_time)
-
-                            check_in_time = punches_datetime[0] if len(punches_datetime) > 0 else None
-                            # Determine attendance status based on work shift
-                            status = self.determine_attendance_status_with_shift(
-                                employee, attendance_date, check_in_time, shift_start_datetime, 
-                                grace_time, is_holiday, work_schedule.workshift if work_schedule else None
-                            ) if check_in_time else ('holiday' if is_holiday else 'absent')
-
-                            on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=date, leave_end_date__gte=date, status='Approved').exists()
-                            if on_leave:
-                                status = 'on leave'
-
-                            check_out_time = None
-                            total_working_minutes = 0
-                            working_hours = 0
-                            overtime_hours = 0
-                            notes = ''
-                            
-                            if check_in_time:
-                                # Determine if we have a valid checkout
-                                if (len(punches_datetime) > 1 and punches_datetime[0] != punches_datetime[-1] and (punches_datetime[-1] - punches_datetime[0]).total_seconds() >= 300): #must be 5min gap
-                                    check_out_time = punches_datetime[-1]
-                                else:
-                                    check_out_time = self.determine_missing_checkout_time(
-                                        attendance_date, current_date, current_time, 
-                                        shift_end_datetime, check_in_time
-                                    )
-                                
-                                # Calculate total working time
-                                if check_out_time:
-                                    total_working_minutes = ((check_out_time - check_in_time).total_seconds() / 60)
-                                elif attendance_date == current_date:
-                                    # Still working today - calculate up to current time
-                                    total_working_minutes = ((current_time - check_in_time).total_seconds() / 60)
-                                    check_out_time = None  # Keep as None to indicate still working
-                                
-                                # Calculate working hours and overtime
-                                if total_working_minutes > 0:
-                                    working_hours, overtime_hours, _ = self.calculate_work_hours_with_shift(
-                                        employee,total_working_minutes, [], shift_start_datetime, 
-                                        shift_end_datetime, break_duration_minutes, attendance_date, current_date,
-                                        is_holiday
-                                    )
-
-                                if attendance_date == current_date and check_out_time is None:
-                                    checkout_status = 'Still working'
-                                elif len(punches_datetime) <= 1:
-                                    checkout_status = 'Missing - assumed shift end'
-                                else:
-                                    checkout_status = check_out_time.strftime('%I:%M:%S %p')
-                                notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)} (IN: {check_in_time.strftime('%I:%M:%S %p')}, OUT: {checkout_status}).\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime]}"
-                                print(notes)
-
-                        # Handle half-day detection
-                        if working_hours > 0:
-                            standard_work_duration = (shift_end_datetime - shift_start_datetime).total_seconds() / 3600
-                            standard_work_hours = max(0, standard_work_duration - (break_duration_minutes / 60))
-                            half_day_threshold = standard_work_hours / 2
-                            tolerance = 0.5
-                            
-                            if abs(working_hours - half_day_threshold) <= tolerance:
-                                status = "half day"
-                                if is_holiday:
-                                    status = "present"
-
-                        # Create or update attendance record
-                        try:
-                            with transaction.atomic():
-                                try:
-                                    attendance_record = AttendanceRecord.objects.select_for_update().get(
-                                        employee=employee,
-                                        date=attendance_date
-                                    )
-                                    # Update fields
-                                    attendance_record.check_in_time = check_in_time
-                                    attendance_record.check_out_time = check_out_time
-                                    attendance_record.status = status
-                                    attendance_record.check_in_method = 'biometric'
-                                    attendance_record.check_out_method = 'biometric' if check_out_time else ''
-                                    attendance_record.check_in_location = sorted_punches[0].get('area_alias','Unknown') 
-                                    attendance_record.check_out_location = sorted_punches[-1].get('area_alias','Unknown')
-                                    attendance_record.is_regularized = False
-                                    attendance_record.workhours = working_hours
-                                    attendance_record.overtime_hours = overtime_hours
-                                    attendance_record.notes = notes
-                                    attendance_record.save()
-                                    created = False
-                                except AttendanceRecord.DoesNotExist:
-                                    attendance_record = AttendanceRecord.objects.create(
-                                        employee=employee,
-                                        date=attendance_date,
-                                        check_in_time=check_in_time,
-                                        check_out_time=check_out_time,
-                                        status=status,
-                                        check_in_method='biometric',
-                                        check_out_method='biometric' if check_out_time else '',
-                                        check_in_location=sorted_punches[0].get('area_alias','Unknown'),
-                                        check_out_location=sorted_punches[-1].get('area_alias','Unknown'),
-                                        is_regularized=False,
-                                        workhours=working_hours,
-                                        overtime_hours=overtime_hours,
-                                        notes=notes
-                                    )
-                                    created = True
-
-                            attendance_record_serilizer = AttendanceRecordSerializer(attendance_record).data
-                            processed_count += 1
-                            self.logger.info(f"{'Created' if created else 'Updated'} attendance for {emp_code}")
-
-                        except IntegrityError:
-                            # You can log it here or raise to be caught by Celery for retry
-                            self.logger.error(f"Race condition could not be resolved for {emp_code} on {attendance_date}")
-                            raise
-
-                    except Exception as e:
-                        self.logger.error(f"Error processing attendance for {emp_code}: {str(e)}")
+                        employee = self._find_employee_by_numeric_id(emp_code)
+                        all_company_employees.exclude(employee_id=employee.employee_id)
+                        if not employee:
+                            raise EmployeeBasicInformation.DoesNotExist()
+                    except EmployeeBasicInformation.DoesNotExist:
+                        self.logger.warning(f"Employee {emp_code} not found in database")
                         errors.append({
                             'employee_id': emp_code,
-                            'error': str(e)
+                            'error': 'Employee not found in database'
                         })
                         error_count += 1
+                        continue
+
+                    existing_record = AttendanceRecord.objects.filter(
+                        employee=employee,
+                        date=attendance_date,
+                        is_locked=True
+                    ).first()
+
+                    if existing_record:
+                        self.logger.warning(f"Attendance Date: {attendance_date} is locked. Cannot change now")
+                        errors.append({
+                            'employee_id': emp_code,
+                            'error': f'Attendance Date: {attendance_date} is locked. Cannot change now'
+                        })
+                        print(f'Attendance Date: {attendance_date} is locked. Cannot change now')
+                        error_count += 1
+                        continue
+                    
+                    # Filter by company if specified
+                    if company_id and str(employee.employee_company.pk) != str(company_id):
+                        continue
+
+                    lock_key = f"att-processing-{employee.employee_id}-{attendance_date}"
+                    if not cache.add(lock_key, True, timeout=300):  # 5-minute lock
+                        self.logger.warning(f"Skipping {emp_code} on {attendance_date} - already being processed")
+                        continue
+                    
+                    # Sort punches by time
+                    sorted_punches = sorted(punches, key=lambda x: x['punch_time'])
+                    
+                    # Get work schedule and shift information
+                    work_schedule = EmployeeWorkSchedule.objects.filter(
+                        employee=employee,
+                        is_current=True,
+                        effective_from__lte=attendance_date,
+                        effective_to__gte=attendance_date
+                    ).first()
+
+                    # Determine work shift times
+                    if work_schedule and work_schedule.workshift:
+                        work_shift = work_schedule.workshift
+                        shift_start_time = work_shift.start_time
+                        shift_end_time = work_shift.end_time
+                        is_night_shift = work_shift.is_night_shift
+                        grace_period_minutes = work_shift.grace_period_minutes
+                        break_duration_minutes = work_shift.break_duration_minutes
+                    else:
+                        # Default work shift (10AM - 6PM)
+                        shift_start_time = datetime.time(10, 0)
+                        shift_end_time = datetime.time(18, 0)
+                        is_night_shift = False
+                        grace_period_minutes = 15  # Default grace period
+                        break_duration_minutes = 60  # Default break duration
+
+                    # Create shift datetime objects for the attendance date
+                    shift_start_datetime = timezone.make_aware(datetime.datetime.combine(attendance_date, shift_start_time))
+                    shift_end_datetime = timezone.make_aware(datetime.datetime.combine(attendance_date, shift_end_time))
+                    
+                    # Handle night shifts that cross midnight
+                    if is_night_shift and shift_end_time <= shift_start_time:
+                        shift_end_datetime = shift_end_datetime + datetime.timedelta(days=1)
+                    
+                    # Calculate grace time
+                    grace_time = shift_start_datetime + datetime.timedelta(minutes=grace_period_minutes)
+                    
+                    
+                    if strict_attendance:
+                        # STRICT ATTENDANCE MODE - Handle multiple check-ins/outs with sessions
+                        check_ins = []
+                        check_outs = []
+
+                        # Assume odd punches are IN, even punches are OUT
+                        for i, punch in enumerate(sorted_punches):
+                            punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                            print(punch_time)
+                            if timezone.is_naive(punch_time):
+                                punch_time = timezone.make_aware(punch_time)
+
+                            punch_state = int(punch.get('punch_state', None))
+                            print(punch_state)
+    
+                            if punch_state == 0:  #CHECK IN
+                                if not check_ins or (punch_time - check_ins[-1]).total_seconds() >= 60:
+                                    check_ins.append(punch_time)
+                                else:
+                                    print(f"Skipping duplicate check-in at {punch_time.strftime('%H:%M:%S')} - too close to previous check-in")
+                                    
+                            elif punch_state == 1:  # Check OUT
+                                if not check_outs or (punch_time - check_outs[-1]).total_seconds() >= 60:
+                                    check_outs.append(punch_time)
+                                else:
+                                    print(f"Skipping duplicate check-out at {punch_time.strftime('%H:%M:%S')} - too close to previous check-out")
+
+                        print(check_ins)
+                        print(check_outs)
+                        
+                        check_in_time = check_ins[0] if check_ins else None
+                        
+                        # Determine attendance status based on work shift
+                        status = self.determine_attendance_status_with_shift(
+                            employee, attendance_date, check_in_time, shift_start_datetime, 
+                            grace_time, is_holiday, work_schedule.workshift if work_schedule else None
+                        ) if check_in_time else ('holiday' if is_holiday else 'absent')
+
+                        on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=date, leave_end_date__gte=date, status='Approved').exists()
+                        if on_leave:
+                            status = 'on leave'
+
+                        check_out_time = None
+                        if check_in_time:
+                            # Determine the final checkout time
+                            if len(check_outs) > 0:
+                                check_out_time = check_outs[-1]  # Use the last checkout
+                            else:
+                                # No checkout punches found - handle missing checkout
+                                check_out_time = self.determine_missing_checkout_time(
+                                    attendance_date, current_date, current_time, 
+                                    shift_end_datetime, check_in_time
+                                )
+
+                        total_working_minutes = 0
+                        work_sessions = []
+
+                        # Calculate work sessions with new pairing logic
+                        if check_out_time is not None or (attendance_date == current_date and check_in_time):
+                            for i in range(len(check_ins)):
+                                session_in = check_ins[i]
+                                session_out = None
+                                
+                                if i < len(check_ins) - 1:  # Not the last check-in
+                                    # Find checkout times between this check-in and the next check-in
+                                    next_checkin = check_ins[i + 1]
+                                    valid_checkouts = [co for co in check_outs if session_in < co < next_checkin]
+                                    
+                                    if valid_checkouts:
+                                        # Use the latest checkout between the two check-ins
+                                        session_out = min(valid_checkouts)
+                                        print(f"Session {i+1}: CheckIn {session_in.strftime('%H:%M:%S')} -> CheckOut {session_out.strftime('%H:%M:%S')} (latest among {len(valid_checkouts)} checkouts)")
+                                    else:
+                                        # No checkout found between check-ins, skip this session
+                                        print(f"Session {i+1}: CheckIn {session_in.strftime('%H:%M:%S')} -> No valid checkout found between check-ins, skipping session")
+                                        continue
+                                        
+                                else:
+                                    # This is the last check-in
+                                    # Find checkouts after this check-in
+                                    valid_checkouts = [co for co in check_outs if co > session_in]
+                                    
+                                    if valid_checkouts:
+                                        # Use the last checkout available
+                                        session_out = max(valid_checkouts)
+                                        print(f"Last Session: CheckIn {session_in.strftime('%H:%M:%S')} -> CheckOut {session_out.strftime('%H:%M:%S')} (last available checkout)")
+                                    else:
+                                        # No checkout found, handle based on attendance date
+                                        if attendance_date == current_date:
+                                            # Still working today - use current time
+                                            session_out = current_time
+                                            print(f"Last Session: CheckIn {session_in.strftime('%H:%M:%S')} -> Still working (using current time {session_out.strftime('%H:%M:%S')})")
+                                        else:
+                                            # Past date with no checkout - use the determined checkout time or skip
+                                            if check_out_time:
+                                                session_out = check_out_time
+                                                print(f"Last Session: CheckIn {session_in.strftime('%H:%M:%S')} -> Using determined checkout {session_out.strftime('%H:%M:%S')}")
+                                            else:
+                                                print(f"Last Session: CheckIn {session_in.strftime('%H:%M:%S')} -> No checkout available, skipping session")
+                                                continue
+                                
+                                if session_out and session_out > session_in:
+                                    session_minutes = ((session_out - session_in).total_seconds() / 60)
+                                    total_working_minutes += session_minutes
+                                    work_sessions.append({
+                                        'in': session_in,
+                                        'out': session_out,
+                                        'minutes': session_minutes
+                                    })
+                                    print(f"Session working minutes: {session_minutes:.2f}, Total so far: {total_working_minutes:.2f}")
+                                else:
+                                    print(f"Invalid session: checkout time not greater than check-in time")
+
+                        print(f"Final total working minutes: {total_working_minutes}")
+                        print(f"Total sessions created: {len(work_sessions)}")
+
+                        # Calculate working hours and overtime
+                        working_hours, overtime_hours, break_minutes = self.calculate_work_hours_with_shift(
+                            employee,total_working_minutes, work_sessions, shift_start_datetime, 
+                            shift_end_datetime, break_duration_minutes, attendance_date, current_date,
+                            is_holiday
+                        )
+
+                        # Build session details for notes
+                        session_details = []
+                        for session in work_sessions:
+                            if (attendance_date == current_date and 
+                                session == work_sessions[-1] and 
+                                check_out_time is None):
+                                # Live session - show as ongoing
+                                session_details.append(f"{session['in'].strftime('%H:%M')}-ongoing")
+                            else:
+                                session_details.append(f"{session['in'].strftime('%H:%M')}-{session['out'].strftime('%H:%M')}")
+
+                        notes = f"Auto-imported from BioTime. Sessions: {', '.join(session_details) if session_details else 'None'}. "
+                        notes += f"Total punches: {len(sorted_punches)} (IN: {len(check_ins)}, OUT: {len(check_outs)}). "
+
+                        if attendance_date == current_date and check_out_time is None:
+                            notes += f"Still working (live calculation)"
+                        elif len(check_outs) == 0:
+                            notes += f"Missing checkout - assumed shift end"
+                        else:
+                            notes += f"Break time: {break_minutes} minutes"
+
+                        print(notes)
+
+                    else:
+                        # NON-STRICT ATTENDANCE MODE - Simple first IN, last OUT logic
+                        punches_datetime = []
+                        for punch in sorted_punches:
+                            punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                            if timezone.is_naive(punch_time):
+                                punch_time = timezone.make_aware(punch_time)
+                            punches_datetime.append(punch_time)
+
+                        check_in_time = punches_datetime[0] if len(punches_datetime) > 0 else None
+                        # Determine attendance status based on work shift
+                        status = self.determine_attendance_status_with_shift(
+                            employee, attendance_date, check_in_time, shift_start_datetime, 
+                            grace_time, is_holiday, work_schedule.workshift if work_schedule else None
+                        ) if check_in_time else ('holiday' if is_holiday else 'absent')
+
+                        on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=date, leave_end_date__gte=date, status='Approved').exists()
+                        if on_leave:
+                            status = 'on leave'
+
+                        check_out_time = None
+                        total_working_minutes = 0
+                        working_hours = 0
+                        overtime_hours = 0
+                        notes = ''
+                        
+                        if check_in_time:
+                            # Determine if we have a valid checkout
+                            if (len(punches_datetime) > 1 and punches_datetime[0] != punches_datetime[-1] and (punches_datetime[-1] - punches_datetime[0]).total_seconds() >= 300): #must be 5min gap
+                                check_out_time = punches_datetime[-1]
+                            else:
+                                check_out_time = self.determine_missing_checkout_time(
+                                    attendance_date, current_date, current_time, 
+                                    shift_end_datetime, check_in_time
+                                )
+                            
+                            # Calculate total working time
+                            if check_out_time:
+                                total_working_minutes = ((check_out_time - check_in_time).total_seconds() / 60)
+                            elif attendance_date == current_date:
+                                # Still working today - calculate up to current time
+                                total_working_minutes = ((current_time - check_in_time).total_seconds() / 60)
+                                check_out_time = None  # Keep as None to indicate still working
+                            
+                            # Calculate working hours and overtime
+                            if total_working_minutes > 0:
+                                working_hours, overtime_hours, _ = self.calculate_work_hours_with_shift(
+                                    employee,total_working_minutes, [], shift_start_datetime, 
+                                    shift_end_datetime, break_duration_minutes, attendance_date, current_date,
+                                    is_holiday
+                                )
+
+                            if attendance_date == current_date and check_out_time is None:
+                                checkout_status = 'Still working'
+                            elif len(punches_datetime) <= 1:
+                                checkout_status = 'Missing - assumed shift end'
+                            else:
+                                checkout_status = check_out_time.strftime('%I:%M:%S %p')
+                            notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)} (IN: {check_in_time.strftime('%I:%M:%S %p')}, OUT: {checkout_status}).\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime]}"
+                            print(notes)
+
+                    # Handle half-day detection
+                    if working_hours > 0:
+                        standard_work_duration = (shift_end_datetime - shift_start_datetime).total_seconds() / 3600
+                        standard_work_hours = max(0, standard_work_duration - (break_duration_minutes / 60))
+                        half_day_threshold = standard_work_hours / 2
+                        tolerance = 0.5
+                        
+                        if abs(working_hours - half_day_threshold) <= tolerance:
+                            status = "half day"
+                            if is_holiday:
+                                status = "present"
+
+                    # Create or update attendance record
+                    try:
+                        with transaction.atomic():
+                            try:
+                                attendance_record = AttendanceRecord.objects.select_for_update().get(
+                                    employee=employee,
+                                    date=attendance_date
+                                )
+                                # Update fields
+                                attendance_record.check_in_time = check_in_time
+                                attendance_record.check_out_time = check_out_time
+                                attendance_record.status = status
+                                attendance_record.check_in_method = 'biometric'
+                                attendance_record.check_out_method = 'biometric' if check_out_time else ''
+                                attendance_record.check_in_location = sorted_punches[0].get('area_alias','Unknown') 
+                                attendance_record.check_out_location = sorted_punches[-1].get('area_alias','Unknown')
+                                attendance_record.is_regularized = False
+                                attendance_record.workhours = working_hours
+                                attendance_record.overtime_hours = overtime_hours
+                                attendance_record.notes = notes
+                                attendance_record.save()
+                                created = False
+                            except AttendanceRecord.DoesNotExist:
+                                attendance_record = AttendanceRecord.objects.create(
+                                    employee=employee,
+                                    date=attendance_date,
+                                    check_in_time=check_in_time,
+                                    check_out_time=check_out_time,
+                                    status=status,
+                                    check_in_method='biometric',
+                                    check_out_method='biometric' if check_out_time else '',
+                                    check_in_location=sorted_punches[0].get('area_alias','Unknown'),
+                                    check_out_location=sorted_punches[-1].get('area_alias','Unknown'),
+                                    is_regularized=False,
+                                    workhours=working_hours,
+                                    overtime_hours=overtime_hours,
+                                    notes=notes
+                                )
+                                created = True
+
+                        attendance_record_serilizer = AttendanceRecordSerializer(attendance_record).data
+                        processed_count += 1
+                        self.logger.info(f"{'Created' if created else 'Updated'} attendance for {emp_code}")
+
+                    except IntegrityError:
+                        # You can log it here or raise to be caught by Celery for retry
+                        self.logger.error(f"Race condition could not be resolved for {emp_code} on {attendance_date}")
+                        raise
+
+                except Exception as e:
+                    self.logger.error(f"Error processing attendance for {emp_code}: {str(e)}")
+                    errors.append({
+                        'employee_id': emp_code,
+                        'error': str(e)
+                    })
+                    error_count += 1
 
             #marking others as absent for the company employees if not holiday
             if not is_holiday:
