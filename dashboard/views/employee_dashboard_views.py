@@ -13,6 +13,7 @@ from employee.models import EmployeeReportingHierarchy
 from employee.serializers import EmployeeDetailSerializer
 from business_company.models import Company,Designation,CompanyDepartment
 from service_leave_management.models import CompanyLeavePolicy
+from service_payroll.models import EmployeeSalaryStructure
 
 class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
@@ -425,10 +426,16 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                     is_paid=True,
                     payment_date__isnull=False
                 ).select_related('payroll_run', 'payroll_run__pay_period').order_by('-payment_date').first()
+
+                employee_salary_structure = EmployeeSalaryStructure.objects.filter(employee=employee).first()
+                if employee_salary_structure:
+                    salary = employee_salary_structure.salary_structure.base_salary
+                else:
+                    salary = 0
                 
                 if last_payroll:
                     stats_data['last_monthly_salary'].update({
-                        'amount': float(last_payroll.net_salary),
+                        'amount': float(last_payroll.net_salary) if last_payroll.net_salary > 0 else float(salary),
                         'payment_date': last_payroll.payment_date.strftime('%Y-%m-%d'),
                         'gross_salary': float(last_payroll.gross_salary),
                         'net_salary': float(last_payroll.net_salary),
