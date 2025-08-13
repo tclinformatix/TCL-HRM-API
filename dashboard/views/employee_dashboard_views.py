@@ -431,7 +431,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 if employee_salary_structure:
                     salary = employee_salary_structure.salary_amount
                 else:
-                    salary = last_payroll.net_salary if last_payroll else 0
+                    salary = 0
                 
                 if last_payroll:
                     stats_data['last_monthly_salary'].update({
