@@ -57,7 +57,7 @@ class QuestionInline(admin.StackedInline):
 @admin.register(JobSpecificQuestionnaireSections)
 class JobSpecificQuestionnaireSectionsAdmin(admin.ModelAdmin):
     list_display = ('title', 'job_posting', 'status', 'total_questions', 'total_submissions', 'created_by', 'created_at')
-    list_filter = ('status', 'job_posting__company', 'job_posting__job_type', 'created_at', 'allow_multiple_submissions')
+    list_filter = ('status', 'job_posting__company', 'job_posting__job_type', 'created_at')
     search_fields = ('title', 'description', 'job_posting__title', 'job_posting__company__name')
     date_hierarchy = 'created_at'
     ordering = ('-created_at',)
