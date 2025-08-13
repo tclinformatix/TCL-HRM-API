@@ -431,20 +431,14 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 if employee_salary_structure:
                     salary = employee_salary_structure.salary_amount
                 else:
-                    salary = 0
-
-                print("PRINTING SALARY")
-                print(salary)
-
-                print("PRINTNG NET SALARY LAST")
-                print(last_payroll.net_salary)
+                    salary = last_payroll.net_salary if last_payroll else 0
                 
                 if last_payroll:
                     stats_data['last_monthly_salary'].update({
-                        'amount': float(last_payroll.net_salary) if last_payroll.net_salary else float(salary),
+                        'amount': float(last_payroll.net_salary),
                         'payment_date': last_payroll.payment_date.strftime('%Y-%m-%d'),
                         'gross_salary': float(last_payroll.gross_salary),
-                        'net_salary': float(last_payroll.net_salary),
+                        'net_salary': float(salary),
                         'total_deductions': float(last_payroll.total_deductions),
                         'tax_deductions': float(last_payroll.tax_deductions),
                         'payroll_period': (
