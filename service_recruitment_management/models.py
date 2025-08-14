@@ -13,10 +13,31 @@ from django.core.validators import (
     RegexValidator,
     FileExtensionValidator,
 )
+from django_resized import ResizedImageField
 from business_company.models import Company,CompanyDepartment
 # Create your models here.
 
 User=get_user_model()
+
+# ---- Upload path helpers (safe & predictable) ----
+
+def _safe_job_dir(instance) -> str:
+    """
+    stable filesystem-safe directory segment for a job posting.
+    Preferring the DB id; fallback to a slug of the title if needed.
+    """
+    try:
+        # ID is best — avoids issues when titles change
+        job_id = instance.job_posting_id or instance.job_posting.id
+        return f"job_{job_id}"
+    except Exception:
+        # Fallback to title slug (still stable enough)
+        title = getattr(instance.job_posting, "title", "unknown")
+        return slugify(title) or "unknown"
+
+def get_job_cover_upload_path(instance, filename):
+    return f"job_posting/{_safe_job_dir(instance)}/job_cover/{filename}"
+
 class JobPosting(models.Model):
     """
     Central record for a job opening. Drafts can be partially filled.
@@ -56,6 +77,13 @@ class JobPosting(models.Model):
 
     title = models.CharField(max_length=255)
     description = models.TextField(help_text="Use rich text in the UI; stored as plain text/HTML here.")
+    
+    cover_image = ResizedImageField(
+        upload_to=get_job_cover_upload_path,
+        null=True, blank=True,
+        quality=85, # Reasonable quality
+        help_text="Optional cover image for the job posting."
+    )
 
     job_type = models.CharField(max_length=20, choices=JOB_TYPE_CHOICES, default="full_time")
     job_site = models.CharField(max_length=20, choices=JOB_SITE_CHOICES, default="on_site")
@@ -126,23 +154,6 @@ class JobPosting(models.Model):
             return False
         today = date.today()
         return self.application_start_date <= today <= self.application_end_date
-
-
-# ---- Upload path helpers (safe & predictable) ----
-
-def _safe_job_dir(instance) -> str:
-    """
-    stable filesystem-safe directory segment for a job posting.
-    Preferring the DB id; fallback to a slug of the title if needed.
-    """
-    try:
-        # ID is best — avoids issues when titles change
-        job_id = instance.job_posting_id or instance.job_posting.id
-        return f"job_{job_id}"
-    except Exception:
-        # Fallback to title slug (still stable enough)
-        title = getattr(instance.job_posting, "title", "unknown")
-        return slugify(title) or "unknown"
 
 
 def get_cv_upload_path(instance, filename):
@@ -234,6 +245,11 @@ class JobDefaultQuestionAnswer(models.Model):
 
     # Audit
     created_at = models.DateTimeField(auto_now_add=True)
+    
+    # define if the response is draft or submitted
+    is_draft = models.BooleanField(default=True, help_text="True if this is a draft response.")
+    
+    submitted_at = models.DateTimeField(null=True, blank=True, help_text="Set when the response is submitted.")
 
     class Meta:
         verbose_name = "Default Question Answer"
@@ -695,7 +711,6 @@ class QuestionResponse(models.Model):
             # All files should belong to this question
             if self.uploaded_files.exclude(question=q).exists():
                 raise ValidationError({"uploaded_files": "Files include uploads for a different question."})
-
     
     
 
