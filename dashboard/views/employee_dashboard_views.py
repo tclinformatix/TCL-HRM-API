@@ -13,6 +13,7 @@ from employee.models import EmployeeReportingHierarchy
 from employee.serializers import EmployeeDetailSerializer
 from business_company.models import Company,Designation,CompanyDepartment
 from service_leave_management.models import CompanyLeavePolicy
+from service_payroll.models import EmployeeSalaryStructure
 
 class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
@@ -389,12 +390,14 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 total_working_days = self._calculate_working_days_in_month(
                     employee, current_month_start, current_month_end
                 )
-                
+                worked_days = self._calculate_working_days_in_month(
+                    employee, current_month_start, today
+                )
                 # Calculate attendance rate (present + late days / total working days * 100)
                 effective_present_days = present_days + late_days + half_days
                 attendance_rate = (
-                    (effective_present_days / total_working_days * 100) 
-                    if total_working_days > 0 else 0.0
+                    (effective_present_days / worked_days * 100) 
+                    if worked_days > 0 else 0.0
                 )
                 
                 stats_data['current_month_attendance'].update({
@@ -423,28 +426,34 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                     is_paid=True,
                     payment_date__isnull=False
                 ).select_related('payroll_run', 'payroll_run__pay_period').order_by('-payment_date').first()
-                
-                if last_payroll:
-                    stats_data['last_monthly_salary'].update({
-                        'amount': float(last_payroll.net_salary),
-                        'payment_date': last_payroll.payment_date.strftime('%Y-%m-%d'),
-                        'gross_salary': float(last_payroll.gross_salary),
-                        'net_salary': float(last_payroll.net_salary),
-                        'total_deductions': float(last_payroll.total_deductions),
-                        'tax_deductions': float(last_payroll.tax_deductions),
-                        'payroll_period': (
-                            last_payroll.payroll_run.pay_period.period_name 
-                            if last_payroll.payroll_run and last_payroll.payroll_run.pay_period 
-                            else None
-                        ),
-                        'payroll_run_name': (
-                            last_payroll.payroll_run.run_name 
-                            if last_payroll.payroll_run 
-                            else None
-                        )
-                    })
+
+                employee_salary_structure = EmployeeSalaryStructure.objects.filter(employee=employee).first()
+                if employee_salary_structure:
+                    salary = employee_salary_structure.salary_amount
                 else:
-                    stats_data['last_monthly_salary']['message'] = "No salary payments found"
+                    salary = 0
+
+                print("PRINTING SALARY")
+                print(salary)
+                
+                stats_data['last_monthly_salary'].update({
+                    # 'amount': float(last_payroll.net_salary),
+                    # 'payment_date': last_payroll.payment_date.strftime('%Y-%m-%d'),
+                    # 'gross_salary': float(last_payroll.gross_salary),
+                    'net_salary': salary,
+                    # 'total_deductions': float(last_payroll.total_deductions),
+                    # 'tax_deductions': float(last_payroll.tax_deductions),
+                    # 'payroll_period': (
+                    #     last_payroll.payroll_run.pay_period.period_name 
+                    #     if last_payroll.payroll_run and last_payroll.payroll_run.pay_period 
+                    #     else None
+                    # ),
+                    # 'payroll_run_name': (
+                    #     last_payroll.payroll_run.run_name 
+                    #     if last_payroll.payroll_run 
+                    #     else None
+                    # )
+                })
                     
             except ImportError:
                 stats_data['last_monthly_salary']['error'] = "Payroll module not available"
