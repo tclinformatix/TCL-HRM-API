@@ -234,7 +234,8 @@ class BiotimeService:
                 if punch_identifier not in seen_punches:
                     seen_punches.add(punch_identifier)
                     employee_punches[emp_code].append(record)
-
+        print("PRINTING PUNCH IDENTIFIERS")
+        print(seen_punches)
         all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
         processed_employee_ids = set()
         # Process each employee's punches
@@ -637,6 +638,7 @@ class BiotimeService:
                             is_regularized=False,
                             notes='Auto-marked absent - No punch records found'
                         )
+                        print(f"absent record created for {employee.employee_id}")
                     else:
                         AttendanceRecord.objects.filter(
                             employee=employee,
@@ -652,7 +654,8 @@ class BiotimeService:
                             is_regularized=False,
                             notes='Auto-marked absent - No punch records found'
                         )
-
+                        print(f"absent record updated for {employee.employee_id}")
+                    
         return {
             'processed_count': processed_count,
             'error_count': error_count,
@@ -955,19 +958,9 @@ class BiotimeService:
             return []
         
     def _find_employee_by_numeric_id(self, emp_code: str):
-        """
-        Find employee by employee code - handles both numeric IDs and full formatted IDs.
         
-        Args:
-            emp_code: Can be either:
-                    - Just numeric: "123", "001"
-                    - Full format: "ABC-NYC-001", "ABCNYC123", etc.
-        
-        Returns:
-            EmployeeBasicInformation instance or None
-        """
-        from employee.models import EmployeeBasicInformation
-        import re
+        # DEBUG: Always log what we're trying to find
+        print(f"🔍 LOOKUP: Searching for emp_code: '{emp_code}'")
         
         # STEP 1: Try direct lookup first (in case it's already a full employee ID)
         try:
@@ -975,125 +968,137 @@ class BiotimeService:
                 employee_id=emp_code,
                 employee_company=self.company
             )
+            print(f"✅ DIRECT MATCH: emp_code '{emp_code}' -> {employee.employee_id}")
             return employee
         except EmployeeBasicInformation.DoesNotExist:
-            #looking up with companyprefix and ID only
-            try:
-                employee = EmployeeBasicInformation.objects.get(
-                employee_id=f"{self.company.employee_id_prefix}{emp_code}",
-                employee_company=self.company
-                )
-                return employee
-            except EmployeeBasicInformation.DoesNotExist:
-                pass
+            print(f"❌ NO DIRECT MATCH for '{emp_code}'")
         
-        # STEP 2: Check if it's just a number (no letters/prefixes)
-        if re.match(r'^\d+$', emp_code):
-            # It's just a number - try to build full ID using settings
-            try:
-                id_settings = self.company.employee_id_settings
-                if id_settings and id_settings.is_active:
-                    return self._find_with_id_settings(emp_code, id_settings)
-            except:
-                pass
-            
-            # Fallback to old method for numeric IDs
-            return self._find_employee_fallback(emp_code)
-        
-        # STEP 3: It contains letters/prefixes but wasn't found directly
-        # Try to extract the numeric part and rebuild using settings
-        numbers = re.findall(r'\d+', emp_code)
-        if numbers:
-            # Try with the extracted number
-            extracted_number = numbers[-1]  # Usually the last/longest number
-            try:
-                id_settings = self.company.employee_id_settings
-                if id_settings and id_settings.is_active:
-                    found_employee = self._find_with_id_settings(extracted_number, id_settings)
-                    if found_employee:
-                        return found_employee
-            except:
-                pass
-        
-        # STEP 4: Final fallback - try old prefix method with original emp_code
-        return self._find_employee_fallback(emp_code)
-
-    def _find_with_id_settings(self, numeric_id: str, id_settings):
-        """Find employee using EmployeeIDCreationSettings"""
-        from employee.models import EmployeeBasicInformation
-        from business_company.models import CompanyLocation, CompanyDepartment
-        
-        # Get possible locations and departments
-        locations = list(CompanyLocation.objects.filter(company=self.company))
-        departments = list(CompanyDepartment.objects.filter(company=self.company))
-        
-        # Add None for cases where prefixes aren't used
-        if not id_settings.use_location_prefix:
-            locations = [None]
-        if not id_settings.use_department_prefix:
-            departments = [None]
-        
-        # Try all combinations
-        for location in locations:
-            for department in departments:
-                full_id = self._build_full_employee_id(id_settings, numeric_id, location, department)
-                try:
-                    return EmployeeBasicInformation.objects.get(
-                        employee_id=full_id,
-                        employee_company=self.company
-                    )
-                except EmployeeBasicInformation.DoesNotExist:
-                    continue
-        
-        return None
-
-    def _build_full_employee_id(self, id_settings, numeric_id: str, location=None, department=None):
-        """Build full employee ID using settings"""
-        company_prefix = id_settings.get_company_prefix()
-        location_prefix = id_settings.get_location_prefix(location)
-        department_prefix = id_settings.get_department_prefix(department)
-        
-        # Format numeric part according to settings
-        formatted_number = id_settings.format_number(int(numeric_id))
-        
-        # Apply format template
+        # STEP 2: Try with company prefix
         try:
-            return id_settings.id_format.format(
-                company_prefix=company_prefix,
-                location_prefix=location_prefix,
-                department_prefix=department_prefix,
-                id_number=formatted_number
-            )
-        except (KeyError, ValueError):
-            # Fallback: simple concatenation
-            parts = [p for p in [company_prefix, location_prefix, department_prefix, formatted_number] if p]
-            separator = id_settings.separator or ''
-            return separator.join(parts)
-
-    def _find_employee_fallback(self, emp_code: str):
-        """Fallback to old prefix method - handles both numeric and full IDs"""
-        from employee.models import EmployeeBasicInformation
-        import re
-        
-        # If it's just numbers, try with old company prefix
-        if re.match(r'^\d+$', emp_code):
-            if hasattr(self.company, 'employee_id_prefix') and self.company.employee_id_prefix:
-                full_id = f"{self.company.employee_id_prefix}{emp_code}"
-                try:
-                    return EmployeeBasicInformation.objects.get(
-                        employee_id=full_id,
-                        employee_company=self.company
-                    )
-                except EmployeeBasicInformation.DoesNotExist:
-                    pass
-        
-        # Try the emp_code as-is (works for both numeric and full IDs)
-        try:
-            return EmployeeBasicInformation.objects.get(
-                employee_id=emp_code,
+            full_id = f"{self.company.employee_id_prefix}{emp_code}"
+            print(f"🔍 TRYING PREFIX: '{emp_code}' -> '{full_id}'")
+            employee = EmployeeBasicInformation.objects.get(
+                employee_id=full_id,
                 employee_company=self.company
             )
+            print(f"✅ PREFIX MATCH: emp_code '{emp_code}' -> {employee.employee_id}")
+            return employee
         except EmployeeBasicInformation.DoesNotExist:
-            pass
+            print(f"❌ NO PREFIX MATCH for '{emp_code}' (tried '{full_id}')")
         
+        print(f"❌ NO EMPLOYEE FOUND for emp_code: '{emp_code}'")
+        if employee.employee_id == "TCL10001":
+            print(f"FOUND FOUND FOR emp code {emp_code}")
+            raise ValueError("Found employee with ID TCL10001")
         return None
+        
+        # # STEP 2: Check if it's just a number (no letters/prefixes)
+        # if re.match(r'^\d+$', emp_code):
+        #     # It's just a number - try to build full ID using settings
+        #     try:
+        #         id_settings = self.company.employee_id_settings
+        #         if id_settings and id_settings.is_active:
+        #             return self._find_with_id_settings(emp_code, id_settings)
+        #     except:
+        #         pass
+            
+        #     # Fallback to old method for numeric IDs
+        #     return self._find_employee_fallback(emp_code)
+        
+        # # STEP 3: It contains letters/prefixes but wasn't found directly
+        # # Try to extract the numeric part and rebuild using settings
+        # numbers = re.findall(r'\d+', emp_code)
+        # if numbers:
+        #     # Try with the extracted number
+        #     extracted_number = numbers[-1]  # Usually the last/longest number
+        #     try:
+        #         id_settings = self.company.employee_id_settings
+        #         if id_settings and id_settings.is_active:
+        #             found_employee = self._find_with_id_settings(extracted_number, id_settings)
+        #             if found_employee:
+        #                 return found_employee
+        #     except:
+        #         pass
+        
+        # # STEP 4: Final fallback - try old prefix method with original emp_code
+        # return self._find_employee_fallback(emp_code)
+
+    # def _find_with_id_settings(self, numeric_id: str, id_settings):
+    #     """Find employee using EmployeeIDCreationSettings"""
+    #     from employee.models import EmployeeBasicInformation
+    #     from business_company.models import CompanyLocation, CompanyDepartment
+        
+    #     # Get possible locations and departments
+    #     locations = list(CompanyLocation.objects.filter(company=self.company))
+    #     departments = list(CompanyDepartment.objects.filter(company=self.company))
+        
+    #     # Add None for cases where prefixes aren't used
+    #     if not id_settings.use_location_prefix:
+    #         locations = [None]
+    #     if not id_settings.use_department_prefix:
+    #         departments = [None]
+        
+    #     # Try all combinations
+    #     for location in locations:
+    #         for department in departments:
+    #             full_id = self._build_full_employee_id(id_settings, numeric_id, location, department)
+    #             try:
+    #                 return EmployeeBasicInformation.objects.get(
+    #                     employee_id=full_id,
+    #                     employee_company=self.company
+    #                 )
+    #             except EmployeeBasicInformation.DoesNotExist:
+    #                 continue
+        
+    #     return None
+
+    # def _build_full_employee_id(self, id_settings, numeric_id: str, location=None, department=None):
+    #     """Build full employee ID using settings"""
+    #     company_prefix = id_settings.get_company_prefix()
+    #     location_prefix = id_settings.get_location_prefix(location)
+    #     department_prefix = id_settings.get_department_prefix(department)
+        
+    #     # Format numeric part according to settings
+    #     formatted_number = id_settings.format_number(int(numeric_id))
+        
+    #     # Apply format template
+    #     try:
+    #         return id_settings.id_format.format(
+    #             company_prefix=company_prefix,
+    #             location_prefix=location_prefix,
+    #             department_prefix=department_prefix,
+    #             id_number=formatted_number
+    #         )
+    #     except (KeyError, ValueError):
+    #         # Fallback: simple concatenation
+    #         parts = [p for p in [company_prefix, location_prefix, department_prefix, formatted_number] if p]
+    #         separator = id_settings.separator or ''
+    #         return separator.join(parts)
+
+    # def _find_employee_fallback(self, emp_code: str):
+    #     """Fallback to old prefix method - handles both numeric and full IDs"""
+    #     from employee.models import EmployeeBasicInformation
+    #     import re
+        
+    #     # If it's just numbers, try with old company prefix
+    #     if re.match(r'^\d+$', emp_code):
+    #         if hasattr(self.company, 'employee_id_prefix') and self.company.employee_id_prefix:
+    #             full_id = f"{self.company.employee_id_prefix}{emp_code}"
+    #             try:
+    #                 return EmployeeBasicInformation.objects.get(
+    #                     employee_id=full_id,
+    #                     employee_company=self.company
+    #                 )
+    #             except EmployeeBasicInformation.DoesNotExist:
+    #                 pass
+        
+    #     # Try the emp_code as-is (works for both numeric and full IDs)
+    #     try:
+    #         return EmployeeBasicInformation.objects.get(
+    #             employee_id=emp_code,
+    #             employee_company=self.company
+    #         )
+    #     except EmployeeBasicInformation.DoesNotExist:
+    #         pass
+        
+    #     return None

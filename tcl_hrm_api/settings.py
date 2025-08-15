@@ -391,7 +391,8 @@ FIREBASE_CONFIG = {
     "client_x509_cert_url": os.environ.get('CLIENT_X509_CERT_URL', '')
 }
 
-CACHES = {
+if os.environ.get('SETTINGS') == 'production':
+    CACHES = {
         "default": {
             "BACKEND": "django_redis.cache.RedisCache",
             "LOCATION": f"redis://:{os.environ.get('REDIS_SERVER_PASSWORD')}@localhost:{os.environ.get('REDIS_SERVER_PORT')}/2",
@@ -399,4 +400,14 @@ CACHES = {
                 "CLIENT_CLASS": "django_redis.client.DefaultClient",
             }
         }
-}
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django_redis.cache.RedisCache",
+            "LOCATION": f"redis://:{os.environ.get('REDIS_SERVER_PASSWORD')}@{os.environ.get('VPS_SERVER_IP')}:{os.environ.get('REDIS_SERVER_PORT')}/2",
+            "OPTIONS": {
+                "CLIENT_CLASS": "django_redis.client.DefaultClient",
+            }
+        }
+    }
