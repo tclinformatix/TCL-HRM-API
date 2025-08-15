@@ -124,6 +124,7 @@ class AttendanceRecord(models.Model):
         ('late','LATE'),
         ('half day','HALF DAY'),
         ('on leave','ON LEAVE'),
+        ('exchanged leave','EXCHANGED LEAVE')
     ]
 
     ATTENDANCE_METHOD_CHOICES = [
