@@ -17,6 +17,7 @@ from service_payroll.models import OvertimeRecord,OvertimeType,PayPeriod
 from django.core.cache import cache
 import warnings
 warnings.filterwarnings('ignore', message='.*naive datetime.*')
+from collections import defaultdict
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -216,23 +217,33 @@ class BiotimeService:
         is_holiday = Holiday.is_date_off(self.company, attendance_date)
         
         # Group records by employee
-        employee_punches = {}
+        employee_punches = defaultdict(list)
+        seen_punches = set()
         for record in biotime_records:
             emp_code = record.get('emp_code')
             if emp_code:
-                if emp_code not in employee_punches:
-                    employee_punches[emp_code] = []
-                employee_punches[emp_code].append(record)
+                # Create a unique identifier for this punch record
+                punch_identifier = (
+                    emp_code,
+                    record.get('punch_time'),
+                    record.get('punch_state'),
+                    record.get('area_alias', '')
+                )
+                
+                # Skip if we've already seen this exact punch
+                if punch_identifier not in seen_punches:
+                    seen_punches.add(punch_identifier)
+                    employee_punches[emp_code].append(record)
 
         all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
-        
+        processed_employee_ids = set()
         # Process each employee's punches
         with transaction.atomic():
             for emp_code, punches in employee_punches.items():
                 try:
                     try:
                         employee = self._find_employee_by_numeric_id(emp_code)
-                        all_company_employees.exclude(employee_id=employee.employee_id)
+                        processed_employee_ids.add(employee.employee_id)
                         if not employee:
                             raise EmployeeBasicInformation.DoesNotExist()
                     except EmployeeBasicInformation.DoesNotExist:
@@ -262,6 +273,7 @@ class BiotimeService:
                     
                     # Filter by company if specified
                     if company_id and str(employee.employee_company.pk) != str(company_id):
+                        processed_employee_ids.discard(employee.employee_id)
                         continue
 
                     lock_key = f"att-processing-{employee.employee_id}-{attendance_date}"
@@ -538,7 +550,7 @@ class BiotimeService:
                                 if attendance_record.status != 'exchanged leave':
                                     attendance_record.status = status
                                 else:
-                                    attendance_record.status == 'exchanged leave'
+                                    attendance_record.status ='exchanged leave'
                                 # Update fields
                                 attendance_record.check_in_time = check_in_time
                                 attendance_record.check_out_time = check_out_time
@@ -590,10 +602,11 @@ class BiotimeService:
 
             #marking others as absent for the company employees if not holiday
             if not is_holiday:
-                print("length of rest all employees")
-                print(len(all_company_employees))
-                print(all_company_employees)
-                for employee in all_company_employees:
+                remaining_employees = all_company_employees.exclude(employee_id__in=processed_employee_ids)
+                print("length of employees to be marked absent as not present")
+                print(len(remaining_employees))
+                print(remaining_employees)
+                for employee in remaining_employees:
                     work_schedule = EmployeeWorkSchedule.objects.filter(
                         employee=employee,
                         effective_from__lte=attendance_date,
@@ -624,7 +637,22 @@ class BiotimeService:
                             is_regularized=False,
                             notes='Auto-marked absent - No punch records found'
                         )
-        
+                    else:
+                        AttendanceRecord.objects.filter(
+                            employee=employee,
+                            date=attendance_date
+                        ).update(
+                            status='absent',
+                            check_in_method='',
+                            check_out_method='',
+                            check_in_location='N/A',
+                            check_out_location='N/A',
+                            workhours=0,
+                            overtime_hours=0,
+                            is_regularized=False,
+                            notes='Auto-marked absent - No punch records found'
+                        )
+
         return {
             'processed_count': processed_count,
             'error_count': error_count,
