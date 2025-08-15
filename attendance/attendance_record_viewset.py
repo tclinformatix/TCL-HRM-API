@@ -2248,17 +2248,26 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 
                 if attendance_record:
                     # Calculate totals for summary
+                    attendance_status = None
                     if attendance_record.status == 'present':
                         present_count += 1
+                        attendance_status = 'present'
+                    elif attendance_record.status == 'exchanged leave':
+                        present_count += 1
+                        attendance_status = 'present'
                     elif attendance_record.status == 'absent':
                         absent_count += 1
+                        attendance_status = 'absent'
                     elif attendance_record.status == 'late':
                         late_count += 1
+                        attendance_status = 'late'
                     elif attendance_record.status == 'half day':
                         half_day_count += 1
+                        attendance_status = 'half day'
                     elif attendance_record.status == 'on leave':
                         on_leave_count += 1
-                    
+                        attendance_status = 'on leave'
+
                     # Add attendance data
                     employee_data.extend([
                         attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
@@ -2267,7 +2276,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         f"{max(0, (attendance_record.workhours or 0) - (attendance_record.overtime_hours or 0)):.2f}",
                         f"{attendance_record.overtime_hours:.2f}" if attendance_record.overtime_hours else "0.00",
                         attendance_record.notes,
-                        attendance_record.status.upper()
+                        attendance_status.upper()
                     ])
                     
                     # Add punch data if strict_attendance is enabled
@@ -2331,7 +2340,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     if col == 13:
                         # Color coding based on status
                         if attendance_record:
-                            if attendance_record.status == 'present':
+                            if attendance_record.status == 'present' or attendance_record.status == 'exchanged leave':
                                 cell.fill = PatternFill(start_color="90EE90", end_color="90EE90", fill_type="solid")
                             elif attendance_record.status == 'absent':
                                 cell.fill = PatternFill(start_color="FFB6C1", end_color="FFB6C1", fill_type="solid")
@@ -2553,7 +2562,21 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     total_worked_hours += worked_hours
                     total_regular_hours += regular_hours
                     total_overtime_hours += overtime_hours
-                    
+
+                    attendance_status = None
+                    if attendance_record.status == 'present':
+                        attendance_status = 'present'
+                    elif attendance_record.status == 'exchanged leave':
+                        attendance_status = 'present'
+                    elif attendance_record.status == 'absent':
+                        attendance_status = 'absent'
+                    elif attendance_record.status == 'late':
+                        attendance_status = 'late'
+                    elif attendance_record.status == 'half day':
+                        attendance_status = 'half day'
+                    elif attendance_record.status == 'on leave':
+                        attendance_status = 'on leave'
+
                     record_data = {
                         'date': current_date.strftime('%Y-%m-%d'),
                         'weekday': weekday,
@@ -2562,7 +2585,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'total_worked_hours': f"{worked_hours:.2f}",
                         'regular_hours': f"{regular_hours:.2f}",
                         'overtime_hours': f"{overtime_hours:.2f}",
-                        'status': attendance_record.status,
+                        'status': attendance_status,
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
                         'notes': attendance_record.notes or '',
@@ -2590,7 +2613,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 current_date += timedelta(days=1)
             
             # Calculate summary statistics
-            present_days = attendance_records.filter(status='present').count()
+            present_days = attendance_records.filter(Q(status='present')|Q(status='exchanged leave')).count()
             absent_days = attendance_records.filter(status='absent').count()
             late_days = attendance_records.filter(status='late').count()
             half_days = attendance_records.filter(status='half day').count()
@@ -2958,7 +2981,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     current_date += timedelta(days=1)
                 
                 # Calculate attendance statistics
-                present_days = attendance_records.filter(status='present').count()
+                present_days = attendance_records.filter(Q(status='present')|Q(status='exchanged leave')).count()
                 absent_days = attendance_records.filter(status='absent').count()
                 late_days = attendance_records.filter(status='late').count()
                 half_days = attendance_records.filter(status='half day').count()
