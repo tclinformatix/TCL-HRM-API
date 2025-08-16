@@ -262,16 +262,30 @@ class LeaveRequest(models.Model):
                 company_leave_policy=self.leave_policy,
                 signatory_location__isnull=True
             ).order_by('signatory_layer')
-        
-        # Create approval records for ALL layers, but skip if employee is the signatory
+
+        requester_is_signatory = False
+        layer_number = None
         for layer in layers:
             if layer.signatory == self.employee:
-                continue
-            LeaveRequestApproval.objects.create(
-                leave_request=self,
-                signatory=layer,
-                status='Pending'
-            )
+                requester_is_signatory = True
+                layer_number = layer.signatory_layer
+                break
+
+        if requester_is_signatory:
+            for layer in layers:
+                if layer.signatory_layer > layer_number:
+                    LeaveRequestApproval.objects.create(
+                        leave_request=self,
+                        signatory=layer,
+                        status='Pending'
+                    )
+        else:
+            for layer in layers:
+                LeaveRequestApproval.objects.create(
+                    leave_request=self,
+                    signatory=layer,
+                    status='Pending'
+                )
 
     def _calculate_working_days(self):
         """Calculate working days excluding company holidays and non-working days"""
