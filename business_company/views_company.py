@@ -954,7 +954,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                     'operation': 'remove_employee_from_department',
                     'old_department': old_department.name if old_department else None,
                     'old_designation': old_designation.title if old_designation else None,
-                    'employee': employee.username,
+                    'employee': employee.employee_id,
                     'company': company.name if company else None
                 }
 
