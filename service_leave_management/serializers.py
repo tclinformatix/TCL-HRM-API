@@ -8,6 +8,7 @@ from .models import (
 )
 from business_company.models import CompanyDepartment
 from employee.models import EmployeeBasicInformation
+from django.db.models import Max
 
 class CompanyLeavePolicySerializer(serializers.ModelSerializer):
     class Meta:
@@ -65,6 +66,7 @@ class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
     signatory_layer = serializers.SerializerMethodField()
     signatory_name = serializers.SerializerMethodField()
     leave_request_details = serializers.SerializerMethodField()
+    highest_layer_number = serializers.SerializerMethodField() 
     
     class Meta:
         model = LeaveRequestApproval
@@ -105,6 +107,28 @@ class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
             "status": leave_request.status,
             "created_at": leave_request.created_at
         }
+    
+    def get_highest_layer_number(self, obj):
+        """Get the highest layer number for this leave policy"""
+        if not obj.leave_request:
+            return None
+            
+        employee_location = obj.leave_request.employee.employee_working_location
+        
+        # Get highest layer for employee's location
+        highest_layer = CompanyLeaveSignatoryLayer.objects.filter(
+            company_leave_policy=obj.leave_request.leave_policy,
+            signatory_location=employee_location
+        ).aggregate(Max('signatory_layer'))['signatory_layer__max']
+        
+        # If no layers for specific location, check general layers
+        if highest_layer is None:
+            highest_layer = CompanyLeaveSignatoryLayer.objects.filter(
+                company_leave_policy=obj.leave_request.leave_policy,
+                signatory_location__isnull=True
+            ).aggregate(Max('signatory_layer'))['signatory_layer__max']
+        
+        return highest_layer
 
 
 class LeaveRequestDetailSerializer(serializers.ModelSerializer):
