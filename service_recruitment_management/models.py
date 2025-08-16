@@ -72,7 +72,7 @@ class JobPosting(models.Model):
     )
     office_location = models.CharField(
         max_length=255, null=True, blank=True,
-        help_text="Free text location (e.g., 'Dhaka HQ')."
+        help_text="Free text location (e.g., 'Dhaka Head Office')."
     )
 
     title = models.CharField(max_length=255)
@@ -184,6 +184,14 @@ class JobDefaultQuestionAnswer(models.Model):
         ("phd", "PhD"),
     )
 
+    APPLICATION_STATUS_CHOICES = (
+        ('in_progress', 'In Progress'),
+        ('shortlisted', 'Shortlisted'),
+        ('rejected', 'Rejected'),
+        ('interviewed', 'Interviewed'),
+        ('hired', 'Hired'),
+    )
+    
     GENDER_OPTIONS = (
         ("male", "Male"),
         ("female", "Female"),
@@ -250,7 +258,14 @@ class JobDefaultQuestionAnswer(models.Model):
     is_draft = models.BooleanField(default=True, help_text="True if this is a draft response.")
     
     submitted_at = models.DateTimeField(null=True, blank=True, help_text="Set when the response is submitted.")
-
+    
+    # HR Purpose
+    hr_notes = models.TextField(null=True, blank=True, help_text="Optional notes for HR review.")
+    application_status = models.CharField(
+        max_length=20, choices=APPLICATION_STATUS_CHOICES, default='in_progress',
+        help_text="Current status of the application."
+    )
+    
     class Meta:
         verbose_name = "Default Question Answer"
         verbose_name_plural = "Default Question Answers"
@@ -711,8 +726,3 @@ class QuestionResponse(models.Model):
             # All files should belong to this question
             if self.uploaded_files.exclude(question=q).exists():
                 raise ValidationError({"uploaded_files": "Files include uploads for a different question."})
-    
-    
-
-
-

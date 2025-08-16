@@ -1,6 +1,7 @@
 from django.contrib import admin
 from .models import (
-    JobPosting, 
+    JobPosting,
+    JobDefaultQuestionAnswer,
     JobSpecificQuestionnaireSections, 
     Question, 
     QuestionOption, 
@@ -40,7 +41,14 @@ class JobPostingAdmin(admin.ModelAdmin):
         }),
     )
 
-
+@admin.register(JobDefaultQuestionAnswer)
+class JobDefaultQuestionAnswerAdmin(admin.ModelAdmin):
+    list_display=('id','job_posting', 'email','application_status','is_draft','submitted_at')
+    list_filter = ('job_posting__company', 'application_status', 'is_draft', 'submitted_at')
+    search_fields = ('job_posting__title', 'email', 'id')
+    ordering = ('-submitted_at',)
+    readonly_fields = ('submitted_at','created_at')
+    
 class QuestionInline(admin.StackedInline):
     model = Question
     extra = 1
