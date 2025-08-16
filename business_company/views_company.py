@@ -955,7 +955,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                     'old_department': old_department.name if old_department else None,
                     'old_designation': old_designation.title if old_designation else None,
                     'employee': employee.employee_id,
-                    'company': company.name if company else None
+                    'company': employee.employee_company.name if employee.employee_company else None
                 }
 
                 if request.user.is_authenticated:
