@@ -638,17 +638,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                                     'total_workhours': record.overtime_hours  # Approximate
                                 }
                             }
+
+                            success, message = PayrollUtils.send_payroll_email(
+                                record.employee, record, employee_calc_data
+                            )
                             
-                            if record.employee.employee_id == "TCL10095":
-                                success, message = PayrollUtils.send_payroll_email(
-                                    record.employee, record, employee_calc_data
-                                )
-                                
-                                if success:
-                                    email_results['sent'] += 1
-                                else:
-                                    email_results['failed'] += 1
-                                    email_results['errors'].append(f"{record.employee.employee_id}: {message}")
+                            if success:
+                                email_results['sent'] += 1
+                            else:
+                                email_results['failed'] += 1
+                                email_results['errors'].append(f"{record.employee.employee_id}: {message}")
                                 
                         except Exception as e:
                             email_results['failed'] += 1
