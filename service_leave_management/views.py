@@ -1465,10 +1465,6 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                         for layer in first_layer_all:
                             if layer.signatory and layer.signatory != leave_request.employee:
                                 notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
-                            elif layer.signatory_department:
-                                department_employees = layer.signatory_department.employees.all()
-                                for dept_employee in department_employees:
-                                    notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
                 
                     # Log the create action
                     self.log_action(
