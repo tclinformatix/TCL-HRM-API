@@ -366,6 +366,34 @@ class LeaveRequestApproval(models.Model):
             if not self._can_user_act_now():
                 # Prevent the save if it's not their turn (except for highest layer)
                 return
+
+        if not is_new and old_status != self.status and self.signatory:
+            # Check if this is a reversion attempt
+            if old_status in ['Approved', 'Rejected'] and self.status in ['Approved', 'Rejected']:
+                employee_location = self.leave_request.employee.employee_working_location
+                all_layers = CompanyLeaveSignatoryLayer.objects.filter(
+                    company_leave_policy=self.leave_request.leave_policy,
+                    signatory_location=employee_location
+                ).order_by('signatory_layer')
+
+                if not all_layers.exists():
+                    all_layers = CompanyLeaveSignatoryLayer.objects.filter(
+                        company_leave_policy=self.leave_request.leave_policy,
+                        signatory_location__isnull=True
+                    ).order_by('signatory_layer')
+                
+                highest_layer_num = all_layers.aggregate(models.Max('signatory_layer'))['signatory_layer__max']
+                is_highest_layer = (self.signatory.signatory_layer == highest_layer_num)
+                
+                # Only allow highest layer to revert
+                if not is_highest_layer:
+                    return  # Prevent save for non-highest layer reversions
+                
+                # If highest layer is reverting, handle it specially
+                if is_highest_layer:
+                    super().save(*args, **kwargs)
+                    self._handle_highest_layer_reversion(old_status)
+                    return
             
         super().save(*args, **kwargs)
 
@@ -404,6 +432,48 @@ class LeaveRequestApproval(models.Model):
                     self._highest_layer_reject_override()
                 else:
                     self._handle_layer_rejection()
+
+    def _handle_highest_layer_reversion(self, old_status):
+
+        current_layer_num = self.signatory.signatory_layer
+        employee_location = self.leave_request.employee.employee_working_location
+        
+        # Get all signatories in the same layer for this location
+        same_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+            company_leave_policy=self.leave_request.leave_policy,
+            signatory_location=employee_location,
+            signatory_layer=current_layer_num
+        )
+        
+        if not same_layer_signatories.exists():
+            same_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+                company_leave_policy=self.leave_request.leave_policy,
+                signatory_location__isnull=True,
+                signatory_layer=current_layer_num
+            )
+        
+        # Update all other approvals in the same layer
+        same_layer_approvals = LeaveRequestApproval.objects.filter(
+            leave_request=self.leave_request,
+            signatory__in=same_layer_signatories
+        ).exclude(id=self.id)
+        
+        if self.status == 'Approved':
+            same_layer_approvals.update(
+                status='Approved',
+                comments=f'Auto-approved due to highest layer override (reverted from {old_status})'
+            )
+            # Update leave request status
+            self.leave_request.status = 'Approved'
+            self.leave_request.save()
+        elif self.status == 'Rejected':
+            same_layer_approvals.update(
+                status='Rejected',
+                comments=f'Auto-rejected due to highest layer override (reverted from {old_status})'
+            )
+            # Update leave request status
+            self.leave_request.status = 'Rejected'
+            self.leave_request.save()
 
     def _handle_layer_approval(self):
 

@@ -23,6 +23,7 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import inch
 from openpyxl.utils import get_column_letter
 from business_company.models import CompanyDepartment
+import calendar
 
 class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -393,16 +394,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
             serializer = PayrollApprovalSerializer(data=request.data)
             if serializer.is_valid():
-                approved_by_id = serializer.validated_data['approved_by']
-                approval_notes = serializer.validated_data.get('approval_notes', '')
+                # approved_by_id = serializer.validated_data['approved_by']
+                # approval_notes = serializer.validated_data.get('approval_notes', '')
 
-                approved_by = get_object_or_404(EmployeeBasicInformation, employee_id=approved_by_id)
+                # approved_by = get_object_or_404(EmployeeBasicInformation, employee_id=approved_by_id)
 
                 with transaction.atomic():
                     payroll_run.status = 'APPROVED'
-                    payroll_run.approved_by = approved_by
+                    # payroll_run.approved_by = approved_by
                     payroll_run.approved_at = timezone.now()
-                    payroll_run.notes = approval_notes
+                    # payroll_run.notes = approval_notes
                     payroll_run.save()
 
                     # Log the action
@@ -413,8 +414,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         record_id=str(pk),
                         changes={
                             'action': 'APPROVE_PAYROLL',
-                            'approved_by': approved_by_id,
-                            'approval_notes': approval_notes,
+                            # 'approved_by': approved_by_id,
+                            # 'approval_notes': approval_notes,
                             'approved_at': str(payroll_run.approved_at)
                         }
                     )
@@ -422,7 +423,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     return Response({
                         'message': 'Payroll run approved successfully',
                         'status': payroll_run.status,
-                        'approved_by': approved_by_id,
+                        # 'approved_by': approved_by_id,
                         'approved_at': payroll_run.approved_at
                     }, status=status.HTTP_200_OK)
 
@@ -565,7 +566,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
     @action(detail=True, methods=['post'])
     def mark_as_paid(self, request, pk=None):
-        """Mark a finalized payroll run as paid"""
         try:
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
 
@@ -576,6 +576,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
 
             payment_date = request.data.get('payment_date', timezone.now().date())
+            send_emails = request.data.get('send_emails', True)
 
             with transaction.atomic():
                 payroll_run.status = 'PAID'
@@ -619,6 +620,39 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 if bonus_records:
                     BonusRecord.objects.bulk_update(bonus_records, ['status'])
 
+                # Send email notifications
+                email_results = {'sent': 0, 'failed': 0, 'errors': []}
+                
+                if send_emails:
+                    payroll_records = payroll_run.payroll_records.select_related('employee').all()
+                    
+                    for record in payroll_records:
+                        try:
+                            # Get employee calculation data (you'll need to reconstruct this or store it)
+                            employee_calc_data = {
+                                'working_data': {
+                                    'total_working_days': record.total_working_days,
+                                    'days_worked': record.days_worked,
+                                    'days_absent': record.days_absent,
+                                    'days_on_leave': record.days_on_leave,
+                                    'total_workhours': record.overtime_hours  # Approximate
+                                }
+                            }
+
+                            success, message = PayrollUtils.send_payroll_email(
+                                record.employee, record, employee_calc_data
+                            )
+                            
+                            if success:
+                                email_results['sent'] += 1
+                            else:
+                                email_results['failed'] += 1
+                                email_results['errors'].append(f"{record.employee.employee_id}: {message}")
+                                
+                        except Exception as e:
+                            email_results['failed'] += 1
+                            email_results['errors'].append(f"{record.employee.employee_id}: {str(e)}")
+
                 # Log the action
                 self.log_action(
                     request=request,
@@ -629,7 +663,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         'action': 'MARK_AS_PAID',
                         'payment_date': str(payment_date),
                         'overtime_records_updated': len(overtime_records),
-                        'bonus_records_updated': len(bonus_records)
+                        'bonus_records_updated': len(bonus_records),
+                        'emails_sent': email_results['sent'],
+                        'emails_failed': email_results['failed']
                     }
                 )
 
@@ -638,7 +674,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'status': payroll_run.status,
                     'payment_date': payment_date,
                     'overtime_records_updated': len(overtime_records),
-                    'bonus_records_updated': len(bonus_records)
+                    'bonus_records_updated': len(bonus_records),
+                    'email_results': email_results
                 }, status=status.HTTP_200_OK)
 
         except Exception as e:
@@ -3545,5 +3582,250 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         return response
 
 
+    @action(detail=False, methods=['get'])
+    def export_payroll_doc(self, request):
+        """Export individual payroll statements as DOC files"""
+        try:
+            # Get parameters
+            month = request.query_params.get('month')
+            year = request.query_params.get('year')
+            company_id = request.query_params.get('company')
+            location_id = request.query_params.get('location')
+            department_id = request.query_params.get('department')
+            employee_id = request.query_params.get('employee_id')
+            
+            # Validate required parameters
+            if not all([month, year, company_id]):
+                return Response(
+                    {"error": "month, year, and company parameters are required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            try:
+                month = int(month)
+                year = int(year)
+                if month < 1 or month > 12:
+                    raise ValueError()
+            except ValueError:
+                return Response(
+                    {"error": "Invalid month or year format"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get user's accessible companies and locations
+            companies, user_locations = PrivateUserData._get_user_company_and_location(request)
+            
+            # Validate company access
+            try:
+                company = Company.objects.get(id=company_id)
+                if company not in companies:
+                    return Response(
+                        {"error": "You don't have access to this company"},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+            except Company.DoesNotExist:
+                return Response(
+                    {"error": "Company not found"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Build query for payroll records
+            query = Q(
+                payroll_run__company=company,
+                payroll_run__pay_period__start_date__year=year,
+                payroll_run__pay_period__start_date__month=month
+            )
+            
+            # Filter by location if provided
+            if location_id:
+                try:
+                    location = CompanyLocation.objects.get(id=location_id, company=company)
+                    if location not in user_locations:
+                        return Response(
+                            {"error": "You don't have access to this location"},
+                            status=status.HTTP_403_FORBIDDEN
+                        )
+                    query &= Q(employee__employee_working_location=location)
+                except CompanyLocation.DoesNotExist:
+                    return Response(
+                        {"error": "Location not found"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+            
+            # Filter by department if provided
+            if department_id:
+                try:
+                    department = CompanyDepartment.objects.get(id=department_id, company=company)
+                    query &= Q(employee__employee_department=department)
+                except CompanyDepartment.DoesNotExist:
+                    return Response(
+                        {"error": "Department not found"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+            
+            # Filter by employee if provided
+            if employee_id:
+                query &= Q(employee__employee_id=employee_id)
+            
+            # Get payroll records
+            payroll_records = PayrollRecord.objects.filter(query).select_related(
+                'employee',
+                'payroll_run',
+                'payroll_run__pay_period'
+            ).prefetch_related('line_items')
+            
+            if not payroll_records.exists():
+                return Response(
+                    {"error": "No payroll records found for the specified criteria"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # If single employee, return single DOC file
+            if len(payroll_records) == 1:
+                record = payroll_records.first()
+                
+                # Get attendance data
+                attendance_data = PayrollUtils._get_attendance_breakdown(
+                    record.employee, record.payroll_run.pay_period
+                )
+                
+                # Get line items breakdown
+                line_items_breakdown = PayrollUtils._get_line_items_breakdown(record)
+                
+                # Get bank details
+                try:
+                    bank_info = record.employee.employeebankinformation
+                    bank_name = bank_info.bank_name or "Not Available"
+                    account_number = bank_info.account_number or "Not Available"
+                except:
+                    bank_name = "Not Available"
+                    account_number = "Not Available"
+                
+                # Prepare context
+                context = {
+                    'company_name': company.name,
+                    'month_year': record.payroll_run.pay_period.period_name,
+                    'employee_id': record.employee.employee_id,
+                    'employee_name': f"{record.employee.employee_first_name} {record.employee.employee_last_name}",
+                    'designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
+                    'department': record.employee.employee_department.name if record.employee.employee_department else '',
+                    'bank_name': bank_name,
+                    'account_number': account_number,
+                    'attendance': attendance_data,
+                    'allowances': line_items_breakdown['allowances'],
+                    'total_allowances': record.total_allowances,
+                    'overtime': line_items_breakdown['overtime'],
+                    'total_overtime': record.total_overtime,
+                    'bonuses': line_items_breakdown['bonuses'],
+                    'total_bonuses': record.total_bonuses,
+                    'base_salary': record.base_salary,
+                    'gross_salary': record.gross_salary,
+                    'deductions': line_items_breakdown['deductions'],
+                    'loan_deductions': line_items_breakdown['loan_deductions'],
+                    'advance_deductions': line_items_breakdown['advance_deductions'],
+                    'tax_deductions': record.tax_deductions,
+                    'total_deductions': record.total_deductions,
+                    'net_salary': record.net_salary,
+                    'total_working_days': record.total_working_days,
+                    'days_worked': record.days_worked,
+                    'days_absent': record.days_absent,
+                    'days_on_leave': record.days_on_leave,
+                }
+                
+                # Generate DOC file
+                doc_file = PayrollUtils._generate_payroll_doc(context)
+                
+                if doc_file:
+                    response = HttpResponse(
+                        doc_file.getvalue(),
+                        content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                    )
+                    filename = f"payroll_statement_{record.employee.employee_id}_{calendar.month_name[month]}_{year}.docx"
+                    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+                    return response
+                else:
+                    return Response(
+                        {"error": "Failed to generate DOC file"},
+                        status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                    )
+            
+            else:
+                # Multiple employees - create ZIP file with all DOC files
+                import zipfile
+                from io import BytesIO
+                
+                zip_buffer = BytesIO()
+                
+                with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
+                    for record in payroll_records:
+                        # Get attendance data
+                        attendance_data = PayrollUtils._get_attendance_breakdown(
+                            record.employee, record.payroll_run.pay_period
+                        )
+                        
+                        # Get line items breakdown
+                        line_items_breakdown = PayrollUtils._get_line_items_breakdown(record)
+                        
+                        # Get bank details
+                        try:
+                            bank_info = record.employee.employeebankinformation
+                            bank_name = bank_info.bank_name or "Not Available"
+                            account_number = bank_info.account_number or "Not Available"
+                        except:
+                            bank_name = "Not Available"
+                            account_number = "Not Available"
+                        
+                        # Prepare context
+                        context = {
+                            'company_name': company.name,
+                            'month_year': record.payroll_run.pay_period.period_name,
+                            'employee_id': record.employee.employee_id,
+                            'employee_name': f"{record.employee.employee_first_name} {record.employee.employee_last_name}",
+                            'designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
+                            'department': record.employee.employee_department.name if record.employee.employee_department else '',
+                            'bank_name': bank_name,
+                            'account_number': account_number,
+                            'attendance': attendance_data,
+                            'allowances': line_items_breakdown['allowances'],
+                            'total_allowances': record.total_allowances,
+                            'overtime': line_items_breakdown['overtime'],
+                            'total_overtime': record.total_overtime,
+                            'bonuses': line_items_breakdown['bonuses'],
+                            'total_bonuses': record.total_bonuses,
+                            'base_salary': record.base_salary,
+                            'gross_salary': record.gross_salary,
+                            'deductions': line_items_breakdown['deductions'],
+                            'loan_deductions': line_items_breakdown['loan_deductions'],
+                            'advance_deductions': line_items_breakdown['advance_deductions'],
+                            'tax_deductions': record.tax_deductions,
+                            'total_deductions': record.total_deductions,
+                            'net_salary': record.net_salary,
+                            'total_working_days': record.total_working_days,
+                            'days_worked': record.days_worked,
+                            'days_absent': record.days_absent,
+                            'days_on_leave': record.days_on_leave,
+                        }
+                        
+                        # Generate DOC file
+                        doc_file = PayrollUtils._generate_payroll_doc(context)
+                        
+                        if doc_file:
+                            filename = f"payroll_statement_{record.employee.employee_id}_{calendar.month_name[month]}_{year}.docx"
+                            zip_file.writestr(filename, doc_file.getvalue())
+                
+                zip_buffer.seek(0)
+                
+                response = HttpResponse(zip_buffer.getvalue(), content_type='application/zip')
+                zip_filename = f"payroll_statements_{company.name.replace(' ', '_')}_{calendar.month_name[month]}_{year}.zip"
+                response['Content-Disposition'] = f'attachment; filename="{zip_filename}"'
+                
+                return response
+        
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to export payroll DOC: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
- 
+
+    

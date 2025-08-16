@@ -2857,12 +2857,12 @@ class PayrollApprovalSerializer(serializers.Serializer):
     approved_by = serializers.CharField()
     approval_notes = serializers.CharField(required=False, allow_blank=True)
 
-    def validate_approved_by(self, value):
-        try:
-            EmployeeBasicInformation.objects.get(employee_id=value)
-        except EmployeeBasicInformation.DoesNotExist:
-            raise serializers.ValidationError("Invalid employee ID for approver.")
-        return value
+    # def validate_approved_by(self, value):
+    #     try:
+    #         EmployeeBasicInformation.objects.get(employee_id=value)
+    #     except EmployeeBasicInformation.DoesNotExist:
+    #         raise serializers.ValidationError("Invalid employee ID for approver.")
+    #     return value
 
 
 class PayrollStatusUpdateSerializer(serializers.ModelSerializer):

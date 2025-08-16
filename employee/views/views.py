@@ -45,7 +45,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return EmployeeBasicInformation.objects.filter(employee_company__in=companies,employee_working_location__in=locations)
+        return EmployeeBasicInformation.objects.filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employees"""
@@ -57,6 +57,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                 company = Company.objects.get(pk=company_id)
                 queryset = queryset.filter(employee_company=company).order_by('employee_id')
             except:
+                queryset = queryset.order_by('employee_id')
                 pass
 
         serializer = EmployeeBasicInformationSerializer(queryset, many=True,context={'request': request})
