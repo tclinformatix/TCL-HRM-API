@@ -34,6 +34,51 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
         queryset=self.get_queryset(request)
         serializer = JobPostingSerializer(queryset, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
+    
+    @action(detail=False, methods=['get'])
+    def fetch_all_published_jobs(self, request):
+        """
+        Custom action to fetch all published job postings for the user's company.
+        """
+        queryset = self.get_queryset(request).filter(is_published=True)
+        serializer = JobPostingSerializer(queryset, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['get'])
+    def fetch_all_unpublished_jobs(self, request):
+        """
+        Custom action to fetch all unpublished job postings for the user's company.
+        """
+        queryset = self.get_queryset(request).filter(is_published=False)
+        serializer = JobPostingSerializer(queryset, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+    
+    @action(detail=False, methods=['get'])
+    def fetch_particular_job(self, request):
+        """
+        Custom action to fetch a specific job posting by ID.
+        """
+        job_id = request.query_params.get('job_id')
+        if not job_id:
+            return Response({"error": "Job ID is required."}, status=status.HTTP_400_BAD_REQUEST)
+        
+        job_posting = get_object_or_404(JobPosting, id=job_id, company__in=PrivateUserData._get_user_company_and_location(request)[0])
+        serializer = JobPostingSerializer(job_posting)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+    
+    @action(detail=False, methods=['post'])
+    def create_job_posting(self, request):
+        """
+        Custom action to create a new job posting.
+        """
+        serializer = JobPostingSerializer(data=request.data)
+        if serializer.is_valid():
+            serializer.save()
+            return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    
+    
 
     
     
