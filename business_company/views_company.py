@@ -963,7 +963,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                         request=request,
                         action='UPDATE',
                         model_name='CompanyDepartment, EmployeeBasicInformation, Designation',
-                        record_id=f"CompanyDepartment Record: {department.pk}, EmployeeBasicInformation: {employee.employee_id}, Designation: {designation.pk if designation else 'None'}",
+                        record_id=f"CompanyDepartment Record: {department.pk}, EmployeeBasicInformation: {employee.employee_id}, Designation: {designation.pk if employee.employee_designation else 'None'}",
                         changes=log_changes
                     )
 
