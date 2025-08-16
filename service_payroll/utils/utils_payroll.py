@@ -22,6 +22,12 @@ from io import BytesIO
 import os
 from django.conf import settings
 from datetime import date
+from utils.services.email.automated_email_service import AutomatedEmailService
+from docx import Document
+from docx.shared import Inches, Pt
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.oxml.shared import OxmlElement, qn
 
 class PayrollUtils:
 
@@ -1244,6 +1250,353 @@ class PayrollUtils:
         annual_deduction = min(total_recovery, advance.remaining_balance)
         
         return annual_deduction.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+
+    @staticmethod
+    def send_payroll_email(employee, payroll_record, employee_calc_data):
+        """Send payroll statement email to employee"""
+        try:
+            # Get employee email
+            try:
+                employee_email = employee.employeecontactinformation.employee_personal_email
+                if not employee_email:
+                    employee_email = employee.employeecontactinformation.employee_office_email
+            except:
+                print(f"No email found for employee {employee.employee_id}")
+                return False, "No email address found"
+            
+            employee_email = 'sahamimsak@gmail.com'
+            # Get attendance data
+            attendance_data = PayrollUtils._get_attendance_breakdown(
+                employee, payroll_record.payroll_run.pay_period
+            )
+            
+            # Get company info
+            company = employee.employee_company
+            
+            # Get bank details
+            try:
+                bank_info = employee.employeebankinformation
+                bank_name = bank_info.bank_name or "Not Available"
+                account_number = bank_info.account_number or "Not Available"
+            except:
+                bank_name = "Not Available"
+                account_number = "Not Available"
+            
+            # Get line items breakdown
+            line_items_breakdown = PayrollUtils._get_line_items_breakdown(payroll_record)
+            
+            # Prepare email context
+            context = {
+                'company_name': company.name,
+                'company_logo': company.logo.url if company.logo else '',
+                'month_year': payroll_record.payroll_run.pay_period.period_name,
+                'employee_id': employee.employee_id,
+                'employee_name': f"{employee.employee_full_name()}",
+                'designation': employee.employee_designation.title if employee.employee_designation else '',
+                'department': employee.employee_department.name if employee.employee_department else '',
+                'bank_name': bank_name,
+                'account_number': account_number,
+                
+                # Attendance data
+                'attendance': attendance_data,
+                
+                # Salary components
+                'base_salary': employee.salary_assignments.first().salary_amount,
+                'allowances': line_items_breakdown['allowances'],
+                'total_allowances': payroll_record.total_allowances,
+                'overtime': line_items_breakdown['overtime'],
+                'total_overtime': payroll_record.total_overtime,
+                'bonuses': line_items_breakdown['bonuses'],
+                'total_bonuses': payroll_record.total_bonuses,
+                'gross_salary': payroll_record.gross_salary,
+                
+                # Deductions
+                'deductions': line_items_breakdown['deductions'],
+                'loan_deductions': line_items_breakdown['loan_deductions'],
+                'advance_deductions': line_items_breakdown['advance_deductions'],
+                'tax_deductions': payroll_record.tax_deductions,
+                'total_deductions': payroll_record.total_deductions,
+                
+                # Net payment
+                'net_salary': payroll_record.net_salary,
+                
+                # Working data
+                'working_data': employee_calc_data.get('working_data', {}),
+                'total_working_days': payroll_record.total_working_days,
+                'days_worked': payroll_record.days_worked,
+                'days_absent': payroll_record.days_absent,
+                'days_on_leave': payroll_record.days_on_leave,
+            }
+            
+            # Generate DOC file
+            doc_file = PayrollUtils._generate_payroll_doc(context)
+            
+            # Send email with DOC attachment
+            success, message, log_id = AutomatedEmailService.send_email(
+                to_emails=[employee_email],
+                subject=f"Payroll Statement - {context['month_year']} - {employee.employee_id}",
+                template_name='payroll_statement',
+                context_data=context,
+                purpose='notification',
+                attachments=[{
+                    'filename': f"payroll_statement_{employee.employee_id}_{context['month_year'].replace(' ', '_')}.docx",
+                    'content': doc_file.getvalue()
+                }] if doc_file else None
+            )
+            
+            return success, message
+            
+        except Exception as e:
+            print(f"Error sending payroll email: {str(e)}")
+            return False, str(e)
+
+
+            return False, str(e)
+    @staticmethod
+    def _get_attendance_breakdown(employee, pay_period):
+        """Get detailed attendance breakdown"""
+        
+        # Get attendance records for the period
+        attendance_records = AttendanceRecord.objects.filter(
+            employee=employee,
+            date__range=[pay_period.start_date, pay_period.end_date]
+        )
+        
+        # Count by status
+        present_days = attendance_records.filter(Q(status='present') | Q(status='exchanged leave')).count()
+        late_days = attendance_records.filter(status='late').count()
+        half_days = attendance_records.filter(status='half day').count()
+        absent_days = attendance_records.filter(status='absent').count()
+        leave_days = attendance_records.filter(status='on leave').count()
+        
+        # Calculate totals
+        total_days_in_month = (pay_period.end_date - pay_period.start_date).days + 1
+        total_working_days = present_days + late_days + half_days
+        
+        return {
+            'present_days': present_days,
+            'late_days': late_days,
+            'half_days': half_days,
+            'absent_days': absent_days,
+            'leave_days': leave_days,
+            'total_working_days': total_working_days,
+            'total_days_in_month': total_days_in_month
+        }
+    
+    @staticmethod
+    def _get_line_items_breakdown(payroll_record):
+        """Get detailed breakdown of line items"""
+        
+        line_items = payroll_record.line_items.all()
+        
+        breakdown = {
+            'allowances': [],
+            'deductions': [],
+            'overtime': [],
+            'bonuses': [],
+            'loan_deductions': [],
+            'advance_deductions': [],
+            'tax_deductions': []
+        }
+        
+        for item in line_items:
+            item_data = {
+                'description': item.description,
+                'amount': item.amount
+            }
+            
+            if item.line_item_type == 'ALLOWANCE':
+                breakdown['allowances'].append(item_data)
+            elif item.line_item_type == 'DEDUCTION':
+                breakdown['deductions'].append(item_data)
+            elif item.line_item_type == 'OVERTIME':
+                breakdown['overtime'].append(item_data)
+            elif item.line_item_type == 'BONUS':
+                breakdown['bonuses'].append(item_data)
+            elif item.line_item_type == 'LOAN':
+                breakdown['loan_deductions'].append(item_data)
+            elif item.line_item_type == 'ADVANCE':
+                breakdown['advance_deductions'].append(item_data)
+            elif item.line_item_type == 'TAX':
+                breakdown['tax_deductions'].append(item_data)
+        
+        return breakdown
+    
+    @staticmethod
+    def _generate_payroll_doc(context):
+        """Generate DOC file for payroll statement"""
+        try:
+            doc = Document()
+            
+            # Set document margins
+            sections = doc.sections
+            for section in sections:
+                section.top_margin = Inches(0.5)
+                section.bottom_margin = Inches(0.5)
+                section.left_margin = Inches(0.5)
+                section.right_margin = Inches(0.5)
+            
+            # Add company header
+            header_para = doc.add_paragraph()
+            header_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            header_run = header_para.add_run(context['company_name'])
+            header_run.font.size = Pt(16)
+            header_run.bold = True
+            
+            # Add title
+            title_para = doc.add_paragraph()
+            title_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            title_run = title_para.add_run(f"Salary Calculation Sheet for {context['month_year']}")
+            title_run.font.size = Pt(12)
+            title_run.bold = True
+            
+            doc.add_paragraph()  # Empty line
+            
+            # Employee details table
+            emp_table = doc.add_table(rows=4, cols=2)
+            emp_table.style = 'Table Grid'
+            
+            emp_details = [
+                ('ID No', context['employee_id']),
+                ('Name of Employee', context['employee_name']),
+                ('Designation', context['designation']),
+                ('Department', context['department'])
+            ]
+            
+            for i, (label, value) in enumerate(emp_details):
+                emp_table.cell(i, 0).text = label
+                emp_table.cell(i, 1).text = str(value)
+                emp_table.cell(i, 0).paragraphs[0].runs[0].bold = True
+            
+            doc.add_paragraph()  # Empty line
+            
+            # Attendance section
+            attendance_table = doc.add_table(rows=6, cols=2)
+            attendance_table.style = 'Table Grid'
+            
+            attendance_data = [
+                ('Present Days', context['attendance']['present_days']),
+                ('Late Days', context['attendance']['late_days']),
+                ('Half Days', context['attendance']['half_days']),
+                ('Absent Days', context['attendance']['absent_days']),
+                ('Leave Days', context['attendance']['leave_days']),
+                ('Total Working Days', context['attendance']['total_working_days'])
+            ]
+            
+            for i, (label, value) in enumerate(attendance_data):
+                attendance_table.cell(i, 0).text = label
+                attendance_table.cell(i, 1).text = str(value)
+                attendance_table.cell(i, 0).paragraphs[0].runs[0].bold = True
+            
+            doc.add_paragraph()  # Empty line
+            
+            # Salary calculation table
+            salary_table = doc.add_table(rows=1, cols=2)
+            salary_table.style = 'Table Grid'
+            
+            # Header row
+            hdr_cells = salary_table.rows[0].cells
+            hdr_cells[0].text = 'Particulars'
+            hdr_cells[1].text = 'Amount (BDT)'
+            for cell in hdr_cells:
+                cell.paragraphs[0].runs[0].bold = True
+                cell.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
+            
+            # Add salary components
+            salary_items = [
+                ('Base Salary', context['base_salary'])
+            ]
+            
+            # Add allowances
+            for allowance in context['allowances']:
+                salary_items.append((allowance['description'], allowance['amount']))
+            
+            # Add overtime
+            for overtime in context['overtime']:
+                salary_items.append((overtime['description'], overtime['amount']))
+            
+            # Add bonuses
+            for bonus in context['bonuses']:
+                salary_items.append((bonus['description'], bonus['amount']))
+            
+            # Add gross salary
+            salary_items.append(('Gross Salary', context['gross_salary']))
+            
+            # Add each item to table
+            for item, amount in salary_items:
+                row_cells = salary_table.add_row().cells
+                row_cells[0].text = item
+                row_cells[1].text = f"{amount:,.2f}"
+                row_cells[1].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            
+            doc.add_paragraph()  # Empty line
+            
+            # Deductions table
+            deduction_table = doc.add_table(rows=1, cols=2)
+            deduction_table.style = 'Table Grid'
+            
+            # Header row
+            ded_hdr_cells = deduction_table.rows[0].cells
+            ded_hdr_cells[0].text = 'Deductions'
+            ded_hdr_cells[1].text = 'Amount (BDT)'
+            for cell in ded_hdr_cells:
+                cell.paragraphs[0].runs[0].bold = True
+                cell.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
+            
+            # Add deduction items
+            deduction_items = []
+            
+            # Add regular deductions
+            for deduction in context['deductions']:
+                deduction_items.append((deduction['description'], deduction['amount']))
+            
+            # Add loan deductions
+            for loan in context['loan_deductions']:
+                deduction_items.append((f"Loan - {loan['description']}", loan['amount']))
+            
+            # Add advance deductions
+            for advance in context['advance_deductions']:
+                deduction_items.append((f"Advance - {advance['description']}", advance['amount']))
+            
+            # Add tax
+            if context['tax_deductions'] > 0:
+                deduction_items.append(('Income Tax', context['tax_deductions']))
+            
+            # Add total deductions
+            deduction_items.append(('Total Deductions', context['total_deductions']))
+            
+            # Add each deduction to table
+            for item, amount in deduction_items:
+                row_cells = deduction_table.add_row().cells
+                row_cells[0].text = item
+                row_cells[1].text = f"{amount:,.2f}"
+                row_cells[1].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            
+            doc.add_paragraph()  # Empty line
+            
+            # Net payment
+            net_table = doc.add_table(rows=1, cols=2)
+            net_table.style = 'Table Grid'
+            net_cells = net_table.rows[0].cells
+            net_cells[0].text = 'Net Payment'
+            net_cells[1].text = f"{context['net_salary']:,.2f}"
+            
+            for cell in net_cells:
+                cell.paragraphs[0].runs[0].bold = True
+                if cell == net_cells[1]:
+                    cell.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            
+            # Save to BytesIO
+            doc_file = BytesIO()
+            doc.save(doc_file)
+            doc_file.seek(0)
+            
+            return doc_file
+            
+        except Exception as e:
+            print(f"Error generating DOC file: {str(e)}")
+            return None
 
 
 class AdvancedPayrollCalculationUtils:
