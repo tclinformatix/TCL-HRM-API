@@ -1335,6 +1335,9 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         # Year filter
         year = request.query_params.get('year', timezone.now().year)
         queryset = queryset.filter(leave_start_date__year=year)
+
+        #only show approve or rejected or pending requests
+        queryset = queryset.filter(status__in=['Approved', 'Rejected', 'Pending'])
         
         serializer = LeaveRequestSerializer(queryset, many=True)
         

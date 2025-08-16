@@ -954,8 +954,8 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                     'operation': 'remove_employee_from_department',
                     'old_department': old_department.name if old_department else None,
                     'old_designation': old_designation.title if old_designation else None,
-                    'employee': employee.username,
-                    'company': company.name if company else None
+                    'employee': employee.employee_id,
+                    'company': employee.employee_company.name if employee.employee_company else None
                 }
 
                 if request.user.is_authenticated:
@@ -963,7 +963,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                         request=request,
                         action='UPDATE',
                         model_name='CompanyDepartment, EmployeeBasicInformation, Designation',
-                        record_id=f"CompanyDepartment Record: {department.pk}, EmployeeBasicInformation: {employee.employee_id}, Designation: {designation.pk if designation else 'None'}",
+                        record_id=f"CompanyDepartment Record: {department.pk}, EmployeeBasicInformation: {employee.employee_id}, Designation: {designation.pk if employee.employee_designation else 'None'}",
                         changes=log_changes
                     )
 
