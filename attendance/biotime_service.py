@@ -278,10 +278,12 @@ class BiotimeService:
                         continue
 
                     lock_key = f"att-processing-{employee.employee_id}-{attendance_date}"
+                    lock_acquired = False
                     if not cache.add(lock_key, True, timeout=300):  # 5-minute lock
                         self.logger.warning(f"Skipping {emp_code} on {attendance_date} - already being processed")
                         continue
                     
+                    lock_acquired = True
                     # Sort punches by time
                     sorted_punches = sorted(punches, key=lambda x: x['punch_time'])
                     
@@ -599,6 +601,9 @@ class BiotimeService:
                         'error': str(e)
                     })
                     error_count += 1
+                finally:
+                    if lock_acquired:
+                        cache.delete(lock_key)
 
             #marking others as absent for the company employees if not holiday
             if not is_holiday:
