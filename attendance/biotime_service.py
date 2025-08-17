@@ -241,12 +241,13 @@ class BiotimeService:
         # Process each employee's punches
         with transaction.atomic():
             for emp_code, punches in employee_punches.items():
+                employee = None
                 try:
                     try:
                         employee = self._find_employee_by_numeric_id(emp_code)
-                        processed_employee_ids.add(employee.employee_id)
                         if not employee:
                             raise EmployeeBasicInformation.DoesNotExist()
+                        processed_employee_ids.add(employee.employee_id)
                     except EmployeeBasicInformation.DoesNotExist:
                         self.logger.warning(f"Employee {emp_code} not found in database")
                         errors.append({
