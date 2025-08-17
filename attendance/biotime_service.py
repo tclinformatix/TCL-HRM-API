@@ -992,9 +992,6 @@ class BiotimeService:
             print(f"❌ NO PREFIX MATCH for '{emp_code}' (tried '{full_id}')")
         
         print(f"❌ NO EMPLOYEE FOUND for emp_code: '{emp_code}'")
-        if employee.employee_id == "TCL10001":
-            print(f"FOUND FOUND FOR emp code {emp_code}")
-            raise ValueError("Found employee with ID TCL10001")
         return None
         
         # # STEP 2: Check if it's just a number (no letters/prefixes)
