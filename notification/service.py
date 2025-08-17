@@ -339,7 +339,7 @@ class NotificationService:
         )
         
         if notification_ids:
-            queryset = queryset.filter(notification__id__in=notification_ids)
+            queryset = queryset.filter(pk__in=notification_ids)
         
         count = queryset.update(
             read=True,
