@@ -1,7 +1,7 @@
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated, AllowAny
 from django.http import HttpResponse
 from django.utils import timezone
 from django.db.models import Q
@@ -128,93 +128,391 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                 Q(employee_last_name__icontains=search) |
                 Q(employee_middle_name__icontains=search)
             )
+        queryset = queryset.order_by('employee_id')
         
         return queryset
     
     def get_export_data(self, queryset, include_detailed=False):
-        """Get formatted data for export"""
+        """Get formatted data for export with proper names instead of PKs"""
+        data = []
+        
+        for employee in queryset:
+            if include_detailed:
+                record = self._get_detailed_employee_data(employee)
+            else:
+                record = self._get_basic_employee_data(employee)
+            data.append(record)
+        
+        return data
+    
+    def _get_basic_employee_data(self, employee):
+        """Get basic employee data with proper names"""
+        return {
+            'employee_id': employee.employee_id or '',
+            'employee_first_name': employee.employee_first_name or '',
+            'employee_middle_name': employee.employee_middle_name or '',
+            'employee_last_name': employee.employee_last_name or '',
+            'full_name': f"{employee.employee_first_name or ''} {employee.employee_middle_name or ''} {employee.employee_last_name or ''}".replace('  ', ' ').strip(),
+            'employee_status': employee.employee_status or '',
+            'employee_hiring_date': employee.employee_hiring_date.strftime('%Y-%m-%d') if employee.employee_hiring_date else '',
+            'employee_joining_date': employee.employee_joining_date.strftime('%Y-%m-%d') if employee.employee_joining_date else '',
+            'employee_termination_date': employee.employee_termination_date.strftime('%Y-%m-%d') if employee.employee_termination_date else '',
+            'company_name': employee.employee_company.name if employee.employee_company else '',
+            'department_name': employee.employee_department.name if employee.employee_department else '',
+            'designation_name': employee.employee_designation.title if employee.employee_designation else '',
+            'appointment_location_name': employee.employee_appointment_location.name if employee.employee_appointment_location else '',
+            'working_location_name': employee.employee_working_location.name if employee.employee_working_location else '',
+        }
+    
+    def _get_detailed_employee_data(self, employee):
+        """Get detailed employee data with all related information"""
+        # Start with basic data
+        record = self._get_basic_employee_data(employee)
+        
+        # Add personal information
+        try:
+            personal_info = employee.employeepersonalinformation
+            record.update({
+                'gender': personal_info.employee_gender or '',
+                'fathers_name': personal_info.employee_fathers_name or '',
+                'mothers_name': personal_info.employee_mothers_name or '',
+                'marital_status': personal_info.employee_marital_status or '',
+                'spouse_name': personal_info.employee_spouse_name or '',
+                'blood_group': personal_info.employee_blood_group or '',
+                'date_of_birth': personal_info.employee_date_of_birth.strftime('%Y-%m-%d') if personal_info.employee_date_of_birth else '',
+            })
+            record['full_name'] = f"{employee.employee_first_name or ''} {employee.employee_middle_name or ''} {employee.employee_last_name or ''}".replace('  ', ' ').strip()
+
+        except:
+            record.update({
+                'gender': '',
+                'fathers_name': '',
+                'mothers_name': '',
+                'marital_status': '',
+                'spouse_name': '',
+                'blood_group': '',
+                'date_of_birth': '',
+            })
+            record['full_name'] = ''
+        
+        # Add contact information
+        try:
+            contact_info = employee.employeecontactinformation
+            record.update({
+                'personal_contact': contact_info.employee_personal_contact_no or '',
+                'alternative_contact': contact_info.employee_alternative_contact_no or '',
+                'office_contact': contact_info.employee_office_contact_no or '',
+                'personal_email': contact_info.employee_personal_email or '',
+                'office_email': contact_info.employee_office_email or '',
+                'present_address': contact_info.employee_present_address or '',
+                'permanent_address': contact_info.employee_permanent_address or '',
+            })
+        except:
+            record.update({
+                'personal_contact': '',
+                'alternative_contact': '',
+                'office_contact': '',
+                'personal_email': '',
+                'office_email': '',
+                'present_address': '',
+                'permanent_address': '',
+            })
+        
+        # Add educational information
+        try:
+            education_info = employee.employeeeducationalinformation
+            record.update({
+                'highest_degree': education_info.employee_highest_achieved_degree or '',
+                'institution_name': education_info.employee_highest_achieving_institution_name or '',
+            })
+        except:
+            record.update({
+                'highest_degree': '',
+                'institution_name': '',
+            })
+        
+        # Add nationality information
+        try:
+            nationality_info = employee.employeenationalityinformation
+            record.update({
+                'nationality': nationality_info.employee_nationality or '',
+                'national_id': nationality_info.employee_national_id or '',
+                'passport_number': nationality_info.employee_passport_number or '',
+                'ssn': nationality_info.employe_ssn or '',
+            })
+        except:
+            record.update({
+                'nationality': '',
+                'national_id': '',
+                'passport_number': '',
+                'ssn': '',
+            })
+        
+        # Add bank information
+        try:
+            bank_info = employee.employeebankinformation
+            record.update({
+                'bank_name': bank_info.bank_name or '',
+                'branch_name': bank_info.branch_name or '',
+                'bank_address': bank_info.bank_address or '',
+                'account_holder_name': bank_info.account_holder_name or '',
+                'account_number': bank_info.account_number or '',
+                'account_type': bank_info.account_type or '',
+            })
+        except:
+            record.update({
+                'bank_name': '',
+                'branch_name': '',
+                'bank_address': '',
+                'account_holder_name': '',
+                'account_number': '',
+                'account_type': '',
+            })
+        
+        # Add work experience
+        try:
+            work_experience = employee.employeeworkexperience
+            record.update({
+                'previous_organization': work_experience.employee_previous_organization_name or '',
+                'previous_designation': work_experience.employee_previous_organization_designation or '',
+                'previous_joining_date': work_experience.employee_previous_organization_joining_date.strftime('%Y-%m-%d') if work_experience.employee_previous_organization_joining_date else '',
+                'previous_leaving_date': work_experience.employee_previous_organization_leaving_date.strftime('%Y-%m-%d') if work_experience.employee_previous_organization_leaving_date else '',
+            })
+        except:
+            record.update({
+                'previous_organization': '',
+                'previous_designation': '',
+                'previous_joining_date': '',
+                'previous_leaving_date': '',
+            })
+        
+        # Add medical history
+        try:
+            medical_info = employee.employeemedicalhistory
+            record.update({
+                'asthma_history': 'Yes' if medical_info.asthma_history else 'No',
+                'diabetes_history': 'Yes' if medical_info.diabetes_history else 'No',
+                'heart_disease_history': 'Yes' if medical_info.heart_disease_history else 'No',
+                'epilepsy_history': 'Yes' if medical_info.epilepsy_history else 'No',
+                'kidney_disease_history': 'Yes' if medical_info.kidney_disease_history else 'No',
+                'blood_pressure_history': 'Yes' if medical_info.blood_pressure_history else 'No',
+                'allergy_history': medical_info.allergy_history or '',
+            })
+        except:
+            record.update({
+                'asthma_history': 'No',
+                'diabetes_history': 'No',
+                'heart_disease_history': 'No',
+                'epilepsy_history': 'No',
+                'kidney_disease_history': 'No',
+                'blood_pressure_history': 'No',
+                'allergy_history': '',
+            })
+        
+        # Add police case information
+        try:
+            police_info = employee.employeepolicecaseinformation
+            record.update({
+                'police_case_history': 'Yes' if police_info.police_case_history else 'No',
+                'police_case_description': police_info.police_case_description or '',
+            })
+        except:
+            record.update({
+                'police_case_history': 'No',
+                'police_case_description': '',
+            })
+        
+        return record
+    
+    def _generate_filename(self, request, format_type):
+        """Generate filename with company name and filters"""
+        # Human readable timestamp
+        timestamp = timezone.now().strftime('%b-%d-%Y_%I-%M-%S-%p')  # e.g., Aug-02-2024_02-30-22-PM
+        
+        # Build filter parts
+        filter_parts = []
+
+        company_id = request.query_params.get('company_id')
+        if company_id:
+            try:
+                company = Company.objects.get(pk=company_id)
+                company_name = company.name
+                filter_parts.append(f"{company_name}")
+            except Company.DoesNotExist:
+                filter_parts.append(f"company_{company_id}")
+        
+        # Department filter
+        department_id = request.query_params.get('department_id')
+        if department_id:
+            try:
+                department = CompanyDepartment.objects.get(pk=department_id)
+                dept_name = ''.join(c for c in department.name if c.isalnum() or c in (' ', '-', '_')).replace(' ', '_')
+                filter_parts.append(f"{dept_name}")
+            except CompanyDepartment.DoesNotExist:
+                filter_parts.append(f"dept_{department_id}")
+        
+        # Location filter
+        location_id = request.query_params.get('location_id')
+        if location_id:
+            try:
+                location = CompanyLocation.objects.get(pk=location_id)
+                loc_name = ''.join(c for c in location.name if c.isalnum() or c in (' ', '-', '_')).replace(' ', '_')
+                filter_parts.append(f"{loc_name}")
+            except CompanyLocation.DoesNotExist:
+                filter_parts.append(f"loc_{location_id}")
+        
+        # Status filter
+        status_filter = request.query_params.get('status')
+        if status_filter:
+            filter_parts.append(f"status_{status_filter}")
+        
+        # Date range filters
+        hire_date_from = request.query_params.get('hire_date_from')
+        hire_date_to = request.query_params.get('hire_date_to')
+        if hire_date_from or hire_date_to:
+            date_part = "dates"
+            if hire_date_from:
+                date_part += f"_from_{hire_date_from}"
+            if hire_date_to:
+                date_part += f"_to_{hire_date_to}"
+            filter_parts.append(date_part)
+        
+        # Search filter
+        search = request.query_params.get('search')
+        if search:
+            search_clean = ''.join(c for c in search if c.isalnum())[:10]  # Limit length
+            filter_parts.append(f"{search_clean}")
+        
+        # Detailed flag
+        include_detailed = request.query_params.get('detailed', 'false').lower() == 'true'
         if include_detailed:
-            serializer = EmployeeDetailSerializer(queryset, many=True)
-            return self._flatten_detailed_data(serializer.data)
-        else:
-            serializer = EmployeeBasicInformationSerializer(queryset, many=True)
-            return serializer.data
-    
-    def _flatten_detailed_data(self, detailed_data):
-        """Flatten nested detailed data for export"""
-        flattened_data = []
+            filter_parts.append("detailed")
         
-        for employee in detailed_data:
-            flat_record = {}
-            
-            # Basic information
-            basic_fields = ['employee_id', 'employee_first_name', 'employee_middle_name', 
-                          'employee_last_name', 'employee_status', 'employee_hiring_date', 
-                          'employee_joining_date', 'employee_termination_date']
-            
-            for field in basic_fields:
-                flat_record[field] = employee.get(field, '')
-            
-            # Company info
-            flat_record['company_name'] = employee.get('employee_company_name', '')
-            flat_record['department_name'] = employee.get('employee_department_name', '')
-            flat_record['designation_name'] = employee.get('employee_designation_name', '')
-            
-            # Personal information
-            personal_info = employee.get('personal_information', {})
-            if personal_info:
-                flat_record.update({
-                    'gender': personal_info.get('employee_gender', ''),
-                    'fathers_name': personal_info.get('employee_fathers_name', ''),
-                    'mothers_name': personal_info.get('employee_mothers_name', ''),
-                    'marital_status': personal_info.get('employee_marital_status', ''),
-                    'spouse_name': personal_info.get('employee_spouse_name', ''),
-                    'blood_group': personal_info.get('employee_blood_group', ''),
-                    'date_of_birth': personal_info.get('employee_date_of_birth', ''),
-                })
-            
-            # Contact information
-            contact_info = employee.get('contact_information', {})
-            if contact_info:
-                flat_record.update({
-                    'personal_contact': contact_info.get('employee_personal_contact_no', ''),
-                    'personal_email': contact_info.get('employee_personal_email', ''),
-                    'office_email': contact_info.get('employee_office_email', ''),
-                    'present_address': contact_info.get('employee_present_address', ''),
-                    'permanent_address': contact_info.get('employee_permanent_address', ''),
-                })
-            
-            # Educational information
-            education_info = employee.get('educational_information', {})
-            if education_info:
-                flat_record.update({
-                    'highest_degree': education_info.get('employee_highest_achieved_degree', ''),
-                    'institution_name': education_info.get('employee_highest_achieving_institution_name', ''),
-                })
-            
-            # Nationality information
-            nationality_info = employee.get('nationality_information', {})
-            if nationality_info:
-                flat_record.update({
-                    'nationality': nationality_info.get('employee_nationality', ''),
-                    'national_id': nationality_info.get('employee_national_id', ''),
-                    'passport_number': nationality_info.get('employee_passport_number', ''),
-                })
-            
-            # Bank information
-            bank_info = employee.get('bank_information', {})
-            if bank_info:
-                flat_record.update({
-                    'bank_name': bank_info.get('bank_name', ''),
-                    'account_number': bank_info.get('account_number', ''),
-                    'account_type': bank_info.get('account_type', ''),
-                })
-            
-            flattened_data.append(flat_record)
+        # Combine parts
+        filters_str = "_".join(filter_parts) if filter_parts else "all"
         
-        return flattened_data
+        # Create filename in the format: Employee_query_filters_timestamp.extension
+        filename = f"{filters_str}_{timestamp}_employee_details.{format_type}"
+        
+        return filename
     
-    @action(detail=False, methods=['get'],url_name='export-csv',url_path='export-csv')
+    def _get_column_mapping(self):
+        """Define column name mappings and columns to exclude"""
+        # Column name mappings (original_name: display_name)
+        column_mapping = {
+            'id': 'SL no.',
+            'employee_id': 'Employee ID',
+            'employee_first_name': 'First Name',
+            'employee_middle_name': 'Middle Name',
+            'employee_last_name': 'Last Name',
+            'full_name': 'Full Name',
+            'employee_status': 'Status',
+            'employee_hiring_date': 'Hire Date',
+            'employee_joining_date': 'Join Date',
+            'employee_termination_date': 'Termination Date',
+            'company_name': 'Company',
+            'department_name': 'Department',
+            'designation_name': 'Designation',
+            'appointment_location_name': 'Appointment Location',
+            'working_location_name': 'Working Location',
+            'gender': 'Gender',
+            'fathers_name': 'Father\'s Name',
+            'mothers_name': 'Mother\'s Name',
+            'marital_status': 'Marital Status',
+            'spouse_name': 'Spouse Name',
+            'blood_group': 'Blood Group',
+            'date_of_birth': 'Date of Birth',
+            'personal_contact': 'Phone Number',
+            'alternative_contact': 'Alternative Phone',
+            'office_contact': 'Office Phone',
+            'personal_email': 'Personal Email',
+            'office_email': 'Office Email',
+            'present_address': 'Present Address',
+            'permanent_address': 'Permanent Address',
+            'highest_degree': 'Highest Degree',
+            'institution_name': 'Institution',
+            'nationality': 'Nationality',
+            'national_id': 'National ID',
+            'passport_number': 'Passport Number',
+            'ssn': 'SSN',
+            'bank_name': 'Bank Name',
+            'branch_name': 'Branch Name',
+            'bank_address': 'Bank Address',
+            'account_holder_name': 'Account Holder',
+            'account_number': 'Account Number',
+            'account_type': 'Account Type',
+            'previous_organization': 'Previous Company',
+            'previous_designation': 'Previous Position',
+            'previous_joining_date': 'Previous Join Date',
+            'previous_leaving_date': 'Previous Leave Date',
+            'asthma_history': 'Asthma History',
+            'diabetes_history': 'Diabetes History',
+            'heart_disease_history': 'Heart Disease History',
+            'epilepsy_history': 'Epilepsy History',
+            'kidney_disease_history': 'Kidney Disease History',
+            'blood_pressure_history': 'Blood Pressure History',
+            'allergy_history': 'Allergy History',
+            'police_case_history': 'Police Case History',
+            'police_case_description': 'Police Case Description',
+        }
+        
+        # Columns to exclude from export
+        excluded_columns = [
+            'employee_first_name', 
+            'employee_last_name',       
+            'employee_middle_name',
+            'employee_termination_date', 
+            'spouse_name',
+            'mothers_name', 
+            'alternative_contact',  
+            'ssn',  
+            'allergy_history',  
+            'police_case_description',  
+            'highest_degree',
+            'institution_name',
+            'passport_number',
+            'ssn',
+            'bank_address',
+            'previous_organization',
+            'previous_designation',
+            'previous_joining_date',
+            'previous_leaving_date',
+            'asthma_history',
+            'diabetes_history',
+            'heart_disease_history',
+            'epilepsy_history',
+            'kidney_disease_history',
+            'blood_pressure_history',
+            'police_case_history'
+            ]
+        
+        return column_mapping, excluded_columns
+    
+    def _process_export_data(self, data, include_detailed=False):
+        """Process data with column mapping and exclusions"""
+        if not data:
+            return data
+        
+        column_mapping, excluded_columns = self._get_column_mapping()
+        
+        processed_data = []
+        for index, record in enumerate(data, start=1): 
+            new_record = {}
+            new_record['SL no.'] = index
+            for key, value in record.items():
+                # Skip excluded columns
+                if key in excluded_columns:
+                    continue
+                
+                # Use mapped name if available, otherwise use original
+                display_name = column_mapping.get(key, key.replace('_', ' ').title())
+                new_record[display_name] = value
+            
+            processed_data.append(new_record)
+        
+        return processed_data
+    
+    @action(detail=False, methods=['get'], url_name='export-csv', url_path='export-csv')
     def export_csv(self, request):
         """Export employee data as CSV"""
         try:
@@ -225,13 +523,16 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                     {"error": "Company ID is required for CSV export"}, 
                     status=status.HTTP_400_BAD_REQUEST
                 )
-            queryset = self.apply_filters(self.get_queryset(), request)
+            
+            queryset_result = self.apply_filters(self.get_queryset(), request)
+            if isinstance(queryset_result, dict) and 'error' in queryset_result:
+                return Response(queryset_result, status=status.HTTP_400_BAD_REQUEST)
             
             # Get export parameters
             include_detailed = request.query_params.get('detailed', 'false').lower() == 'true'
             
             # Get data
-            data = self.get_export_data(queryset, include_detailed)
+            data = self.get_export_data(queryset_result, include_detailed)
             
             if not data:
                 return Response(
@@ -239,17 +540,19 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
+            # Process data with column mapping and exclusions
+            processed_data = self._process_export_data(data, include_detailed)
+            
             # Create CSV response
             response = HttpResponse(content_type='text/csv')
-            timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
-            filename = f'employees_export_{timestamp}.csv'
+            filename = self._generate_filename(request, 'csv')
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
             
             # Write CSV data
-            if data:
-                writer = csv.DictWriter(response, fieldnames=data[0].keys())
+            if processed_data:
+                writer = csv.DictWriter(response, fieldnames=processed_data[0].keys())
                 writer.writeheader()
-                writer.writerows(data)
+                writer.writerows(processed_data)
             
             # Log the export action
             self.log_action(
@@ -259,7 +562,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                 record_id='csv_export',
                 changes={
                     'format': 'CSV',
-                    'count': len(data),
+                    'count': len(processed_data),
                     'detailed': include_detailed,
                     'filters': dict(request.query_params)
                 }
@@ -274,14 +577,13 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     
-    @action(detail=False, methods=['get'],url_name='export-excel',url_path='export-excel')
+    @action(detail=False, methods=['get'], url_name='export-excel', url_path='export-excel')
     def export_excel(self, request):
         """Export employee data as Excel"""
-
         company_id = request.query_params.get('company_id')
         if not company_id:
             return Response(
-                {"error": "Company ID is required for CSV export"}, 
+                {"error": "Company ID is required for Excel export"}, 
                 status=status.HTTP_400_BAD_REQUEST
             )
         
@@ -293,13 +595,15 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
         
         try:
             # Get filtered queryset
-            queryset = self.apply_filters(self.get_queryset(), request)
+            queryset_result = self.apply_filters(self.get_queryset(), request)
+            if isinstance(queryset_result, dict) and 'error' in queryset_result:
+                return Response(queryset_result, status=status.HTTP_400_BAD_REQUEST)
             
             # Get export parameters
             include_detailed = request.query_params.get('detailed', 'false').lower() == 'true'
             
             # Get data
-            data = self.get_export_data(queryset, include_detailed)
+            data = self.get_export_data(queryset_result, include_detailed)
             
             if not data:
                 return Response(
@@ -307,11 +611,14 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
+            # Process data with column mapping and exclusions
+            processed_data = self._process_export_data(data, include_detailed)
+            
             # Create Excel file
             output = io.BytesIO()
             
             # Create DataFrame
-            df = pd.DataFrame(data)
+            df = pd.DataFrame(processed_data)
             
             # Create Excel writer with multiple sheets if detailed
             with pd.ExcelWriter(output, engine='openpyxl') as writer:
@@ -327,7 +634,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                     self._format_excel_sheet(worksheet, df)
                     
                     # Add summary sheet
-                    summary_data = self._create_summary_data(queryset)
+                    summary_data = self._create_summary_data(queryset_result)
                     summary_df = pd.DataFrame(summary_data)
                     summary_df.to_excel(writer, sheet_name='Summary', index=False)
                     summary_worksheet = writer.sheets['Summary']
@@ -347,8 +654,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                 content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
             )
             
-            timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
-            filename = f'employees_export_{timestamp}.xlsx'
+            filename = self._generate_filename(request, 'xlsx')
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
             
             # Log the export action
@@ -359,7 +665,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                 record_id='excel_export',
                 changes={
                     'format': 'Excel',
-                    'count': len(data),
+                    'count': len(processed_data),
                     'detailed': include_detailed,
                     'filters': dict(request.query_params)
                 }
@@ -374,16 +680,16 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     
-    @action(detail=False, methods=['get'],url_name='export-pdf',url_path='export-pdf')
+    @action(detail=False, methods=['get'], url_name='export-pdf', url_path='export-pdf')
     def export_pdf(self, request):
         """Export employee data as PDF"""
-
         company_id = request.query_params.get('company_id')
         if not company_id:
             return Response(
-                {"error": "Company ID is required for CSV export"}, 
+                {"error": "Company ID is required for PDF export"}, 
                 status=status.HTTP_400_BAD_REQUEST
             )
+        
         if not PDF_AVAILABLE:
             return Response(
                 {"error": "PDF export not available. Please install reportlab."}, 
@@ -392,20 +698,25 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
         
         try:
             # Get filtered queryset
-            queryset = self.apply_filters(self.get_queryset(), request)
+            queryset_result = self.apply_filters(self.get_queryset(), request)
+            if isinstance(queryset_result, dict) and 'error' in queryset_result:
+                return Response(queryset_result, status=status.HTTP_400_BAD_REQUEST)
             
             # Get export parameters
             include_detailed = request.query_params.get('detailed', 'false').lower() == 'true'
             layout = request.query_params.get('layout', 'portrait')  # portrait or landscape
             
             # Get data
-            data = self.get_export_data(queryset, include_detailed)
+            data = self.get_export_data(queryset_result, include_detailed)
             
             if not data:
                 return Response(
                     {"message": "No data found for export"}, 
                     status=status.HTTP_404_NOT_FOUND
                 )
+            
+            # Process data with column mapping and exclusions
+            processed_data = self._process_export_data(data, include_detailed)
             
             # Create PDF
             buffer = io.BytesIO()
@@ -442,7 +753,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Summary information
             summary_info = [
-                ['Total Employees:', str(len(data))],
+                ['Total Employees:', str(len(processed_data))],
                 ['Export Type:', 'Detailed' if include_detailed else 'Basic'],
                 ['Layout:', layout.title()],
             ]
@@ -470,20 +781,22 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
             story.append(Spacer(1, 30))
             
             # Employee data table
-            if include_detailed:
+            if include_detailed and processed_data:
                 # Select key fields for PDF to avoid overcrowding
                 pdf_fields = [
-                    'employee_id', 'employee_first_name', 'employee_last_name',
-                    'company_name', 'department_name', 'designation_name',
-                    'employee_status', 'personal_contact', 'personal_email'
+                    'Employee ID', 'First Name', 'Last Name',
+                    'Company', 'Department', 'Designation',
+                    'Status', 'Phone Number', 'Personal Email'
                 ]
                 
-                headers = [field.replace('_', ' ').title() for field in pdf_fields]
+                # Filter available fields
+                available_fields = [field for field in pdf_fields if field in processed_data[0].keys()]
+                headers = available_fields
                 table_data = [headers]
                 
-                for employee in data:
+                for employee in processed_data:
                     row = []
-                    for field in pdf_fields:
+                    for field in available_fields:
                         value = str(employee.get(field, ''))
                         # Truncate long values
                         if len(value) > 20:
@@ -492,17 +805,17 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                     table_data.append(row)
             else:
                 # Basic fields
-                headers = ['Employee ID', 'Full Name', 'Company', 'Department', 'Status']
+                headers = ['Employee ID', 'First Name', 'Last Name', 'Company', 'Department', 'Status']
                 table_data = [headers]
                 
-                for employee in data:
-                    full_name = f"{employee.get('employee_first_name', '')} {employee.get('employee_last_name', '')}".strip()
+                for employee in processed_data:
                     row = [
-                        employee.get('employee_id', ''),
-                        full_name,
-                        employee.get('employee_company_name', ''),
-                        employee.get('employee_department_name', ''),
-                        employee.get('employee_status', '')
+                        employee.get('Employee ID', ''),
+                        employee.get('First Name', ''),
+                        employee.get('Last Name', ''),
+                        employee.get('Company', ''),
+                        employee.get('Department', ''),
+                        employee.get('Status', '')
                     ]
                     table_data.append(row)
             
@@ -537,8 +850,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Create response
             response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
-            timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
-            filename = f'employees_export_{timestamp}.pdf'
+            filename = self._generate_filename(request, 'pdf')
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
             
             # Log the export action
@@ -549,7 +861,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                 record_id='pdf_export',
                 changes={
                     'format': 'PDF',
-                    'count': len(data),
+                    'count': len(processed_data),
                     'detailed': include_detailed,
                     'layout': layout,
                     'filters': dict(request.query_params)
@@ -630,7 +942,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return summary
     
-    @action(detail=False, methods=['get'],url_name='export-formats',url_path='export-formats')
+    @action(detail=False, methods=['get'], url_name='export-formats', url_path='export-formats')
     def export_formats(self, request):
         """Get available export formats and their status"""
         formats = {
@@ -668,22 +980,30 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
             company_id = request.query_params.get('company_id')
             if not company_id:
                 return Response(
-                    {"error": "Company ID is required for CSV export"}, 
+                    {"error": "Company ID is required for preview"}, 
                     status=status.HTTP_400_BAD_REQUEST
                 )
-            limit_rate = int(request.query_params.get('limit_rate', '10'))
-            queryset = self.apply_filters(self.get_queryset(), request)[:limit_rate]
             
+            limit_rate = int(request.query_params.get('limit_rate', '10'))
+            queryset_result = self.apply_filters(self.get_queryset(), request)
+            
+            if isinstance(queryset_result, dict) and 'error' in queryset_result:
+                return Response(queryset_result, status=status.HTTP_400_BAD_REQUEST)
+            
+            limited_queryset = queryset_result[:limit_rate]
             include_detailed = request.query_params.get('detailed', 'false').lower() == 'true'
             
             # Get data
-            data = self.get_export_data(queryset, include_detailed)
+            data = self.get_export_data(limited_queryset, include_detailed)
+            
+            # Process data with column mapping and exclusions
+            processed_data = self._process_export_data(data, include_detailed)
             
             preview_info = {
-                'total_records_found': self.apply_filters(self.get_queryset(), request).count(),
-                'preview_records': len(data),
-                'fields': list(data[0].keys()) if data else [],
-                'sample_data': data[:limit_rate], 
+                'total_records_found': queryset_result.count(),
+                'preview_records': len(processed_data),
+                'fields': list(processed_data[0].keys()) if processed_data else [],
+                'sample_data': processed_data[:limit_rate], 
                 'filters_applied': dict(request.query_params)
             }
             

@@ -6,7 +6,8 @@ from django.db import models
 from django.forms import CheckboxSelectMultiple
 from .models import (
     Feature, Action, Permission, Role, 
-    RolePermission, UserRole, UserPermission
+    RolePermission, UserRole, UserPermission, RoleExtentededPermission,
+    UserExtentededPermission
 )
 
 @admin.register(Feature)
@@ -396,6 +397,145 @@ class UserPermissionAdmin(admin.ModelAdmin):
         if not change:  # Only set assigned_by for new objects
             obj.assigned_by = request.user
         super().save_model(request, obj, form, change)
+
+@admin.register(RoleExtentededPermission)
+class RoleExtentededPermissionAdmin(admin.ModelAdmin):
+    list_display = ['pk', 'role', 'get_companies_count', 'get_locations_count', 'is_active', 'created_at']
+    list_filter = ['is_active', 'created_at', 'role']
+    search_fields = ['role__name', 'companies__name', 'locations__name']
+    filter_horizontal = ['companies', 'locations']
+    autocomplete_fields = ['role']
+    ordering = ['role__name']
+    list_editable = ['is_active']
+    
+    fieldsets = (
+        ('Role Information', {
+            'fields': ('role',)
+        }),
+        ('Access Scope', {
+            'fields': ('companies', 'locations'),
+            'description': 'Define which companies and locations this role has access to.'
+        }),
+        ('Status', {
+            'fields': ('is_active',)
+        }),
+    )
+    
+    def get_companies_count(self, obj):
+        count = obj.companies.count()
+        if count > 0:
+            company_names = ", ".join([comp.name for comp in obj.companies.all()[:3]])
+            if obj.companies.count() > 3:
+                company_names += f" ... (+{obj.companies.count() - 3} more)"
+            return format_html(
+                '<span title="{}">{} companies</span>',
+                company_names, count
+            )
+        return "0"
+    get_companies_count.short_description = 'Companies'
+    get_companies_count.admin_order_field = 'companies__count'
+    
+    def get_locations_count(self, obj):
+        count = obj.locations.count()
+        if count > 0:
+            location_names = ", ".join([loc.name for loc in obj.locations.all()[:3]])
+            if obj.locations.count() > 3:
+                location_names += f" ... (+{obj.locations.count() - 3} more)"
+            return format_html(
+                '<span title="{}">{} locations</span>',
+                location_names, count
+            )
+        return "0"
+    get_locations_count.short_description = 'Locations'
+    get_locations_count.admin_order_field = 'locations__count'
+    
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('role').prefetch_related('companies', 'locations')
+
+
+@admin.register(UserExtentededPermission)
+class UserExtentededPermissionAdmin(admin.ModelAdmin):
+    list_display = ['pk', 'get_user_info', 'get_employee_info', 'get_companies_count', 'get_locations_count', 'is_active', 'created_at']
+    list_filter = ['is_active', 'created_at', 'user__is_active']
+    search_fields = [
+        'user__username', 'user__email', 'user__employee_profile__employee_id',
+        'user__employee_profile__employee_first_name', 'user__employee_profile__employee_last_name',
+        'companies__name', 'locations__name'
+    ]
+    filter_horizontal = ['companies', 'locations']
+    autocomplete_fields = ['user']
+    ordering = ['user__username']
+    list_editable = ['is_active']
+    
+    fieldsets = (
+        ('User Information', {
+            'fields': ('user',)
+        }),
+        ('Access Scope', {
+            'fields': ('companies', 'locations'),
+            'description': 'Define which companies and locations this user has access to.'
+        }),
+        ('Status', {
+            'fields': ('is_active',)
+        }),
+    )
+    
+    def get_user_info(self, obj):
+        if obj.user:
+            status_color = "#4caf50" if obj.user.is_active else "#f44336"
+            return format_html(
+                '<span style="color: {};">{}</span><br><small>{}</small>',
+                status_color,
+                obj.user.username,
+                obj.user.email
+            )
+        return "No User"
+    get_user_info.short_description = 'User Info'
+    get_user_info.admin_order_field = 'user__username'
+    
+    def get_employee_info(self, obj):
+        if hasattr(obj.user, 'employee_profile') and obj.user.employee_profile:
+            emp = obj.user.employee_profile
+            return format_html(
+                '{}<br><small>ID: {}</small>',
+                emp.employee_full_name(),
+                emp.employee_id
+            )
+        return "No Employee Profile"
+    get_employee_info.short_description = 'Employee Info'
+    
+    def get_companies_count(self, obj):
+        count = obj.companies.count()
+        if count > 0:
+            company_names = ", ".join([comp.name for comp in obj.companies.all()[:3]])
+            if obj.companies.count() > 3:
+                company_names += f" ... (+{obj.companies.count() - 3} more)"
+            return format_html(
+                '<span title="{}">{} companies</span>',
+                company_names, count
+            )
+        return "0"
+    get_companies_count.short_description = 'Companies'
+    get_companies_count.admin_order_field = 'companies__count'
+    
+    def get_locations_count(self, obj):
+        count = obj.locations.count()
+        if count > 0:
+            location_names = ", ".join([loc.name for loc in obj.locations.all()[:3]])
+            if obj.locations.count() > 3:
+                location_names += f" ... (+{obj.locations.count() - 3} more)"
+            return format_html(
+                '<span title="{}">{} locations</span>',
+                location_names, count
+            )
+        return "0"
+    get_locations_count.short_description = 'Locations'
+    get_locations_count.admin_order_field = 'locations__count'
+    
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related(
+            'user', 'user__employee_profile'
+        ).prefetch_related('companies', 'locations')
 
 # Custom Admin Site Configuration
 admin.site.site_header = "HRM Permissions Administration"

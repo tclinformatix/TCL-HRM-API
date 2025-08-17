@@ -1,5 +1,4 @@
 from django.urls import path, include
-from rest_framework.routers import DefaultRouter
 from .views.views import (
     EmployeeBasicInformationViewSet,
     EmployeePersonalInformationViewSet,
@@ -101,6 +100,8 @@ employee_bank_info_routes = [
     path('create/', EmployeeBankInformationViewSet.as_view({'post': 'create_bank_info'}), name='employee-bank-create'),
     path('<str:pk>/update/', EmployeeBankInformationViewSet.as_view({'put': 'update_bank_info'}), name='employee-bank-update'),
     path('<str:pk>/delete/', EmployeeBankInformationViewSet.as_view({'delete': 'delete_bank_info'}), name='employee-bank-delete'),
+    path('bank-bulk-template-download/', EmployeeBankInformationViewSet.as_view({'get': 'download_template'}), name='download-template'),
+    path('bank-bulk-upload/', EmployeeBankInformationViewSet.as_view({'post': 'bulk_upload'}), name='bulk-upload'),
 ]
 
 employee_work_schedule_routes = [
@@ -170,6 +171,7 @@ employee_hierarchy_routes = [
     # Analytics and reporting
     path('analytics/', EmployeeReportingHierarchyViewSet.as_view({'get': 'hierarchy_analytics'}), name='employee-hierarchy-analytics'),
     path('employees-by-level/', EmployeeReportingHierarchyViewSet.as_view({'get': 'employees_by_level'}), name='employee-hierarchy-by-level'),
+    path('filter-hierarchy/',EmployeeReportingHierarchyViewSet.as_view({'get':'filtered_hierarchy_tree'}), name='employee-hierarchy-filter')
 ]
 
 external_scripts_routes = [

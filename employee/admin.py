@@ -14,6 +14,7 @@ class EmployeeBasicInformationAdmin(admin.ModelAdmin):
         'employee_designation',
         'employee_joining_date',
         'employee_status',
+        'employee_photo'
     )
     search_fields=(
         'employee_id',
@@ -307,7 +308,7 @@ class EmployeeResignationAdmin(admin.ModelAdmin):
 @admin.register(CompanyTermination)
 class CompanyTerminationAdmin(admin.ModelAdmin):
     list_display = (
-        'employee', 'termination_type', 'termination_reason', 
+        'id','employee', 'termination_type', 'termination_reason', 
         'status', 'initiated_by', 'initiation_date', 'effective_date'
     )
     list_filter = (
@@ -360,7 +361,7 @@ class CompanyTerminationAdmin(admin.ModelAdmin):
 @admin.register(TerminationApproval)
 class TerminationApprovalAdmin(admin.ModelAdmin):
     list_display = (
-        'get_employee_id', 'get_employee_name', 'get_termination_type',
+        'id','get_employee_id', 'get_employee_name', 'get_termination_type',
         'approval_type', 'approval_status', 'approved_by', 'approval_date', 'sequence_order'
     )
     list_filter = (

@@ -21,7 +21,7 @@ class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return EmployeeSalaryStructure.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related(
             'employee', 'salary_structure', 'salary_structure__company', 'salary_structure__salary_grade'
-        ).all()
+        ).all().order_by('employee__employee_id')
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):

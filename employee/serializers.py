@@ -594,9 +594,9 @@ class CompanyTerminationSerializer(serializers.ModelSerializer):
         model = CompanyTermination
         fields = [
             'id', 'employee', 'employee_name', 'employee_id_display',
-            'termination_type', 'termination_type_display',
+            'termination_type', 'termination_type_display','initiated_by',
             'termination_reason', 'termination_reason_display', 'reason_details',
-            'initiated_by', 'initiated_by_display', 'initiated_by_user',
+            'initiated_by_display', 'initiated_by_user',
             'status', 'status_display', 'initiation_date',
             'notice_period_type', 'notice_period_type_display',
             'standard_notice_period_days', 'actual_notice_period_days',
@@ -690,7 +690,7 @@ class TerminationApprovalSerializer(serializers.ModelSerializer):
     """
     approval_type_display = serializers.CharField(source='get_approval_type_display', read_only=True)
     approval_status_display = serializers.CharField(source='get_approval_status_display', read_only=True)
-    approved_by_name = serializers.SerializerMethodField()
+    approved_by = serializers.SerializerMethodField()
     employee_name = serializers.SerializerMethodField()
     employee_id = serializers.SerializerMethodField()
     termination_type = serializers.SerializerMethodField()
@@ -701,30 +701,21 @@ class TerminationApprovalSerializer(serializers.ModelSerializer):
             'id', 'employee_resignation', 'company_termination',
             'approval_type', 'approval_type_display',
             'approval_status', 'approval_status_display',
-            'approved_by', 'approved_by_name', 'approval_date',
+            'approved_by', 'approved_by', 'approval_date',
             'comments', 'is_required', 'sequence_order',
             'employee_name', 'employee_id', 'termination_type',
             'created_at', 'updated_at'
         ]
         read_only_fields = ['created_at', 'updated_at']
     
-    def get_approved_by_name(self, obj):
+    def get_approved_by(self, obj):
         """Get approved by user's full name - handles custom user model"""
         if obj.approved_by:
             try:
-                # Try different possible field combinations for custom user model
-                if hasattr(obj.approved_by, 'get_full_name'):
-                    return obj.approved_by.get_full_name()
-                elif hasattr(obj.approved_by, 'full_name'):
-                    return obj.approved_by.full_name
-                elif hasattr(obj.approved_by, 'first_name') and hasattr(obj.approved_by, 'last_name'):
-                    return f"{obj.approved_by.first_name} {obj.approved_by.last_name}".strip()
-                elif hasattr(obj.approved_by, 'name'):
-                    return obj.approved_by.name
-                elif hasattr(obj.approved_by, 'username'):
-                    return obj.approved_by.username
-                else:
-                    return str(obj.approved_by)
+                user = obj.approved_by
+                employee = EmployeeBasicInformation.objects.get(employee_id=user.username)
+                return {'employee_full_name':employee.employee_full_name(),
+                        'employee_id':employee.employee_id}
             except AttributeError:
                 return str(obj.approved_by)
         return None

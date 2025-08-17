@@ -526,6 +526,17 @@ class LoginView(views.APIView):
                     'message': 'Please verify your email. A new verification code has been sent to your personal and work email accounts.'
                 }, status=status.HTTP_401_UNAUTHORIZED)
             
+            #check if user is active apart from superuser
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=user.username)
+                if employee.employee_status != 'Active':
+                    return Response({'error':'Your Account is no longer Active. Please contact IT'},status=status.HTTP_403_FORBIDDEN)
+            except:
+                if user.is_superuser:
+                    pass
+                else:
+                    return Response({'error':'Your Account is no longer Active. Please contact IT'},status=status.HTTP_403_FORBIDDEN)
+                       
             # Authenticate user
             user = authenticate(username=user.username, password=password)
             

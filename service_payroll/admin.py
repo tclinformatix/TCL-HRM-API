@@ -1336,9 +1336,9 @@ class TaxBracketAdmin(admin.ModelAdmin):
     def amount_range_display(self, obj):
         """Display formatted amount range"""
         if obj.max_amount:
-            return f"${obj.min_amount:,.2f} - ${obj.max_amount:,.2f}"
+            return f"BDT {obj.min_amount:,.2f} - BDT {obj.max_amount:,.2f}"
         else:
-            return f"${obj.min_amount:,.2f}+"
+            return f"BDT {obj.min_amount:,.2f}+"
     amount_range_display.short_description = 'Amount Range'
     amount_range_display.admin_order_field = 'min_amount'
     

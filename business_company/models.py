@@ -178,6 +178,7 @@ class Company(models.Model):
     logo = models.ImageField(upload_to=company_logo_path, blank=True, null=True)
     big_logo = models.ImageField(upload_to=company_logo_path, blank=True, null=True)
     small_logo = models.ImageField(upload_to=company_logo_path, blank=True, null=True)
+    monochrome_logo = models.ImageField(upload_to=company_logo_path, blank=True, null=True)
     favicon = models.ImageField(upload_to=company_logo_path, blank=True, null=True)
     
     # Status
@@ -593,7 +594,10 @@ class CompanyDepartment(models.Model):
                 raise ValidationError({'department_code':str(e)})
     
     def __str__(self):
-        return f"{self.name} - {self.company.name} - {self.location.name}"
+        company_name = self.company.name if self.company else "No Company"
+        location_name = self.location.name if self.location else "No Location"
+        
+        return f"{self.name} - {company_name} - {location_name}"
     
     class Meta:
         verbose_name="Company Department"
@@ -742,7 +746,10 @@ class Designation(models.Model):
         ]
         
     def __str__(self):
-        return f"{self.title} -{self.department.name}-({self.company.name})"
+        department_name = self.department.name if self.department else "No Department"
+        company_name = self.company.name if self.company else "No Company"
+        
+        return f"{self.title} - {department_name} - ({company_name})"
     
 
 class Holiday(models.Model):

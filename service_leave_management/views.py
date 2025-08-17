@@ -6,7 +6,7 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated,AllowAny
-
+from django.db.models import Q
 from employee.models import EmployeeBasicInformation
 
 from .models import (
@@ -26,6 +26,8 @@ from .serializers import (
 )
 from .audit_utils import AuditLogMixin
 from system_manager.utils import PrivateUserData
+from notification.service import notification_service
+import os
 
 class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -213,19 +215,22 @@ class CompanyLeaveSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         serializer = CompanyLeaveSignatoryLayerSerializer(data=request.data)
         
         if serializer.is_valid():
-            with transaction.atomic():
-                layer = serializer.save()
-                
-                # Log the create action
-                self.log_action(
-                    request=request,
-                    action='CREATE',
-                    model_name='CompanyLeaveSignatoryLayer',
-                    record_id=str(layer.id),
-                    changes=serializer.data
-                )
-                
-                return Response(serializer.data, status=status.HTTP_201_CREATED)
+            try:
+                with transaction.atomic():
+                    layer = serializer.save()
+                    
+                    # Log the create action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='CompanyLeaveSignatoryLayer',
+                        record_id=str(layer.id),
+                        changes=serializer.data
+                    )
+                    
+                    return Response(serializer.data, status=status.HTTP_201_CREATED)
+            except ValidationError as e:
+                return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
     @action(detail=True, methods=['put'])
@@ -239,23 +244,26 @@ class CompanyLeaveSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
             
             serializer = CompanyLeaveSignatoryLayerSerializer(layer, data=request.data)
             if serializer.is_valid():
-                with transaction.atomic():
-                    serializer.save()
-                    
-                    # Get new data and compare for changes
-                    new_data = serializer.data
-                    changes = self._get_changes(old_data, new_data)
-                    
-                    # Log the update action
-                    self.log_action(
-                        request=request,
-                        action='UPDATE',
-                        model_name='CompanyLeaveSignatoryLayer',
-                        record_id=pk,
-                        changes=changes
-                    )
-                    
-                    return Response(serializer.data)
+                try:
+                    with transaction.atomic():
+                        serializer.save()
+                        
+                        # Get new data and compare for changes
+                        new_data = serializer.data
+                        changes = self._get_changes(old_data, new_data)
+                        
+                        # Log the update action
+                        self.log_action(
+                            request=request,
+                            action='UPDATE',
+                            model_name='CompanyLeaveSignatoryLayer',
+                            record_id=pk,
+                            changes=changes
+                        )
+                        
+                        return Response(serializer.data)
+                except ValidationError as e:
+                    return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
@@ -358,11 +366,82 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['post'])
     def create_request(self, request):
         """Create a new leave request (HR on behalf of employee)"""
-        serializer = LeaveRequestSerializer(data=request.data)
+
+        data = request.data.copy()
+        data['created_by_hr'] = True
+        employee_id = data.get('employee')
+        if not employee_id:
+            return Response({"error": "Employee ID is required."}, status=status.HTTP_400_BAD_REQUEST)
+        company_leave_policy_id = data.get('leave_policy')
+        if not company_leave_policy_id:
+            return Response({"error": "Company Leave Policy ID is required."}, status=status.HTTP_400_BAD_REQUEST)
+        
+        serializer = LeaveRequestSerializer(data=data)
+
+        employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+        company_leave_policy = CompanyLeavePolicy.objects.get(id=company_leave_policy_id)
+        if not EmployeeLeaveBalance.objects.filter(employee=employee).exists():
+            current_year = timezone.now().year
+            EmployeeLeaveBalance.objects.create(
+                employee=employee,
+                leave_policy=company_leave_policy,
+                year=current_year,
+                total_used_days=0,
+                leave_balance=0
+            )
         
         if serializer.is_valid():
             with transaction.atomic():
                 leave_request = serializer.save()
+
+                # Send confirmation to employee
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    link = 'http://localhost:3000/leave-management/employee-leave'
+                else:
+                    link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
+                
+                employee_title = "Leave Request Submitted"
+                employee_notification = notification_service.create_notification(
+                    title=employee_title,
+                    link=link,
+                    description=f"Your {leave_request.leave_policy.leave_type} leave request for {leave_request.leave_days} days has been submitted and is pending approval. Leave Request created by HR.",
+                    company=employee.employee_company  
+                )
+                notification_service.send_to_user(employee_notification, employee.employee_id)
+                
+                # Get the created approval records
+                approval = LeaveRequestApproval.objects.filter(
+                    leave_request=leave_request
+                ).select_related('signatory__signatory', 'signatory__signatory_department', 'department_lead').order_by('pk').first()
+
+                # Send notifications to relevant approvers
+                    
+                if approval.signatory:
+                    # This is a signatory approval
+                    layer = approval.signatory
+                    
+                    signatory_title = "New Leave Request for Approval"
+                    signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {layer.signatory_layer}."
+                    
+                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                        link = 'http://localhost:3000/leave-management/leave-approval'
+                    else:
+                        link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
+                        
+                    signatory_notification = notification_service.create_notification(
+                        title=signatory_title,
+                        link=link,  
+                        description=signatory_description,
+                        company=employee.employee_company
+                    )
+                    
+                    # Send to specific signatory if assigned
+                    if layer.signatory:
+                        notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
+                    elif layer.signatory_department:
+                        department_employees = layer.signatory_department.employees.all()
+                        for dept_employee in department_employees:
+                            notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
                 
                 # Log the create action
                 self.log_action(
@@ -381,6 +460,18 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         """Update an existing leave request"""
         try:
             leave_request = get_object_or_404(LeaveRequest, pk=pk)
+            
+            if leave_request.status != 'Pending':
+                return Response(
+                    {"error": f"Cannot update leave request with status '{leave_request.status}'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if LeaveRequestApproval.objects.filter(leave_request=leave_request,status__in=['Approved','Rejected']).exists():
+                return Response(
+                    {"error": f"Cannot update leave request now, as already approved/rejected by signatory layers"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             
             # Get old data for change tracking
             old_data = LeaveRequestSerializer(leave_request).data
@@ -413,6 +504,18 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         """Delete a leave request (admin function)"""
         try:
             leave_request = get_object_or_404(LeaveRequest, pk=pk)
+
+            if leave_request.status != 'Pending':
+                return Response(
+                    {"error": f"Cannot update leave request with status '{leave_request.status}'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if LeaveRequestApproval.objects.filter(leave_request=leave_request,status__in=['Approved','Rejected']).exists():
+                return Response(
+                    {"error": f"Cannot update leave request now, as already approved/rejected by signatory layers"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             
             # Get data for logging before deleting
             request_data = LeaveRequestSerializer(leave_request).data
@@ -432,132 +535,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(status=status.HTTP_204_NO_CONTENT)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-    
-    @action(detail=True, methods=['post'])
-    def approve_request(self, request, pk=None):
-        """Admin direct approval of a leave request (bypassing workflow)"""
-        try:
-            leave_request = get_object_or_404(LeaveRequest, pk=pk)
-            
-            # Don't update if already approved
-            if leave_request.status == 'Approved':
-                return Response({"message": "Leave request is already approved"})
-            
-            # Get old data for change tracking
-            old_data = LeaveRequestSerializer(leave_request).data
-            
-            with transaction.atomic():
-                # Add a custom flag to the request object to prevent double updates
-                # This doesn't require a model change, just a runtime attribute
-                leave_request._balance_updated = True
-                
-                # Update employee leave balance first
-                try:
-                    balance = EmployeeLeaveBalance.objects.get(
-                        employee=leave_request.employee,
-                        leave_policy=leave_request.leave_policy,
-                        year=timezone.now().year
-                    )
-                    balance.total_used_days += leave_request.leave_days
-                    balance.save()
-                except EmployeeLeaveBalance.DoesNotExist:
-                    # Create new balance
-                    EmployeeLeaveBalance.objects.create(
-                        employee=leave_request.employee,
-                        leave_policy=leave_request.leave_policy,
-                        year=timezone.now().year,
-                        total_used_days=leave_request.leave_days
-                    )
-                
-                # Monkey patch the _update_leave_balance method to do nothing
-                original_update_balance = leave_request._update_leave_balance
-                
-                def no_op_update_balance():
-                    pass
-                
-                leave_request._update_leave_balance = no_op_update_balance
-                
-                # Now update the status
-                leave_request.status = 'Approved'
-                leave_request.save()
-                
-                # Restore the original method
-                leave_request._update_leave_balance = original_update_balance
-                
-                # Update all approval records
-                # Monkey patch each approval's _check_all_approvals method
-                approvals = LeaveRequestApproval.objects.filter(leave_request=leave_request)
-                for approval in approvals:
-                    original_check_approvals = approval._check_all_approvals
-                    
-                    def no_op_check_approvals(self):
-                        pass
-                    
-                    approval._check_all_approvals = lambda: no_op_check_approvals(approval)
-                    approval.status = 'Approved'
-                    approval.comments = f"Auto-approved by admin: {request.user.username}"
-                    approval.save()
-                    
-                    # Restore original method
-                    approval._check_all_approvals = original_check_approvals
-                
-                # Get updated data
-                new_data = LeaveRequestSerializer(leave_request).data
-                changes = self._get_changes(old_data, new_data)
-                
-                # Log the update action
-                self.log_action(
-                    request=request,
-                    action='UPDATE',
-                    model_name='LeaveRequest',
-                    record_id=pk,
-                    changes=changes
-                )
-                
-                return Response({"message": "Leave request approved successfully"})
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-    
-    @action(detail=True, methods=['post'])
-    def reject_request(self, request, pk=None):
-        """Admin direct rejection of a leave request (bypassing workflow)"""
-        try:
-            leave_request = get_object_or_404(LeaveRequest, pk=pk)
-            
-            # Get old data for change tracking
-            old_data = LeaveRequestSerializer(leave_request).data
-            
-            # Get rejection reason from request data
-            reason = request.data.get('reason', 'Rejected by admin')
-            
-            with transaction.atomic():
-                # Update request status
-                leave_request.status = 'Rejected'
-                leave_request.save()
-                
-                # Update all approval records
-                approvals = LeaveRequestApproval.objects.filter(leave_request=leave_request)
-                for approval in approvals:
-                    approval.status = 'Rejected'
-                    approval.comments = f"Rejected by admin: {reason}"
-                    approval.save()
-                
-                # Get updated data
-                new_data = LeaveRequestSerializer(leave_request).data
-                changes = self._get_changes(old_data, new_data)
-                
-                # Log the update action
-                self.log_action(
-                    request=request,
-                    action='UPDATE',
-                    model_name='LeaveRequest',
-                    record_id=pk,
-                    changes=changes
-                )
-                
-                return Response({"message": "Leave request rejected successfully"})
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
 
 class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -572,44 +550,52 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave approvals"""
-
-        #logged in user
+        # Get logged in user
         user = request.user
         try:
             employee = EmployeeBasicInformation.objects.get(employee_id=user.username)
-        except:
+        except EmployeeBasicInformation.DoesNotExist:
             employee = None
-        try:
-            user_signatory_layer = CompanyLeaveSignatoryLayer.objects.get(signatory=employee)
-        except:
-            user_signatory_layer = None
-        if user_signatory_layer:
-            if user_signatory_layer.is_highest_layer() or user.is_superuser:
-                queryset =  self.get_queryset(request)
-            queryset = self.get_queryset(request).filter(signatory__signatory=employee)
-        else:
-            queryset = self.get_queryset(request).none()
-
-        print(queryset)
-
-        # Filter by request if provided
+        
+        if not employee:
+            return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Check if user is in any signatory layers
+        user_signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatory=employee)
+        
+        # Get approvals where user is either signatory or department head
+        queryset = self.get_queryset(request).filter(
+            Q(signatory__signatory=employee) |  # User is signatory
+            Q(department_lead=employee)  # User is department head
+        )
+        
+        # If user is highest layer or superuser, show all approvals
+        if user.is_superuser:
+            queryset = self.get_queryset(request)
+        elif user_signatory_layers.exists():
+            # Check if user is highest layer in any policy
+            is_highest_in_any = any(layer.is_highest_layer() for layer in user_signatory_layers)
+            if is_highest_in_any:
+                queryset = self.get_queryset(request)
+        
+        # Apply additional filters
         request_id = request.query_params.get('request_id', None)
         if request_id:
             queryset = queryset.filter(leave_request_id=request_id)
             
-        # Filter by approver (current user might be approver for multiple requests)
         employee_id = request.query_params.get('employee_id', None)
         if employee_id:
-            queryset = queryset.filter(signatory__signatory_id=employee_id)
+            queryset = queryset.filter(
+                Q(signatory__signatory_id=employee_id) |
+                Q(department_lead_id=employee_id)
+            )
             
-        # Filter by status
         status_filter = request.query_params.get('status', None)
         if status_filter:
             queryset = queryset.filter(status=status_filter)
             
         serializer = LeaveRequestApprovalSerializer(queryset, many=True)
         
-        # Log the read action
         self.log_action(
             request=request,
             action='READ',
@@ -644,10 +630,44 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             approval = get_object_or_404(LeaveRequestApproval, pk=pk)
             
-            # Check if user can approve at this time
-            if not approval._can_user_act_now():
+            # Get current user's employee record
+            try:
+                current_employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Check if user is authorized to approve this request
+            if approval.department_lead:
+                # This is a department head approval
+                if approval.department_lead != current_employee:
+                    return Response(
+                        {"error": "You are not authorized to approve this request"},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+                approver_type = "Department Head"
+                approver_name = approval.department_lead.employee_id
+                current_layer_info = "Department Head"
+            elif approval.signatory:
+                # This is a signatory approval
+                if approval.signatory.signatory != current_employee:
+                    return Response(
+                        {"error": "You are not authorized to approve this request"},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+                
+                # Check if user can approve at this time
+                if not approval._can_user_act_now():
+                    return Response(
+                        {"error": "You cannot approve this request at this time. Either the request got rejected/approved by previous signatory layers or you are not the current approver."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                
+                approver_type = f"Signatory Layer {approval.signatory.signatory_layer}"
+                approver_name = approval.signatory.signatory.employee_id
+                current_layer_info = f"Layer {approval.signatory.signatory_layer}"
+            else:
                 return Response(
-                    {"error": "It's not your turn to approve yet. Wait for previous layers to approve."},
+                    {"error": "Invalid approval record"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
@@ -657,12 +677,226 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             comments = request.data.get('comments', 'Approved')
             
             with transaction.atomic():
+                # Store information before changing status
+                leave_request = approval.leave_request
+                employee = leave_request.employee
+                leave_dates = f"{leave_request.leave_start_date} to {leave_request.leave_end_date}"
+                
+                # Get all layers for this policy to determine workflow
+                all_layers = CompanyLeaveSignatoryLayer.objects.filter(
+                    company_leave_policy=leave_request.leave_policy
+                ).order_by('signatory_layer')
+                
+                # If no policy-specific layers, use company-wide layers
+                if not all_layers.exists():
+                    all_layers = CompanyLeaveSignatoryLayer.objects.filter(
+                        company_leave_policy__company=leave_request.leave_policy.company
+                    ).order_by('signatory_layer')
+                
+                highest_layer = all_layers.last() if all_layers.exists() else None
+                is_highest_layer = (highest_layer and approval.signatory == highest_layer) if approval.signatory else False
+                
+                # Update approval status
                 approval.status = 'Approved'
                 approval.comments = comments
-                approval.save()  # This will trigger the sequential logic
+                approval.save()  # This triggers model-level logic
                 
-                # Get updated data
-                print("here1")
+                # Check if ALL approvals are now complete
+                all_approvals = LeaveRequestApproval.objects.filter(leave_request=leave_request)
+                pending_approvals = all_approvals.filter(status='Pending')
+                all_approvals_complete = not pending_approvals.exists()
+                
+                # Debug information
+                print(f"DEBUG: {current_layer_info} approved by {approver_name}")
+                print(f"DEBUG: Total approvals: {all_approvals.count()}, Pending: {pending_approvals.count()}")
+                print(f"DEBUG: All approvals complete: {all_approvals_complete}")
+                print(f"DEBUG: Is highest layer: {is_highest_layer}")
+                
+                # Refresh to get updated status
+                leave_request.refresh_from_db()
+                # Handle notifications based on ACTUAL approval completion
+                if all_approvals_complete:
+                    # FINAL APPROVAL - Send success notification to employee
+                    try:
+                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                            link = 'http://localhost:3000/leave-management/employee-leave'
+                        else:
+                            link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
+                        
+                        title = "Leave Request Fully Approved"
+                        description = f"Congratulations! Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) has been fully approved by all required approvers and is now active."
+                        
+                        notification = notification_service.create_notification(
+                            title=title,
+                            description=description,
+                            link=link,
+                            company=employee.employee_company
+                        )
+                        
+                        notification_service.send_to_user(notification, employee.employee_id)
+                        print(f"Final approval notification sent to employee {employee.employee_id}")
+                        
+                    except Exception as e:
+                        print(f"Error sending final approval notification: {str(e)}")
+                    
+                    response_message = "Leave request fully approved successfully"
+                    
+                else:
+                    # PARTIAL APPROVAL - More approvals needed
+                    
+                    # 1. Send progress notification to employee
+                    try:
+                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                            link = 'http://localhost:3000/leave-management/employee-leave'
+                        else:
+                            link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
+                        
+                        title = "Leave Request Approved - More Approvals Pending"
+                        description = f"Your leave request from {leave_dates} has been approved by {approver_name} ({approver_type}). Your request is progressing through the approval workflow and additional approvals are still required."
+                        
+                        notification = notification_service.create_notification(
+                            title=title,
+                            description=description,
+                            link=link,
+                            company=employee.employee_company
+                        )
+                        
+                        notification_service.send_to_user(notification, employee.employee_id)
+                        print(f"Progress notification sent to employee {employee.employee_id} for {approver_type}")
+                        
+                    except Exception as e:
+                        print(f"Error sending progress notification: {str(e)}")
+                    
+                    # 2. Notify next approval layers
+                    try:
+                        # Debug the layers first
+                        print(f"=== NOTIFICATION DEBUG ===")
+                        print(f"Current approver: {approver_type}")
+                        print(f"All signatory layers: {[layer.signatory_layer for layer in all_layers]}")
+                        print(f"Highest layer: {highest_layer.signatory_layer if highest_layer else 'None'}")
+                        
+                        # Find remaining pending approval layers - SEPARATE dept head and signatory approvals
+                        pending_dept_approvals = pending_approvals.filter(department_lead__isnull=False)
+                        pending_signatory_approvals = pending_approvals.filter(signatory__isnull=False)
+                        
+                        print(f"Pending department approvals: {pending_dept_approvals.count()}")
+                        print(f"Pending signatory approvals: {pending_signatory_approvals.count()}")
+                        
+                        if pending_approvals.exists():
+                            # Determine next approvers to notify
+                            next_approvers_to_notify = []
+                            
+                            # If current approval was department head, notify first signatory layer
+                            if approval.department_lead:
+                                # Look for the first signatory layer (only among signatory approvals)
+                                first_signatory_approval = pending_signatory_approvals.order_by('signatory__signatory_layer').first()
+                                
+                                if first_signatory_approval:
+                                    next_approvers_to_notify.append(first_signatory_approval)
+                            else:
+                                # Current approval was signatory, find next in sequence
+                                current_layer_num = approval.signatory.signatory_layer
+                                next_signatory_approval = pending_signatory_approvals.filter(
+                                    signatory__signatory_layer__gt=current_layer_num
+                                ).order_by('signatory__signatory_layer').first()
+                                
+                                if next_signatory_approval:
+                                    next_approvers_to_notify.append(next_signatory_approval)
+                            
+                            # Send notifications to next approvers
+                            for next_approval in next_approvers_to_notify:
+                                if next_approval.department_lead:
+                                    # This shouldn't happen in our current flow, but handle it
+                                    title = "Leave Approval Required - Department Head"
+                                    description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval as department head."
+                                    
+                                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                                        link = 'http://localhost:3000/leave-management/leave-approval'
+                                    else:
+                                        link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
+                                    
+                                    notification = notification_service.create_notification(
+                                        title=title,
+                                        description=description,
+                                        link=link,
+                                        company=leave_request.employee.employee_company
+                                    )
+                                    
+                                    notification_service.send_to_user(notification, next_approval.department_lead.employee_id)
+                                    print(f"Notification sent to department head {next_approval.department_lead.employee_id}")
+                                    
+                                elif next_approval.signatory:
+                                    next_layer = next_approval.signatory
+                                    
+                                    # Check if this is the highest/final layer
+                                    if highest_layer and next_layer == highest_layer:
+                                        title = "Leave Approval Required - Final Approval"
+                                        description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your final approval at layer {next_layer.signatory_layer}."
+                                        print("Sending final approval notification to highest layer")
+                                    else:
+                                        title = "Leave Approval Required - Your Turn"
+                                        description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your approval at layer {next_layer.signatory_layer}."
+                                        print(f"Sending approval notification to layer {next_layer.signatory_layer}")
+
+                                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                                        link = 'http://localhost:3000/leave-management/leave-approval'
+                                    else:
+                                        link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
+                                    
+                                    notification = notification_service.create_notification(
+                                        title=title,
+                                        description=description,
+                                        link=link,
+                                        company=leave_request.employee.employee_company
+                                    )
+                                    
+                                    # Send to specific signatory or department
+                                    if next_layer.signatory:
+                                        notification_service.send_to_user(notification, next_layer.signatory.employee_id)
+                                        print(f"Notification sent to signatory {next_layer.signatory.employee_id} at layer {next_layer.signatory_layer}")
+                                    elif next_layer.signatory_department:
+                                        department_employees = next_layer.signatory_department.employees.all()
+                                        for dept_employee in department_employees:
+                                            notification_service.send_to_user(notification, dept_employee.employee_id)
+                                        print(f"Notification sent to {len(department_employees)} employees in department {next_layer.signatory_department.name}")
+                            
+                            # If there are multiple remaining signatory layers, notify highest layer about override capability
+                            if pending_signatory_approvals.count() > 1 and highest_layer:
+                                try:
+                                    override_title = "Leave Approval Available - Override Capability"
+                                    override_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is progressing through approvals. As the highest-level approver, you can review and approve this request at any time to override the sequential workflow."
+                                    
+                                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                                        link = 'http://localhost:3000/leave-management/leave-approval'
+                                    else:
+                                        link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
+                                    
+                                    override_notification = notification_service.create_notification(
+                                        title=override_title,
+                                        description=override_description,
+                                        link=link,
+                                        company=leave_request.employee.employee_company
+                                    )
+                                    
+                                    if highest_layer.signatory:
+                                        notification_service.send_to_user(override_notification, highest_layer.signatory.employee_id)
+                                        print(f"Override notification sent to highest layer signatory {highest_layer.signatory.employee_id}")
+                                    elif highest_layer.signatory_department:
+                                        department_employees = highest_layer.signatory_department.employees.all()
+                                        for dept_employee in department_employees:
+                                            notification_service.send_to_user(override_notification, dept_employee.employee_id)
+                                        print(f"Override notification sent to highest layer department {highest_layer.signatory_department.name}")
+                                except Exception as e:
+                                    print(f"Error sending override notification: {str(e)}")
+                        else:
+                            print("No remaining pending approvals found")
+                            
+                    except Exception as e:
+                        print(f"Error notifying next approval layers: {str(e)}")
+                    
+                    response_message = f"Leave request approved by {approver_type}. Additional approvals pending."
+                
+                # Log the action
                 new_data = LeaveRequestApprovalSerializer(approval).data
                 changes = self._get_changes(old_data, new_data)
                 
@@ -674,15 +908,60 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     changes=changes
                 )
                 
-                return Response({"message": "Leave request approved successfully"})
+                return Response({
+                    "message": response_message,
+                    "leave_status": "Approved" if all_approvals_complete else "Pending",
+                    "approved_by": approver_type,
+                    "is_final_approval": all_approvals_complete,
+                    "approver": approver_name,
+                    "pending_approvals": pending_approvals.count()
+                })
+                    
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        
+                
     @action(detail=True, methods=['post'])
     def reject(self, request, pk=None):
         """Reject a leave request at the current approval level"""
         try:
             approval = get_object_or_404(LeaveRequestApproval, pk=pk)
+            
+            # Get current user's employee record
+            try:
+                current_employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Check if user is authorized to reject this request
+            if approval.department_lead:
+                # This is a department head rejection
+                if approval.department_lead != current_employee:
+                    return Response(
+                        {"error": "You are not authorized to reject this request"},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+                rejector_type = "Department Head"
+                rejector_name = approval.department_lead.employee_id
+            elif approval.signatory:
+                # This is a signatory rejection
+                if approval.signatory.signatory != current_employee:
+                    return Response(
+                        {"error": "You are not authorized to reject this request"},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+                rejector_type = f"Signatory Layer {approval.signatory.signatory_layer}"
+                rejector_name = approval.signatory.signatory.employee_id
+            else:
+                return Response(
+                    {"error": "Invalid approval record"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if not approval._can_user_act_now():
+                return Response(
+                    {"error": "You cannot reject this request at this time. Either the request got rejected/approved by previous signatory layers or you are not the current approver."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
             
             # Get old data for change tracking
             old_data = LeaveRequestApprovalSerializer(approval).data
@@ -693,17 +972,44 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({"error": "Rejection reason is required"}, status=status.HTTP_400_BAD_REQUEST)
             
             with transaction.atomic():
+                # Store information before changing status
+                leave_request = approval.leave_request
+                employee = leave_request.employee
+                leave_dates = f"{leave_request.leave_start_date} to {leave_request.leave_end_date}"
+                
                 # Update approval status
                 approval.status = 'Rejected'
                 approval.comments = comments
                 approval.save()
                 
                 # Always update leave request status to Rejected when any approval is rejected
-                leave_request = approval.leave_request
                 leave_request.status = 'Rejected'
                 leave_request.save()
                 
-                # Get updated data
+                # Send detailed rejection notification to employee
+                try:
+                    title = "Leave Request Rejected"
+                    description = f"Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} has been rejected by {rejector_name} ({rejector_type}). Reason: {comments}"
+                    
+                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                        link = 'http://localhost:3000/leave-management/employee-leave'
+                    else:
+                        link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
+                    
+                    notification = notification_service.create_notification(
+                        title=title,
+                        description=description,
+                        link=link,  
+                        company=employee.employee_company  
+                    )
+                    notification_service.send_to_user(notification, employee.employee_id)
+                    
+                    print(f"Rejection notification sent to employee {employee.employee_id} - rejected by {rejector_name} ({rejector_type})")
+                    
+                except Exception as e:
+                    print(f"Error sending rejection notification: {str(e)}")
+                
+                # Get updated data for audit logging
                 new_data = LeaveRequestApprovalSerializer(approval).data
                 changes = self._get_changes(old_data, new_data)
                 
@@ -716,52 +1022,68 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     changes=changes
                 )
                 
-                return Response({"message": "Leave request rejected successfully"})
+                return Response({
+                    "message": "Leave request rejected successfully",
+                    "leave_status": "Rejected",
+                    "rejected_by": rejector_type,
+                    "rejector": rejector_name,
+                    "rejection_reason": comments
+                })
+                
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-    
+
     @action(detail=False, methods=['get'])
     def pending_approvals(self, request):
         """Get pending approvals for the current user"""
         current_user = request.user
 
         try:
-            employee = current_user.employee_profile
+            employee = EmployeeBasicInformation.objects.get(employee_id=current_user.username)
             if not employee:
                 return Response({"error": "No employee profile found for this user"}, status=status.HTTP_200_OK)
                 
-            # Find all signatory layers where this employee is the approver
-            signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatory=employee)
-            
-            # Find pending approvals for these layers
+            # Find pending approvals where this employee is either signatory or department head
             pending_approvals = LeaveRequestApproval.objects.filter(
-                signatory__in=signatory_layers,
+                Q(signatory__signatory=employee) | Q(department_lead=employee),
                 status='Pending'
             )
             
-            # Filter based on user role
+            # Filter based on user role and turn
             valid_approvals = []
+            print("herer1")
             for approval in pending_approvals:
-                all_layers = CompanyLeaveSignatoryLayer.objects.filter(
-                    company_leave_policy=approval.leave_request.leave_policy
-                ).order_by('signatory_layer')
-                
-                highest_layer = all_layers.last()
-                is_highest_layer = (approval.signatory == highest_layer)
-                
-                if is_highest_layer:
-                    # Highest layer can see ALL pending approvals with full status
-                    approval_data = LeaveRequestApprovalSerializer(approval).data
-                    # Add extra info for highest layer
-                    approval_data['all_layer_statuses'] = self._get_all_layer_statuses(approval.leave_request)
-                    approval_data['can_override'] = True
-                    valid_approvals.append(approval_data)
-                else:
-                    # Lower layers can only see if it's their turn
-                    if self._is_employees_turn_in_sequence(approval, employee):
+                if approval.department_lead:
+                    # Department head approvals - can always act if policy requires it
+                    if approval.leave_request.leave_policy.is_department_lead_first_signatory:
                         approval_data = LeaveRequestApprovalSerializer(approval).data
                         approval_data['can_override'] = False
+                        approval_data['approver_type'] = 'Department Head'
                         valid_approvals.append(approval_data)
+                elif approval.signatory:
+                    # Signatory approvals - check if it's their turn or if they're highest layer
+                    all_layers = CompanyLeaveSignatoryLayer.objects.filter(
+                        company_leave_policy=approval.leave_request.leave_policy
+                    ).order_by('signatory_layer')
+                    
+                    highest_layer = all_layers.last()
+                    is_highest_layer = (approval.signatory == highest_layer)
+                    
+                    if is_highest_layer:
+                        # Highest layer can see all and can override
+                        approval_data = LeaveRequestApprovalSerializer(approval).data
+                        approval_data['all_layer_statuses'] = self._get_all_layer_statuses(approval.leave_request)
+                        print("herer2")
+                        approval_data['can_override'] = True
+                        approval_data['approver_type'] = f'Highest Layer ({approval.signatory.signatory_layer})'
+                        valid_approvals.append(approval_data)
+                    else:
+                        # Lower layers - check if it's their turn
+                        if approval._can_user_act_now():
+                            approval_data = LeaveRequestApprovalSerializer(approval).data
+                            approval_data['can_override'] = False
+                            approval_data['approver_type'] = f'Layer {approval.signatory.signatory_layer}'
+                            valid_approvals.append(approval_data)
             
             return Response(valid_approvals)
         except Exception as e:
@@ -775,10 +1097,9 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return [
             {
-                'layer': approval.signatory.signatory_layer,
-                'signatory_name': approval.signatory.signatory.employee_first_name + ' ' + 
-                                approval.signatory.signatory.employee_last_name if approval.signatory.signatory else None,
-                'department': approval.signatory.signatory_department.name if approval.signatory.signatory_department else None,
+                'layer': approval.signatory.signatory_layer if approval.signatory else approval.department_lead.employee_id if approval.department_lead else None,
+                'signatory_name': approval.signatory.signatory.employee_full_name() if approval.signatory and approval.signatory.signatory else approval.department_lead.employee_full_name() if approval.department_lead else None,
+                'department': approval.signatory.signatory_department.name if approval.signatory and approval.signatory.signatory_department else approval.department_lead.employee_department.name if approval.department_lead else None,
                 'status': approval.status,
                 'comments': approval.comments
             }
@@ -1063,12 +1384,80 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         data['employee'] = employee.employee_id
         
         serializer = LeaveRequestSerializer(data=data)
-        
+
         if serializer.is_valid():
             try:
                 with transaction.atomic():
                     leave_request = serializer.save()
                     
+                    # Send confirmation to employee
+                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                        link = 'http://localhost:3000/leave-management/employee-leave'
+                    else:
+                        link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
+                    
+                    employee_title = "Leave Request Submitted"
+                    employee_notification = notification_service.create_notification(
+                        title=employee_title,
+                        link=link,
+                        description=f"Your {leave_request.leave_policy.leave_type} leave request for {leave_request.leave_days} days has been submitted and is pending approval.",
+                        company=employee.employee_company  
+                    )
+                    notification_service.send_to_user(employee_notification, employee.employee_id)
+                    
+                    # Get the created approval records
+                    approval = LeaveRequestApproval.objects.filter(
+                        leave_request=leave_request
+                    ).select_related('signatory__signatory', 'signatory__signatory_department', 'department_lead').order_by('pk').first()
+
+                    # Send notifications to relevant approvers
+
+                    if approval.department_lead:
+                        # This is a department head approval
+                        dept_head_title = "Department Leave Request for Approval"
+                        dept_head_description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_first_name} {leave_request.employee.employee_last_name}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval as department head."
+                        
+                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                            link = 'http://localhost:3000/leave-management/leave-approval'
+                        else:
+                            link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
+                            
+                        dept_head_notification = notification_service.create_notification(
+                            title=dept_head_title,
+                            link=link,  
+                            description=dept_head_description,
+                            company=employee.employee_company
+                        )
+                        
+                        notification_service.send_to_user(dept_head_notification, approval.department_lead.employee_id)
+                        
+                    elif approval.signatory:
+                        # This is a signatory approval
+                        layer = approval.signatory
+                        
+                        signatory_title = "New Leave Request for Approval"
+                        signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {layer.signatory_layer}."
+                        
+                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                            link = 'http://localhost:3000/leave-management/leave-approval'
+                        else:
+                            link = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
+                            
+                        signatory_notification = notification_service.create_notification(
+                            title=signatory_title,
+                            link=link,  
+                            description=signatory_description,
+                            company=employee.employee_company
+                        )
+                        
+                        # Send to specific signatory if assigned
+                        if layer.signatory:
+                            notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
+                        elif layer.signatory_department:
+                            department_employees = layer.signatory_department.employees.all()
+                            for dept_employee in department_employees:
+                                notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
+                
                     # Log the create action
                     self.log_action(
                         request=request,
@@ -1080,7 +1469,6 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     return Response(serializer.data, status=status.HTTP_201_CREATED)
             except ValidationError as e:
-                # Handle validation errors properly
                 return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
@@ -1096,6 +1484,12 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             if leave_request.status != 'Pending':
                 return Response(
                     {"error": f"Cannot update leave request with status '{leave_request.status}'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if LeaveRequestApproval.objects.filter(leave_request=leave_request,status__in=['Approved','Rejected']).exists():
+                return Response(
+                    {"error": f"Cannot update leave request now, as already approved by signatory layers"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
@@ -1141,6 +1535,12 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             if leave_request.status != 'Pending':
                 return Response(
                     {"error": f"Cannot cancel leave request with status '{leave_request.status}'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if LeaveRequestApproval.objects.filter(leave_request=leave_request,status__in=['Approved','Rejected']).exists():
+                return Response(
+                    {"error": f"Cannot update leave request now, as already approved/rejected by signatory layers"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
