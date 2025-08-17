@@ -1031,6 +1031,123 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        
+    @action(detail=True, methods=['post'])
+    def cancel_leave_request(self, request, pk=None):
+
+        try:
+            approval = get_object_or_404(LeaveRequestApproval, pk=pk)
+            leave_request = approval.leave_request
+            
+            # Get current user's employee record
+            try:
+                current_employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Check if user is authorized to cancel this request
+            is_authorized = False
+            canceller_info = ""
+            
+            if approval.department_lead and approval.department_lead == current_employee:
+                is_authorized = True
+                canceller_info = f"Department Head ({current_employee.employee_id})"
+            elif approval.signatory and approval.signatory.signatory == current_employee:
+                is_authorized = True
+                canceller_info = f"Layer {approval.signatory.signatory_layer} Signatory ({current_employee.employee_id})"
+            elif request.user.is_superuser:
+                is_authorized = True
+                canceller_info = f"System Admin ({current_employee.employee_id})"
+            
+            if not is_authorized:
+                return Response(
+                    {"error": "You are not authorized to cancel this request"},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            
+            # Check if request can be cancelled
+            if leave_request.status in ['Cancelled']:
+                return Response(
+                    {"error": f"Cannot cancel leave request with status '{leave_request.status}'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get old data for change tracking
+            old_data = LeaveRequestApprovalSerializer(approval).data
+            
+            # Get cancellation reason
+            cancellation_reason = request.data.get('reason', 'Cancelled by approver')
+            
+            with transaction.atomic():
+                # Store information before changing status
+                employee = leave_request.employee
+                leave_dates = f"{leave_request.leave_start_date} to {leave_request.leave_end_date}"
+                was_approved = leave_request.status == 'Approved'
+                
+                # Update leave request status to cancelled
+                leave_request.status = 'Cancelled'
+                
+                # If the leave was previously approved, restore the leave balance
+                if was_approved:
+                    leave_request._restore_leave_balance()
+                
+                leave_request.save()
+                
+                # Update all related approvals to cancelled
+                LeaveRequestApproval.objects.filter(
+                    leave_request=leave_request
+                ).update(
+                    status='Rejected',
+                    comments=f'Request cancelled by {canceller_info}. Reason: {cancellation_reason}'
+                )
+                
+                # Send cancellation notification to employee
+                try:
+                    title = "Leave Request Cancelled"
+                    description = f"Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} has been cancelled by {canceller_info}. Reason: {cancellation_reason}"
+                    
+                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                        link = 'http://localhost:3000/leave-management/employee-leave'
+                    else:
+                        link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
+                    
+                    notification = notification_service.create_notification(
+                        title=title,
+                        description=description,
+                        link=link,
+                        company=employee.employee_company
+                    )
+                    notification_service.send_to_user(notification, employee.employee_id)
+                    
+                    print(f"Cancellation notification sent to employee {employee.employee_id}")
+                    
+                except Exception as e:
+                    print(f"Error sending cancellation notification: {str(e)}")
+                
+                # Log the action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='LeaveRequest',
+                    record_id=str(leave_request.id),
+                    changes={
+                        "action": "cancel_leave_request",
+                        "cancelled_by": canceller_info,
+                        "reason": cancellation_reason,
+                        "balance_restored": was_approved
+                    }
+                )
+                
+                return Response({
+                    "message": "Leave request cancelled successfully",
+                    "leave_status": "Cancelled",
+                    "cancelled_by": canceller_info,
+                    "cancellation_reason": cancellation_reason,
+                    "balance_restored": was_approved
+                })
+                
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @action(detail=False, methods=['get'])
     def pending_approvals(self, request):
@@ -1337,7 +1454,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         queryset = queryset.filter(leave_start_date__year=year)
 
         #only show approve or rejected or pending requests
-        queryset = queryset.filter(status__in=['Approved', 'Rejected', 'Pending'])
+        queryset = queryset.filter(status__in=['Approved', 'Rejected', 'Pending','Cancelled'])
         
         serializer = LeaveRequestSerializer(queryset, many=True)
         

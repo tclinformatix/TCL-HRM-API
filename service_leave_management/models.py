@@ -170,13 +170,20 @@ class LeaveRequest(models.Model):
         # Detect status change from non-approved to approved
         if not is_new:
             old_request = LeaveRequest.objects.get(pk=self.pk)
-            if old_request.status != 'Approved' and self.status == 'Approved':
-                # Update employee leave balance
-                self._update_leave_balance()
+            old_status = old_request.status
+            
+            # Deduct balance: non-approved → approved
+            if old_status != 'Approved' and self.status == 'Approved':
+                self._update_leave_balance_with_action('Approved')
+            
+            # Restore balance: approved → cancelled
+            elif old_status == 'Approved' and self.status == 'Cancelled':
+                self._update_leave_balance_with_action('Cancelled')
+        
         elif self.status == 'Approved':
             # New request that's already approved
-            self._update_leave_balance()
-        
+            self._update_leave_balance_with_action('Approved')
+
         # Save the object
         super().save(*args, **kwargs)
         
@@ -211,6 +218,32 @@ class LeaveRequest(models.Model):
         
         # Mark as updated for this instance
         self._balance_updated = True
+
+    def _restore_leave_balance(self):
+
+        current_year = timezone.now().year
+        try:
+            balance = EmployeeLeaveBalance.objects.get(
+                employee=self.employee,
+                leave_policy=self.leave_policy,
+                year=current_year
+            )
+            # Only restore if the balance would not go negative
+            if balance.total_used_days >= self.leave_days:
+                balance.total_used_days -= self.leave_days
+                balance.save()
+                print(f"Restored {self.leave_days} days to {self.employee.employee_id}'s {self.leave_policy.leave_type} balance")
+            else:
+                print(f"Warning: Cannot restore {self.leave_days} days - would result in negative used days for {self.employee.employee_id}")
+        except EmployeeLeaveBalance.DoesNotExist:
+            print(f"Warning: No leave balance record found for {self.employee.employee_id} - {self.leave_policy.leave_type}")
+
+    def _update_leave_balance_with_action(self, action='Approved'):
+
+        if action == 'Approved':
+            self._update_leave_balance()
+        elif action == 'Cancelled':
+            self._restore_leave_balance()
 
     def get_department_head(self):
 

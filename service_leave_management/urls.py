@@ -49,6 +49,7 @@ leave_approval_routes = [
     path('<int:pk>/approve/', LeaveApprovalViewSet.as_view({'post': 'approve'}), name='leave-approval-approve'),
     path('<int:pk>/reject/', LeaveApprovalViewSet.as_view({'post': 'reject'}), name='leave-approval-reject'),
     path('pending-approvals/', LeaveApprovalViewSet.as_view({'get': 'pending_approvals'}), name='leave-approval-pending'),
+    path('<int:pk>/cancel-leave-request/', LeaveApprovalViewSet.as_view({'post': 'cancel_leave_request'}), name='cancel-leave-request')
 ]
 
 # Admin/HR Leave Balance Management routes
