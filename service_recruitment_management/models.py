@@ -61,6 +61,13 @@ class JobPosting(models.Model):
         ("remote", "Remote"),
         ("hybrid", "Hybrid"),
     )
+    
+    JOB_POSTING_STATUS_CHOICES = (
+        ("draft", "Draft"),
+        ("published", "Published"),
+        ("archived", "Archived"),
+        ("closed", "Closed"),
+    )
 
     company = models.ForeignKey(
         Company, on_delete=models.SET_NULL, null=True, blank=True,
@@ -95,7 +102,10 @@ class JobPosting(models.Model):
         default=False,
         help_text="Visible to applicants when True. Requires a valid application window."
     )
-
+    status = models.CharField(
+        max_length=20, choices=JOB_POSTING_STATUS_CHOICES, default="draft",
+        help_text="Current status of the job posting."
+    )
     last_updated_by = models.ForeignKey(
         User, on_delete=models.SET_NULL, null=True, blank=True,
         related_name="last_updated_job_postings"

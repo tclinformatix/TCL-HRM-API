@@ -1,6 +1,7 @@
+from datetime import timezone
 import os
 
-from rest_framework import viewsets,status
+from rest_framework import viewsets, status
 from rest_framework.response import Response
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -8,190 +9,668 @@ from django.shortcuts import get_object_or_404
 from django.db import transaction
 
 from system_manager.utils import PrivateUserData
-
 from audit.utils import AuditLogMixin
-from ..models import *
-from ..serializers import JobPostingSerializer
+from ..models import JobPosting
+from ..serializers import (
+    JobPostingSerializer,
+    JobPostingListSerializer,
+    JobPostingDetailSerializer,
+    JobPostingCreateSerializer,
+    JobPostingPublishSerializer,
+    JobPostingBulkDeleteSerializer
+)
 
 
 class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
     """
-    ViewSet for managing job postings.
+    Enhanced ViewSet for managing job postings with improved serializers
+    and comprehensive audit logging.
     """
-    permission_classes=[IsAuthenticated]
+    permission_classes = [IsAuthenticated]
     
-    def get_queryset(self,request):
-        """
-        Return job postings filtered by the user's company.
-        """
-        companies,locations = PrivateUserData._get_user_company_and_location(request)
-        
+    def get_queryset(self, request):
+        """Return job postings filtered by the user's company."""
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
         return JobPosting.objects.filter(company__in=companies).order_by('-created_at')
+    
+    def get_serializer_class(self):
+        """Return appropriate serializer class based on action."""
+        action_serializers = {
+            'fetch_all': JobPostingListSerializer,
+            'fetch_all_published_jobs': JobPostingListSerializer,
+            'fetch_all_unpublished_jobs': JobPostingListSerializer,
+            'fetch_particular_job': JobPostingDetailSerializer,
+            'create_job_posting': JobPostingCreateSerializer,
+            'update_job_posting': JobPostingSerializer,
+            'publish_job_posting': JobPostingPublishSerializer,
+            'unpublish_job_posting': JobPostingPublishSerializer,
+            'delete_job_posting': JobPostingBulkDeleteSerializer,
+        }
+        
+        return action_serializers.get(self.action, JobPostingSerializer)
+    
+    def get_serializer_context(self):
+        """Add additional context to serializer."""
+        context = super().get_serializer_context()
+        context.update({
+            'action': getattr(self, 'action', None),
+            'companies': PrivateUserData._get_user_company_and_location(self.request)[0] if hasattr(self, 'request') else []
+        })
+        return context
     
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
-        """
-        Custom action to fetch all job postings for the user's company.
-        """
-        queryset=self.get_queryset(request)
-        serializer = JobPostingSerializer(queryset, many=True)
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        """Fetch all job postings for the user's company with optimized serialization."""
+        try:
+            queryset = self.get_queryset(request).select_related('company', 'department')
+            
+            # Add filtering capabilities
+            status_filter = request.query_params.get('status')
+            if status_filter:
+                queryset = queryset.filter(status=status_filter)
+            
+            job_type_filter = request.query_params.get('job_type')
+            if job_type_filter:
+                queryset = queryset.filter(job_type=job_type_filter)
+            
+            serializer = self.get_serializer(queryset, many=True)
+            
+            # Log the read action with query info
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='JobPosting',
+                record_id='all',
+                changes={
+                    'filters_applied': {
+                        'status': status_filter,
+                        'job_type': job_type_filter
+                    },
+                    'record_count': queryset.count()
+                }
+            )
+            
+            return Response({
+                'count': queryset.count(),
+                'results': serializer.data
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch job postings: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
     
     @action(detail=False, methods=['get'])
     def fetch_all_published_jobs(self, request):
-        """
-        Custom action to fetch all published job postings for the user's company.
-        """
-        queryset = self.get_queryset(request).filter(is_published=True)
-        serializer = JobPostingSerializer(queryset, many=True)
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        """Fetch all published job postings."""
+        try:
+            queryset = self.get_queryset(request).filter(
+                is_published=True
+            ).select_related('company', 'department')
+            
+            serializer = self.get_serializer(queryset, many=True)
+            
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='JobPosting',
+                record_id='published',
+                changes={'record_count': queryset.count()}
+            )
+            
+            return Response({
+                'count': queryset.count(),
+                'results': serializer.data
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch published job postings: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
     @action(detail=False, methods=['get'])
     def fetch_all_unpublished_jobs(self, request):
-        """
-        Custom action to fetch all unpublished job postings for the user's company.
-        """
-        queryset = self.get_queryset(request).filter(is_published=False)
-        serializer = JobPostingSerializer(queryset, many=True)
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        """Fetch all unpublished job postings."""
+        try:
+            queryset = self.get_queryset(request).filter(
+                is_published=False
+            ).select_related('company', 'department')
+            
+            serializer = self.get_serializer(queryset, many=True)
+            
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='JobPosting',
+                record_id='unpublished',
+                changes={'record_count': queryset.count()}
+            )
+            
+            return Response({
+                'count': queryset.count(),
+                'results': serializer.data
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch unpublished job postings: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
     
     @action(detail=False, methods=['get'])
     def fetch_particular_job(self, request):
-        """
-        Custom action to fetch a specific job posting by ID.
-        """
-        job_id = request.query_params.get('job_id')
-        if not job_id:
-            return Response({"error": "Job ID is required."}, status=status.HTTP_400_BAD_REQUEST)
-        
-        job_posting = get_object_or_404(JobPosting, id=job_id, company__in=PrivateUserData._get_user_company_and_location(request)[0])
-        serializer = JobPostingSerializer(job_posting)
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        """Fetch a specific job posting by ID with detailed information."""
+        try:
+            job_id = request.query_params.get('job_id')
+            if not job_id:
+                return Response(
+                    {"error": "Job ID is required."}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            job_posting = get_object_or_404(
+                JobPosting.objects.select_related('company', 'department'),
+                id=job_id, 
+                company__in=companies
+            )
+            
+            serializer = self.get_serializer(job_posting)
+            
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='JobPosting',
+                record_id=str(job_id)
+            )
+            
+            return Response(serializer.data, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Job posting not found: {str(e)}"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
     
     @action(detail=False, methods=['post'])
     def create_job_posting(self, request):
-        """
-        Custom action to create a new job posting.
-        """
-        serializer = JobPostingSerializer(data=request.data)
-        if serializer.is_valid():
-            serializer.save()
-            return Response(serializer.data, status=status.HTTP_201_CREATED)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        """Create a new job posting with enhanced validation."""
+        try:
+            serializer = self.get_serializer(data=request.data)
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    job_posting = serializer.save()
+                    
+                    # Log the create action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='JobPosting',
+                        record_id=str(job_posting.id),
+                        changes=serializer.data
+                    )
+                    
+                    # Return detailed response
+                    response_serializer = JobPostingDetailSerializer(
+                        job_posting, 
+                        context=self.get_serializer_context()
+                    )
+                    
+                return Response(response_serializer.data, status=status.HTTP_201_CREATED)
+            
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to create job posting: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
     @action(detail=False, methods=['put'])
     def publish_job_posting(self, request):
-        """
-        Custom action to publish a single or multiple(bulk) job posting.
-        """
-        job_ids = request.data.get('ids')
-        if not job_ids:
-            return Response({"error": "Job IDs are required."}, status=status.HTTP_400_BAD_REQUEST)
-        
-        jobs = JobPosting.objects.filter(id__in=job_ids, company__in=PrivateUserData._get_user_company_and_location(request)[0])
-        
-        if not jobs.exists():
-            return Response({"error": "No valid job postings found."}, status=status.HTTP_404_NOT_FOUND)
-        errors_count=0
-        errors=[]
-        success_count=0
-        successes=[]
-        for job in jobs:
-            if job.is_published:
-                errors.append(f"Job posting {job.id} is already published.")
-                errors_count+=1
-            job.is_published = True
-            job.save()
-            successes.append(f"Job posting {job.id} published successfully.")
-            success_count+=1
-        
-        return Response({"message": f"{success_count} Job posting(s) published successfully.","success":{successes},"errors":{errors},"error_count":{errors_count}}, status=status.HTTP_200_OK)
-    
+        """Publish single or multiple job postings with enhanced validation."""
+        try:
+            serializer = self.get_serializer(data=request.data)
+            
+            if not serializer.is_valid():
+                return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
+            job_ids = serializer.validated_data['ids']
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            
+            jobs = JobPosting.objects.filter(id__in=job_ids, company__in=companies)
+            
+            if not jobs.exists():
+                return Response(
+                    {"error": "No valid job postings found."}, 
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            results = {
+                'successful': [],
+                'failed': [],
+                'success_count': 0,
+                'error_count': 0
+            }
+            
+            with transaction.atomic():
+                for job in jobs:
+                    try:
+                        # Use the serializer validation for individual jobs
+                        job_serializer = JobPostingSerializer(
+                            job, 
+                            data={'is_published': True}, 
+                            partial=True,
+                            context=self.get_serializer_context()
+                        )
+                        
+                        if job_serializer.is_valid():
+                            old_data = JobPostingSerializer(job).data
+                            job_serializer.save()
+                            
+                            new_data = JobPostingSerializer(job).data
+                            changes = self._get_changes(old_data, new_data)
+                            
+                            # Log the update action
+                            self.log_action(
+                                request=request,
+                                action='UPDATE',
+                                model_name='JobPosting',
+                                record_id=str(job.id),
+                                changes={
+                                    'action': 'PUBLISH',
+                                    **changes
+                                }
+                            )
+                            
+                            results['successful'].append({
+                                'id': job.id,
+                                'title': job.title,
+                                'message': 'Published successfully'
+                            })
+                            results['success_count'] += 1
+                        else:
+                            error_msg = '; '.join([
+                                f"{field}: {', '.join(errors)}" 
+                                for field, errors in job_serializer.errors.items()
+                            ])
+                            results['failed'].append({
+                                'id': job.id,
+                                'title': job.title,
+                                'error': error_msg
+                            })
+                            results['error_count'] += 1
+                            
+                    except Exception as e:
+                        results['failed'].append({
+                            'id': job.id,
+                            'title': getattr(job, 'title', 'Unknown'),
+                            'error': str(e)
+                        })
+                        results['error_count'] += 1
+            
+            response_status = status.HTTP_200_OK if results['success_count'] > 0 else status.HTTP_400_BAD_REQUEST
+            
+            return Response({
+                'message': f"{results['success_count']} job posting(s) published successfully.",
+                **results
+            }, status=response_status)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to publish job postings: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
     
     @action(detail=False, methods=['put'])
     def unpublish_job_posting(self, request):
-        """
-        Custom action to unpublish a single or multiple(bulk) job posting.
-        """
-        job_ids = request.data.get('ids')
-        if not job_ids:
-            return Response({"error": "Job IDs are required."}, status=status.HTTP_400_BAD_REQUEST)
-        jobs = JobPosting.objects.filter(id__in=job_ids, company__in=PrivateUserData._get_user_company_and_location(request)[0])
-        if not jobs.exists():
-            return Response({"error": "No valid job postings found."}, status=status.HTTP_404_NOT_FOUND)
-        
-        errors_count = 0
-        errors = []
-        success_count = 0
-        successes = []
-        
-        for job in jobs:
-            if not job.is_published:
-                errors.append(f"Job posting {job.id} is already unpublished.")
-                errors_count += 1
-            job.is_published = False
-            job.save()
-            successes.append(f"Job posting {job.id} unpublished successfully.")
-            success_count += 1
-        return Response({"message": f"{success_count} Job posting(s) unpublished successfully.", "success": successes, "errors": errors, "error_count": errors_count}, status=status.HTTP_200_OK)
-    
-    @action(detail=False, methods=['put'])
-    def update_job_posting(self, request):
-        """
-        Custom action to update an existing job posting.
-        """
-        job_id = request.data.get('id')
-        if not job_id:
-            return Response({"error": "Job ID is required."}, status=status.HTTP_400_BAD_REQUEST)
-        
-        job_posting = get_object_or_404(JobPosting, id=job_id, company__in=PrivateUserData._get_user_company_and_location(request)[0])
-        
-        # A job posting can only be updated if it is unpublished
-        if job_posting.is_published:
-            return Response({"error": "Cannot update a published job posting."}, status=status.HTTP_400_BAD_REQUEST)
+        """Unpublish single or multiple job postings."""
+        try:
+            serializer = self.get_serializer(data=request.data)
             
-        serializer = JobPostingSerializer(job_posting, data=request.data, partial=True)
-        if serializer.is_valid():
-            serializer.save()
-            return Response(serializer.data, status=status.HTTP_200_OK)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            if not serializer.is_valid():
+                return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
+            job_ids = serializer.validated_data['ids']
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            
+            jobs = JobPosting.objects.filter(id__in=job_ids, company__in=companies)
+            
+            if not jobs.exists():
+                return Response(
+                    {"error": "No valid job postings found."}, 
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            results = {
+                'successful': [],
+                'failed': [],
+                'success_count': 0,
+                'error_count': 0
+            }
+            
+            with transaction.atomic():
+                for job in jobs:
+                    try:
+                        if not job.is_published:
+                            results['failed'].append({
+                                'id': job.id,
+                                'title': job.title,
+                                'error': 'Job is already unpublished'
+                            })
+                            results['error_count'] += 1
+                            continue
+                        
+                        old_data = JobPostingSerializer(job).data
+                        
+                        job.is_published = False
+                        job.status = "draft"
+                        job.save()
+                        
+                        new_data = JobPostingSerializer(job).data
+                        changes = self._get_changes(old_data, new_data)
+                        
+                        # Log the update action
+                        self.log_action(
+                            request=request,
+                            action='UPDATE',
+                            model_name='JobPosting',
+                            record_id=str(job.id),
+                            changes={
+                                'action': 'UNPUBLISH',
+                                **changes
+                            }
+                        )
+                        
+                        results['successful'].append({
+                            'id': job.id,
+                            'title': job.title,
+                            'message': 'Unpublished successfully'
+                        })
+                        results['success_count'] += 1
+                        
+                    except Exception as e:
+                        results['failed'].append({
+                            'id': job.id,
+                            'title': getattr(job, 'title', 'Unknown'),
+                            'error': str(e)
+                        })
+                        results['error_count'] += 1
+            
+            return Response({
+                'message': f"{results['success_count']} job posting(s) unpublished successfully.",
+                **results
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to unpublish job postings: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=True, methods=['put'])
+    def update_job_posting(self, request, pk=None):
+        """Update an existing job posting with enhanced validation."""
+        try:
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            job_posting = get_object_or_404(
+                JobPosting, 
+                id=pk, 
+                company__in=companies
+            )
+            
+            # Get old data for change tracking
+            old_data = JobPostingSerializer(job_posting).data
+            
+            serializer = self.get_serializer(
+                job_posting, 
+                data=request.data, 
+                partial=True
+            )
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and calculate changes
+                    new_data = JobPostingSerializer(job_posting).data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='JobPosting',
+                        record_id=str(pk),
+                        changes=changes
+                    )
+                    
+                    # Return detailed response
+                    response_serializer = JobPostingDetailSerializer(
+                        job_posting, 
+                        context=self.get_serializer_context()
+                    )
+                    
+                return Response(response_serializer.data, status=status.HTTP_200_OK)
+            
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to update job posting: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
     
     @action(detail=False, methods=['delete'])
     def delete_job_posting(self, request):
-        """
-        Custom action to delete a single or multiple job postings.
-        """
-        job_ids = request.data.get('ids')
-        if not job_ids:
-            return Response({"error": "Job IDs are required."}, status=status.HTTP_400_BAD_REQUEST)
-        
-        jobs = JobPosting.objects.filter(id__in=job_ids, company__in=PrivateUserData._get_user_company_and_location(request)[0])
-        
-        if not jobs.exists():
-            return Response({"error": "No valid job postings found."}, status=status.HTTP_404_NOT_FOUND)
-        
-        error_count = 0
-        errors = []
-        success_count = 0
-        successes = []
+        """Delete single or multiple job postings with enhanced validation."""
+        try:
+            serializer = self.get_serializer(data=request.data)
             
-        for job in jobs:
-            if job.is_published:
-                errors.append(f"Cannot delete published job posting {job.id}.")
-                error_count += 1
-                continue
-            if job.cover_image and os.path.isfile(job.cover_image.path):
-                try:
-                    os.remove(job.cover_image.path)
-                except OSError as e:
-                    print(f"Error deleting cover image for job {job.id}: {e}")
-            job.delete()
-            successes.append(f"Job posting {job.id} deleted successfully.")
-            success_count += 1
-        
-        return Response({"message": f"{success_count} Job posting(s) deleted successfully.", "success": successes, "errors": errors, "error_count": error_count}, status=status.HTTP_200_OK)
+            if not serializer.is_valid():
+                return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
+            job_ids = serializer.validated_data['ids']
+            force = serializer.validated_data.get('force', False)
+            
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            jobs = JobPosting.objects.filter(id__in=job_ids, company__in=companies)
+            
+            if not jobs.exists():
+                return Response(
+                    {"error": "No valid job postings found."}, 
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            results = {
+                'successful': [],
+                'failed': [],
+                'success_count': 0,
+                'error_count': 0
+            }
+            
+            with transaction.atomic():
+                for job in jobs:
+                    try:
+                        # Check if job can be deleted
+                        if job.is_published and not force:
+                            results['failed'].append({
+                                'id': job.id,
+                                'title': job.title,
+                                'error': 'Cannot delete published job posting'
+                            })
+                            results['error_count'] += 1
+                            continue
+                        
+                        # Get data for logging before deleting
+                        job_data = JobPostingSerializer(job).data
+                        job_id = job.id
+                        job_title = job.title
+                        
+                        # Remove cover image file if exists
+                        if job.cover_image and os.path.isfile(job.cover_image.path):
+                            try:
+                                os.remove(job.cover_image.path)
+                            except OSError as e:
+                                print(f"Warning: Could not delete cover image for job {job.id}: {e}")
+                        
+                        job.delete()
+                        
+                        # Log the delete action
+                        self.log_action(
+                            request=request,
+                            action='DELETE',
+                            model_name='JobPosting',
+                            record_id=str(job_id),
+                            changes={
+                                'forced': force,
+                                **job_data
+                            }
+                        )
+                        
+                        results['successful'].append({
+                            'id': job_id,
+                            'title': job_title,
+                            'message': 'Deleted successfully'
+                        })
+                        results['success_count'] += 1
+                        
+                    except Exception as e:
+                        results['failed'].append({
+                            'id': job.id,
+                            'title': getattr(job, 'title', 'Unknown'),
+                            'error': str(e)
+                        })
+                        results['error_count'] += 1
+            
+            return Response({
+                'message': f"{results['success_count']} job posting(s) deleted successfully.",
+                **results
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to delete job postings: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
     
+    # Additional utility endpoints
     
-
+    @action(detail=False, methods=['get'])
+    def statistics(self, request):
+        """Get job posting statistics for the user's company."""
+        try:
+            queryset = self.get_queryset(request)
+            
+            stats = {
+                'total_jobs': queryset.count(),
+                'published_jobs': queryset.filter(is_published=True).count(),
+                'draft_jobs': queryset.filter(is_published=False).count(),
+                'active_jobs': queryset.filter(
+                    is_published=True,
+                    application_start_date__lte=timezone.now().date(),
+                    application_end_date__gte=timezone.now().date()
+                ).count(),
+                'jobs_by_type': {},
+                'jobs_by_department': {}
+            }
+            
+            # Jobs by type
+            from django.db.models import Count
+            job_types = queryset.values('job_type').annotate(count=Count('job_type'))
+            for item in job_types:
+                stats['jobs_by_type'][item['job_type']] = item['count']
+            
+            # Jobs by department
+            departments = queryset.values('department__name').annotate(count=Count('department'))
+            for item in departments:
+                dept_name = item['department__name'] or 'No Department'
+                stats['jobs_by_department'][dept_name] = item['count']
+            
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='JobPosting',
+                record_id='statistics',
+                changes=stats
+            )
+            
+            return Response(stats, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch statistics: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
     
-    
+    @action(detail=False, methods=['post'])
+    def duplicate_job(self, request):
+        """Create a duplicate of an existing job posting."""
+        try:
+            job_id = request.data.get('job_id')
+            if not job_id:
+                return Response(
+                    {"error": "job_id is required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            original_job = get_object_or_404(
+                JobPosting, 
+                id=job_id, 
+                company__in=companies
+            )
+            
+            # Create duplicate data
+            duplicate_data = JobPostingCreateSerializer(original_job).data
+            
+            # Modify for duplication
+            duplicate_data['title'] = f"Copy of {duplicate_data['title']}"
+            duplicate_data['is_published'] = False
+            duplicate_data['status'] = 'draft'
+            
+            # Remove fields that shouldn't be duplicated
+            fields_to_remove = ['id', 'created_at', 'updated_at', 'cover_image']
+            for field in fields_to_remove:
+                duplicate_data.pop(field, None)
+            
+            # Create the duplicate
+            serializer = JobPostingCreateSerializer(
+                data=duplicate_data,
+                context=self.get_serializer_context()
+            )
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    duplicate_job = serializer.save()
+                    
+                    # Log the create action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='JobPosting',
+                        record_id=str(duplicate_job.id),
+                        changes={
+                            'action': 'DUPLICATE',
+                            'original_job_id': job_id,
+                            **serializer.data
+                        }
+                    )
+                    
+                    response_serializer = JobPostingDetailSerializer(
+                        duplicate_job,
+                        context=self.get_serializer_context()
+                    )
+                    
+                return Response(response_serializer.data, status=status.HTTP_201_CREATED)
+            
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to duplicate job posting: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )

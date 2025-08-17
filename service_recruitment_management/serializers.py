@@ -1,22 +1,470 @@
 import os
-
+from datetime import date, timedelta
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
-from .models import *
+from .models import JobPosting
+
 
 class JobPostingSerializer(serializers.ModelSerializer):
+    
+    # Custom fields for better control
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    days_until_start = serializers.SerializerMethodField()
+    days_until_end = serializers.SerializerMethodField()
+    is_active = serializers.SerializerMethodField()
+    application_period_days = serializers.SerializerMethodField()
+    
     class Meta:
         model = JobPosting
         fields = '__all__'
-        read_only_fields = ('created_at', 'updated_at')
+        read_only_fields = ('created_at', 'updated_at', 'status_display', 
+                           'days_until_start', 'days_until_end', 'is_active', 
+                           'application_period_days')
+        extra_kwargs = {
+            'application_start_date': {
+                'help_text': 'Date when applications start being accepted',
+                'error_messages': {
+                    'invalid': 'Enter a valid date for application start.',
+                    'required': 'Application start date is required for publishing.'
+                }
+            },
+            'application_end_date': {
+                'help_text': 'Date when applications stop being accepted',
+                'error_messages': {
+                    'invalid': 'Enter a valid date for application end.',
+                    'required': 'Application end date is required for publishing.'
+                }
+            },
+            'title': {
+                'error_messages': {
+                    'required': 'Job title is required.',
+                    'blank': 'Job title cannot be empty.'
+                }
+            },
+            'company': {
+                'error_messages': {
+                    'required': 'Company is required.',
+                    'does_not_exist': 'Selected company does not exist.'
+                }
+            },
+            'department': {
+                'error_messages': {
+                    'required': 'Department is required.',
+                    'does_not_exist': 'Selected department does not exist.'
+                }
+            }
+        }
     
+    def __init__(self, *args, **kwargs):
+        """Initialize serializer with context-aware behavior"""
+        super().__init__(*args, **kwargs)
+        
+        # Get context information
+        request = self.context.get('request')
+        action = getattr(request, 'action', None) if request else None
+        
+        # Make certain fields required based on action
+        if action in ['create_job_posting', 'publish_job_posting']:
+            self._make_publishing_fields_conditional()
+    
+    def _make_publishing_fields_conditional(self):
+        """Make certain fields required when publishing"""
+        # These fields are required for publishing but optional for drafts
+        publishing_required_fields = ['company', 'department']
+        
+        for field_name in publishing_required_fields:
+            if field_name in self.fields:
+                self.fields[field_name].required = True
+    
+    def get_days_until_start(self, obj):
+        """Calculate days until application start date"""
+        if obj.application_start_date:
+            delta = obj.application_start_date - date.today()
+            return delta.days
+        return None
+    
+    def get_days_until_end(self, obj):
+        """Calculate days until application end date"""
+        if obj.application_end_date:
+            delta = obj.application_end_date - date.today()
+            return delta.days
+        return None
+    
+    def get_is_active(self, obj):
+        """Check if job posting is currently active for applications"""
+        if not obj.is_published:
+            return False
+        
+        today = date.today()
+        if obj.application_start_date and obj.application_end_date:
+            return obj.application_start_date <= today <= obj.application_end_date
+        return False
+    
+    def get_application_period_days(self, obj):
+        """Calculate total application period in days"""
+        if obj.application_start_date and obj.application_end_date:
+            delta = obj.application_end_date - obj.application_start_date
+            return delta.days
+        return None
+    
+    def validate_title(self, value):
+        """Validate job title"""
+        if not value or not value.strip():
+            raise serializers.ValidationError("Job title cannot be empty.")
+        
+        # Check for minimum length
+        if len(value.strip()) < 3:
+            raise serializers.ValidationError("Job title must be at least 3 characters long.")
+        
+        # Check for maximum length
+        if len(value) > 200:
+            raise serializers.ValidationError("Job title cannot exceed 200 characters.")
+        
+        return value.strip()
+    
+    def validate_application_start_date(self, value):
+        """Validate application start date"""
+        if value:
+            # Don't allow dates too far in the past
+            if value < date.today() - timedelta(days=1):
+                raise serializers.ValidationError(
+                    "Application start date cannot be more than 1 day in the past."
+                )
+            
+            # Don't allow dates too far in the future
+            if value > date.today() + timedelta(days=365):
+                raise serializers.ValidationError(
+                    "Application start date cannot be more than 1 year in the future."
+                )
+        
+        return value
+    
+    def validate_application_end_date(self, value):
+        """Validate application end date"""
+        if value:
+            # Don't allow dates in the past
+            if value < date.today():
+                raise serializers.ValidationError(
+                    "Application end date cannot be in the past."
+                )
+            
+            # Don't allow dates too far in the future
+            if value > date.today() + timedelta(days=730):  # 2 years
+                raise serializers.ValidationError(
+                    "Application end date cannot be more than 2 years in the future."
+                )
+        
+        return value
+    
+    def validate_cover_image(self, value):
+        """Validate cover image file"""
+        if value:
+            # Check file size (5MB limit)
+            if value.size > 5 * 1024 * 1024:
+                raise serializers.ValidationError(
+                    "Cover image file size cannot exceed 5MB."
+                )
+            
+            # Check file type
+            allowed_types = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif']
+            if value.content_type not in allowed_types:
+                raise serializers.ValidationError(
+                    "Cover image must be a JPEG, PNG, or GIF file."
+                )
+        
+        return value
+    
+    def validate(self, attrs):
+        """Cross-field validation"""
+        attrs = super().validate(attrs)
+        
+        # Get the instance for update operations
+        instance = getattr(self, 'instance', None)
+        
+        # Validate date range consistency
+        self._validate_date_range(attrs, instance)
+    
+        
+        # Validate publishing requirements
+        self._validate_publishing_requirements(attrs, instance)
+        
+        # Validate company and department relationship
+        self._validate_company_department_relationship(attrs, instance)
+        
+        # Validate update restrictions for published jobs
+        self._validate_update_restrictions(attrs, instance)
+        
+        return attrs
+    
+    def _validate_date_range(self, attrs, instance):
+        """Validate application date range"""
+        start_date = attrs.get('application_start_date')
+        end_date = attrs.get('application_end_date')
+        
+        # Use existing values if not being updated
+        if instance:
+            start_date = start_date or instance.application_start_date
+            end_date = end_date or instance.application_end_date
+        
+        # Both dates must be provided together
+        if (start_date is None) != (end_date is None):
+            raise serializers.ValidationError({
+                'application_dates': 'Both application start and end dates must be provided together.'
+            })
+        
+        # Validate date order
+        if start_date and end_date:
+            if start_date >= end_date:
+                raise serializers.ValidationError({
+                    'application_end_date': 'Application end date must be after the start date.'
+                })
+            
+            # Validate minimum application period (at least 1 day)
+            if (end_date - start_date).days < 1:
+                raise serializers.ValidationError({
+                    'application_dates': 'Application period must be at least 1 day.'
+                })
+            
+            # Validate maximum application period (not more than 1 year)
+            if (end_date - start_date).days > 365:
+                raise serializers.ValidationError({
+                    'application_dates': 'Application period cannot exceed 1 year.'
+                })
+    
+    def _validate_publishing_requirements(self, attrs, instance):
+        """Validate requirements for publishing a job"""
+        is_published = attrs.get('is_published')
+        
+        # If trying to publish, ensure all required fields are present
+        if is_published:
+            current_is_published = instance.is_published if instance else False
+            
+            # Check if already published (only if this is an update operation)
+            if instance and current_is_published:
+                raise serializers.ValidationError({
+                    'is_published': 'Job posting is already published. Unpublish first to make changes.'
+                })
+            
+            # Required fields for publishing
+            required_for_publishing = {
+                'company': attrs.get('company') or (instance.company if instance else None),
+                'department': attrs.get('department') or (instance.department if instance else None),
+                'title': attrs.get('title') or (instance.title if instance else None),
+                'description': attrs.get('description') or (instance.description if instance else None),
+                'application_start_date': attrs.get('application_start_date') or (instance.application_start_date if instance else None),
+                'application_end_date': attrs.get('application_end_date') or (instance.application_end_date if instance else None),
+            }
+            
+            missing_fields = [field for field, value in required_for_publishing.items() if not value]
+            
+            if missing_fields:
+                raise serializers.ValidationError({
+                    'publishing_requirements': f'The following fields are required for publishing: {", ".join(missing_fields)}'
+                })
+    
+    def _validate_company_department_relationship(self, attrs, instance):
+        """Validate that department belongs to the specified company"""
+        company = attrs.get('company')
+        department = attrs.get('department')
+        
+        # Use existing values if not being updated
+        if instance:
+            company = company or instance.company
+            department = department or instance.department
+        
+        if company and department:
+            if department.company != company:
+                raise serializers.ValidationError({
+                    'department': 'Selected department does not belong to the specified company.'
+                })
+    
+    def _validate_update_restrictions(self, attrs, instance):
+        """Validate update restrictions for published jobs"""
+        if not instance:
+            return  # This is a create operation
+        
+        # Check if trying to update a published job
+        if instance.is_published and not attrs.get('is_published', True) is False:
+            # Allow only specific fields to be updated for published jobs
+            allowed_updates = {'is_published'}  # Only allow unpublishing
+            
+            attempted_updates = set(attrs.keys()) - allowed_updates
+            if attempted_updates:
+                raise serializers.ValidationError({
+                    'update_restriction': 'Published job postings can only be unpublished. '
+                                        'To make other changes, unpublish the job first.'
+                })
+    
+    def create(self, validated_data):
+        """Custom create method with proper defaults"""
+        # Set default status based on is_published
+        if 'status' not in validated_data:
+            validated_data['status'] = 'published' if validated_data.get('is_published', False) else 'draft'
+        
+        return super().create(validated_data)
     
     def update(self, instance, validated_data):
-        if 'cover_image' in validated_data and validated_data['cover_image']:
-            if instance.cover_image:
-                old_photo_path = instance.cover_image.path
-                if os.path.isfile(old_photo_path):
-                    try:
-                        os.remove(old_photo_path)
-                    except OSError as e:
-                        print(f"Error deleting old cover image: {e}")
+        """Enhanced update method with better logic"""
+        # Handle status field updates
+        if 'is_published' in validated_data:
+            if validated_data['is_published']:
+                validated_data['status'] = 'published'
+            else:
+                validated_data['status'] = 'draft'
+        
+        # Handle cover image replacement
+        self._handle_cover_image_replacement(instance, validated_data)
+        
         return super().update(instance, validated_data)
+    
+    def _handle_cover_image_replacement(self, instance, validated_data):
+        """Handle cover image file replacement safely"""
+        new_cover_image = validated_data.get('cover_image')
+        
+        if new_cover_image and instance.cover_image:
+            try:
+                # Get the old file path
+                old_image_path = instance.cover_image.path
+                
+                # Check if the old file exists and is different from the new one
+                if os.path.isfile(old_image_path):
+                    # Only delete if it's actually a different file
+                    if hasattr(new_cover_image, 'name') and new_cover_image.name != os.path.basename(old_image_path):
+                        try:
+                            os.remove(old_image_path)
+                        except OSError as e:
+                            # Log the error but don't fail the update
+                            print(f"Warning: Could not delete old cover image {old_image_path}: {e}")
+            except (ValueError, AttributeError) as e:
+                # Handle cases where the old image path is not accessible
+                print(f"Warning: Could not access old cover image path: {e}")
+    
+    def to_representation(self, instance):
+        """Customize the output representation"""
+        data = super().to_representation(instance)
+        
+        # Add computed fields
+        request = self.context.get('request')
+        if request:
+            # Add URLs for related actions
+            data['actions'] = self._get_available_actions(instance, request)
+        
+        # Format dates for better readability
+        if data.get('application_start_date'):
+            data['application_start_date_formatted'] = instance.application_start_date.strftime('%B %d, %Y')
+        
+        if data.get('application_end_date'):
+            data['application_end_date_formatted'] = instance.application_end_date.strftime('%B %d, %Y')
+        
+        return data
+    
+    def _get_available_actions(self, instance, request):
+        """Get available actions for the current job posting"""
+        actions = {}
+        
+        if instance.is_published:
+            actions['unpublish'] = True
+            actions['update'] = False
+            actions['delete'] = False
+        else:
+            actions['publish'] = True
+            actions['update'] = True
+            actions['delete'] = True
+        
+        # Always allow read operations
+        actions['fetch'] = True
+        
+        return actions
+
+
+class JobPostingListSerializer(JobPostingSerializer):
+    """Simplified serializer for list views with essential fields only"""
+    
+    class Meta(JobPostingSerializer.Meta):
+        fields = [
+            'id', 'title', 'company', 'department', 'job_type', 'office_location',
+            'is_published', 'status', 'application_start_date', 'application_end_date',
+            'created_at', 'updated_at', 'status_display', 'is_active'
+        ]
+
+
+class JobPostingDetailSerializer(JobPostingSerializer):
+    """Detailed serializer for single job views with all fields and relationships"""
+    
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    department_name = serializers.CharField(source='department.name', read_only=True)
+    
+    print(JobPostingSerializer.Meta.fields)
+    class Meta(JobPostingSerializer.Meta):
+        fields = '__all__'
+
+
+class JobPostingCreateSerializer(JobPostingSerializer):
+    """Specialized serializer for job creation with specific validations"""
+    
+    class Meta(JobPostingSerializer.Meta):
+        # Ensure these fields are required for creation
+        extra_kwargs = {
+            **JobPostingSerializer.Meta.extra_kwargs,
+            'title': {'required': True},
+            'company': {'required': True},
+            'department': {'required': True},
+            'description': {'required': True},
+        }
+    
+    def validate(self, attrs):
+        """Additional validation for job creation"""
+        attrs = super().validate(attrs)
+        
+        # If creating as published, ensure all required fields are present
+        if attrs.get('is_published', False):
+            required_fields = ['application_start_date', 'application_end_date']
+            missing = [field for field in required_fields if not attrs.get(field)]
+            
+            if missing:
+                raise serializers.ValidationError({
+                    'publishing': f'To publish immediately, provide: {", ".join(missing)}'
+                })
+        
+        return attrs
+
+
+class JobPostingPublishSerializer(serializers.Serializer):
+    """Serializer for bulk publish/unpublish operations"""
+    
+    ids = serializers.ListField(
+        child=serializers.IntegerField(),
+        min_length=1,
+        max_length=50,  # Limit bulk operations
+        help_text="List of job posting IDs to publish/unpublish"
+    )
+    
+    def validate_ids(self, value):
+        """Validate that all IDs are unique and valid"""
+        if len(value) != len(set(value)):
+            raise serializers.ValidationError("Duplicate job posting IDs found.")
+        
+        return value
+
+
+class JobPostingBulkDeleteSerializer(serializers.Serializer):
+    """Serializer for bulk delete operations"""
+    
+    ids = serializers.ListField(
+        child=serializers.IntegerField(),
+        min_length=1,
+        max_length=20,  # Lower limit for delete operations
+        help_text="List of job posting IDs to delete"
+    )
+    
+    force = serializers.BooleanField(
+        default=False,
+        help_text="Force delete (use with caution)"
+    )
+    
+    def validate_ids(self, value):
+        """Validate that all IDs are unique"""
+        if len(value) != len(set(value)):
+            raise serializers.ValidationError("Duplicate job posting IDs found.")
+        
+        return value
