@@ -714,7 +714,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                         else:
                             link = 'https://hrm.tclinformatix.com/leave-management/employee-leave'
                         
-                        title = "Leave Request Fully Approved"
+                        title = "Your Leave Request has been Approved"
                         description = f"Congratulations! Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) has been fully approved by all required approvers and is now active."
                         
                         notification = notification_service.create_notification(
