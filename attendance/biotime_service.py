@@ -277,10 +277,10 @@ class BiotimeService:
                         processed_employee_ids.discard(employee.employee_id)
                         continue
 
-                    lock_key = f"att-processing-{employee.employee_id}-{attendance_date}"
-                    if not cache.add(lock_key, True, timeout=300):  # 5-minute lock
-                        self.logger.warning(f"Skipping {emp_code} on {attendance_date} - already being processed")
-                        continue
+                    # lock_key = f"att-processing-{employee.employee_id}-{attendance_date}"
+                    # if not cache.add(lock_key, True, timeout=300):  # 5-minute lock
+                    #     self.logger.warning(f"Skipping {emp_code} on {attendance_date} - already being processed")
+                    #     continue
                     
                     # Sort punches by time
                     sorted_punches = sorted(punches, key=lambda x: x['punch_time'])
@@ -555,7 +555,6 @@ class BiotimeService:
                                 # Update fields
                                 attendance_record.check_in_time = check_in_time
                                 attendance_record.check_out_time = check_out_time
-                                attendance_record.status = status
                                 attendance_record.check_in_method = 'biometric'
                                 attendance_record.check_out_method = 'biometric' if check_out_time else ''
                                 attendance_record.check_in_location = sorted_punches[0].get('area_alias','Unknown') 
