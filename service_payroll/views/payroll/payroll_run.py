@@ -100,6 +100,77 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Payroll run not found: {str(e)}"},
                 status=status.HTTP_404_NOT_FOUND
             )
+        
+    @action(detail=False, methods=['post'])
+    def verify_payroll_run(self, request):
+        """Verify a payroll run"""
+        try:
+            company_id = request.data.get('company_id')
+            pay_period_id = request.data.get('pay_period_id')
+            run_name = request.data.get('run_name')
+            notes = request.data.get('notes', '')
+            location_ids = request.data.get('location_ids', [])
+
+
+            company = Company.objects.get(id=company_id)
+            pay_period = PayPeriod.objects.get(id=pay_period_id)
+            locations = CompanyLocation.objects.filter(id__in=location_ids)
+
+            # Verify the payroll run (this is just a placeholder - implement your logic)
+            if not company or not pay_period or not locations:
+                return Response(
+                    {"error": "Invalid data provided for verification"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            all_company_employees = EmployeeBasicInformation.objects.filter(employee_company=company,employee_status='Active')
+            company_employees_with_salary_structure = EmployeeBasicInformation.objects.filter(employee_company=company,employee_status='Active',salary_assignments__is_active=True ).distinct()
+            company_employees_without_salary_structure = all_company_employees.exclude(
+                employee_id__in=company_employees_with_salary_structure.values_list('employee_id', flat=True)
+            )
+
+            employees_with_salary_structure = company_employees_with_salary_structure.values('employee_id')
+            employees_with_salary_structure = [
+                {
+                    "employee_id": emp['employee_id'],
+                    "employee_full_name": all_company_employees.get(employee_id=emp['employee_id']).employee_full_name()
+                }
+                for emp in employees_with_salary_structure
+            ]
+
+            employees_without_salary_structure = company_employees_without_salary_structure.values(
+                'employee_id'
+            )
+            employees_without_salary_structure = [
+                {
+                    "employee_id": emp['employee_id'],
+                    "employee_full_name": all_company_employees.get(employee_id=emp['employee_id']).employee_full_name()
+                }
+                for emp in employees_without_salary_structure
+            ]
+
+
+            # Log the verify action
+            self.log_action(
+                request=request,
+                action='VERIFY',
+                model_name='PayrollRun',
+                changes={
+                    "company": company.name,
+                    "pay_period": pay_period.name,
+                    "run_name": run_name,
+                    "notes": notes,
+                    "locations": [location.name for location in locations]
+                }
+            )
+
+            return Response({"successful_employees": employees_with_salary_structure,
+                             "unsuccessful_employees": employees_without_salary_structure}, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to verify payroll run: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
     @action(detail=False, methods=['post'])
     def create_payroll_run(self, request):
