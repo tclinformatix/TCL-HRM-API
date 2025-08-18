@@ -130,42 +130,101 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
     
     @action(detail=False, methods=['get'])
     def hierarchy_tree(self, request):
-        """Get hierarchical tree structure of employees"""
-        # Get top-level employees (those without managers or with manager_id=None)
-        top_level = self.get_queryset().filter(
-            Q(manager__isnull=True) | Q(is_active=True),
-            is_active=True
-        )
-        
-        def build_tree(employee_hierarchy):
-            """Recursively build hierarchy tree"""
-            subordinates = self.get_queryset().filter(
-                manager=employee_hierarchy.employee, 
-                is_active=True
+        """Get hierarchical tree structure of employees with detailed information"""
+        try:
+            # Get all active hierarchies
+            all_hierarchies = self.get_queryset().filter(is_active=True)
+            
+            # Get set of all employee IDs in hierarchy
+            all_employee_ids = set(
+                all_hierarchies.values_list('employee__employee_id', flat=True)
             )
             
-            tree_node = {
-                'employee_id': employee_hierarchy.employee.employee_id,
-                'employee_name': employee_hierarchy.employee.employee_full_name(),
-                'hierarchy_level': employee_hierarchy.hierarchy_level,
-                'is_active': employee_hierarchy.is_active,
-                'subordinates': [build_tree(sub) for sub in subordinates],
-                'total_subordinates': subordinates.count()
+            # Find top-level employees (those whose managers are not in the hierarchy or have no manager)
+            top_level_hierarchies = []
+            
+            for hierarchy in all_hierarchies:
+                if (not hierarchy.manager or 
+                    hierarchy.manager.employee_id not in all_employee_ids):
+                    top_level_hierarchies.append(hierarchy)
+            
+            # Build tree for each top-level employee
+            tree_data = []
+            for hierarchy in top_level_hierarchies:
+                tree_node = self._build_detailed_tree_node(
+                    hierarchy, all_hierarchies, all_employee_ids
+                )
+                tree_data.append(tree_node)
+            
+            # Prepare response in the same format as filtered_hierarchy_tree
+            response_data = {
+                'filters_applied': {
+                    'company_id': None,
+                    'location_id': None,
+                    'department_id': None,
+                    'employee_id': None
+                },
+                'total_employees_in_tree': len(all_employee_ids),
+                'tree_data': tree_data
             }
             
-            return tree_node
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeReportingHierarchy',
+                record_id='hierarchy_tree'
+            )
+            
+            return Response(response_data)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Error building hierarchy tree: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
         
-        tree_data = [build_tree(emp) for emp in top_level]
+    def _build_detailed_tree_node(self, employee_hierarchy, all_hierarchies, all_employee_ids):
+        """
+        Build detailed hierarchy tree node with all employee information
+        (Similar to _build_filtered_tree_node but for all employees)
+        """
+        # Get subordinates within the hierarchy
+        subordinates_hierarchies = [
+            h for h in all_hierarchies 
+            if (h.manager and 
+                h.manager.employee_id == employee_hierarchy.employee.employee_id and
+                h.employee.employee_id in all_employee_ids)
+        ]
         
-        # Log the read action
-        self.log_action(
-            request=request,
-            action='READ',
-            model_name='EmployeeReportingHierarchy',
-            record_id='hierarchy_tree'
-        )
+        # Build tree node with detailed information
+        tree_node = {
+            'employee_id': employee_hierarchy.employee.employee_id,
+            'employee_name': employee_hierarchy.employee.employee_full_name(),
+            'hierarchy_level': employee_hierarchy.hierarchy_level,
+            'is_active': employee_hierarchy.is_active,
+            'company_name': employee_hierarchy.employee.employee_company.name if employee_hierarchy.employee.employee_company else None,
+            'department_name': employee_hierarchy.employee.employee_department.name if employee_hierarchy.employee.employee_department else None,
+            'appointment_location': employee_hierarchy.employee.employee_appointment_location.name if employee_hierarchy.employee.employee_appointment_location else None,
+            'working_location': employee_hierarchy.employee.employee_working_location.name if employee_hierarchy.employee.employee_working_location else None,
+            'designation': employee_hierarchy.employee.employee_designation.title if employee_hierarchy.employee.employee_designation else None,
+            'subordinates': [],
+            'direct_subordinates_count': len(subordinates_hierarchies),
+            'total_subordinates_count': 0
+        }
         
-        return Response(tree_data)
+        # Recursively build subordinate nodes
+        total_subordinates = 0
+        for sub_hierarchy in subordinates_hierarchies:
+            sub_node = self._build_detailed_tree_node(
+                sub_hierarchy, all_hierarchies, all_employee_ids
+            )
+            tree_node['subordinates'].append(sub_node)
+            total_subordinates += 1 + sub_node['total_subordinates_count']
+        
+        tree_node['total_subordinates_count'] = total_subordinates
+        
+        return tree_node
     
     @action(detail=False, methods=['post'])
     def create_hierarchy(self, request):
@@ -571,26 +630,30 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
             # Start with base queryset of active hierarchies
             hierarchy_queryset = self.get_queryset().filter(is_active=True)
             
-            # Filter employees based on company
-            employee_filter = Q(employee__employee_company_id=company_id)
-            
-            # Add location filter if provided
-            if location_id:
-                employee_filter &= (
-                    Q(employee__employee_appointment_location_id=location_id) |
-                    Q(employee__employee_working_location_id=location_id)
-                )
-            
-            # Add department filter if provided
-            if department_id:
-                employee_filter &= Q(employee__employee_department_id=department_id)
-            
-            # Add specific employee filter if provided
             if employee_id:
-                employee_filter &= Q(employee__employee_id=employee_id)
-            
-            # Apply filters to get relevant hierarchies
-            filtered_hierarchies = hierarchy_queryset.filter(employee_filter)
+                # Special handling for employee-specific requests
+                # Get the employee and all their subordinates (recursive)
+                filtered_hierarchies = self._get_employee_and_subordinates_hierarchy(
+                    employee_id, company_id, location_id, department_id
+                )
+            else:
+                # Regular filtering for company/location/department
+                # Filter employees based on company
+                employee_filter = Q(employee__employee_company_id=company_id)
+                
+                # Add location filter if provided
+                if location_id:
+                    employee_filter &= (
+                        Q(employee__employee_appointment_location_id=location_id) |
+                        Q(employee__employee_working_location_id=location_id)
+                    )
+                
+                # Add department filter if provided
+                if department_id:
+                    employee_filter &= Q(employee__employee_department_id=department_id)
+                
+                # Apply filters to get relevant hierarchies
+                filtered_hierarchies = hierarchy_queryset.filter(employee_filter)
             
             # Get set of filtered employee IDs
             filtered_employee_ids = set(
@@ -654,6 +717,66 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
+    def _get_employee_and_subordinates_hierarchy(self, employee_id, company_id, location_id=None, department_id=None):
+        """
+        Get hierarchy records for an employee and all their subordinates (recursively)
+        """
+        from django.db.models import Q
+        
+        # Start with base filter for company
+        base_filter = Q(employee__employee_company_id=company_id, is_active=True)
+        
+        # Add location filter if provided
+        if location_id:
+            base_filter &= (
+                Q(employee__employee_appointment_location_id=location_id) |
+                Q(employee__employee_working_location_id=location_id)
+            )
+        
+        # Add department filter if provided
+        if department_id:
+            base_filter &= Q(employee__employee_department_id=department_id)
+        
+        # Get all hierarchies matching the base filter
+        all_filtered_hierarchies = EmployeeReportingHierarchy.objects.filter(base_filter)
+        
+        # Find the specific employee's hierarchy record
+        target_employee_hierarchy = all_filtered_hierarchies.filter(
+            employee__employee_id=employee_id
+        ).first()
+        
+        if not target_employee_hierarchy:
+            # Return empty queryset if employee not found
+            return EmployeeReportingHierarchy.objects.none()
+        
+        # Get all subordinates recursively
+        subordinate_ids = self._get_all_subordinate_ids(employee_id, all_filtered_hierarchies)
+        subordinate_ids.add(employee_id)  # Include the employee themselves
+        
+        # Return hierarchies for the employee and all their subordinates
+        return all_filtered_hierarchies.filter(employee__employee_id__in=subordinate_ids)
+
+    def _get_all_subordinate_ids(self, manager_employee_id, all_hierarchies):
+        """
+        Recursively get all subordinate employee IDs for a given manager
+        """
+        subordinate_ids = set()
+        
+        # Get direct subordinates
+        direct_subordinates = all_hierarchies.filter(
+            manager__employee_id=manager_employee_id
+        )
+        
+        for subordinate in direct_subordinates:
+            subordinate_id = subordinate.employee.employee_id
+            subordinate_ids.add(subordinate_id)
+            
+            # Recursively get subordinates of this subordinate
+            nested_subordinates = self._get_all_subordinate_ids(subordinate_id, all_hierarchies)
+            subordinate_ids.update(nested_subordinates)
+        
+        return subordinate_ids
+
     def _build_filtered_tree_node(self, employee_hierarchy, all_filtered_hierarchies, filtered_employee_ids):
         """
         Recursively build hierarchy tree node for filtered employees
