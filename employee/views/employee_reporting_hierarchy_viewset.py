@@ -152,7 +152,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
             tree_data = []
             for hierarchy in top_level_hierarchies:
                 tree_node = self._build_detailed_tree_node(
-                    hierarchy, all_hierarchies, all_employee_ids
+                    request,hierarchy, all_hierarchies, all_employee_ids
                 )
                 tree_data.append(tree_node)
             
@@ -184,7 +184,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
-    def _build_detailed_tree_node(self, employee_hierarchy, all_hierarchies, all_employee_ids):
+    def _build_detailed_tree_node(self,request,employee_hierarchy, all_hierarchies, all_employee_ids):
         """
         Build detailed hierarchy tree node with all employee information
         (Similar to _build_filtered_tree_node but for all employees)
@@ -201,7 +201,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         tree_node = {
             'employee_id': employee_hierarchy.employee.employee_id,
             'employee_name': employee_hierarchy.employee.employee_full_name(),
-            'employee_photo':employee_hierarchy.employee.employee_photo.url if employee_hierarchy.employee.employee_photo else None,
+            'employee_photo':request.build_absolute_uri(employee_hierarchy.employee.employee_photo.url) if employee_hierarchy.employee.employee_photo else None,
             'hierarchy_level': employee_hierarchy.hierarchy_level,
             'is_active': employee_hierarchy.is_active,
             'company_name': employee_hierarchy.employee.employee_company.name if employee_hierarchy.employee.employee_company else None,
@@ -218,7 +218,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         total_subordinates = 0
         for sub_hierarchy in subordinates_hierarchies:
             sub_node = self._build_detailed_tree_node(
-                sub_hierarchy, all_hierarchies, all_employee_ids
+                request,sub_hierarchy, all_hierarchies, all_employee_ids
             )
             tree_node['subordinates'].append(sub_node)
             total_subordinates += 1 + sub_node['total_subordinates_count']
@@ -663,7 +663,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # If we have a specific employee, return their hierarchy chain
             if employee_id:
-                tree_data = self._build_employee_hierarchy_chain(employee_id, filtered_hierarchies)
+                tree_data = self._build_employee_hierarchy_chain(request,employee_id, filtered_hierarchies)
             else:
                 # Find top-level employees in the filtered set
                 # (those whose managers are not in the filtered set or have no manager)
@@ -678,7 +678,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
                 tree_data = []
                 for hierarchy in top_level_hierarchies:
                     tree_node = self._build_filtered_tree_node(
-                        hierarchy, filtered_hierarchies, filtered_employee_ids
+                        request,hierarchy, filtered_hierarchies, filtered_employee_ids
                     )
                     tree_data.append(tree_node)
             
@@ -778,7 +778,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return subordinate_ids
 
-    def _build_filtered_tree_node(self, employee_hierarchy, all_filtered_hierarchies, filtered_employee_ids):
+    def _build_filtered_tree_node(self,request,employee_hierarchy, all_filtered_hierarchies, filtered_employee_ids):
         """
         Recursively build hierarchy tree node for filtered employees
         """
@@ -794,7 +794,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         tree_node = {
             'employee_id': employee_hierarchy.employee.employee_id,
             'employee_name': employee_hierarchy.employee.employee_full_name(),
-            'employee_photo': employee_hierarchy.employee.employee_photo.url if employee_hierarchy.employee.employee_photo else None,
+            'employee_photo': request.build_absolute_uri(employee_hierarchy.employee.employee_photo.url) if employee_hierarchy.employee.employee_photo else None,
             'hierarchy_level': employee_hierarchy.hierarchy_level,
             'is_active': employee_hierarchy.is_active,
             'company_name': employee_hierarchy.employee.employee_company.name if employee_hierarchy.employee.employee_company else None,
@@ -811,7 +811,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         total_subordinates = 0
         for sub_hierarchy in subordinates_hierarchies:
             sub_node = self._build_filtered_tree_node(
-                sub_hierarchy, all_filtered_hierarchies, filtered_employee_ids
+                request,sub_hierarchy, all_filtered_hierarchies, filtered_employee_ids
             )
             tree_node['subordinates'].append(sub_node)
             total_subordinates += 1 + sub_node['total_subordinates_count']
@@ -820,7 +820,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return tree_node
 
-    def _build_employee_hierarchy_chain(self, employee_id, filtered_hierarchies):
+    def _build_employee_hierarchy_chain(self,request,employee_id, filtered_hierarchies):
         """
         Build hierarchy chain for a specific employee (upward and downward)
         """
@@ -872,7 +872,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Build downward tree (subordinates)
             downward_tree = self._build_filtered_tree_node(
-                employee_hierarchy, filtered_hierarchies, filtered_employee_ids
+                request,employee_hierarchy, filtered_hierarchies, filtered_employee_ids
             )
             
             return {
