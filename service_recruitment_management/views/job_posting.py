@@ -4,6 +4,7 @@ import os
 from rest_framework import viewsets, status
 from rest_framework.response import Response
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from django.shortcuts import get_object_or_404
 from django.db import transaction
@@ -222,7 +223,11 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
                 return Response(response_serializer.data, status=status.HTTP_201_CREATED)
             
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-            
+        except APIException as e:
+            return Response(
+                {"error": f"JSON Parse error: {str(e)}"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
         except Exception as e:
             return Response(
                 {"error": f"Failed to create job posting: {str(e)}"}, 
@@ -258,6 +263,14 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
             
             with transaction.atomic():
                 for job in jobs:
+                    if job.application_end_date is None or job.application_start_date is None:
+                        results['failed'].append({
+                            'id': job.id,
+                            'title': job.title,
+                            'error': 'Cannot publish job without start and end dates'
+                        })
+                        results['error_count'] += 1
+                        continue
                     try:
                         # Use the serializer validation for individual jobs
                         job_serializer = JobPostingSerializer(
@@ -416,11 +429,16 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
         """Update an existing job posting with enhanced validation."""
         try:
             companies, locations = PrivateUserData._get_user_company_and_location(request)
-            job_posting = get_object_or_404(
-                JobPosting, 
-                id=pk, 
-                company__in=companies
-            )
+            try:
+                job_posting = JobPosting.objects.get(
+                    id=pk, 
+                    company__in=companies
+                )
+            except JobPosting.DoesNotExist:
+                return Response(
+                    {"error": "Job posting not found."}, 
+                    status=status.HTTP_404_NOT_FOUND
+                )
             
             # Get old data for change tracking
             old_data = JobPostingSerializer(job_posting).data
@@ -556,13 +574,14 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
                 {"error": f"Failed to delete job postings: {str(e)}"}, 
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-    
-    # Additional utility endpoints
-    
+        
     @action(detail=False, methods=['get'])
     def statistics(self, request):
         """Get job posting statistics for the user's company."""
         try:
+            from django.utils import timezone as django_timezone
+            from django.db.models import Count
+            
             queryset = self.get_queryset(request)
             
             stats = {
@@ -571,18 +590,20 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
                 'draft_jobs': queryset.filter(is_published=False).count(),
                 'active_jobs': queryset.filter(
                     is_published=True,
-                    application_start_date__lte=timezone.now().date(),
-                    application_end_date__gte=timezone.now().date()
+                    application_start_date__isnull=False,
+                    application_end_date__isnull=False,
+                    application_start_date__lte=django_timezone.now().date(),
+                    application_end_date__gte=django_timezone.now().date()
                 ).count(),
                 'jobs_by_type': {},
                 'jobs_by_department': {}
             }
             
             # Jobs by type
-            from django.db.models import Count
             job_types = queryset.values('job_type').annotate(count=Count('job_type'))
             for item in job_types:
-                stats['jobs_by_type'][item['job_type']] = item['count']
+                if item['job_type']:  # Handle null job_type
+                    stats['jobs_by_type'][item['job_type']] = item['count']
             
             # Jobs by department
             departments = queryset.values('department__name').annotate(count=Count('department'))
@@ -618,11 +639,18 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
                 )
             
             companies, locations = PrivateUserData._get_user_company_and_location(request)
-            original_job = get_object_or_404(
-                JobPosting, 
-                id=job_id, 
-                company__in=companies
-            )
+            
+            try:
+                original_job = get_object_or_404(
+                    JobPosting, 
+                    id=job_id, 
+                    company__in=companies
+                )
+            except:
+                return Response(
+                    {"error": "Job posting not found"}, 
+                    status=status.HTTP_404_NOT_FOUND
+                )
             
             # Create duplicate data
             duplicate_data = JobPostingCreateSerializer(original_job).data
@@ -672,5 +700,133 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
         except Exception as e:
             return Response(
                 {"error": f"Failed to duplicate job posting: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['post'])
+    def bulk_update_status(self, request):
+        """Bulk update job posting status."""
+        try:
+            job_ids = request.data.get('ids', [])
+            new_status = request.data.get('status')
+            
+            if not job_ids:
+                return Response(
+                    {"error": "Job IDs are required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if not new_status:
+                return Response(
+                    {"error": "Status is required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            jobs = JobPosting.objects.filter(id__in=job_ids, company__in=companies)
+            
+            if not jobs.exists():
+                return Response(
+                    {"error": "No valid job postings found"}, 
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            updated_count = 0
+            failed_updates = []
+            fail_count = 0
+            with transaction.atomic():
+                for job in jobs:
+                    if new_status=='published':
+                        if job.application_start_date is None or job.application_end_date is None:
+                            failed_updates.append({
+                                'id': job.id,
+                                'title': job.title,
+                                'error': 'Cannot publish job without start and end dates'
+                            })
+                            fail_count += 1
+                            continue
+                    if not job.is_published:  # Only update unpublished jobs
+                        old_status = job.status
+                        job.status = new_status
+                        job.save()
+                        
+                        # Log the update action
+                        self.log_action(
+                            request=request,
+                            action='UPDATE',
+                            model_name='JobPosting',
+                            record_id=str(job.id),
+                            changes={
+                                'action': 'BULK_STATUS_UPDATE',
+                                'status': {
+                                    'old': old_status,
+                                    'new': new_status
+                                }
+                            }
+                        )
+                        
+                        updated_count += 1
+            
+            return Response({
+                'message': f'Updated status for {updated_count} job postings',
+                'updated_count': updated_count,
+                'new_status': new_status,
+                'failed_updates': failed_updates,
+                'fail_count': fail_count
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Bulk status update failed: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=True, methods=['get'])
+    def audit_history(self, request, pk=None):
+        """Get audit history for a specific job posting."""
+        try:
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            job_posting = get_object_or_404(
+                JobPosting, 
+                id=pk, 
+                company__in=companies
+            )
+            
+            # Get audit logs for this job posting
+            from audit.models import CRUDLog
+            audit_logs = CRUDLog.objects.filter(
+                model_name='JobPosting',
+                record_id=str(pk)
+            ).order_by('-timestamp')
+            
+            # Serialize audit logs
+            audit_data = []
+            for log in audit_logs:
+                audit_data.append({
+                    'id': str(log.id),
+                    'action': log.action,
+                    'user': log.user.username if log.user else 'System',
+                    'timestamp': log.timestamp,
+                    'ip_address': log.ip_address,
+                    'changes': log.changes
+                })
+            
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='JobPosting',
+                record_id=f'{pk}_audit_history',
+                changes={'audit_records_count': len(audit_data)}
+            )
+            
+            return Response({
+                'job_id': pk,
+                'job_title': job_posting.title,
+                'audit_history': audit_data
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch audit history: {str(e)}"}, 
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
