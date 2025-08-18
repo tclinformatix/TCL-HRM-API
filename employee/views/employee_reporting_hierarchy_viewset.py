@@ -630,26 +630,30 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
             # Start with base queryset of active hierarchies
             hierarchy_queryset = self.get_queryset().filter(is_active=True)
             
-            # Filter employees based on company
-            employee_filter = Q(employee__employee_company_id=company_id)
-            
-            # Add location filter if provided
-            if location_id:
-                employee_filter &= (
-                    Q(employee__employee_appointment_location_id=location_id) |
-                    Q(employee__employee_working_location_id=location_id)
-                )
-            
-            # Add department filter if provided
-            if department_id:
-                employee_filter &= Q(employee__employee_department_id=department_id)
-            
-            # Add specific employee filter if provided
             if employee_id:
-                employee_filter &= Q(employee__employee_id=employee_id)
-            
-            # Apply filters to get relevant hierarchies
-            filtered_hierarchies = hierarchy_queryset.filter(employee_filter)
+                # Special handling for employee-specific requests
+                # Get the employee and all their subordinates (recursive)
+                filtered_hierarchies = self._get_employee_and_subordinates_hierarchy(
+                    employee_id, company_id, location_id, department_id
+                )
+            else:
+                # Regular filtering for company/location/department
+                # Filter employees based on company
+                employee_filter = Q(employee__employee_company_id=company_id)
+                
+                # Add location filter if provided
+                if location_id:
+                    employee_filter &= (
+                        Q(employee__employee_appointment_location_id=location_id) |
+                        Q(employee__employee_working_location_id=location_id)
+                    )
+                
+                # Add department filter if provided
+                if department_id:
+                    employee_filter &= Q(employee__employee_department_id=department_id)
+                
+                # Apply filters to get relevant hierarchies
+                filtered_hierarchies = hierarchy_queryset.filter(employee_filter)
             
             # Get set of filtered employee IDs
             filtered_employee_ids = set(
@@ -713,6 +717,66 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
+    def _get_employee_and_subordinates_hierarchy(self, employee_id, company_id, location_id=None, department_id=None):
+        """
+        Get hierarchy records for an employee and all their subordinates (recursively)
+        """
+        from django.db.models import Q
+        
+        # Start with base filter for company
+        base_filter = Q(employee__employee_company_id=company_id, is_active=True)
+        
+        # Add location filter if provided
+        if location_id:
+            base_filter &= (
+                Q(employee__employee_appointment_location_id=location_id) |
+                Q(employee__employee_working_location_id=location_id)
+            )
+        
+        # Add department filter if provided
+        if department_id:
+            base_filter &= Q(employee__employee_department_id=department_id)
+        
+        # Get all hierarchies matching the base filter
+        all_filtered_hierarchies = EmployeeReportingHierarchy.objects.filter(base_filter)
+        
+        # Find the specific employee's hierarchy record
+        target_employee_hierarchy = all_filtered_hierarchies.filter(
+            employee__employee_id=employee_id
+        ).first()
+        
+        if not target_employee_hierarchy:
+            # Return empty queryset if employee not found
+            return EmployeeReportingHierarchy.objects.none()
+        
+        # Get all subordinates recursively
+        subordinate_ids = self._get_all_subordinate_ids(employee_id, all_filtered_hierarchies)
+        subordinate_ids.add(employee_id)  # Include the employee themselves
+        
+        # Return hierarchies for the employee and all their subordinates
+        return all_filtered_hierarchies.filter(employee__employee_id__in=subordinate_ids)
+
+    def _get_all_subordinate_ids(self, manager_employee_id, all_hierarchies):
+        """
+        Recursively get all subordinate employee IDs for a given manager
+        """
+        subordinate_ids = set()
+        
+        # Get direct subordinates
+        direct_subordinates = all_hierarchies.filter(
+            manager__employee_id=manager_employee_id
+        )
+        
+        for subordinate in direct_subordinates:
+            subordinate_id = subordinate.employee.employee_id
+            subordinate_ids.add(subordinate_id)
+            
+            # Recursively get subordinates of this subordinate
+            nested_subordinates = self._get_all_subordinate_ids(subordinate_id, all_hierarchies)
+            subordinate_ids.update(nested_subordinates)
+        
+        return subordinate_ids
+
     def _build_filtered_tree_node(self, employee_hierarchy, all_filtered_hierarchies, filtered_employee_ids):
         """
         Recursively build hierarchy tree node for filtered employees
