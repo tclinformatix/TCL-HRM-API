@@ -405,6 +405,7 @@ payroll_run_routes = [
     path('fetch-all/', PayrollRunViewSet.as_view({'get': 'fetch_all'}), name='payroll-run-fetch-all'),
     path('<int:pk>/fetch-payroll-run/', PayrollRunViewSet.as_view({'get': 'fetch_payroll_run'}),name='payroll-run-fetch'),
     path('create/', PayrollRunViewSet.as_view({'post': 'create_payroll_run'}), name='payroll-run-create'),
+    path('verify/', PayrollRunViewSet.as_view({'post': 'verify_payroll_run'}), name='verify-payroll-run'),
     path('<int:pk>/update/', PayrollRunViewSet.as_view({'put': 'update_payroll_run'}), name='payroll-run-update'),
     path('<int:pk>/delete/', PayrollRunViewSet.as_view({'delete': 'delete_payroll_run'}), name='payroll-run-delete'),
 
