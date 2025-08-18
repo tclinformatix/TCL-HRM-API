@@ -159,6 +159,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     "company": company.name,
                     "pay_period": pay_period.period_name,
                     "run_name": run_name,
+                    "record_id":str(pay_period.pk),
                     "notes": notes,
                     "locations": [location.name for location in locations]
                 }
