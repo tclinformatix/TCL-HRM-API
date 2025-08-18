@@ -201,6 +201,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         tree_node = {
             'employee_id': employee_hierarchy.employee.employee_id,
             'employee_name': employee_hierarchy.employee.employee_full_name(),
+            'employee_photo':employee_hierarchy.employee.employee_photo.url if employee_hierarchy.employee.employee_photo else None,
             'hierarchy_level': employee_hierarchy.hierarchy_level,
             'is_active': employee_hierarchy.is_active,
             'company_name': employee_hierarchy.employee.employee_company.name if employee_hierarchy.employee.employee_company else None,
@@ -793,6 +794,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         tree_node = {
             'employee_id': employee_hierarchy.employee.employee_id,
             'employee_name': employee_hierarchy.employee.employee_full_name(),
+            'employee_photo': employee_hierarchy.employee.employee_photo.url if employee_hierarchy.employee.employee_photo else None,
             'hierarchy_level': employee_hierarchy.hierarchy_level,
             'is_active': employee_hierarchy.is_active,
             'company_name': employee_hierarchy.employee.employee_company.name if employee_hierarchy.employee.employee_company else None,
