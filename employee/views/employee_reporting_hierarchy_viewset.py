@@ -857,6 +857,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
                     upward_chain.append({
                         'employee_id': manager_hierarchy.employee.employee_id,
                         'employee_name': manager_hierarchy.employee.employee_full_name(),
+                        'employee_photo': request.build_absolute_uri(manager_hierarchy.employee.employee_photo.url),
                         'hierarchy_level': manager_hierarchy.hierarchy_level,
                         'designation': manager_hierarchy.employee.employee_designation.title if manager_hierarchy.employee.employee_designation else None,
                         'department_name': manager_hierarchy.employee.employee_department.name if manager_hierarchy.employee.employee_department else None
