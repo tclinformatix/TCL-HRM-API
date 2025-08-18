@@ -140,33 +140,35 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         # Start with base queryset of active hierarchies
         hierarchy_queryset = self.get_queryset().filter(is_active=True)
         
-        # If no filters provided, use original logic
+        # If no filters provided, use original logic with detailed structure
         if not any([company_id, location_id, department_id, employee_id]):
-            # Get top-level employees (those without managers or with manager_id=None)
-            top_level = hierarchy_queryset.filter(
-                Q(manager__isnull=True) | Q(is_active=True),
-                is_active=True
+            # Get top-level employees (those without managers)
+            top_level = hierarchy_queryset.filter(manager__isnull=True)
+            
+            # Get all active hierarchies for building the tree
+            all_hierarchies = hierarchy_queryset
+            all_employee_ids = set(
+                all_hierarchies.values_list('employee__employee_id', flat=True)
             )
             
-            def build_tree(employee_hierarchy):
-                """Recursively build hierarchy tree"""
-                subordinates = hierarchy_queryset.filter(
-                    manager=employee_hierarchy.employee, 
-                    is_active=True
+            tree_data = []
+            for hierarchy in top_level:
+                tree_node = self._build_filtered_tree_node(
+                    hierarchy, all_hierarchies, all_employee_ids
                 )
-                
-                tree_node = {
-                    'employee_id': employee_hierarchy.employee.employee_id,
-                    'employee_name': employee_hierarchy.employee.employee_full_name(),
-                    'hierarchy_level': employee_hierarchy.hierarchy_level,
-                    'is_active': employee_hierarchy.is_active,
-                    'subordinates': [build_tree(sub) for sub in subordinates],
-                    'total_subordinates': subordinates.count()
-                }
-                
-                return tree_node
+                tree_data.append(tree_node)
             
-            tree_data = [build_tree(emp) for emp in top_level]
+            # Prepare response with metadata for consistency
+            response_data = {
+                'filters_applied': {
+                    'company_id': None,
+                    'location_id': None,
+                    'department_id': None,
+                    'employee_id': None
+                },
+                'total_employees_in_tree': len(all_employee_ids),
+                'tree_data': tree_data
+            }
             
             # Log the read action
             self.log_action(
@@ -176,7 +178,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
                 record_id='hierarchy_tree'
             )
             
-            return Response(tree_data)
+            return Response(response_data)
         
         # Apply filters when provided
         try:
@@ -225,6 +227,18 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
                 tree_data.append(tree_node)
             
+            # Prepare response with metadata for consistency with filtered_hierarchy_tree
+            response_data = {
+                'filters_applied': {
+                    'company_id': company_id,
+                    'location_id': location_id,
+                    'department_id': department_id,
+                    'employee_id': employee_id
+                },
+                'total_employees_in_tree': len(filtered_employee_ids),
+                'tree_data': tree_data
+            }
+            
             # Log the read action
             filter_description = "hierarchy_tree"
             if company_id:
@@ -243,7 +257,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
                 record_id=filter_description
             )
             
-            return Response(tree_data)
+            return Response(response_data)
             
         except Exception as e:
             return Response(
