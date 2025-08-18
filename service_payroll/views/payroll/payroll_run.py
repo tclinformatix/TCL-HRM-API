@@ -157,7 +157,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 model_name='PayrollRun',
                 changes={
                     "company": company.name,
-                    "pay_period": pay_period.name,
+                    "pay_period": pay_period.period_name,
                     "run_name": run_name,
                     "notes": notes,
                     "locations": [location.name for location in locations]
