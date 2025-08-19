@@ -622,6 +622,20 @@ class BiotimeService:
                     if not work_schedule:
                         continue
 
+                    on_leave = LeaveRequest.objects.filter(
+                        employee=employee,
+                        leave_start_date__lte=attendance_date, 
+                        leave_end_date__gte=attendance_date, 
+                        status='Approved'
+                    ).exists()
+
+                    if on_leave:
+                        status = 'on leave'
+                        notes = 'Employee on approved leave'
+                    else:
+                        status = 'absent'
+                        notes = 'Auto-marked absent - No punch records found'
+
                     attendance_exists = AttendanceRecord.objects.filter(
                         employee=employee,
                         date=attendance_date
@@ -633,7 +647,7 @@ class BiotimeService:
                             date=attendance_date,
                             check_in_time=None,
                             check_out_time=None,
-                            status='absent',
+                            status=status,
                             check_in_method='',
                             check_out_method='',
                             check_in_location='N/A',
@@ -641,7 +655,7 @@ class BiotimeService:
                             workhours=0,
                             overtime_hours=0,
                             is_regularized=False,
-                            notes='Auto-marked absent - No punch records found'
+                            notes=notes
                         )
                         print(f"absent record created for {employee.employee_id}")
                     else:
@@ -649,7 +663,7 @@ class BiotimeService:
                             employee=employee,
                             date=attendance_date
                         ).update(
-                            status='absent',
+                            status=status,
                             check_in_method='',
                             check_out_method='',
                             check_in_location='N/A',
@@ -657,7 +671,7 @@ class BiotimeService:
                             workhours=0,
                             overtime_hours=0,
                             is_regularized=False,
-                            notes='Auto-marked absent - No punch records found'
+                            notes=notes
                         )
                         print(f"absent record updated for {employee.employee_id}")
                     
