@@ -1,3 +1,5 @@
+import traceback
+
 from datetime import timezone
 from rest_framework import viewsets, status
 from rest_framework.response import Response
@@ -13,7 +15,14 @@ from ..serializers import JobPostingListSerializer,JobPostingDetailSerializer,Jo
 from audit.utils import AuditLogMixin
 
 class ApplicantJobViewSets(AuditLogMixin,viewsets.ViewSet):
-    '''Viewsets for applicant to apply for jobs'''
+    """
+    Viewsets for applicant to apply for jobs andto interact with job default questions.
+    Applicants can:
+    - View their own applications
+    - Submit new applications (one per job per email)
+    - Cannot modify or delete existing applications
+    """
+
     
     permission_classes=[AllowAny]
     
@@ -115,3 +124,30 @@ class ApplicantJobViewSets(AuditLogMixin,viewsets.ViewSet):
                 {'error':"An unexpected error occured!"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+    
+    @action(detail=False,methods=['post'])
+    def submit_application(self,request):
+        """Submit a new job application"""
+        try:
+            serializer=JobDefaultQuestionAnswerApplicantSerializer(request.data)
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    application=serializer.save()
+                    
+                    # log the action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='JobDefaultQuestionAnswer',
+                        record_id=str(application.id),
+                        changes=serializer.data
+                    )
+                    return Response(serializer.data, status=status.HTTP_201_CREATED)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            print(f"Exception occured: {e}")
+            traceback.print_exc()
+            return Response({
+                'error':"An unexpected error occured!"
+            },status=status.HTTP_500_INTERNAL_SERVER_ERROR)
