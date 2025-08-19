@@ -164,8 +164,8 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             if status_filter == 'current':
                 # Leave requests that overlap with today
                 leave_requests_queryset = leave_requests_queryset.filter(
-                    leave_start_date__lte=today,
-                    leave_end_date__gte=today
+                    leave_start_date__lte=start_date,
+                    leave_end_date__gte=end_date
                 )
             elif status_filter == 'upcoming':
                 # Leave requests that start in the future
