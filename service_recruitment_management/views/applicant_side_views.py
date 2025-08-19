@@ -72,7 +72,7 @@ class ApplicantJobViewSets(AuditLogMixin,viewsets.ViewSet):
     
     @action(detail=False,methods=['get'])
     def get_job_posting_details(self,request):
-        # try:
+        try:
             job_id=request.query_params.get('job_id')
             if job_id:
                 try:
@@ -109,9 +109,9 @@ class ApplicantJobViewSets(AuditLogMixin,viewsets.ViewSet):
                     {'error': 'Job ID is required'},
                     status=status.HTTP_400_BAD_REQUEST
                 )
-        # except Exception as e:
-        #     print(f"Exception occured: {e}")
-        #     return Response(
-        #         {'error':"An unexpected error occured!"},
-        #         status=status.HTTP_500_INTERNAL_SERVER_ERROR
-        #     )
+        except Exception as e:
+            print(f"Exception occured: {e}")
+            return Response(
+                {'error':"An unexpected error occured!"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )

@@ -283,6 +283,8 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
                         if job_serializer.is_valid():
                             old_data = JobPostingSerializer(job).data
                             job_serializer.save()
+                            job.last_updated_by=request.user
+                            job.save()
                             
                             new_data = JobPostingSerializer(job).data
                             changes = self._get_changes(old_data, new_data)
@@ -381,6 +383,7 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
                         
                         job.is_published = False
                         job.status = "draft"
+                        job.last_updated_by=request.user
                         job.save()
                         
                         new_data = JobPostingSerializer(job).data
@@ -451,6 +454,8 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
             
             if serializer.is_valid():
                 with transaction.atomic():
+                    job_posting.last_updated_by=request.user
+                    job.save()
                     serializer.save()
                     
                     # Get new data and calculate changes
@@ -471,7 +476,6 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
                         job_posting, 
                         context=self.get_serializer_context()
                     )
-                    
                 return Response(response_serializer.data, status=status.HTTP_200_OK)
             
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -748,6 +752,7 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
                     if not job.is_published:  # Only update unpublished jobs
                         old_status = job.status
                         job.status = new_status
+                        job.last_updated_by=request.user
                         job.save()
                         
                         # Log the update action
