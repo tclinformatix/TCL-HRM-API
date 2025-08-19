@@ -554,7 +554,8 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return LeaveRequestApproval.objects.filter(leave_request__employee__employee_company__in=companies,leave_request__employee__employee_working_location__in=locations).order_by()
+        return LeaveRequestApproval.objects.filter(leave_request__employee__employee_company__in=companies,leave_request__employee__employee_working_location__in=locations,
+                                                   leave_request__status__in = ['Pending','Approved','Rejected']).order_by()
     
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
@@ -1657,17 +1658,17 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
             
             # Only allow cancellation of pending requests
-            if leave_request.status != 'Pending':
+            if leave_request.status == 'Approved' or leave_request.status == 'Rejected':
                 return Response(
                     {"error": f"Cannot cancel leave request with status '{leave_request.status}'"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            if LeaveRequestApproval.objects.filter(leave_request=leave_request,status__in=['Approved','Rejected']).exists():
-                return Response(
-                    {"error": f"Cannot update leave request now, as already approved/rejected by signatory layers"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
+            # if LeaveRequestApproval.objects.filter(leave_request=leave_request,status__in=['Approved','Rejected']).exists():
+            #     return Response(
+            #         {"error": f"Cannot update leave request now, as already approved/rejected by signatory layers"},
+            #         status=status.HTTP_400_BAD_REQUEST
+            #     )
             
             # Get old data for change tracking
             old_data = LeaveRequestSerializer(leave_request).data
