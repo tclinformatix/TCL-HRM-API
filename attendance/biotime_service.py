@@ -362,7 +362,7 @@ class BiotimeService:
                             grace_time, is_holiday, work_schedule.workshift if work_schedule else None
                         ) if check_in_time else ('holiday' if is_holiday else 'absent')
 
-                        on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=date, leave_end_date__gte=date, status='Approved').exists()
+                        on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=attendance_date, leave_end_date__gte=attendance_date, status='Approved').exists()
                         if on_leave:
                             status = 'on leave'
 
@@ -486,7 +486,7 @@ class BiotimeService:
                             grace_time, is_holiday, work_schedule.workshift if work_schedule else None
                         ) if check_in_time else ('holiday' if is_holiday else 'absent')
 
-                        on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=date, leave_end_date__gte=date, status='Approved').exists()
+                        on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=attendance_date, leave_end_date__gte=attendance_date, status='Approved').exists()
                         if on_leave:
                             status = 'on leave'
 
