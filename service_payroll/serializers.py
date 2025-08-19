@@ -616,7 +616,7 @@ class SalaryStructureSerializer(serializers.ModelSerializer):
         model = SalaryStructure
         fields = [
             'id', 'company', 'company_name', 'structure_name', 'salary_grade', 
-            'salary_grade_name', 'base_salary', 'hourly_rate', 'allowances', 'deductions',
+            'salary_grade_name', 'base_salary','hourly_rate', 'allowances', 'deductions',
             'is_active', 'description', 'allowances_count', 'deductions_count', 
             'salary_type', 'salary_amount', 'created_at', 'updated_at'
         ]
@@ -1134,12 +1134,14 @@ class SalaryGradeListSerializer(serializers.ModelSerializer):
 class SalaryStructureListSerializer(serializers.ModelSerializer):
     """Simple salary structure serializer for lists"""
     company_name = serializers.CharField(source='company.name', read_only=True)
+    min_salary = serializers.DecimalField(source='salary_grade.min_salary', read_only=True, max_digits=15, decimal_places=2)
+    max_salary = serializers.DecimalField(source='salary_grade.max_salary', read_only=True, max_digits=15, decimal_places=2)
     
     class Meta:
         model = SalaryStructure
         fields = [
             'id', 'structure_name', 'company', 'company_name', 
-            'base_salary', 'is_active'
+            'base_salary', 'min_salary', 'max_salary', 'is_active'
         ]
 
 
