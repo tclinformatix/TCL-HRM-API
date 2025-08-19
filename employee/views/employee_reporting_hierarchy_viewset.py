@@ -820,17 +820,18 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return tree_node
 
-    def _build_employee_hierarchy_chain(self,request,employee_id, filtered_hierarchies):
+    def _build_employee_hierarchy_chain(self, request, employee_id, filtered_hierarchies):
         """
         Build hierarchy chain for a specific employee (upward and downward)
+        Handles multiple hierarchy records for the same employee
         """
         try:
-            # Get the specific employee's hierarchy
-            employee_hierarchy = filtered_hierarchies.filter(
+            # Get ALL hierarchy records for the specific employee
+            employee_hierarchies = filtered_hierarchies.filter(
                 employee__employee_id=employee_id
-            ).first()
+            )
             
-            if not employee_hierarchy:
+            if not employee_hierarchies.exists():
                 return {
                     'employee_id': employee_id,
                     'message': 'Employee not found in hierarchy or not active',
@@ -839,56 +840,88 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
                     'downward_tree': []
                 }
             
-            # Build upward chain (managers)
-            upward_chain = []
-            current_hierarchy = employee_hierarchy
-            visited_managers = set()
+            # Get employee details from the first hierarchy record
+            primary_hierarchy = employee_hierarchies.first()
+            employee_details = {
+                'employee_id': primary_hierarchy.employee.employee_id,
+                'employee_name': primary_hierarchy.employee.employee_full_name(),
+                'employee_photo': request.build_absolute_uri(primary_hierarchy.employee.employee_photo.url),
+                'hierarchy_level': primary_hierarchy.hierarchy_level,
+                'designation': primary_hierarchy.employee.employee_designation.title if primary_hierarchy.employee.employee_designation else None,
+                'department_name': primary_hierarchy.employee.employee_department.name if primary_hierarchy.employee.employee_department else None,
+                'company_name': primary_hierarchy.employee.employee_company.name if primary_hierarchy.employee.employee_company else None
+            }
             
-            while current_hierarchy.manager and current_hierarchy.manager.employee_id not in visited_managers:
-                visited_managers.add(current_hierarchy.manager.employee_id)
-                
-                # Get manager's hierarchy info
-                manager_hierarchy = EmployeeReportingHierarchy.objects.filter(
-                    employee=current_hierarchy.manager,
-                    is_active=True
-                ).first()
-                
-                if manager_hierarchy:
-                    upward_chain.append({
-                        'employee_id': manager_hierarchy.employee.employee_id,
-                        'employee_name': manager_hierarchy.employee.employee_full_name(),
-                        'employee_photo': request.build_absolute_uri(manager_hierarchy.employee.employee_photo.url),
-                        'hierarchy_level': manager_hierarchy.hierarchy_level,
-                        'designation': manager_hierarchy.employee.employee_designation.title if manager_hierarchy.employee.employee_designation else None,
-                        'department_name': manager_hierarchy.employee.employee_department.name if manager_hierarchy.employee.employee_department else None
-                    })
-                    current_hierarchy = manager_hierarchy
-                else:
-                    break
+            # Build upward chain from ALL hierarchy records
+            all_managers = {}
+            
+            # Process each hierarchy record for this employee
+            for employee_hierarchy in employee_hierarchies:
+                # Add direct manager from this hierarchy record
+                if employee_hierarchy.manager:
+                    manager_id = employee_hierarchy.manager.employee_id
+                    
+                    # Get manager's hierarchy info
+                    manager_hierarchy = EmployeeReportingHierarchy.objects.filter(
+                        employee=employee_hierarchy.manager,
+                        is_active=True
+                    ).first()
+                    
+                    if manager_hierarchy and manager_id not in all_managers:
+                        all_managers[manager_id] = {
+                            'employee_id': manager_hierarchy.employee.employee_id,
+                            'employee_name': manager_hierarchy.employee.employee_full_name(),
+                            'employee_photo': request.build_absolute_uri(manager_hierarchy.employee.employee_photo.url),
+                            'hierarchy_level': manager_hierarchy.hierarchy_level,
+                            'designation': manager_hierarchy.employee.employee_designation.title if manager_hierarchy.employee.employee_designation else None,
+                            'department_name': manager_hierarchy.employee.employee_department.name if manager_hierarchy.employee.employee_department else None
+                        }
+                        
+                        # Follow the chain upward for this manager
+                        current_hierarchy = manager_hierarchy
+                        visited = {manager_id}
+                        
+                        while (current_hierarchy.manager and 
+                            current_hierarchy.manager.employee_id not in visited):
+                            next_manager_id = current_hierarchy.manager.employee_id
+                            visited.add(next_manager_id)
+                            
+                            next_manager_hierarchy = EmployeeReportingHierarchy.objects.filter(
+                                employee=current_hierarchy.manager,
+                                is_active=True
+                            ).first()
+                            
+                            if next_manager_hierarchy and next_manager_id not in all_managers:
+                                all_managers[next_manager_id] = {
+                                    'employee_id': next_manager_hierarchy.employee.employee_id,
+                                    'employee_name': next_manager_hierarchy.employee.employee_full_name(),
+                                    'employee_photo': request.build_absolute_uri(next_manager_hierarchy.employee.employee_photo.url),
+                                    'hierarchy_level': next_manager_hierarchy.hierarchy_level,
+                                    'designation': next_manager_hierarchy.employee.employee_designation.title if next_manager_hierarchy.employee.employee_designation else None,
+                                    'department_name': next_manager_hierarchy.employee.employee_department.name if next_manager_hierarchy.employee.employee_department else None
+                                }
+                                current_hierarchy = next_manager_hierarchy
+                            else:
+                                break
+            
+            # Sort upward chain by hierarchy level (top-down)
+            upward_chain = sorted(all_managers.values(), key=lambda x: x['hierarchy_level'])
             
             # Get filtered employee IDs for building downward tree
             filtered_employee_ids = set(
                 filtered_hierarchies.values_list('employee__employee_id', flat=True)
             )
             
-            # Build downward tree (subordinates)
-            downward_tree = self._build_filtered_tree_node(
-                request,employee_hierarchy, filtered_hierarchies, filtered_employee_ids
+            # Build downward tree using the primary hierarchy record
+            downward_tree_node = self._build_filtered_tree_node(
+                request, primary_hierarchy, filtered_hierarchies, filtered_employee_ids
             )
             
             return {
                 'employee_id': employee_id,
-                'upward_chain': list(reversed(upward_chain)),  # Reverse to show top-down
-                'employee_details': {
-                    'employee_id': employee_hierarchy.employee.employee_id,
-                    'employee_name': employee_hierarchy.employee.employee_full_name(),
-                    'employee_photo': request.build_absolute_uri(employee_hierarchy.employee.employee_photo.url),
-                    'hierarchy_level': employee_hierarchy.hierarchy_level,
-                    'designation': employee_hierarchy.employee.employee_designation.title if employee_hierarchy.employee.employee_designation else None,
-                    'department_name': employee_hierarchy.employee.employee_department.name if employee_hierarchy.employee.employee_department else None,
-                    'company_name': employee_hierarchy.employee.employee_company.name if employee_hierarchy.employee.employee_company else None
-                },
-                'downward_tree': downward_tree['subordinates']  # Only show subordinates, not the employee itself
+                'upward_chain': upward_chain,
+                'employee_details': employee_details,
+                'downward_tree': downward_tree_node['subordinates']  # Only show subordinates
             }
             
         except Exception as e:
