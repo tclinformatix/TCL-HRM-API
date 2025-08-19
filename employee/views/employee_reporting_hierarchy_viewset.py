@@ -842,8 +842,10 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
             # Build upward chain (managers)
             upward_chain = []
             current_hierarchy = employee_hierarchy
+            visited_managers = set()
             
-            while current_hierarchy.manager:
+            while current_hierarchy.manager and current_hierarchy.manager.employee_id not in visited_managers:
+                visited_managers.add(current_hierarchy.manager.employee_id)
                 
                 # Get manager's hierarchy info
                 manager_hierarchy = EmployeeReportingHierarchy.objects.filter(
