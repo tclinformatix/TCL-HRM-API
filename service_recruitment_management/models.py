@@ -182,7 +182,7 @@ phone_validator = RegexValidator(
 
 class JobDefaultQuestionAnswer(models.Model):
     """
-    Captures a single applicant's default answers for a given JobPosting.
+    Captures a single applicant's default answers for a given JobPosting this is default.
     """
 
     HIGHEST_EDUCATION_CHOICES = (
@@ -199,6 +199,7 @@ class JobDefaultQuestionAnswer(models.Model):
         ('shortlisted', 'Shortlisted'),
         ('rejected', 'Rejected'),
         ('interviewed', 'Interviewed'),
+        ('final_selected', 'Final Selected'),
         ('hired', 'Hired'),
     )
     
@@ -215,7 +216,7 @@ class JobDefaultQuestionAnswer(models.Model):
     # Applicant identity
     first_name = models.CharField(max_length=150)
     last_name = models.CharField(max_length=150)
-    email = models.EmailField()
+    email = models.EmailField(null=False,blank=False)
 
     phone = models.CharField(max_length=25, validators=[phone_validator])
     alternative_phone = models.CharField(
@@ -232,7 +233,11 @@ class JobDefaultQuestionAnswer(models.Model):
     years_of_experience = models.PositiveIntegerField(
         default=0, validators=[MinValueValidator(0)]
     )
-
+    current_salary = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(0)],
+        help_text="Current salary in local currency."
+    )
     linkedin_profile = models.URLField(null=True, blank=True)
     github_profile = models.URLField(null=True, blank=True)
     portfolio_website = models.URLField(null=True, blank=True)
@@ -258,14 +263,14 @@ class JobDefaultQuestionAnswer(models.Model):
     )
 
     # Personal information
-    date_of_birth = models.DateField(null=True, blank=True)
-    gender = models.CharField(max_length=20, choices=GENDER_OPTIONS)
+    date_of_birth = models.DateField(null=False, blank=False)
+    gender = models.CharField(max_length=20, choices=GENDER_OPTIONS,null=False,blank=False)
 
     # Audit
     created_at = models.DateTimeField(auto_now_add=True)
     
     # define if the response is draft or submitted
-    is_draft = models.BooleanField(default=True, help_text="True if this is a draft response.")
+    is_draft = models.BooleanField(default=False, help_text="True if this is a draft response.")
     
     submitted_at = models.DateTimeField(null=True, blank=True, help_text="Set when the response is submitted.")
     

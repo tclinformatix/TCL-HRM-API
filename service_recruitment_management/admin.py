@@ -20,15 +20,16 @@ class QuestionOptionInline(admin.TabularInline):
 
 @admin.register(JobPosting)
 class JobPostingAdmin(admin.ModelAdmin):
-    list_display = ('title', 'company', 'department', 'job_type', 'job_site', 'application_start_date', 'application_end_date')
-    list_filter = ('job_type', 'job_site', 'company', 'department', 'application_start_date')
+    list_display = ('title', 'company', 'department', 'job_type', 'job_site','is_published','status','application_start_date', 'application_end_date')
+    list_filter = ('job_type', 'job_site', 'company', 'department','is_published','status' ,'application_start_date')
     search_fields = ('title', 'description', 'company__name', 'department__name')
     date_hierarchy = 'application_start_date'
+    readonly_fields=('id','created_by','created_at','last_updated_by','updated_at')
     ordering = ('-id',)
     
     fieldsets = (
         ('Basic Information', {
-            'fields': ('title', 'description')
+            'fields': ('title', 'description','cover_image')
         }),
         ('Company Details', {
             'fields': ('company', 'department', 'office_location')
@@ -36,9 +37,15 @@ class JobPostingAdmin(admin.ModelAdmin):
         ('Job Settings', {
             'fields': ('job_type', 'job_site')
         }),
+        ('Job Status',{
+           'fields':('is_published','status') 
+        }),
         ('Application Period', {
             'fields': ('application_start_date', 'application_end_date')
         }),
+        ('Job Operations',{
+            'fields':('created_by','created_at','last_updated_by','updated_at')
+        })
     )
 
 @admin.register(JobDefaultQuestionAnswer)

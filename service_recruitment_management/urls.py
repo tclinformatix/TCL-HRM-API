@@ -1,7 +1,13 @@
 from django.urls import path, include
-from .views.job_posting import JobPostingViewSet
+from .views.job_posting import *
+from .views.applicant_side_views import *
 
 app_name='service_recruitment_management'
+
+applicant_routes=[
+    path('fetch_all_published_jobs/',ApplicantJobViewSets.as_view({'get':'fetch_all_published_jobs'}),name='fetch_all_published_jobs'),
+    
+]
 
 job_posting_routes = [
     # Fetch operations
@@ -35,4 +41,5 @@ job_posting_routes = [
 
 urlpatterns = [
     path('job_posting/', include((job_posting_routes, 'job_posting'), namespace='job_posting')),
+    path('applicant/',include((applicant_routes,'applicant'),namespace='applicant'))
 ]

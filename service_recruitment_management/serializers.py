@@ -2,7 +2,7 @@ import os
 from datetime import date, timedelta
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
-from .models import JobPosting
+from .models import JobPosting,JobDefaultQuestionAnswer
 
 
 class JobPostingSerializer(serializers.ModelSerializer):
@@ -468,3 +468,86 @@ class JobPostingBulkDeleteSerializer(serializers.Serializer):
             raise serializers.ValidationError("Duplicate job posting IDs found.")
         
         return value
+
+class ApplicantJobDefaultQuestionAnswerSerializer(serializers.ModelSerializer):
+    """Serializer for default questions related to job postings"""
+    
+    class Meta:
+        model = JobDefaultQuestionAnswer
+        fields = ['id', 'job_posting', 
+                  'first_name', 'last_name', 'email',
+                  'phone','alternative_phone','highest_achieved_education',
+                  'highest_achieved_education_institution',
+                  'years_of_experience', 'current_salary',
+                  'linkedin_profile', 'github_profile', 'portfolio_website',
+                  'current_location', 'expected_salary', 'resume_or_cv',
+                  'cover_letter','date_of_birth','gender'
+                  ]
+        read_only_fields = ['id', 'title']
+    
+    def validate_default_questions(self, value):
+        """Ensure default questions are not empty"""
+        if not value:
+            raise serializers.ValidationError("Default questions cannot be empty.")
+        
+        return value
+
+class JobDefaultQuestionAnswerApplicantSerializer(serializers.ModelSerializer):
+    """
+    Serializer for applicant to submit answers to job default questions.
+    Used for CREATE operations only.
+    """
+    
+    class Meta:
+        model = JobDefaultQuestionAnswer
+        fields = [
+            'id', 'job_posting', 'first_name', 'last_name', 'email', 'phone', 
+            'alternative_phone', 'highest_achieved_education', 
+            'highest_achieved_education_institution', 'years_of_experience', 
+            'current_salary', 'linkedin_profile', 'github_profile', 
+            'portfolio_website', 'current_location', 'expected_salary', 
+            'resume_or_cv', 'cover_letter', 'date_of_birth', 'gender', 
+            'is_draft', 'submitted_at'
+        ]
+        read_only_fields = ['id', 'created_at']
+        
+    def validate(self, data):
+        """Custom validation for applicant submission"""
+        # Ensure submitted applications are not drafts
+        if not data.get('is_draft', False) and not data.get('submitted_at'):
+            from django.utils import timezone
+            data['submitted_at'] = timezone.now()
+        
+        # Check if user already submitted for this job
+        if self.instance is None:  # Creating new instance
+            existing = JobDefaultQuestionAnswer.objects.filter(
+                job_posting=data['job_posting'],
+                email=data['email']
+            ).exists()
+            if existing:
+                raise serializers.ValidationError(
+                    "You have already submitted an application for this job."
+                )
+        
+        return data
+
+class JobDefaultQuestionAnswerApplicantReadSerializer(serializers.ModelSerializer):
+    """
+    Read-only serializer for applicant to view their own submission.
+    """
+    job_posting_title = serializers.CharField(source='job_posting.title', read_only=True)
+    application_status_display = serializers.CharField(source='get_application_status_display', read_only=True)
+    
+    class Meta:
+        model = JobDefaultQuestionAnswer
+        fields = [
+            'id', 'job_posting', 'job_posting_title', 'first_name', 'last_name', 
+            'email', 'phone', 'alternative_phone', 'highest_achieved_education', 
+            'highest_achieved_education_institution', 'years_of_experience', 
+            'current_salary', 'linkedin_profile', 'github_profile', 
+            'portfolio_website', 'current_location', 'expected_salary', 
+            'resume_or_cv', 'cover_letter', 'date_of_birth', 'gender', 
+            'is_draft', 'submitted_at', 'created_at', 'application_status',
+            'application_status_display'
+        ]
+        read_only_fields = '__all__'
