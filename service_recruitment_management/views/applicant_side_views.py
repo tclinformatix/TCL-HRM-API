@@ -44,7 +44,6 @@ class ApplicantJobViewSets(AuditLogMixin,viewsets.ViewSet):
                         {'error':f'{e}'},
                         status=status.HTTP_400_BAD_REQUEST
                     )
-                
                 self.log_action(
                     request=request,
                     action='READ',
@@ -52,7 +51,6 @@ class ApplicantJobViewSets(AuditLogMixin,viewsets.ViewSet):
                     record_id=f'Published jobs: {fetched_job_ids}',
                     changes={'record_count':queryset.count()}
                 )
-                
                 return Response(
                     {
                         'count':queryset.count(),
@@ -72,3 +70,48 @@ class ApplicantJobViewSets(AuditLogMixin,viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     
+    @action(detail=False,methods=['get'])
+    def get_job_posting_details(self,request):
+        # try:
+            job_id=request.query_params.get('job_id')
+            if job_id:
+                try:
+                    get_job=JobPosting.objects.get(id=job_id)
+                except JobPosting.DoesNotExist:
+                    return Response({
+                        'error':f"Job posting with {job_id} was not found"
+                    },status=status.HTTP_404_NOT_FOUND)
+                
+                try:
+                    if not (get_job.is_published):
+                        return Response({
+                            'error':"No job exists with this ID"
+                        },status=status.HTTP_400_BAD_REQUEST)
+                        
+                    serializer=JobPostingDetailSerializer(get_job,many=False)
+                    self.log_action(
+                        request=request,
+                        action='READ',
+                        model_name='JobPosting',
+                        record_id=job_id,
+                        operation="Details of job"
+                    )
+                    return Response({
+                        'data':serializer.data
+                    },status=status.HTTP_200_OK)
+                    
+                except ValidationError as e:
+                    return Response({
+                        'error':f"Error {serializer.error_messages}"
+                    },status=status.HTTP_400_BAD_REQUEST)
+            else:
+                return Response(
+                    {'error': 'Job ID is required'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+        # except Exception as e:
+        #     print(f"Exception occured: {e}")
+        #     return Response(
+        #         {'error':"An unexpected error occured!"},
+        #         status=status.HTTP_500_INTERNAL_SERVER_ERROR
+        #     )
