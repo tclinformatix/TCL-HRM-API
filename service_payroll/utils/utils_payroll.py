@@ -1267,7 +1267,6 @@ class PayrollUtils:
             
             # Get company info
             company = employee.employee_company
-            
             # Get bank details
             try:
                 bank_info = employee.employeebankinformation
@@ -1330,7 +1329,7 @@ class PayrollUtils:
                 subject=f"Payroll Statement - {context['month_year']} - {employee.employee_id}",
                 template_name='payroll_statement',
                 context_data=context,
-                purpose='authentication'
+                purpose='auth'
             )
             
             return success, message

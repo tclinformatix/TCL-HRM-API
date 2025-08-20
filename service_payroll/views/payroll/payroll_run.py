@@ -3779,10 +3779,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
             
             def generate_pdf_payroll(context):
-                """Generate PDF payroll statement using ReportLab"""
+                """Generate PDF payroll statement with simple, clean design"""
                 from reportlab.lib.pagesizes import letter, A4
                 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-                from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+                from reportlab.lib.styles import getSampleStyleSheet
                 from reportlab.lib import colors
                 from reportlab.lib.units import inch
                 import io
@@ -3792,198 +3792,214 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                                     rightMargin=30, leftMargin=30, topMargin=30, bottomMargin=30)
                 
                 elements = []
-                styles = getSampleStyleSheet()
                 
-                # Custom styles
-                title_style = ParagraphStyle(
-                    'CustomTitle',
-                    parent=styles['Heading1'],
-                    fontSize=18,
-                    spaceAfter=30,
-                    alignment=1,  # Center alignment
-                    textColor=colors.black
-                )
+                # Company Header - Blue background like the image
+                header_data = [[context['company_name']]]
+                header_table = Table(header_data, colWidths=[7.5*inch])
+                header_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 16),
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.2, 0.4, 0.8)),  # Blue like image
+                    ('TEXTCOLOR', (0, 0), (-1, -1), colors.white),
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('TOPPADDING', (0, 0), (-1, -1), 12),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 12),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ]))
+                elements.append(header_table)
                 
-                header_style = ParagraphStyle(
-                    'CustomHeader',
-                    parent=styles['Heading2'],
-                    fontSize=14,
-                    spaceAfter=20,
-                    alignment=1,
-                    textColor=colors.black
-                )
-                
-                normal_style = ParagraphStyle(
-                    'CustomNormal',
-                    parent=styles['Normal'],
-                    fontSize=10,
-                    spaceAfter=12
-                )
-                
-                # Company Header
-                title = Paragraph(context['company_name'], title_style)
-                elements.append(title)
-                
-                subtitle = Paragraph(f"Salary Calculation Sheet for {context['month_year']}", header_style)
-                elements.append(subtitle)
-                elements.append(Spacer(1, 20))
+                # Title - Gray background like the image
+                title_data = [[f"Salary Calculation Sheet for {context['month_year']}"]]
+                title_table = Table(title_data, colWidths=[7.5*inch])
+                title_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 12),
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),  # Light gray
+                    ('TEXTCOLOR', (0, 0), (-1, -1), colors.black),
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('TOPPADDING', (0, 0), (-1, -1), 8),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ]))
+                elements.append(title_table)
                 
                 # Employee Information
-                emp_info_title = Paragraph("<b>Employee Information</b>", styles['Heading3'])
-                elements.append(emp_info_title)
-                
                 emp_data = [
-                    ['ID No:', context['employee_id'], 'Name:', context['employee_name']],
-                    ['Designation:', context['designation'], 'Department:', context['department']],
-                    ['Bank Name:', context['bank_name'], 'Account No:', context['account_number']]
+                    ['ID No', ':', context['employee_id']],
+                    ['Name of Employee', ':', context['employee_name']],
+                    ['Designation', ':', context['designation']],
                 ]
                 
-                emp_table = Table(emp_data, colWidths=[1.2*inch, 1.8*inch, 1.2*inch, 2*inch])
+                emp_table = Table(emp_data, colWidths=[2.5*inch, 0.3*inch, 4.7*inch])
                 emp_table.setStyle(TableStyle([
                     ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
                     ('FONTSIZE', (0, 0), (-1, -1), 10),
                     ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),  # First column bold
-                    ('FONTNAME', (2, 0), (2, -1), 'Helvetica-Bold'),  # Third column bold
                     ('GRID', (0, 0), (-1, -1), 1, colors.black),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                     ('LEFTPADDING', (0, 0), (-1, -1), 6),
                     ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 4),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
                 ]))
                 elements.append(emp_table)
-                elements.append(Spacer(1, 20))
                 
-                # Attendance Summary
-                att_title = Paragraph("<b>Attendance Summary</b>", styles['Heading3'])
-                elements.append(att_title)
-                
-                att_data = [
-                    ['Present Days', context['attendance']['present_days'], 'Late Days', context['attendance']['late_days']],
-                    ['Half Days', context['attendance']['half_days'], 'Absent Days', context['attendance']['absent_days']],
-                    ['Leave Days', context['attendance']['leave_days'], 'Total Working Days', context['total_working_days']]
+                # Leave Information
+                leave_data = [
+                    ['Casual Leave', str(context['attendance'].get('casual_leave', 0))],
+                    ['Sick Leave', str(context['attendance'].get('sick_leave', 0))],
+                    ['Absent /Non duty days', str(context['attendance']['absent_days'])],
+                    ['Annual Leave', str(context['attendance']['leave_days'])],
+                    ['Deduction Day', str(context['attendance'].get('deduction_days', 0))],
                 ]
                 
-                att_table = Table(att_data, colWidths=[1.5*inch, 1*inch, 1.5*inch, 1*inch])
-                att_table.setStyle(TableStyle([
+                leave_table = Table(leave_data, colWidths=[5.5*inch, 2*inch])
+                leave_table.setStyle(TableStyle([
                     ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
                     ('FONTSIZE', (0, 0), (-1, -1), 10),
                     ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
-                    ('FONTNAME', (2, 0), (2, -1), 'Helvetica-Bold'),
                     ('GRID', (0, 0), (-1, -1), 1, colors.black),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                     ('ALIGN', (1, 0), (1, -1), 'CENTER'),
-                    ('ALIGN', (3, 0), (3, -1), 'CENTER'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 4),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
                 ]))
-                elements.append(att_table)
-                elements.append(Spacer(1, 20))
+                elements.append(leave_table)
                 
-                # Salary Components
-                sal_title = Paragraph("<b>Salary Components</b>", styles['Heading3'])
-                elements.append(sal_title)
+                # Salary & Allowances Header
+                sal_header_data = [['Gross Salary & Allowances', f"{float(context['gross_salary']):,.0f}"]]
+                sal_header_table = Table(sal_header_data, colWidths=[5.5*inch, 2*inch])
+                sal_header_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 10),
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 4),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                ]))
+                elements.append(sal_header_table)
                 
-                # Prepare salary data
-                sal_data = [['Particulars', 'Amount (BDT)']]
+                # Salary breakdown
+                sal_data = [['Particulars', 'Amount BDT']]
                 
-                # Base Salary
-                sal_data.append(['Base Salary', f"{float(context['base_salary']):,.2f}"])
+                # Base salary
+                sal_data.append(['Salary & Allowances (After adjustment 12% for KPI)', f"{float(context['base_salary']):,.0f}"])
                 
                 # Allowances
                 for allowance in context['allowances']:
-                    sal_data.append([allowance['description'], f"{float(allowance['amount']):,.2f}"])
+                    sal_data.append([allowance['description'], f"{float(allowance['amount']):,.0f}"])
                 
                 # Overtime
                 for overtime in context['overtime']:
-                    sal_data.append([overtime['description'], f"{float(overtime['amount']):,.2f}"])
+                    sal_data.append([overtime['description'], f"{float(overtime['amount']):,.0f}"])
                 
                 # Bonuses
                 for bonus in context['bonuses']:
-                    sal_data.append([bonus['description'], f"{float(bonus['amount']):,.2f}"])
+                    sal_data.append([bonus['description'], f"{float(bonus['amount']):,.0f}"])
                 
-                # Gross Salary
-                sal_data.append(['Gross Salary', f"{float(context['gross_salary']):,.2f}"])
+                # Total Salary
+                sal_data.append(['Total Salary', f"{float(context['gross_salary']):,.0f}"])
                 
-                sal_table = Table(sal_data, colWidths=[4*inch, 2*inch])
+                sal_table = Table(sal_data, colWidths=[5.5*inch, 2*inch])
                 sal_table.setStyle(TableStyle([
-                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),  # Header
-                    ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),  # Body
-                    ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),  # Gross salary row
-                    ('FONTSIZE', (0, 0), (-1, -1), 10),
-                    ('BACKGROUND', (0, 0), (-1, 0), colors.lightgrey),
-                    ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
+                    # Header row
+                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, 0), 10),
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.9, 0.9, 0.9)),
+                    
+                    # Body rows
+                    ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),
+                    ('FONTSIZE', (0, 1), (-1, -2), 10),
+                    
+                    # Total row
+                    ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, -1), (-1, -1), 10),
+                    ('BACKGROUND', (0, -1), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
+                    
+                    # General styling
                     ('GRID', (0, 0), (-1, -1), 1, colors.black),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                     ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 4),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
                 ]))
                 elements.append(sal_table)
-                elements.append(Spacer(1, 20))
                 
                 # Deductions
-                ded_title = Paragraph("<b>Deductions</b>", styles['Heading3'])
-                elements.append(ded_title)
-                
-                ded_data = [['Deductions', 'Amount (BDT)']]
+                ded_data = [['Deduction', 'Amount BDT']]
                 
                 # Regular deductions
                 for deduction in context['deductions']:
-                    ded_data.append([deduction['description'], f"{float(deduction['amount']):,.2f}"])
+                    ded_data.append([deduction['description'], f"{float(deduction['amount']):,.0f}"])
                 
                 # Loan deductions
                 for loan in context['loan_deductions']:
-                    ded_data.append([f"Loan - {loan['description']}", f"{float(loan['amount']):,.2f}"])
+                    ded_data.append([f"{loan['description']}", f"{float(loan['amount']):,.0f}"])
                 
                 # Advance deductions
                 for advance in context['advance_deductions']:
-                    ded_data.append([f"Advance - {advance['description']}", f"{float(advance['amount']):,.2f}"])
+                    ded_data.append([f"{advance['description']}", f"{float(advance['amount']):,.0f}"])
                 
                 # Tax deductions
                 if float(context['tax_deductions']) > 0:
-                    ded_data.append(['Income Tax', f"{float(context['tax_deductions']):,.2f}"])
+                    ded_data.append(['TAX', f"{float(context['tax_deductions']):,.0f}"])
                 
-                # Total Deductions
-                ded_data.append(['Total Deductions', f"{float(context['total_deductions']):,.2f}"])
+                # Total Deduction
+                ded_data.append(['Total Deduction', f"{float(context['total_deductions']):,.0f}"])
                 
-                ded_table = Table(ded_data, colWidths=[4*inch, 2*inch])
+                ded_table = Table(ded_data, colWidths=[5.5*inch, 2*inch])
                 ded_table.setStyle(TableStyle([
-                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),  # Header
-                    ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),  # Body
-                    ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),  # Total row
-                    ('FONTSIZE', (0, 0), (-1, -1), 10),
-                    ('BACKGROUND', (0, 0), (-1, 0), colors.lightgrey),
-                    ('BACKGROUND', (0, -1), (-1, -1), colors.lightcoral),
+                    # Header row
+                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, 0), 10),
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.9, 0.9, 0.9)),
+                    
+                    # Body rows
+                    ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),
+                    ('FONTSIZE', (0, 1), (-1, -2), 10),
+                    
+                    # Total row
+                    ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, -1), (-1, -1), 10),
+                    ('BACKGROUND', (0, -1), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
+                    
+                    # General styling
                     ('GRID', (0, 0), (-1, -1), 1, colors.black),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                     ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 4),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
                 ]))
                 elements.append(ded_table)
-                elements.append(Spacer(1, 20))
                 
                 # Net Payment
-                net_data = [['Net Payment', f"{float(context['net_salary']):,.2f}"]]
-                net_table = Table(net_data, colWidths=[4*inch, 2*inch])
+                net_data = [['Net Payment', f"{float(context['net_salary']):,.0f}"]]
+                net_table = Table(net_data, colWidths=[5.5*inch, 2*inch])
                 net_table.setStyle(TableStyle([
                     ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 0), (-1, -1), 14),
-                    ('BACKGROUND', (0, 0), (-1, -1), colors.lightgreen),
-                    ('GRID', (0, 0), (-1, -1), 2, colors.black),
+                    ('FONTSIZE', (0, 0), (-1, -1), 12),
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                     ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 6),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
                 ]))
                 elements.append(net_table)
-                elements.append(Spacer(1, 30))
-                
-                # HR Signature
-                hr_data = [
-                    ['', '', 'HR Department'],
-                    ['', '', context['hr_signature']],
-                    ['', '', str(context['hr_name']) if context['hr_name'] else '']
-                ]
-                hr_table = Table(hr_data, colWidths=[2*inch, 2*inch, 2*inch])
-                hr_table.setStyle(TableStyle([
-                    ('FONTNAME', (2, 0), (2, 0), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 0), (-1, -1), 10),
-                    ('ALIGN', (2, 0), (2, -1), 'CENTER'),
-                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ]))
-                elements.append(hr_table)
                 
                 # Build PDF
                 doc.build(elements)
