@@ -1253,7 +1253,7 @@ class PayrollUtils:
 
 
     @staticmethod
-    def send_payroll_email(employee, payroll_record, employee_calc_data):
+    def send_payroll_email(request,employee, payroll_record, employee_calc_data):
         """Send payroll statement email to employee"""
         try:
             # Get employee email
@@ -1288,7 +1288,7 @@ class PayrollUtils:
             # Prepare email context
             context = {
                 'company_name': company.name,
-                'company_logo': company.logo.url if company.logo else '',
+                'company_logo': request.build_absolute_uri(company.logo.url) if company.logo else '',
                 'month_year': payroll_record.payroll_run.pay_period.period_name,
                 'employee_id': employee.employee_id,
                 'employee_name': f"{employee.employee_full_name()}",
