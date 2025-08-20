@@ -851,20 +851,21 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
                 manager_hierarchy = EmployeeReportingHierarchy.objects.filter(
                     employee=current_hierarchy.manager,
                     is_active=True
-                ).first()
+                )
                 
-                if manager_hierarchy:
-                    upward_chain.append({
-                        'employee_id': manager_hierarchy.employee.employee_id,
-                        'employee_name': manager_hierarchy.employee.employee_full_name(),
-                        'employee_photo': request.build_absolute_uri(manager_hierarchy.employee.employee_photo.url),
-                        'hierarchy_level': manager_hierarchy.hierarchy_level,
-                        'designation': manager_hierarchy.employee.employee_designation.title if manager_hierarchy.employee.employee_designation else None,
-                        'department_name': manager_hierarchy.employee.employee_department.name if manager_hierarchy.employee.employee_department else None
-                    })
-                    current_hierarchy = manager_hierarchy
-                else:
-                    break
+                for _ in manager_hierarchy:
+                    if _:
+                        upward_chain.append({
+                            'employee_id': _.employee.employee_id,
+                            'employee_name': _.employee.employee_full_name(),
+                            'employee_photo': request.build_absolute_uri(_.employee.employee_photo.url),
+                            'hierarchy_level': _.hierarchy_level,
+                            'designation': _.employee.employee_designation.title if _.employee.employee_designation else None,
+                            'department_name': _.employee.employee_department.name if _.employee.employee_department else None
+                        })
+                        current_hierarchy = _
+                    else:
+                        break
             
             # Get filtered employee IDs for building downward tree
             filtered_employee_ids = set(

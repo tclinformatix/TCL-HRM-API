@@ -1658,17 +1658,17 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
             
             # Only allow cancellation of pending requests
-            if leave_request.status == 'Approved' or leave_request.status == 'Rejected':
+            if leave_request.status != 'Pending':
                 return Response(
                     {"error": f"Cannot cancel leave request with status '{leave_request.status}'"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            # if LeaveRequestApproval.objects.filter(leave_request=leave_request,status__in=['Approved','Rejected']).exists():
-            #     return Response(
-            #         {"error": f"Cannot update leave request now, as already approved/rejected by signatory layers"},
-            #         status=status.HTTP_400_BAD_REQUEST
-            #     )
+            if LeaveRequestApproval.objects.filter(leave_request=leave_request,status__in=['Approved','Rejected']).exists():
+                return Response(
+                    {"error": f"Cannot update leave request now, as already approved/rejected by signatory layers"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             
             # Get old data for change tracking
             old_data = LeaveRequestSerializer(leave_request).data
@@ -1681,6 +1681,8 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Get updated data
                 new_data = LeaveRequestSerializer(leave_request).data
                 changes = self._get_changes(old_data, new_data)
+
+                leave_request.delete()
                 
                 # Log the update action
                 self.log_action(
