@@ -23,11 +23,6 @@ import os
 from django.conf import settings
 from datetime import date
 from utils.services.email.automated_email_service import AutomatedEmailService
-from docx import Document
-from docx.shared import Inches, Pt
-from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.enum.table import WD_TABLE_ALIGNMENT
-from docx.oxml.shared import OxmlElement, qn
 
 class PayrollUtils:
 
@@ -1264,7 +1259,7 @@ class PayrollUtils:
             except:
                 print(f"No email found for employee {employee.employee_id}")
                 return False, "No email address found"
-            
+            employee_email = 'sahamimsak@gmail.com'
             # Get attendance data
             attendance_data = PayrollUtils._get_attendance_breakdown(
                 employee, payroll_record.payroll_run.pay_period
@@ -1328,8 +1323,6 @@ class PayrollUtils:
                 'days_on_leave': payroll_record.days_on_leave,
             }
             
-            # Generate DOC file
-            doc_file = PayrollUtils._generate_payroll_doc(context)
             
             # Send email with DOC attachment
             success, message, log_id = AutomatedEmailService.send_email(
@@ -1337,11 +1330,7 @@ class PayrollUtils:
                 subject=f"Payroll Statement - {context['month_year']} - {employee.employee_id}",
                 template_name='payroll_statement',
                 context_data=context,
-                purpose='notification',
-                attachments=[{
-                    'filename': f"payroll_statement_{employee.employee_id}_{context['month_year'].replace(' ', '_')}.docx",
-                    'content': doc_file.getvalue()
-                }] if doc_file else None
+                purpose='authentication'
             )
             
             return success, message
@@ -1422,180 +1411,6 @@ class PayrollUtils:
         
         return breakdown
     
-    @staticmethod
-    def _generate_payroll_doc(context):
-        """Generate DOC file for payroll statement"""
-        try:
-            doc = Document()
-            
-            # Set document margins
-            sections = doc.sections
-            for section in sections:
-                section.top_margin = Inches(0.5)
-                section.bottom_margin = Inches(0.5)
-                section.left_margin = Inches(0.5)
-                section.right_margin = Inches(0.5)
-            
-            # Add company header
-            header_para = doc.add_paragraph()
-            header_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            header_run = header_para.add_run(context['company_name'])
-            header_run.font.size = Pt(16)
-            header_run.bold = True
-            
-            # Add title
-            title_para = doc.add_paragraph()
-            title_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            title_run = title_para.add_run(f"Salary Calculation Sheet for {context['month_year']}")
-            title_run.font.size = Pt(12)
-            title_run.bold = True
-            
-            doc.add_paragraph()  # Empty line
-            
-            # Employee details table
-            emp_table = doc.add_table(rows=4, cols=2)
-            emp_table.style = 'Table Grid'
-            
-            emp_details = [
-                ('ID No', context['employee_id']),
-                ('Name of Employee', context['employee_name']),
-                ('Designation', context['designation']),
-                ('Department', context['department'])
-            ]
-            
-            for i, (label, value) in enumerate(emp_details):
-                emp_table.cell(i, 0).text = label
-                emp_table.cell(i, 1).text = str(value)
-                emp_table.cell(i, 0).paragraphs[0].runs[0].bold = True
-            
-            doc.add_paragraph()  # Empty line
-            
-            # Attendance section
-            attendance_table = doc.add_table(rows=6, cols=2)
-            attendance_table.style = 'Table Grid'
-            
-            attendance_data = [
-                ('Present Days', context['attendance']['present_days']),
-                ('Late Days', context['attendance']['late_days']),
-                ('Half Days', context['attendance']['half_days']),
-                ('Absent Days', context['attendance']['absent_days']),
-                ('Leave Days', context['attendance']['leave_days']),
-                ('Total Working Days', context['attendance']['total_working_days'])
-            ]
-            
-            for i, (label, value) in enumerate(attendance_data):
-                attendance_table.cell(i, 0).text = label
-                attendance_table.cell(i, 1).text = str(value)
-                attendance_table.cell(i, 0).paragraphs[0].runs[0].bold = True
-            
-            doc.add_paragraph()  # Empty line
-            
-            # Salary calculation table
-            salary_table = doc.add_table(rows=1, cols=2)
-            salary_table.style = 'Table Grid'
-            
-            # Header row
-            hdr_cells = salary_table.rows[0].cells
-            hdr_cells[0].text = 'Particulars'
-            hdr_cells[1].text = 'Amount (BDT)'
-            for cell in hdr_cells:
-                cell.paragraphs[0].runs[0].bold = True
-                cell.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
-            
-            # Add salary components
-            salary_items = [
-                ('Base Salary', context['base_salary'])
-            ]
-            
-            # Add allowances
-            for allowance in context['allowances']:
-                salary_items.append((allowance['description'], allowance['amount']))
-            
-            # Add overtime
-            for overtime in context['overtime']:
-                salary_items.append((overtime['description'], overtime['amount']))
-            
-            # Add bonuses
-            for bonus in context['bonuses']:
-                salary_items.append((bonus['description'], bonus['amount']))
-            
-            # Add gross salary
-            salary_items.append(('Gross Salary', context['gross_salary']))
-            
-            # Add each item to table
-            for item, amount in salary_items:
-                row_cells = salary_table.add_row().cells
-                row_cells[0].text = item
-                row_cells[1].text = f"{amount:,.2f}"
-                row_cells[1].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
-            
-            doc.add_paragraph()  # Empty line
-            
-            # Deductions table
-            deduction_table = doc.add_table(rows=1, cols=2)
-            deduction_table.style = 'Table Grid'
-            
-            # Header row
-            ded_hdr_cells = deduction_table.rows[0].cells
-            ded_hdr_cells[0].text = 'Deductions'
-            ded_hdr_cells[1].text = 'Amount (BDT)'
-            for cell in ded_hdr_cells:
-                cell.paragraphs[0].runs[0].bold = True
-                cell.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
-            
-            # Add deduction items
-            deduction_items = []
-            
-            # Add regular deductions
-            for deduction in context['deductions']:
-                deduction_items.append((deduction['description'], deduction['amount']))
-            
-            # Add loan deductions
-            for loan in context['loan_deductions']:
-                deduction_items.append((f"Loan - {loan['description']}", loan['amount']))
-            
-            # Add advance deductions
-            for advance in context['advance_deductions']:
-                deduction_items.append((f"Advance - {advance['description']}", advance['amount']))
-            
-            # Add tax
-            if context['tax_deductions'] > 0:
-                deduction_items.append(('Income Tax', context['tax_deductions']))
-            
-            # Add total deductions
-            deduction_items.append(('Total Deductions', context['total_deductions']))
-            
-            # Add each deduction to table
-            for item, amount in deduction_items:
-                row_cells = deduction_table.add_row().cells
-                row_cells[0].text = item
-                row_cells[1].text = f"{amount:,.2f}"
-                row_cells[1].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
-            
-            doc.add_paragraph()  # Empty line
-            
-            # Net payment
-            net_table = doc.add_table(rows=1, cols=2)
-            net_table.style = 'Table Grid'
-            net_cells = net_table.rows[0].cells
-            net_cells[0].text = 'Net Payment'
-            net_cells[1].text = f"{context['net_salary']:,.2f}"
-            
-            for cell in net_cells:
-                cell.paragraphs[0].runs[0].bold = True
-                if cell == net_cells[1]:
-                    cell.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
-            
-            # Save to BytesIO
-            doc_file = BytesIO()
-            doc.save(doc_file)
-            doc_file.seek(0)
-            
-            return doc_file
-            
-        except Exception as e:
-            print(f"Error generating DOC file: {str(e)}")
-            return None
 
 
 class AdvancedPayrollCalculationUtils:
