@@ -51,6 +51,7 @@ class Action(models.Model):
         ('preview', 'Preview'),
         ('reverse', 'Reverse'),
         ('return-item', 'Return Item'),
+        ('excel_export', 'Excel Export')
     )
 
     name = models.CharField(max_length=20, choices=CHOICE_LIST, null=False, blank=False, unique=True)
