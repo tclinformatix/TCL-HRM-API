@@ -1259,7 +1259,7 @@ class PayrollUtils:
             except:
                 print(f"No email found for employee {employee.employee_id}")
                 return False, "No email address found"
-            employee_email = 'sahamimsak@gmail.com'
+ 
             # Get attendance data
             attendance_data = PayrollUtils._get_attendance_breakdown(
                 employee, payroll_record.payroll_run.pay_period

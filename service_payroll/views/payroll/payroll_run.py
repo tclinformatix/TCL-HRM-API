@@ -728,16 +728,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                                 }
                             }
 
-                            if record.employee.employee_id == "TCL10095":
-                                success, message = PayrollUtils.send_payroll_email(
-                                    request, record.employee, record, employee_calc_data
-                                )
-                                
-                                if success:
-                                    email_results['sent'] += 1
-                                else:
-                                    email_results['failed'] += 1
-                                    email_results['errors'].append(f"{record.employee.employee_id}: {message}")
+                            
+                            success, message = PayrollUtils.send_payroll_email(
+                                request, record.employee, record, employee_calc_data
+                            )
+                            
+                            if success:
+                                email_results['sent'] += 1
+                            else:
+                                email_results['failed'] += 1
+                                email_results['errors'].append(f"{record.employee.employee_id}: {message}")
                                 
                         except Exception as e:
                             email_results['failed'] += 1
