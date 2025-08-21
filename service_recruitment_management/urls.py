@@ -7,6 +7,8 @@ app_name='service_recruitment_management'
 applicant_routes=[
     path('fetch_all_published_jobs/',ApplicantJobViewSets.as_view({'get':'fetch_all_published_jobs'}),name='fetch_all_published_jobs'),
     path('fetch_job_details/',ApplicantJobViewSets.as_view({'get':'get_job_posting_details'}),name='get_job_posting_details'),
+    path('submit_default_questionnaire',ApplicantJobViewSets.as_view({'post':'submit_default_questionnaire'}),name='submit_default_questionnaire'),
+    
     
 ]
 

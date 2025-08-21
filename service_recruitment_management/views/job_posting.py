@@ -11,14 +11,17 @@ from django.db import transaction
 
 from system_manager.utils import PrivateUserData
 from audit.utils import AuditLogMixin
-from ..models import JobPosting
+from ..models import *
 from ..serializers import (
     JobPostingSerializer,
     JobPostingListSerializer,
     JobPostingDetailSerializer,
     JobPostingCreateSerializer,
     JobPostingPublishSerializer,
-    JobPostingBulkDeleteSerializer
+    JobPostingBulkDeleteSerializer,
+    JobSpecificQuestionnaireSectionsCreateSerializer,
+    JobSpecificQuestionnaireSectionsSerializer,
+    QuestionnaireListSerializer
 )
 
 
@@ -835,3 +838,137 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
                 {"error": f"Failed to fetch audit history: {str(e)}"}, 
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+    
+
+class JobSpecificQuestionnaireSectionViewset(AuditLogMixin,viewsets.ViewSet):
+    """
+    ViewSet for managing job-specific questionnaire sections.
+    
+    Role-based permissions:
+    - Job Poster: Can create, update, and manage questionnaires for their jobs
+    """
+    
+    def get_queryset(self):
+        return JobSpecificQuestionnaireSections.objects.select_related(
+            'job_posting','created_by'
+        ).prefetch_related('questions')
+    
+    
+    @action(detail=False,methods=['get'])
+    def fetch_questionnaire_section_by_job(self,request):
+        try:
+            job_posting_id=request.query_params.get('job_posting_id')
+            if not job_posting_id:
+                return Response(
+                    {'error':"Job Posting parameter is required!"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            try:
+                queryset=self.get_queryset().filter(job_posting_id=job_posting_id,job_posting__company__in=companies)
+            except Exception as e:
+                return Response(
+                    {'error':"Error retrieving comapny for the user."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            serializer=QuestionnaireListSerializer(queryset,many=True)
+            
+            # log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name="JobSpecificQuestionnaireSections",
+                record_id=f"jobs:{job_posting_id}"
+            )
+            return Response(serializer.data,status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {'error':f'Failed to fetch questionnaire:{str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False,methods=['post'])
+    def create_questionnaire_section(self,request):
+        '''Create a new questionnaire section'''
+        try:
+            serializer = JobSpecificQuestionnaireSectionsCreateSerializer(data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    questionnaire=serializer.save(created_by=request.user)
+                    
+                    # Log the action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='JobSpecificQuestionnaireSections',
+                        record_id=str(questionnaire.id),
+                        changes=serializer.data
+                    )
+                    return_serializer=JobSpecificQuestionnaireSectionsSerializer(questionnaire)
+                    return Response(return_serializer.data,status=status.HTTP_201_CREATED)
+        except Exception as e:
+            print(f"Exception occured: {e}")
+            return Response(serializer.errors,status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=False,methods=['put'])
+    def update_questionnaire_section(self,request,pk=None):
+        '''Update a questionnaire'''
+        try:
+            try:
+                questionnaire = JobSpecificQuestionnaireSections.objects.select_related(
+                    'job_posting', 'job_posting__company'
+                ).get(id=pk)
+            except JobSpecificQuestionnaireSections.DoesNotExist:  # <- fixed model here
+                return Response(
+                    {'error': f"No questionnaire section was found with this id: {pk}"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+
+            is_allowed = self.get_queryset().filter(
+                id=questionnaire.id,
+                job_posting__company__in=companies
+            ).exists()
+
+            if not is_allowed:
+                return Response(
+                    {'error': "You don't have permission to update this questionnaire section."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            # Check if questionnaire is published - must unpublish first
+            if questionnaire.status=='PUBLISHED':
+                return Response(
+                        {"error": "Cannot update published questionnaire. Unpublish first."}, 
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            # Get old data for change tracking
+            old_data = JobSpecificQuestionnaireSectionsSerializer(questionnaire).data
+            serializer = JobSpecificQuestionnaireSectionsCreateSerializer(
+                    questionnaire, data=request.data, partial=True
+                )
+            if serializer.is_valid():
+                with transaction.atomic():
+                    updated_questionnaire = serializer.save()
+                    # Get new data and compare for changes
+                    new_data = JobSpecificQuestionnaireSectionsSerializer(updated_questionnaire).data
+                    changes = self._get_changes(old_data, new_data)
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='JobSpecificQuestionnaireSections',
+                        record_id=str(pk),
+                        changes=changes
+
+                    ) 
+                    return Response(new_data, status=status.HTTP_200_OK)
+            return Response(serializer.errors,status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response(
+                {"error": "Error updating questionnaire"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+
+        
+        

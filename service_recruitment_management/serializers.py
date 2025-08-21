@@ -2,7 +2,7 @@ import os
 from datetime import date, timedelta
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
-from .models import JobPosting,JobDefaultQuestionAnswer
+from .models import *
 
 
 class JobPostingSerializer(serializers.ModelSerializer):
@@ -551,3 +551,175 @@ class JobDefaultQuestionAnswerApplicantReadSerializer(serializers.ModelSerialize
             'application_status_display'
         ]
         read_only_fields = '__all__'
+
+class QuestionOptionSerializer(serializers.ModelSerializer):
+    '''Serializer for question option'''
+    class Meta:
+        model=QuestionOption
+        fields=['id','option_text','order']
+        read_only_fields = ['id']
+    def validate_order(self,value):
+        if value<0:
+            raise serializers.ValidationError("Order must be a positive integer.")
+        return value
+
+class QuestionSerializer(serializers.ModelSerializer):
+    '''Serializer for individual questions'''
+    
+    options=QuestionOptionSerializer(many=True,required=False)
+    
+    class Meta:
+        model = Question
+        fields = [
+            'id', 'question_text', 'question_type', 'is_required', 'order',
+            'help_text', 'min_length', 'max_length', 'min_value', 'max_value',
+            'scale_min', 'scale_max', 'scale_min_label', 'scale_max_label',
+            'max_file_size_mb', 'allowed_file_types', 'grid_rows', 'shuffle_options',
+            'other_option', 'options', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+    
+    def create(self,validated_data):
+        options_data=validated_data.pop('options',[])
+        question=Question.objects.create(**validated_data)
+        
+        for option_data in options_data:
+            QuestionOption.objects.create(question=question, **option_data)
+        return question
+    def update(self,instance,validated_data):
+        options_data=validated_data.pop('options',[])
+        
+        # Update Question Fields
+        for attr,value in validated_data.items():
+            setattr(instance,attr,value)
+        instance.save()
+        
+        # Handle options data:
+        if options_data:
+            # delete existing options and create new ones
+            instance.options.all().delete()
+            for option_data in options_data:
+                QuestionOption.objects.create(question=instance,**option_data)
+        return instance
+
+class JobSpecificQuestionnaireSectionsSerializer(serializers.ModelSerializer):
+    '''Serializer for questionnaire sections'''
+    questions=QuestionSerializer(many=True,read_only=True)
+    created_by_name=serializers.CharField(source='created_by.username',read_only=True)
+    job_posting_title=serializers.CharField(source='job_posting.title',read_only=True)
+    
+    class Meta:
+        model=JobSpecificQuestionnaireSections
+        fields=[
+            'id', 'title', 'description', 'job_posting', 'status', 'created_by',
+            'created_by_name', 'job_posting_title', 'questions', 'total_questions',
+            'total_submissions', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'created_by', 'created_at', 'updated_at', 'total_questions', 'total_submissions']
+
+class JobSpecificQuestionnaireSectionsCreateSerializer(serializers.ModelSerializer):
+    """Serializer for creating questionnaire sections"""
+    class Meta:
+        model=JobSpecificQuestionnaireSections
+        fields = ['title', 'description', 'job_posting', 'status']
+
+    def validate_job_posting(self,value):
+        if not value:
+            raise serializers.ValidationError("Job Posting is required")
+        return value
+
+class FileUploadAnswersSerializer(serializers.ModelSerializer):
+    '''Serializer for file upload answers'''
+    
+    class Meta:
+        model=FileUploadAnswers
+        fields = ['id', 'question', 'file']
+        read_only_fields = ['id']
+
+class QuestionResponseSerializer(serializers.ModelSerializer):
+    '''Serializer for question response'''
+    uploaded_files=FileUploadAnswersSerializer(many=True,read_only=True)
+    question_text = serializers.CharField(source='question.question_text', read_only=True)
+    question_type = serializers.CharField(source='question.question_type', read_only=True)
+
+    class Meta:
+        model = QuestionResponse
+        fields = [
+            'id', 'question', 'question_text', 'question_type', 'text_response',
+            'selected_options', 'uploaded_files', 'grid_response', 'scale_value',
+            'date_response', 'time_response', 'number_response', 'other_text',
+            'answered_at'
+        ]
+        read_only_fields = ['id', 'answered_at']
+
+class JobSpecificQuestionnaireResponseSerializer(serializers.ModelSerializer):
+    """Serializer for questionnaire responses"""
+    question_responses = QuestionResponseSerializer(source='questionresponse_set', many=True, read_only=True)
+    questionnaire_title = serializers.CharField(source='questionnaire.title', read_only=True)
+
+    class Meta:
+        model = JobSpecificQuestionnaireResponse
+        fields = [
+            'id', 'questionnaire', 'questionnaire_title', 'respondent_email',
+            'respondent_ip_address', 'respondent_user_agent', 'submitted_at',
+            'last_updated_at', 'question_responses'
+        ]
+        read_only_fields = ['id', 'submitted_at', 'last_updated_at']
+
+class JobSpecificQuestionnaireResponseCreateSerializer(serializers.ModelSerializer):
+    """Serializer for creating questionnaire responses"""
+    class Meta:
+        model = JobSpecificQuestionnaireResponse
+        fields = ['questionnaire', 'respondent_email', 'respondent_ip_address', 'respondent_user_agent']
+
+class JobDefaultQuestionAnswerSerializer(serializers.ModelSerializer):
+    """Serializer for default question answers"""
+    job_posting_title = serializers.CharField(source='job_posting.title', read_only=True)
+    
+    class Meta:
+        model = JobDefaultQuestionAnswer
+        fields = [
+            'id', 'job_posting', 'job_posting_title', 'first_name', 'last_name', 'email',
+            'phone', 'alternative_phone', 'highest_achieved_education',
+            'highest_achieved_education_institution', 'years_of_experience',
+            'current_salary', 'linkedin_profile', 'github_profile', 'portfolio_website',
+            'current_location', 'expected_salary', 'resume_or_cv', 'cover_letter',
+            'date_of_birth', 'gender', 'created_at', 'is_draft', 'submitted_at',
+            'hr_notes', 'application_status'
+        ]
+        read_only_fields = ['id', 'created_at']
+
+
+class QuestionnaireListSerializer(serializers.ModelSerializer):
+    """Simplified serializer for listing questionnaires"""
+    created_by_name = serializers.CharField(source='created_by.username', read_only=True)
+    job_posting_title = serializers.CharField(source='job_posting.title', read_only=True)
+    
+    class Meta:
+        model = JobSpecificQuestionnaireSections
+        fields = [
+            'id', 'title', 'description', 'status', 'job_posting_title',
+            'created_by_name', 'total_questions', 'total_submissions',
+            'created_at', 'updated_at'
+        ]
+class ResponseListSerializer(serializers.ModelSerializer):
+    """Simplified serializer for listing responses"""
+    questionnaire_title = serializers.CharField(source='questionnaire.title', read_only=True)
+    
+    class Meta:
+        model = JobSpecificQuestionnaireResponse
+        fields = [
+            'id', 'questionnaire_title', 'respondent_email',
+            'submitted_at', 'last_updated_at'
+        ]
+class ResponseDownloadSerializer(serializers.ModelSerializer):
+    """Detailed serializer for downloading responses"""
+    questionnaire = JobSpecificQuestionnaireSectionsSerializer(read_only=True)
+    question_responses = QuestionResponseSerializer(source='questionresponse_set', many=True, read_only=True)
+    
+    class Meta:
+        model = JobSpecificQuestionnaireResponse
+        fields = [
+            'id', 'questionnaire', 'respondent_email', 'respondent_ip_address',
+            'submitted_at', 'last_updated_at', 'question_responses'
+        ]

@@ -126,7 +126,7 @@ class ApplicantJobViewSets(AuditLogMixin,viewsets.ViewSet):
             )
     
     @action(detail=False,methods=['post'])
-    def submit_application(self,request):
+    def submit_default_questionnaire(self,request):
         """Submit a new job application"""
         try:
             serializer=JobDefaultQuestionAnswerApplicantSerializer(request.data)
