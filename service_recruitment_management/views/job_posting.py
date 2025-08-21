@@ -969,6 +969,123 @@ class JobSpecificQuestionnaireSectionViewset(AuditLogMixin,viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
     
+    @action(detail=False,methods=['patch'])
+    def update_status_questionnaire_section(self,request,pk=None):
+        try:
+            try:
+                questionnaire = JobSpecificQuestionnaireSections.objects.select_related(
+                    'job_posting', 'job_posting__company'
+                ).get(id=pk)
+            except JobSpecificQuestionnaireSections.DoesNotExist:  # <- fixed model here
+                return Response(
+                    {'error': f"No questionnaire section was found with this id: {pk}"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+
+            is_allowed = self.get_queryset().filter(
+                id=questionnaire.id,
+                job_posting__company__in=companies
+            ).exists()
+
+            if not is_allowed:
+                return Response(
+                    {'error': "You don't have permission to update this questionnaire section."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            new_status = request.data.get('status')
+            if new_status:
+                if new_status not in ['DRAFT', 'PUBLISHED', 'ARCHIVED', 'CLOSED']:
+                    return Response(
+                        {'error':"Invalid status."},
+                        
+                    )
+            else:
+                return Response(
+                    {'error':"Status is required."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            old_status=questionnaire.status
+            questionnaire.status=new_status
+            questionnaire.save()
+            
+            # Log the update action
+            self.log_action(
+                request=request,
+                action='UPDATE',
+                model_name='JobSpecificQuestionnaireSections',
+                record_id=str(pk),
+                changes={
+                    'status': {'old': old_status, 'new': new_status},
+                },
+                operation='STATUS_UPDATE'
+            )
+            return Response({
+                'id':questionnaire.id,
+                'status':questionnaire.status,
+                'message': f'Questionnaire status updated to {new_status}'
+            },status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response(
+                {"error": "Error updating questionnaire response!"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=False,methods=['delete'])
+    def delete_questionnaire_section(self,request,pk=None):
+        """Delete a questionnaire (if not published)"""
+        try:
+            try:
+                questionnaire = JobSpecificQuestionnaireSections.objects.select_related(
+                    'job_posting', 'job_posting__company'
+                ).get(id=pk)
+            except JobSpecificQuestionnaireSections.DoesNotExist:  # <- fixed model here
+                return Response(
+                    {'error': f"No questionnaire section was found with this id: {pk}"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+
+            is_allowed = self.get_queryset().filter(
+                id=questionnaire.id,
+                job_posting__company__in=companies
+            ).exists()
+
+            if not is_allowed:
+                return Response(
+                    {'error': "You don't have permission to update this questionnaire section."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            if questionnaire.status=='PUBLISHED':
+                return Response(
+                    {'error':"Can not delete a published questionnaire section. Unpublish it to delete."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            questionnaire_data = JobSpecificQuestionnaireSectionsSerializer(questionnaire).data
+            
+            with transaction.atomic():
+                questionnaire.delete()
+                # TODO: Implement delete of Questions with questionnaire section
+                # Log the action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='JobSpecificQuestionnaireSections',
+                    record_id=str(pk),
+                    changes=questionnaire_data
+                )
+                return Response(
+                    {'message':"Questionnaire section deleted successfully."},
+                    status=status.HTTP_204_NO_CONTENT
+                )
+
+        except Exception as e:
+            return Response({
+                'error':"Error deleting questionnaire response"
+            },status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    
 
         
         
