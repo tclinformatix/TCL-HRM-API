@@ -18,7 +18,7 @@ def setup_employee_termination_schedule(termination_instance, termination_type='
         # Create crontab schedule for the last working day
         schedule, created = CrontabSchedule.objects.get_or_create(
             minute=59,
-            hour=13,  # Run at 11:59 PM on the last working day
+            hour=23,  # Run at 11:59 PM on the last working day
             day_of_week='*',
             day_of_month=termination_instance.last_working_day.day,
             month_of_year=termination_instance.last_working_day.month
