@@ -20,6 +20,7 @@ from .employee_resignation_viewset import EmployeeResignationViewset,CompanyTerm
 from core_hr.reports.employee_information_download_viewsets import EmployeeAllInformationDownloadViewSet
 from .employee_document_file_upload_viewset import EmployeeDocumentFileViewset
 from .views.employee_attendance_records import EmployeeAttendanceRecordViewset
+from .views.employee_newcomer_termination_count import EmployeeNewComerTerminationCountViewset
 # Create the URL patterns for each viewset
 
 # Employee Basic Information routes
@@ -206,6 +207,10 @@ employee_document_routes=[
     path('upload-documents/',EmployeeDocumentFileViewset.as_view({'post':'upload_documents'}),name='employee-upload-documents')
 ]
 
+employee_newcomer_routes=[
+    path('count/',EmployeeNewComerTerminationCountViewset.as_view({'get':'get_newcomer_termination_count'}),name='employee-newcomer-termination-count')
+]
+
 # Combine all routes under their respective paths
 urlpatterns = [
     path('external-scripts/', include(external_scripts_routes)),
@@ -228,6 +233,7 @@ urlpatterns = [
     path('employee-bulk-operations/',include(arg=bulk_employee_add_routes)),
     path('employee-document-uploads/',include(employee_document_routes)),
     path('employee-information-download/', include(employee_information_download_routes)),
-    path('employee-document-uploads/',include(employee_document_routes))
+    path('employee-document-uploads/',include(employee_document_routes)),
+    path('employee-newcomer/',include(employee_newcomer_routes))
     
 ]

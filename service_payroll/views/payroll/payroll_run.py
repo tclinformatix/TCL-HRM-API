@@ -1062,7 +1062,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 days_on_leave = record.days_on_leave or 0
                 
                 # Employee info
-                employee_name = f"{record.employee.employee_first_name or ''} {record.employee.employee_last_name or ''}".strip()
+                # employee_name = f"{record.employee.employee_first_name or ''} {record.employee.employee_last_name or ''}".strip()
 
                 try:
                     bank_info = record.employee.employeebankinformation
@@ -1074,7 +1074,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 row_data = {
                     'Employee ID': record.employee.employee_id,
-                    'Employee Name': employee_name,
+                    'Employee Name': record.employee.employee_full_name(),
                     'Company': record.employee.employee_company.name if record.employee.employee_company else '',
                     'Location': record.employee.employee_working_location.name if record.employee.employee_working_location else '',
                     'Department': record.employee.employee_department.name if record.employee.employee_department else '',

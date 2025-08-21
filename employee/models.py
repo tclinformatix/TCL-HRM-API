@@ -440,7 +440,7 @@ class EmployeeResignation(models.Model):
         ('other', 'Other'),
     )
     
-    employee = models.ForeignKey('EmployeeBasicInformation', on_delete=models.CASCADE)
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE)
     resignation_reason = models.CharField(max_length=30, choices=RESIGNATION_REASONS)
     reason_details = models.TextField(null=True, blank=True)
     
