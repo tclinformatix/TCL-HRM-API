@@ -618,8 +618,8 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 from service_payroll.models import PayrollRecord
                 payroll_records = PayrollRecord.objects.filter(
                     employee=employee,
-                    payment_date__gte=start_date,
-                    payment_date__lte=end_date,
+                    payroll_run__pay_period__start_date__gte=start_date,
+                    payroll_run__pay_period__end_date__lte=end_date,
                     is_paid=True
                 ).select_related('payroll_run')
                 
