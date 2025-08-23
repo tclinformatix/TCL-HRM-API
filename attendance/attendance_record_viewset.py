@@ -18,7 +18,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from django.http import HttpResponse
-import io
+import io,os
 from notification.service import notification_service
 from system_manager.utils import PrivateUserData
 
@@ -613,8 +613,13 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     serializer = self.get_serializer(attendance_record)
                     created_records.append(serializer.data)
 
+                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                        link = 'http://localhost:3000/dashboards/my-attendance-report'
+                    else:
+                        link = 'https://hrm.tclinformatix.com/dashboards/my-attendance-report'
+
                     notification = notification_service.create_notification(title=f"Attendance Submitted",description=f"Your attendance, for the date - {target_date}, has been created.",
-                                                                    link="",company=employee.employee_company)
+                                                                    link=link,company=employee.employee_company)
                     notification_service.send_to_user(notification,employee.employee_id)
                     
                 except EmployeeBasicInformation.DoesNotExist:
@@ -908,9 +913,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Serialize and return the updated record
             serializer = self.get_serializer(attendance_record)
-
+            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                link = 'http://localhost:3000/dashboards/my-attendance-report'
+            else:
+                link = 'https://hrm.tclinformatix.com/dashboards/my-attendance-report'
             notification = notification_service.create_notification(title=f"Attendance Updated",description=f"Your attendance, for the date - {target_date}, has been updated.",
-                                                                    link="",company=employee.employee_company)
+                                                                    link=link,company=employee.employee_company)
             notification_service.send_to_user(notification,employee.employee_id)
             
             return Response({
@@ -1011,10 +1019,13 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'notes': notes
                 }
             )
-            
+            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                link = 'http://localhost:3000/dashboards/my-attendance-report'
+            else:
+                link = 'https://hrm.tclinformatix.com/dashboards/my-attendance-report'
             serializer = self.get_serializer(attendance_record)
             notification = notification_service.create_notification(title=f"Attendance Status Updated",description=f"Your attendance status, for the date - {target_date}, has been updated from {original_status} to {new_status}",
-                                                                    link="",company=employee.employee_company)
+                                                                    link=link,company=employee.employee_company)
             notification_service.send_to_user(notification,attendance_record.employee.employee_id)
             return Response(serializer.data)
             
