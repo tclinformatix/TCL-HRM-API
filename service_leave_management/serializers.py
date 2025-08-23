@@ -134,7 +134,7 @@ class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
 class LeaveRequestDetailSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     leave_type = serializers.SerializerMethodField()
-    approvals = LeaveRequestApprovalSerializer(many=True, read_only=True)
+    approvals = serializers.SerializerMethodField()
     company_name = serializers.SerializerMethodField()
     department_name = serializers.SerializerMethodField()
     
@@ -159,6 +159,25 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
             return obj.employee.employee_department.name
         return None
 
+    def get_approvals(self, obj):
+        all_approvals = obj.approvals.all()
+        
+        dept_head_approvals = []
+        layer_approvals = []
+        
+        for approval in all_approvals:
+            if approval.signatory_layer == "Department Head":
+                dept_head_approvals.append(approval)
+            else:
+                layer_approvals.append(approval)
+        
+        # Sort layer approvals by signatory_layer (numeric)
+        layer_approvals.sort(key=lambda x: x.signatory_layer)
+        
+        # Combine: department head first, then ordered layers
+        ordered_approvals = dept_head_approvals + layer_approvals
+        
+        return LeaveRequestApprovalSerializer(ordered_approvals, many=True).data
 
 class EmployeeLeaveBalanceSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
