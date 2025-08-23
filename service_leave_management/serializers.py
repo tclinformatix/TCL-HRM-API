@@ -166,13 +166,13 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
         layer_approvals = []
         
         for approval in all_approvals:
-            if approval.signatory_layer == "Department Head":
+            if approval.department_lead:  # Check the actual model field
                 dept_head_approvals.append(approval)
             else:
                 layer_approvals.append(approval)
         
         # Sort layer approvals by signatory_layer (numeric)
-        layer_approvals.sort(key=lambda x: x.signatory_layer)
+        layer_approvals.sort(key=lambda x: x.signatory.signatory_layer if x.signatory else 0)
         
         # Combine: department head first, then ordered layers
         ordered_approvals = dept_head_approvals + layer_approvals
