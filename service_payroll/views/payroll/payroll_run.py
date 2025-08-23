@@ -4248,7 +4248,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'days_absent': record.days_absent,
                     'days_on_leave': record.days_on_leave,
                     'hr_signature': hr_designation.title if hr_designation else '',
-                    'hr_name': EmployeeBasicInformation.objects.filter(employee_designation=hr_designation).first(),
+                    'hr_name': EmployeeBasicInformation.objects.filter(employee_designation=hr_designation).first().employee_full_name(),
                 }
 
                 if file_format == 'pdf':
