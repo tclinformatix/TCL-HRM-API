@@ -79,7 +79,7 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty):
 
                 line_items.append({
                     'line_item_type': 'DEDUCTION',
-                    'description': f'Late Penalty: {late_days} late days → {penalty_days} day(s) × {payroll_settings.late_penalty_percentage}% deduction',
+                    'description': f'Salary Deduction for Late Days',
                     'amount': total_late_penalty,
                     'calculation_type': 'LATE_PENALTY'
                 })
