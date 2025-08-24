@@ -163,7 +163,7 @@ class PayrollUtils:
                         print("for salary type = monthly salary (fixed), but calculations are based on how many hours worked. If hours worked lower than overall total working hour in the month then penalised!")
                         print()
                         ground_truth_salary = Decimal(base_salary).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
-                        working_hours_per_month = Decimal(get_working_hours_per_month(employee.employee_company)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                        working_hours_per_month = Decimal(get_working_hours_per_month(employee.employee_company,payroll_run)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
                         monthly_salary = Decimal((ground_truth_salary/working_hours_per_month) * working_data['total_workhours']).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
                         if monthly_salary > ground_truth_salary:
                             monthly_salary = Decimal(base_salary)
