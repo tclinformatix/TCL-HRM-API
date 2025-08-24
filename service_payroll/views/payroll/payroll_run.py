@@ -3900,29 +3900,183 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         return response
 
     def _export_comparison_csv(self, data, filename_base):
-        """Export comparison as CSV (flattened data)"""
-        # For CSV, we'll create a comprehensive flat structure
-        export_data = []
+        """Export comparison as comprehensive CSV (all data flattened)"""
+        import zipfile
+        from io import BytesIO
         
-        # Add overview data
-        base_info = data['analysis_sheets']['overview_comparison']['base_run_info']
-        for comp_run in data['analysis_sheets']['overview_comparison']['comparison_runs_info']:
-            export_data.append({
-                'Analysis Type': 'Overview Comparison',
-                'Base Run Name': base_info['name'],
-                'Comparison Run Name': comp_run['name'],
-                'Employee Count Change': comp_run['changes_from_base']['employee_count_change'],
-                'Gross Salary Change': comp_run['changes_from_base']['gross_salary_change'],
-                'Net Salary Change': comp_run['changes_from_base']['net_salary_change'],
-                'New Employees': comp_run['changes_from_base']['new_employees'],
-                'Departed Employees': comp_run['changes_from_base']['departed_employees']
+        # Create ZIP file with multiple CSV files to match Excel sheets
+        zip_buffer = BytesIO()
+        
+        with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
+            
+            # CSV 1: Overview Comparison
+            overview_data = []
+            base_info = data['analysis_sheets']['overview_comparison']['base_run_info']
+            overview_data.append({
+                'Run Type': 'Base Run',
+                'Run ID': base_info['id'],
+                'Run Name': base_info['name'],
+                'Pay Period': base_info['pay_period'],
+                'Status': base_info['status'],
+                'Total Employees': base_info['totals']['total_employees'],
+                'Total Gross Salary': base_info['totals']['total_gross_salary'],
+                'Total Net Salary': base_info['totals']['total_net_salary']
             })
+            
+            for comp_run in data['analysis_sheets']['overview_comparison']['comparison_runs_info']:
+                overview_data.append({
+                    'Run Type': 'Comparison Run',
+                    'Run ID': comp_run['id'],
+                    'Run Name': comp_run['name'],
+                    'Pay Period': comp_run['pay_period'],
+                    'Status': comp_run['status'],
+                    'Total Employees': comp_run['totals']['total_employees'],
+                    'Total Gross Salary': comp_run['totals']['total_gross_salary'],
+                    'Total Net Salary': comp_run['totals']['total_net_salary'],
+                    'Employee Count Change': comp_run['changes_from_base']['employee_count_change'],
+                    'Gross Salary Change': comp_run['changes_from_base']['gross_salary_change'],
+                    'Net Salary Change': comp_run['changes_from_base']['net_salary_change'],
+                    'New Employees': comp_run['changes_from_base']['new_employees'],
+                    'Departed Employees': comp_run['changes_from_base']['departed_employees']
+                })
+            
+            df_overview = pd.DataFrame(overview_data)
+            csv_buffer = io.StringIO()
+            df_overview.to_csv(csv_buffer, index=False)
+            zip_file.writestr(f"{filename_base}_overview_comparison.csv", csv_buffer.getvalue())
+            
+            # CSV 2: Employee Movements
+            movements_data = []
+            
+            # New joinings
+            for emp in data['analysis_sheets']['employee_movements']['new_joinings']:
+                movements_data.append({
+                    'Movement Type': 'New Joining',
+                    'Employee ID': emp['employee_id'],
+                    'Employee Name': emp['employee_name'],
+                    'Bank Name': emp['bank_name'],
+                    'Account Number': emp['account_number'],
+                    'Department': emp['department'],
+                    'Designation': emp['designation'],
+                    'Location': emp['location'],
+                    'Gross Salary': emp['latest_salary_info']['gross_salary'],
+                    'Net Salary': emp['latest_salary_info']['net_salary']
+                })
+            
+            # Departures
+            for emp in data['analysis_sheets']['employee_movements']['departures']:
+                movements_data.append({
+                    'Movement Type': 'Departure',
+                    'Employee ID': emp['employee_id'],
+                    'Employee Name': emp['employee_name'],
+                    'Bank Name': emp['bank_name'],
+                    'Account Number': emp['account_number'],
+                    'Department': emp['department'],
+                    'Designation': emp['designation'],
+                    'Location': emp['location'],
+                    'Gross Salary': emp['last_salary_info']['gross_salary'],
+                    'Net Salary': emp['last_salary_info']['net_salary']
+                })
+            
+            if movements_data:
+                df_movements = pd.DataFrame(movements_data)
+                csv_buffer = io.StringIO()
+                df_movements.to_csv(csv_buffer, index=False)
+                zip_file.writestr(f"{filename_base}_employee_movements.csv", csv_buffer.getvalue())
+            
+            # CSV 3: Salary Changes
+            salary_changes_data = []
+            for emp in data['analysis_sheets']['salary_changes']['detailed_changes']:
+                for change in emp['comparison_changes']:
+                    salary_changes_data.append({
+                        'Employee ID': emp['employee_id'],
+                        'Employee Name': emp['employee_name'],
+                        'Department': emp['department'],
+                        'Designation': emp['designation'],
+                        'Comparison Run': change['run_name'],
+                        'Base Net Salary': emp['base_salary_info']['net_salary'],
+                        'New Net Salary': change['new_salary_info']['net_salary'],
+                        'Salary Change': change['salary_change'],
+                        'Percentage Change': change['percentage_change']
+                    })
+            
+            if salary_changes_data:
+                df_salary_changes = pd.DataFrame(salary_changes_data)
+                csv_buffer = io.StringIO()
+                df_salary_changes.to_csv(csv_buffer, index=False)
+                zip_file.writestr(f"{filename_base}_salary_changes.csv", csv_buffer.getvalue())
+            
+            # CSV 4: Cost Analysis
+            cost_data = []
+            base_costs = data['analysis_sheets']['cost_analysis']['base_costs']
+            cost_data.append({
+                'Run Type': 'Base Run',
+                'Total Employees': base_costs['total_employees'],
+                'Total Gross Salary': base_costs['total_gross_salary'],
+                'Total Net Salary': base_costs['total_net_salary'],
+                'Total Deductions': base_costs['total_deductions'],
+                'Total Tax Deductions': base_costs['total_tax_deductions'],
+                'Total Allowances': base_costs['total_allowances'],
+                'Total Bonuses': base_costs['total_bonuses']
+            })
+            
+            for comp_cost in data['analysis_sheets']['cost_analysis']['comparison_costs']:
+                cost_data.append({
+                    'Run Type': 'Comparison Run',
+                    'Run Name': comp_cost['run_name'],
+                    'Total Employees': comp_cost['costs']['total_employees'],
+                    'Total Gross Salary': comp_cost['costs']['total_gross_salary'],
+                    'Total Net Salary': comp_cost['costs']['total_net_salary'],
+                    'Total Deductions': comp_cost['costs']['total_deductions'],
+                    'Total Tax Deductions': comp_cost['costs']['total_tax_deductions'],
+                    'Total Allowances': comp_cost['costs']['total_allowances'],
+                    'Total Bonuses': comp_cost['costs']['total_bonuses'],
+                    'Gross Salary Change': comp_cost['cost_changes']['gross_salary_change'],
+                    'Net Salary Change': comp_cost['cost_changes']['net_salary_change'],
+                    'Deduction Change': comp_cost['cost_changes']['deduction_change'],
+                    'Tax Change': comp_cost['cost_changes']['tax_change']
+                })
+            
+            df_costs = pd.DataFrame(cost_data)
+            csv_buffer = io.StringIO()
+            df_costs.to_csv(csv_buffer, index=False)
+            zip_file.writestr(f"{filename_base}_cost_analysis.csv", csv_buffer.getvalue())
+            
+            # CSV 5: Department Analysis (if available)
+            if 'department_analysis' in data['analysis_sheets']:
+                dept_data = []
+                for dept in data['analysis_sheets']['department_analysis']['departments']:
+                    base_metrics = dept['base_metrics']
+                    dept_row = {
+                        'Department': dept['department_name'],
+                        'Base Employee Count': base_metrics['employee_count'],
+                        'Base Total Gross': base_metrics['total_gross_salary'],
+                        'Base Average Gross': base_metrics['average_gross_salary']
+                    }
+                    
+                    # Add comparison metrics
+                    for comp_metric in dept['comparison_metrics']:
+                        prefix = f"{comp_metric['run_name']}_"
+                        dept_row.update({
+                            f"{prefix}Employee Count": comp_metric['employee_count'],
+                            f"{prefix}Total Gross": comp_metric['total_gross_salary'],
+                            f"{prefix}Average Gross": comp_metric['average_gross_salary'],
+                            f"{prefix}Count Change": comp_metric['changes_from_base']['employee_count_change'],
+                            f"{prefix}Gross Change": comp_metric['changes_from_base']['total_gross_change']
+                        })
+                    
+                    dept_data.append(dept_row)
+                
+                if dept_data:
+                    df_dept = pd.DataFrame(dept_data)
+                    csv_buffer = io.StringIO()
+                    df_dept.to_csv(csv_buffer, index=False)
+                    zip_file.writestr(f"{filename_base}_department_analysis.csv", csv_buffer.getvalue())
         
-        df = pd.DataFrame(export_data)
+        zip_buffer.seek(0)
         
-        response = HttpResponse(content_type='text/csv')
-        response['Content-Disposition'] = f'attachment; filename="{filename_base}.csv"'
-        df.to_csv(response, index=False)
+        response = HttpResponse(zip_buffer.getvalue(), content_type='application/zip')
+        response['Content-Disposition'] = f'attachment; filename="{filename_base}.zip"'
         
         return response
 
