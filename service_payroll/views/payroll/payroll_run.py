@@ -2936,7 +2936,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     elif isinstance(value, (int, float)):
                         if col in ['Gross Salary', 'Total Deductions', 'Net Salary', 'Base Salary', 
                                 'Total Allowances', 'Total Bonuses', 'Tax Deductions']:
-                            row_data.append(f"${value:,.0f}" if value != 0 else '$0')
+                            row_data.append(f"৳{value:,.0f}" if value != 0 else '৳0')
                         elif col in ['Days Worked', 'Days Absent', 'Days on Leave', 'Total Working Days']:
                             row_data.append(f"{int(value)}" if value == int(value) else f"{value:.1f}")
                         else:
@@ -2962,17 +2962,17 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     elif col == 'Employee Name':
                         totals_row.append(f"({totals_data.get('total_employees', 0)} employees)")
                     elif col == 'Gross Salary':
-                        totals_row.append(f"${totals_data.get('total_gross_salary', 0):,.0f}")
+                        totals_row.append(f"৳{totals_data.get('total_gross_salary', 0):,.0f}")
                     elif col == 'Net Salary':
-                        totals_row.append(f"${totals_data.get('total_net_salary', 0):,.0f}")
+                        totals_row.append(f"৳{totals_data.get('total_net_salary', 0):,.0f}")
                     elif col == 'Total Deductions':
-                        totals_row.append(f"${totals_data.get('total_deductions_without_tax', 0):,.0f}")
+                        totals_row.append(f"৳{totals_data.get('total_deductions_without_tax', 0):,.0f}")
                     elif col == 'Tax Deductions':
-                        totals_row.append(f"${totals_data.get('total_tax_deductions', 0):,.0f}")
+                        totals_row.append(f"৳{totals_data.get('total_tax_deductions', 0):,.0f}")
                     elif col == 'Total Allowances':
-                        totals_row.append(f"${totals_data.get('total_allowances', 0):,.0f}")
+                        totals_row.append(f"৳{totals_data.get('total_allowances', 0):,.0f}")
                     elif col == 'Total Bonuses':
-                        totals_row.append(f"${totals_data.get('total_bonuses', 0):,.0f}")
+                        totals_row.append(f"৳{totals_data.get('total_bonuses', 0):,.0f}")
                     else:
                         totals_row.append('')
                 
