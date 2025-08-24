@@ -3,7 +3,7 @@ from django.utils import timezone
 from django.db.models import Q
 from service_payroll.models import TaxBracket,PayrollSettings
 from business_company.models import Company
-from employee.models import CompanyTermination
+from employee.models import CompanyTermination,EmployeePersonalInformation
 from datetime import date
 from dateutil.relativedelta import relativedelta
 
@@ -205,7 +205,7 @@ class TaxCalculationService:
         }
 
     @staticmethod
-    def calculate_progressive_tax(net_amount, company):
+    def calculate_progressive_tax(employee,net_amount, company):
         bracket_breakdown = []
 
         try:
@@ -216,8 +216,9 @@ class TaxCalculationService:
                 'total_tax': Decimal('0.00'),
                 'bracket_breakdown': bracket_breakdown
             }
-
-        tax_brackets = TaxBracket.objects.filter(company=company).order_by('min_amount')
+        
+        gender = EmployeePersonalInformation.objects.get(employee=employee).employee_gender
+        tax_brackets = TaxBracket.objects.filter(company=company, gender=gender).order_by('min_amount')
         total_tax = Decimal('0.00')
         remaining_amount = Decimal(str(net_amount))
         processed_amount = Decimal('0.00')  # Track how much we've processed

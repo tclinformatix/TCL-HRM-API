@@ -58,7 +58,7 @@ class TaxBracketViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
 
             # Order by company and min_amount
-            queryset = queryset.order_by('company__name', 'min_amount')
+            queryset = queryset.order_by('company__name', 'min_amount','gender')
 
             serializer = TaxBracketListSerializer(queryset, many=True)
 

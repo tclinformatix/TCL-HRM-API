@@ -525,7 +525,7 @@ class TaxBracket(models.Model):
     """Tax brackets for progressive tax calculation"""
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='tax_brackets')
     bracket_name = models.CharField(max_length=100, help_text="e.g., 'Standard Tax Bracket 2025'")
-    
+    gender = models.CharField(max_length=50, choices=[('male', 'Male'), ('female', 'Female'), ('other', 'Other'),('prefer_not_to_say', 'Prefer Not to Say')], default = 'male')
     min_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
     max_amount = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True, 
                                    help_text="Leave blank for highest bracket")

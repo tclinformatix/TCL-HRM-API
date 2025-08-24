@@ -735,7 +735,7 @@ class PayrollUtils:
         print()
         
         print("progressive tax calcution begins")
-        progressive_tax_calculations = TaxCalculationService.calculate_progressive_tax(annual_net_salary, payroll_run.company)
+        progressive_tax_calculations = TaxCalculationService.calculate_progressive_tax(employee,annual_net_salary, payroll_run.company)
         total_tax = progressive_tax_calculations.get('total_tax', Decimal('0.00'))
         bracket_breakdowns = progressive_tax_calculations.get('bracket_breakdown',[])
         line_items.append({
