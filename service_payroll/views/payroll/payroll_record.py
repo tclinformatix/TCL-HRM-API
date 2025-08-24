@@ -13,6 +13,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from decimal import InvalidOperation
 import pandas as pd
 from .payroll_run import PayrollRunViewSet
+from attendance.models import AttendanceRecord
 
 class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -103,6 +104,20 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
                     old_data = PayrollRecordSerializer(payroll_record).data
 
+                    # Check if attendance fields are being updated
+                    attendance_fields = [
+                        'days_worked', 'days_absent', 'days_on_leave', 
+                        'total_working_days', 'total_days_in_the_month'
+                    ]
+                    attendance_fields_updated = any(field in record_data for field in attendance_fields)
+
+                    # Store old attendance values if attendance is being updated
+                    old_attendance_data = {}
+                    if attendance_fields_updated:
+                        for field in attendance_fields:
+                            old_attendance_data[field] = getattr(payroll_record, field, 0)
+                        old_attendance_data['salary_for_this_month'] = payroll_record.salary_for_this_month
+
                     serializer = PayrollRecordSerializer(
                         payroll_record,
                         data=record_data,
@@ -116,10 +131,45 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         })
 
                     updated_record = serializer.save()
+
+                    # If attendance fields were updated, recalculate salary
+                    if attendance_fields_updated:
+                        salary_recalc_result = self._recalculate_salary_based_on_attendance(updated_record)
+                        if salary_recalc_result['success']:
+                            # Save the record again with the updated salary
+                            updated_record.calculate_gross_salary()
+                            updated_record.calculate_net_salary()
+                            updated_record.save()
+                            
+                            # Log salary recalculation details
+                            print(f"Salary recalculated for employee {updated_record.employee.employee_id}: "
+                                f"{salary_recalc_result['old_salary']} -> {salary_recalc_result['new_salary']}")
+                        else:
+                            # Log the error but don't fail the entire operation
+                            print(f"Warning: Could not recalculate salary for employee {updated_record.employee.employee_id}: "
+                                f"{salary_recalc_result.get('error', 'Unknown error')}")
+
+                    # Recalculate payroll run totals
                     self._recalculate_payroll_run_totals(updated_record.payroll_run)
 
                     new_data = PayrollRecordSerializer(updated_record).data
                     changes = self._get_changes(old_data, new_data)
+
+                    # Add salary recalculation info to changes if applicable
+                    if attendance_fields_updated and salary_recalc_result.get('success'):
+                        changes['salary_recalculation'] = {
+                            'old_salary_for_month': float(salary_recalc_result['old_salary']) if salary_recalc_result['old_salary'] else 0,
+                            'new_salary_for_month': float(salary_recalc_result['new_salary']),
+                            'attendance_deductions': float(salary_recalc_result['deductions']),
+                            'attendance_changes': {
+                                field: {
+                                    'old': old_attendance_data.get(field, 0),
+                                    'new': getattr(updated_record, field, 0)
+                                }
+                                for field in attendance_fields
+                                if field in record_data
+                            }
+                        }
 
                     self.log_action(
                         request=request,
@@ -235,6 +285,10 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         updated_fields = []
                         
                         # Process only allowed columns
+                        attendance_fields_updated = False
+                        attendance_field_names = ['Days Worked', 'Days Absent', 'Days on Leave', 'Total Working Days', 'Total Days in Month']
+
+                        # Process only allowed columns
                         for excel_column, model_field in allowed_columns.items():
                             if excel_column in df.columns and pd.notna(row[excel_column]):
                                 try:
@@ -246,7 +300,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                     new_value = row[excel_column]
                                     
                                     if model_field == 'payment_date':
-                                        # Handle date field
+                                        # Handle date field (existing code)
                                         if pd.notna(new_value):
                                             if isinstance(new_value, str):
                                                 try:
@@ -285,6 +339,10 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                             'old_value': float(old_value) if isinstance(old_value, Decimal) else old_value,
                                             'new_value': float(new_value) if isinstance(new_value, Decimal) else new_value
                                         })
+                                        
+                                        # Check if this is an attendance field
+                                        if excel_column in attendance_field_names:
+                                            attendance_fields_updated = True
                                 
                                 except Exception as e:
                                     results['errors'].append(f"Row {index + 2}: Error updating {excel_column} for employee {employee_id}: {str(e)}")
@@ -293,6 +351,25 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         # Only save if there were actual changes
                         if updated_fields:
                             try:
+                                # If attendance was updated, recalculate salary first
+                                if attendance_fields_updated:
+                                    salary_recalc_result = self._recalculate_salary_based_on_attendance(payroll_record)
+                                    if salary_recalc_result['success']:
+                                        # Add salary recalculation info to updated fields for logging
+                                        updated_fields.append({
+                                            'field': 'Salary for This Month (Recalculated)',
+                                            'old_value': float(salary_recalc_result['old_salary']) if salary_recalc_result['old_salary'] else 0,
+                                            'new_value': float(salary_recalc_result['new_salary'])
+                                        })
+                                        updated_fields.append({
+                                            'field': 'Attendance Deductions',
+                                            'old_value': 'N/A',
+                                            'new_value': float(salary_recalc_result['deductions'])
+                                        })
+                                    else:
+                                        results['errors'].append(f"Row {index + 2}: Error recalculating salary for employee {employee_id}: {salary_recalc_result.get('error', 'Unknown error')}")
+                                        continue
+                                
                                 # Validate the record before saving
                                 payroll_record.full_clean()
                                 
@@ -394,6 +471,49 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         payroll_run.total_deductions = sum(record.total_deductions for record in records)
         payroll_run.total_net_pay = sum(record.net_salary for record in records)
         payroll_run.save()
+
+    def _recalculate_salary_based_on_attendance(self, payroll_record):
+
+        try:
+            from service_payroll.utils.utils_workhours import get_employee_salary_for_the_month
+            from service_payroll.models import PayrollSettings
+            
+            employee = payroll_record.employee
+            payroll_settings = PayrollSettings.objects.get(company=employee.employee_company)
+
+            pay_period = payroll_record.payroll_run.pay_period
+
+            # Create working data from payroll record
+            working_data = {
+                'total_working_days': payroll_record.total_working_days or 0,
+                'total_days_in_the_month': payroll_record.total_days_in_the_month or 0,
+                'days_worked': payroll_record.days_worked or 0,
+                'days_absent': payroll_record.days_absent or 0,
+                'days_on_leave': payroll_record.days_on_leave or 0,
+                'days_late': AttendanceRecord.objects.filter(employee=employee,date__range=[pay_period.start_date, pay_period.end_date],status='late').count(),
+                'total_overtime_hours': payroll_record.overtime_hours or Decimal('0.00'),
+            }
+            
+            # Recalculate monthly salary based on updated attendance
+            monthly_salary_data = get_employee_salary_for_the_month(
+                employee, working_data, payroll_settings.allow_late_penalty
+            )
+            
+            # Update the salary_for_this_month field
+            old_salary = payroll_record.salary_for_this_month
+            payroll_record.salary_for_this_month = monthly_salary_data['salary_for_the_month']
+            
+            
+            return {
+                'success': True,
+                'old_salary': old_salary,
+                'new_salary': payroll_record.salary_for_this_month,
+                'deductions': monthly_salary_data['line_items']['total_salary_deduction_due_to_late_and_absent']
+            }
+            
+        except Exception as e:
+            print(f"Error recalculating salary based on attendance: {str(e)}")
+            return {'success': False, 'error': str(e)}
 
     @action(detail=False,methods=['get'])
     def export_template(self, request):
