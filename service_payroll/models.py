@@ -971,8 +971,9 @@ class PayrollRecord(models.Model):
 
     def calculate_gross_salary(self):
         """Calculate gross salary from components"""
+        base_amount = self.salary_for_this_month or self.base_salary
         self.gross_salary = (
-            self.base_salary + 
+            base_amount + 
             self.total_allowances + 
             self.total_overtime + 
             self.total_bonuses
