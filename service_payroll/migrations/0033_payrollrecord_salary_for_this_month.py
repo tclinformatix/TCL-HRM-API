@@ -6,13 +6,14 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('service_payroll', '0032_payrollsettings_allow_late_penalty'),
+        ("service_payroll", "0032_payrollsettings_allow_late_penalty"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='payrollrecord',
-            name='salary_for_this_month',
+            model_name="payrollrecord",
+            name="salary_for_this_month",
             field=models.DecimalField(decimal_places=2, default=0, max_digits=15),
         ),
     ]
+
