@@ -2430,10 +2430,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Employee information
                 employee_name = f"{record.employee.employee_first_name or ''} {record.employee.employee_last_name or ''}".strip()
+
+                try:
+                    bank_info = record.employee.employeebankinformation
+                    bank_name = bank_info.bank_name or "Not Available"
+                    account_number = bank_info.account_number or "Not Available"
+                except:
+                    bank_name = "Not Available"
+                    account_number = "Not Available"
                 
                 employee_tax_record = {
                     'employee_id': record.employee.employee_id,
                     'employee_name': employee_name,
+                    'bank_name': bank_name, 
+                    'account_number': account_number,
                     'department': {
                         'id': record.employee.employee_department.id if record.employee.employee_department else None,
                         'name': record.employee.employee_department.name if record.employee.employee_department else ''
