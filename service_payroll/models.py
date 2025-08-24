@@ -77,8 +77,9 @@ class PayrollSettings(models.Model):
     round_to_nearest_cent = models.BooleanField(default=True)
 
     allow_late_penalty = models.BooleanField(default=False)
-    late_days_threshold = models.IntegerField(default=3, validators=[MinValueValidator(1)], help_text="Number of late days that trigger 1 day salary deduction")
-    late_penalty_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=80.00,validators=[MinValueValidator(0), MaxValueValidator(100)],help_text="Percentage of daily salary to deduct for late penalty")
+    late_days_amount = models.DecimalField(max_digits=10, decimal_places=2, default=1,validators=[MinValueValidator(1)])
+    late_days_threshold = models.IntegerField(default=3, validators=[MinValueValidator(1)])
+    late_penalty_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=80.00,validators=[MinValueValidator(0), MaxValueValidator(100)])
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
