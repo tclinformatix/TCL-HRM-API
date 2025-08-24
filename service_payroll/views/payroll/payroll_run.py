@@ -1551,14 +1551,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'total_bonuses': float(summary_totals['total_bonuses']),
                 'total_overtime': float(summary_totals['total_overtime']),
                 'total_deductions': float(summary_totals['total_deductions']),
-                'total_tax_deducted': float(summary_totals['total_tax_deducted']),
+                'total_tax_deductions': float(summary_totals['total_tax_deducted']),
                 'total_loan_deductions': float(summary_totals['total_loan_deductions']),
                 'total_advance_deductions': float(summary_totals['total_advance_deductions']),
-                'total_net_payable': float(summary_totals['total_net_payable']),
+                'total_net_salary': float(summary_totals['total_net_payable']),
                 'total_days_worked': summary_totals['total_days_worked'],
                 'total_days_absent': summary_totals['total_days_absent'],
                 'total_days_on_leave': summary_totals['total_days_on_leave'],
                 'total_overtime_hours': float(summary_totals['total_overtime_hours']),
+                'total_deductions_without_tax': float(summary_totals['total_deductions']),
+                'total_overtime_amount': float(summary_totals['total_overtime']), 
             }
             
             # Get additional metadata
