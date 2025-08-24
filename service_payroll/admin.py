@@ -1276,6 +1276,7 @@ class TaxBracketAdmin(admin.ModelAdmin):
     list_display = [
         'bracket_name',
         'company_link',
+        'gender',
         'amount_range_display',
         'tax_rate_display',
         'effective_period_display',
