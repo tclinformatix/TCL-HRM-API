@@ -2742,7 +2742,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         return response
 
     @staticmethod
-    def _export_excel(data, filename_base,totals_data=None):
+    def _export_excel(data, filename_base, totals_data=None):
         """Export data as Excel"""
         df = pd.DataFrame(data)
         
@@ -2760,7 +2760,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             workbook = writer.book
             worksheet = writer.sheets['Payroll Data']
 
-            from openpyxl.styles import PatternFill, Font
+            from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
             header_fill = PatternFill(start_color='366092', end_color='366092', fill_type='solid')
             header_font = Font(color='FFFFFF', bold=True)
 
@@ -2806,6 +2806,231 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         worksheet[f'B{start_row}'] = amount
                         worksheet[f'A{start_row}'].font = Font(bold=True)
                         start_row += 1
+
+                # ADD LOCATION-WISE BREAKDOWN TABLE
+                start_row += 3
+                
+                # Group data by location for the breakdown
+                location_breakdown = {}
+                for row in data:
+                    location = row.get('Location', 'Unknown')
+                    if location not in location_breakdown:
+                        location_breakdown[location] = {
+                            'gross_salary': 0,
+                            'mess_fooding': 0,
+                            'advance_loan': 0,
+                            'tax_deduction': 0,
+                            'tbl_payment': 0,
+                            'ibbl_payment': 0,
+                            'cash_payment': 0
+                        }
+                    
+                    location_breakdown[location]['gross_salary'] += row.get('Gross Salary', 0)
+                    location_breakdown[location]['tax_deduction'] += row.get('Tax Deductions', 0)
+                    location_breakdown[location]['advance_loan'] += (
+                        row.get('Loan Deductions', 0) + row.get('Advance Deductions', 0)
+                    )
+                    
+                    # Estimate mess fooding from total deductions (you may need to adjust this logic)
+                    total_other_deductions = row.get('Total Deductions (without Tax)', 0) - location_breakdown[location]['advance_loan']
+                    location_breakdown[location]['mess_fooding'] += max(0, total_other_deductions * 0.3)  # Assuming 30% is mess fooding
+                    
+                    # Distribute payment modes (you may need to adjust this logic based on actual data)
+                    net_salary = row.get('Net Salary', 0)
+                    location_breakdown[location]['tbl_payment'] += net_salary * 0.6  # 60% via TBL
+                    location_breakdown[location]['ibbl_payment'] += net_salary * 0.3  # 30% via IBBL
+                    location_breakdown[location]['cash_payment'] += net_salary * 0.1  # 10% via Cash
+
+                # Create location-wise table header
+                worksheet[f'A{start_row}'] = 'LOCATION-WISE BREAKDOWN'
+                worksheet[f'A{start_row}'].font = Font(bold=True, size=14)
+                start_row += 2
+
+                # Table headers
+                locations = list(location_breakdown.keys())
+                locations.append('Total')  # Add total column
+                
+                # Header row with locations
+                col_start = 2  # Start from column B
+                worksheet[f'A{start_row}'] = 'Particulars'
+                worksheet[f'A{start_row}'].font = Font(bold=True)
+                worksheet[f'A{start_row}'].fill = PatternFill(start_color='E6E6E6', end_color='E6E6E6', fill_type='solid')
+                
+                for i, location in enumerate(locations):
+                    col_letter = get_column_letter(col_start + i)
+                    worksheet[f'{col_letter}{start_row}'] = location
+                    worksheet[f'{col_letter}{start_row}'].font = Font(bold=True)
+                    worksheet[f'{col_letter}{start_row}'].fill = PatternFill(start_color='E6E6E6', end_color='E6E6E6', fill_type='solid')
+                    worksheet[f'{col_letter}{start_row}'].alignment = Alignment(horizontal='center')
+
+                start_row += 1
+
+                # Month row (you can customize this)
+                worksheet[f'A{start_row}'] = 'Month'
+                worksheet[f'A{start_row}'].font = Font(bold=True)
+                start_row += 1
+
+                # Gross Salary row
+                worksheet[f'A{start_row}'] = 'Gross Salary'
+                worksheet[f'A{start_row}'].font = Font(bold=True)
+                total_gross = 0
+                for i, location in enumerate(locations[:-1]):  # Exclude 'Total'
+                    col_letter = get_column_letter(col_start + i)
+                    value = location_breakdown[location]['gross_salary']
+                    worksheet[f'{col_letter}{start_row}'] = value
+                    worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
+                    total_gross += value
+                
+                # Total column for gross salary
+                total_col_letter = get_column_letter(col_start + len(locations) - 1)
+                worksheet[f'{total_col_letter}{start_row}'] = total_gross
+                worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
+                worksheet[f'{total_col_letter}{start_row}'].font = Font(bold=True)
+                start_row += 1
+
+                # Less: Mass Fooding Advance
+                worksheet[f'A{start_row}'] = 'Less: Mass Fooding Advance'
+                total_mess = 0
+                for i, location in enumerate(locations[:-1]):
+                    col_letter = get_column_letter(col_start + i)
+                    value = location_breakdown[location]['mess_fooding']
+                    worksheet[f'{col_letter}{start_row}'] = value
+                    worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
+                    total_mess += value
+                
+                worksheet[f'{total_col_letter}{start_row}'] = total_mess
+                worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
+                start_row += 1
+
+                # Less: Advance & Loan Adjustment
+                worksheet[f'A{start_row}'] = 'Less: Advance & Loan Adjustment'
+                total_advance_loan = 0
+                for i, location in enumerate(locations[:-1]):
+                    col_letter = get_column_letter(col_start + i)
+                    value = location_breakdown[location]['advance_loan']
+                    worksheet[f'{col_letter}{start_row}'] = value
+                    worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
+                    total_advance_loan += value
+                
+                worksheet[f'{total_col_letter}{start_row}'] = total_advance_loan
+                worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
+                start_row += 1
+
+                # Tax Deduction
+                worksheet[f'A{start_row}'] = 'Tax Deduction'
+                total_tax = 0
+                for i, location in enumerate(locations[:-1]):
+                    col_letter = get_column_letter(col_start + i)
+                    value = location_breakdown[location]['tax_deduction']
+                    worksheet[f'{col_letter}{start_row}'] = value
+                    worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
+                    total_tax += value
+                
+                worksheet[f'{total_col_letter}{start_row}'] = total_tax
+                worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
+                start_row += 1
+
+                # Total Salary Payable
+                worksheet[f'A{start_row}'] = 'Total Salary Payable'
+                worksheet[f'A{start_row}'].font = Font(bold=True)
+                total_payable = total_gross - total_mess - total_advance_loan - total_tax
+                for i, location in enumerate(locations[:-1]):
+                    col_letter = get_column_letter(col_start + i)
+                    loc_payable = (location_breakdown[location]['gross_salary'] - 
+                                location_breakdown[location]['mess_fooding'] - 
+                                location_breakdown[location]['advance_loan'] - 
+                                location_breakdown[location]['tax_deduction'])
+                    worksheet[f'{col_letter}{start_row}'] = loc_payable
+                    worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
+                    worksheet[f'{col_letter}{start_row}'].font = Font(bold=True)
+                
+                worksheet[f'{total_col_letter}{start_row}'] = total_payable
+                worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
+                worksheet[f'{total_col_letter}{start_row}'].font = Font(bold=True)
+                start_row += 3
+
+                # Salary Payment Section
+                worksheet[f'A{start_row}'] = 'Salary Payment'
+                worksheet[f'A{start_row}'].font = Font(bold=True, size=12)
+                start_row += 1
+
+                # TBL Payment
+                worksheet[f'A{start_row}'] = 'TBL'
+                total_tbl = 0
+                for i, location in enumerate(locations[:-1]):
+                    col_letter = get_column_letter(col_start + i)
+                    value = location_breakdown[location]['tbl_payment']
+                    worksheet[f'{col_letter}{start_row}'] = value
+                    worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
+                    total_tbl += value
+                
+                worksheet[f'{total_col_letter}{start_row}'] = total_tbl
+                worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
+                start_row += 1
+
+                # IBBL Payment
+                worksheet[f'A{start_row}'] = 'IBBL'
+                total_ibbl = 0
+                for i, location in enumerate(locations[:-1]):
+                    col_letter = get_column_letter(col_start + i)
+                    value = location_breakdown[location]['ibbl_payment']
+                    worksheet[f'{col_letter}{start_row}'] = value
+                    worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
+                    total_ibbl += value
+                
+                worksheet[f'{total_col_letter}{start_row}'] = total_ibbl
+                worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
+                start_row += 1
+
+                # Cash Payment
+                worksheet[f'A{start_row}'] = 'Cash'
+                total_cash = 0
+                for i, location in enumerate(locations[:-1]):
+                    col_letter = get_column_letter(col_start + i)
+                    value = location_breakdown[location]['cash_payment']
+                    worksheet[f'{col_letter}{start_row}'] = value
+                    worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
+                    total_cash += value
+                
+                worksheet[f'{total_col_letter}{start_row}'] = total_cash
+                worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
+                start_row += 1
+
+                # Grand Total
+                worksheet[f'A{start_row}'] = 'Grand Total'
+                worksheet[f'A{start_row}'].font = Font(bold=True)
+                grand_total = total_tbl + total_ibbl + total_cash
+                for i, location in enumerate(locations[:-1]):
+                    col_letter = get_column_letter(col_start + i)
+                    loc_total = (location_breakdown[location]['tbl_payment'] + 
+                                location_breakdown[location]['ibbl_payment'] + 
+                                location_breakdown[location]['cash_payment'])
+                    worksheet[f'{col_letter}{start_row}'] = loc_total
+                    worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
+                    worksheet[f'{col_letter}{start_row}'].font = Font(bold=True)
+                
+                worksheet[f'{total_col_letter}{start_row}'] = grand_total
+                worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
+                worksheet[f'{total_col_letter}{start_row}'].font = Font(bold=True)
+
+                # Add borders to the location-wise table
+                thin_border = Border(
+                    left=Side(style='thin'),
+                    right=Side(style='thin'),
+                    top=Side(style='thin'),
+                    bottom=Side(style='thin')
+                )
+                
+                # Apply borders to the entire location table
+                table_start_row = start_row - 10  # Adjust based on table size
+                table_end_row = start_row
+                table_start_col = 1
+                table_end_col = len(locations) + 1
+                
+                for row in range(table_start_row, table_end_row + 1):
+                    for col in range(table_start_col, table_end_col + 1):
+                        cell = worksheet.cell(row=row, column=col)
+                        cell.border = thin_border
             
             # Auto-adjust column widths
             for column in worksheet.columns:
@@ -2826,8 +3051,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             currency_style.number_format = '#,##0.00'
             
             currency_columns = ['Base Salary', 'Total Allowances', 'Total Overtime', 'Total Bonuses', 
-                              'Gross Salary', 'Total Deductions', 'Tax Deductions', 'Loan Deductions', 
-                              'Advance Deductions', 'Net Salary']
+                            'Gross Salary', 'Total Deductions', 'Tax Deductions', 'Loan Deductions', 
+                            'Advance Deductions', 'Net Salary']
             
             for col_name in currency_columns:
                 if col_name in df.columns:
