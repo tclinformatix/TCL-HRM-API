@@ -215,8 +215,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         # Add additional filters here based on your needs
                         
                         if not payroll_records.exists():
-                            results['errors'].append(f"Row {index + 2}: No payroll record found for employee {employee_id}")
-                            results['failed'] += 1
+                            # results['errors'].append(f"Row {index + 2}: No payroll record found for employee {employee_id}")
+                            # results['failed'] += 1
                             continue
                         
                         # If multiple records, take the most recent one or add logic to specify which one
