@@ -1303,7 +1303,7 @@ class TaxBracketAdmin(admin.ModelAdmin):
     # Form configuration
     fieldsets = (
         ('Basic Information', {
-            'fields': ('company', 'bracket_name', 'is_active')
+            'fields': ('company', 'bracket_name', 'gender','is_active')
         }),
         ('Tax Configuration', {
             'fields': ('min_amount', 'max_amount', 'tax_rate'),
