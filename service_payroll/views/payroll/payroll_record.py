@@ -332,8 +332,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                 results['failed'] += 1
                         else:
                             # No changes detected
-                            results['errors'].append(f"Row {index + 2}: No changes detected for employee {employee_id}")
-                            results['failed'] += 1
+                            pass
                     
                     except Exception as e:
                         results['errors'].append(f"Row {index + 2}: Unexpected error: {str(e)}")
