@@ -1203,6 +1203,7 @@ class TaxBracketSerializer(serializers.ModelSerializer):
         fields = [
             'id',
             'company',
+            'gender',
             'company_name',
             'bracket_name',
             'min_amount',
