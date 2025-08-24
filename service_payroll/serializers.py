@@ -1298,7 +1298,6 @@ class TaxBracketDetailSerializer(TaxBracketSerializer):
                 'id': obj.company.id,
                 'name': obj.company.name,
                 'short_name': obj.company.short_name,
-                'gender': obj.company.gender,
                 'company_type': obj.company.company_type
             }
         return None
@@ -1328,6 +1327,7 @@ class TaxBracketListSerializer(serializers.ModelSerializer):
             'id',
             'company',
             'company_name',
+            'gender',
             'bracket_name',
             'amount_range',
             'tax_rate',
