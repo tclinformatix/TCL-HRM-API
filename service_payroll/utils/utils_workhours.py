@@ -51,11 +51,11 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty):
 
     total_working_days_in_the_current_month = working_data['total_working_days']
 
-    salary_per_day_this_month = Decimal((employee_salary / total_working_days_in_the_current_month).quantize(Decimal('0.01')),rounding=ROUND_HALF_UP) if total_working_days_in_the_current_month > 0 else 0
-    
+    salary_per_day_this_month = Decimal(employee_salary / total_working_days_in_the_current_month).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) if total_working_days_in_the_current_month > 0 else 0
+
     #calculation for absent dats
     absent_days = working_data['absent_days']
-    salary_deducted_for_absent_days = Decimal((salary_per_day_this_month * absent_days).quantize(Decimal('0.01')),rounding=ROUND_HALF_UP) if absent_days > 0 else 0
+    salary_deducted_for_absent_days = Decimal(salary_per_day_this_month * absent_days).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) if absent_days > 0 else 0
     line_items.append({
         'line_item_type': 'DEDUCTION',
         'description': 'Salary Deduction for Absent Days',
@@ -75,8 +75,8 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty):
                 penalty_per_day = salary_per_day_this_month * (payroll_settings.late_penalty_percentage / 100)
 
                 # Total late penalty
-                total_late_penalty = Decimal((penalty_per_day * penalty_days).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
-                
+                total_late_penalty = Decimal(penalty_per_day * penalty_days).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
                 line_items.append({
                     'line_item_type': 'DEDUCTION',
                     'description': f'Late Penalty: {late_days} late days → {penalty_days} day(s) × {payroll_settings.late_penalty_percentage}% deduction',
@@ -92,8 +92,8 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty):
                     }
                 })
 
-    salary_for_the_month = Decimal((employee_salary - salary_deducted_for_absent_days - total_late_penalty).quantize(Decimal('0.01')),rounding=ROUND_HALF_UP)
-    
+    salary_for_the_month = Decimal(employee_salary - salary_deducted_for_absent_days - total_late_penalty).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
     return {
         'salary_for_the_month': salary_for_the_month,
         'line_items': line_items
