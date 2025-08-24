@@ -175,7 +175,7 @@ class PayrollUtils:
                 fiscal_start_year = fiscal_year_details['fiscal_year_start']
                 fiscal_end_year = fiscal_year_details['fiscal_year_end']
                 months_in_fiscal_year = fiscal_year_details['months_in_fiscal_year']
-                monthly_gross_salary = 0
+                monthly_gross_salary = Decimal('0.00')
 
                 print("NOTES")
                 print(f"fiscal year: {fiscal_start_year}-{fiscal_end_year}")
@@ -256,7 +256,7 @@ class PayrollUtils:
                 employee_calc_data['bonus_details'] = bonus_data['line_items']
 
                 # Calculate gross salary
-                monthly_gross_salary = (base_salary+ allowance_data['total_allowances'] + bonus_data['total_bonuses'])
+                monthly_gross_salary = (monthly_salary + allowance_data['total_allowances'] + bonus_data['total_bonuses'])
                 
                 print("monthly_gross_salary")
                 print(monthly_gross_salary)
