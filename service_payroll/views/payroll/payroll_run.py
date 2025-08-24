@@ -1161,11 +1161,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Export based on format
             if export_format == 'csv':
-                return self._export_csv(export_data, filename_base,totals_data)
+                return PayrollRunViewSet._export_csv(export_data, filename_base,totals_data)
             elif export_format == 'excel':
-                return self._export_excel(export_data, filename_base,totals_data)
+                return PayrollRunViewSet._export_excel(export_data, filename_base,totals_data)
             elif export_format == 'pdf':
-                return self._export_pdf(export_data, filename_base,totals_data)
+                return PayrollRunViewSet._export_pdf(export_data, filename_base,totals_data)
             
         except Exception as e:
             # Log export failure
@@ -2551,18 +2551,18 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Export based on format
             if export_format == 'csv':
-                return self._export_csv(export_data, filename_base)
+                return PayrollRunViewSet._export_csv(export_data, filename_base)
             elif export_format == 'excel':
-                return self._export_excel(export_data, filename_base)
+                return PayrollRunViewSet._export_excel(export_data, filename_base)
             elif export_format == 'pdf':
-                return self._export_pdf(export_data, filename_base)
-                
+                return PayrollRunViewSet._export_pdf(export_data, filename_base)
+
         except Exception as e:
             return Response(
                 {"error": f"Export failed: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-    
+    @staticmethod
     def _export_csv(self, data, filename_base,totals_data=None):
         """Export data as CSV"""
         df = pd.DataFrame(data)
@@ -2601,8 +2601,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         # Write CSV data
         df.to_csv(response, index=False)
         return response
-    
-    def _export_excel(self, data, filename_base,totals_data=None):
+
+    @staticmethod
+    def _export_excel(data, filename_base,totals_data=None):
         """Export data as Excel"""
         df = pd.DataFrame(data)
         
@@ -2699,8 +2700,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         return response
 
 
-
-    def _export_pdf(self, data, filename_base, totals_data=None):
+    @staticmethod
+    def _export_pdf(data, filename_base, totals_data=None):
         """Export data as PDF"""
         buffer = io.BytesIO()
         doc = SimpleDocTemplate(buffer, pagesize=landscape(letter), 

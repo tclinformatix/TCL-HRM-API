@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -11,6 +12,7 @@ from system_manager.utils import PrivateUserData
 from django.core.exceptions import ValidationError as DjangoValidationError
 from decimal import InvalidOperation
 import pandas as pd
+from .payroll_run import PayrollRunViewSet
 
 class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -215,8 +217,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         # Add additional filters here based on your needs
                         
                         if not payroll_records.exists():
-                            # results['errors'].append(f"Row {index + 2}: No payroll record found for employee {employee_id}")
-                            # results['failed'] += 1
+                            results['errors'].append(f"Row {index + 2}: No payroll record found for employee {employee_id}")
+                            results['failed'] += 1
                             continue
                         
                         # If multiple records, take the most recent one or add logic to specify which one
@@ -329,7 +331,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                 results['errors'].append(f"Row {index + 2}: Error saving employee {employee_id}: {str(e)}")
                                 results['failed'] += 1
                         else:
-                            pass
+                            # No changes detected
+                            results['errors'].append(f"Row {index + 2}: No changes detected for employee {employee_id}")
+                            results['failed'] += 1
                     
                     except Exception as e:
                         results['errors'].append(f"Row {index + 2}: Unexpected error: {str(e)}")
@@ -391,3 +395,273 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         payroll_run.total_deductions = sum(record.total_deductions for record in records)
         payroll_run.total_net_pay = sum(record.net_salary for record in records)
         payroll_run.save()
+
+    @action(detail=False,methods=['get'])
+    def export_template(self, request):
+        """
+        Export payroll data in CSV, Excel, or PDF format
+        
+        Query Parameters:
+        - type: csv, excel, or pdf (default: excel)
+        - company: Company ID (optional)
+        - locations: Comma-separated location IDs (optional)
+        - payroll_run: Payroll run ID (optional)
+        - employee_id: Employee ID (optional)
+        - start_date: Start date for filtering (YYYY-MM-DD)
+        - end_date: End date for filtering (YYYY-MM-DD)
+        """
+        
+        try:
+            # Get query parameters
+            export_format = request.query_params.get('type', 'excel').lower()
+            company_id = request.query_params.get('company')
+            location_ids = request.query_params.get('locations', '').split(',') if request.query_params.get('locations') else []
+            payroll_run_id = request.query_params.get('payroll_run')
+            employee_id = request.query_params.get('employee_id')
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+            
+            # Log the export attempt
+            self.log_action(
+                request=request,
+                action='EXPORT',
+                model_name='PayrollRecord',
+                record_id='bulk_export',
+                changes={
+                    'export_format': export_format,
+                    'company_id': company_id,
+                    'location_ids': location_ids,
+                    'payroll_run_id': payroll_run_id,
+                    'start_date': start_date,
+                    'end_date': end_date,
+                }
+            )
+            
+            # Validate format
+            if export_format not in ['csv', 'excel', 'pdf']:
+                return Response(
+                    {"error": "Invalid format. Use 'csv', 'excel', or 'pdf'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get user's accessible companies and locations
+            companies, user_locations = PrivateUserData._get_user_company_and_location(request)
+            
+            # Build query
+            query = Q()
+            
+            # Filter by user's accessible companies
+            query &= Q(employee__employee_company__in=companies)
+            
+            # Filter by specific company if provided
+            if company_id:
+                try:
+                    company = Company.objects.get(id=company_id)
+                    if company not in companies:
+                        return Response(
+                            {"error": "You don't have access to this company"},
+                            status=status.HTTP_403_FORBIDDEN
+                        )
+                    query &= Q(employee__employee_company=company)
+                except Company.DoesNotExist:
+                    return Response(
+                        {"error": "Company not found"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+            
+            # Filter by specific locations if provided
+            if location_ids and location_ids[0]:  # Check if not empty
+                try:
+                    # Convert to integers and filter
+                    location_ids = [int(lid) for lid in location_ids if lid.strip()]
+                    locations = CompanyLocation.objects.filter(id__in=location_ids)
+                    
+                    # Check if user has access to these locations
+                    accessible_location_ids = [loc.id for loc in user_locations]
+                    for location in locations:
+                        if location.id not in accessible_location_ids:
+                            return Response(
+                                {"error": f"You don't have access to location: {location.name}"},
+                                status=status.HTTP_403_FORBIDDEN
+                            )
+                    
+                    query &= Q(employee__employee_working_location__in=locations)
+                except (ValueError, CompanyLocation.DoesNotExist):
+                    return Response(
+                        {"error": "Invalid location IDs"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Filter by specific payroll run if provided
+            if payroll_run_id:
+                try:
+                    payroll_run = PayrollRun.objects.get(id=payroll_run_id)
+                    query &= Q(payroll_run=payroll_run)
+                except PayrollRun.DoesNotExist:
+                    return Response(
+                        {"error": "Payroll run not found"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+
+            # Filter by employee ID if provided
+            if employee_id:
+                try:
+                    employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+                    query &= Q(employee=employee)
+                except EmployeeBasicInformation.DoesNotExist:
+                    return Response(
+                        {"error": "Employee not found"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+
+            # Filter by date range if provided
+            if start_date:
+                try:
+                    start_date = datetime.strptime(start_date, '%Y-%m-%d').date()
+                    query &= Q(payroll_run__pay_period__start_date__gte=start_date)
+                except ValueError:
+                    return Response(
+                        {"error": "Invalid start_date format. Use YYYY-MM-DD"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            if end_date:
+                try:
+                    end_date = datetime.strptime(end_date, '%Y-%m-%d').date()
+                    query &= Q(payroll_run__pay_period__end_date__lte=end_date)
+                except ValueError:
+                    return Response(
+                        {"error": "Invalid end_date format. Use YYYY-MM-DD"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Get payroll records
+            payroll_records = PayrollRecord.objects.filter(query).select_related(
+                'employee',
+                'employee__employee_company',
+                'employee__employee_working_location',
+                'employee__employee_department',
+                'employee__employee_designation',
+                'payroll_run',
+                'payroll_run__pay_period'
+            ).order_by(
+                'payroll_run__pay_period__start_date',
+                'employee__employee_id'
+            )
+            
+            if not payroll_records.exists():
+                return Response(
+                    {"error": "No payroll records found with the given filters"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Prepare data for export
+            export_data = []
+            for record in payroll_records:
+                # Calculate additional fields
+                total_days_in_month = record.total_days_in_the_month or 0
+                total_working_days = record.total_working_days or 0
+                days_worked = record.days_worked or 0
+                days_absent = record.days_absent or 0
+                days_on_leave = record.days_on_leave or 0
+                
+                # Employee info
+                # employee_name = f"{record.employee.employee_first_name or ''} {record.employee.employee_last_name or ''}".strip()
+
+                try:
+                    bank_info = record.employee.employeebankinformation
+                    bank_name = bank_info.bank_name or "Not Available"
+                    account_number = bank_info.account_number or "Not Available"
+                except:
+                    bank_name = "Not Available"
+                    account_number = "Not Available"
+                
+                row_data = {
+                    'Employee ID': record.employee.employee_id,
+                    'Employee Name': record.employee.employee_full_name(),
+                    'Company': record.employee.employee_company.name if record.employee.employee_company else '',
+                    'Location': record.employee.employee_working_location.name if record.employee.employee_working_location else '',
+                    'Department': record.employee.employee_department.name if record.employee.employee_department else '',
+                    'Designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
+                    'Pay Period': record.payroll_run.pay_period.period_name if record.payroll_run.pay_period else '',
+                    'Payroll Run': record.payroll_run.run_name,
+                    'Base Salary': float(record.base_salary or 0),
+                    'Total Allowances': float(record.total_allowances or 0),
+                    'Total Overtime Amount': float(record.total_overtime or 0),
+                    'Total Bonuses': float(record.total_bonuses or 0),
+                    'Gross Salary': float(record.gross_salary or 0),
+                    'Total Deductions (without Tax)': float(record.total_deductions or 0),
+                    'Tax Deductions': float(record.tax_deductions or 0),
+                    'Loan Deductions': float(record.loan_deductions or 0),
+                    'Advance Deductions': float(record.advance_deductions or 0),
+                    'Net Salary': float(record.net_salary or 0),
+                    'Total Days in Month': total_days_in_month,
+                    'Total Working Days': total_working_days,
+                    'Days Worked': days_worked,
+                    'Days Absent': days_absent,
+                    'Days on Leave': days_on_leave,
+                    'Overtime Hours': float(record.overtime_hours or 0),
+                    'Is Paid': 'Yes' if record.is_paid else 'No',
+                    'Payment Date': record.payment_date.strftime('%Y-%m-%d') if record.payment_date else '',
+                    'Created At': record.created_at.strftime('%Y-%m-%d %H:%M:%S') if record.created_at else '',
+                    'Bank Name': bank_name,
+                    'Account Number': account_number,
+                }
+                export_data.append(row_data)
+            
+            # Generate filename
+            timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+            filename_base = f"Payroll_{payroll_run.run_name}_export_{timestamp}"
+            
+            # Log successful export
+            self.log_action(
+                request=request,
+                action='EXPORT',
+                model_name='PayrollRecord',
+                record_id='bulk_export_success',
+                changes={
+                    'export_format': export_format,
+                    'records_exported': len(export_data),
+                    'filename': filename_base,
+                    'filters_applied': {
+                        'company_id': company_id,
+                        'location_ids': location_ids,
+                        'payroll_run_id': payroll_run_id,
+                        'start_date': start_date,
+                        'end_date': end_date,
+                    }
+                }
+            )
+            
+            # Export based on format
+            if export_format == 'csv':
+                return PayrollRunViewSet._export_csv(export_data, filename_base)
+            elif export_format == 'excel':
+                return PayrollRunViewSet._export_excel(export_data, filename_base)
+            elif export_format == 'pdf':
+                return PayrollRunViewSet._export_pdf(export_data, filename_base)
+
+        except Exception as e:
+            # Log export failure
+            self.log_action(
+                request=request,
+                action='EXPORT',
+                model_name='PayrollRecord',
+                record_id='bulk_export_failed',
+                changes={
+                    'error': str(e),
+                    'export_format': export_format,
+                    'filters_applied': {
+                        'company_id': company_id,
+                        'location_ids': location_ids,
+                        'payroll_run_id': payroll_run_id,
+                        'start_date': start_date,
+                        'end_date': end_date,
+                    }
+                }
+            )
+            
+            return Response(
+                {"error": f"Export failed: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
