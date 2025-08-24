@@ -1339,7 +1339,7 @@ class PayrollUtils:
             # Send email with DOC attachment
             success, message, log_id = AutomatedEmailService.send_email(
                 to_emails=[employee_email],
-                subject=f"Payroll Statement - {context['month_year']} - {employee.employee_id}",
+                subject=f"Payroll Slip for {context['month_year']}",
                 template_name='payroll_statement',
                 context_data=context,
                 purpose='auth'
