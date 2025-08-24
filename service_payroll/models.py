@@ -928,6 +928,7 @@ class PayrollRecord(models.Model):
     
     # Salary components
     base_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
+    salary_for_this_month = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     total_allowances = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
     total_overtime = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
     total_bonuses = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
