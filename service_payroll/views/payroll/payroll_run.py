@@ -1541,6 +1541,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 summary_totals['total_days_absent'] += record.days_absent or 0
                 summary_totals['total_days_on_leave'] += record.days_on_leave or 0
                 summary_totals['total_overtime_hours'] += Decimal(str(record.overtime_hours or 0))
+
+            deduction_totals = {}
+            for record in payroll_records:
+                deduction_line_items = record.line_items.filter(line_item_type='DEDUCTION')
+                for item in deduction_line_items:
+                    deduction_type = item.deduction_type.deduction_name if item.deduction_type else item.description
+                    if deduction_type not in deduction_totals:
+                        deduction_totals[deduction_type] = Decimal('0')
+                    deduction_totals[deduction_type] += Decimal(item.amount)
             
             # Convert Decimal to float for JSON serialization
             summary_totals_formatted = {
@@ -1561,6 +1570,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'total_overtime_hours': float(summary_totals['total_overtime_hours']),
                 'total_deductions_without_tax': float(summary_totals['total_deductions']),
                 'total_overtime_amount': float(summary_totals['total_overtime']), 
+                'deduction_totals': {k: float(v) for k, v in deduction_totals.items()} 
             }
             
             # Get additional metadata
