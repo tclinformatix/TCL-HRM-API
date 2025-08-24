@@ -81,15 +81,7 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty):
                     'line_item_type': 'DEDUCTION',
                     'description': f'Late Penalty: {late_days} late days → {penalty_days} day(s) × {payroll_settings.late_penalty_percentage}% deduction',
                     'amount': total_late_penalty,
-                    'calculation_type': 'LATE_PENALTY',
-                    'calculation_details': {
-                        'total_late_days': late_days,
-                        'threshold': payroll_settings.late_days_threshold,
-                        'penalty_days': penalty_days,
-                        'penalty_percentage': Decimal(payroll_settings.late_penalty_percentage),
-                        'daily_salary': Decimal(salary_per_day_this_month),
-                        'penalty_per_day': Decimal(penalty_per_day)
-                    }
+                    'calculation_type': 'LATE_PENALTY'
                 })
 
     salary_for_the_month = Decimal(employee_salary - salary_deducted_for_absent_days - total_late_penalty).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
