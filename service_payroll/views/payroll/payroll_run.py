@@ -3782,7 +3782,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             def generate_pdf_payroll(context):
                 """Generate PDF payroll statement with simple, clean design"""
                 from reportlab.lib.pagesizes import letter, A4
-                from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+                from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
+                import requests
+                from PIL import Image as PILImage
                 from reportlab.lib.styles import getSampleStyleSheet
                 from reportlab.lib import colors
                 from reportlab.lib.units import inch
@@ -3793,6 +3795,30 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                                     rightMargin=30, leftMargin=30, topMargin=30, bottomMargin=30)
                 
                 elements = []
+
+                if context.get('company_logo'):
+                    try:
+                        logo_path = context['company_logo']
+                        if logo_path.startswith('http'):
+                            # Download image from URL
+                            response = requests.get(logo_path)
+                            response.raise_for_status()
+                            
+                            # Create BytesIO object from response content
+                            img_buffer = io.BytesIO(response.content)
+                            
+                            # Use the buffer for ReportLab Image
+                            logo = Image(img_buffer, width=2*inch, height=1*inch)
+                        else:
+                            # Local file path
+                            logo = Image(logo_path, width=2*inch, height=1*inch)
+                            
+                        logo.hAlign = 'CENTER'
+                        elements.append(logo)
+                        elements.append(Spacer(1, 12))  # Add some space after logo
+                    except Exception as e:
+                        print(f"Logo loading failed: {e}")
+                        pass  # If logo fails to load, continue without it
                 
                 # Company Header - Blue background like the image
                 header_data = [[context['company_name']]]
@@ -3815,7 +3841,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 title_table = Table(title_data, colWidths=[7.5*inch])
                 title_table.setStyle(TableStyle([
                     ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 0), (-1, -1), 12),
+                    ('FONTSIZE', (0, 0), (-1, -1), 11),
                     ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),  # Light gray
                     ('TEXTCOLOR', (0, 0), (-1, -1), colors.black),
                     ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
@@ -3888,11 +3914,28 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ]))
                 elements.append(sal_header_table)
                 
-                # Salary breakdown
-                sal_data = [['Particulars', 'Amount BDT']]
+                # Particulars Header
+                particulars_header_data = [['Particulars', 'Amount BDT']]
+                particulars_header_table = Table(particulars_header_data, colWidths=[5.5*inch, 2*inch])
+                particulars_header_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 11),
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 6),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+                ]))
+                elements.append(particulars_header_table)
+                
+                # Salary details (without header row)
+                sal_data = []
                 
                 # Base salary
-                sal_data.append(['Salary & Allowances (After adjustment 12% for KPI)', f"{float(context['base_salary']):,.0f}"])
+                sal_data.append(['Base Salary', f"{float(context['base_salary']):,.0f}"])
                 
                 # Allowances
                 for allowance in context['allowances']:
@@ -3906,38 +3949,60 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 for bonus in context['bonuses']:
                     sal_data.append([bonus['description'], f"{float(bonus['amount']):,.0f}"])
                 
-                # Total Salary
-                sal_data.append(['Total Salary', f"{float(context['gross_salary']):,.0f}"])
+                # Only create salary details table if there are items
+                if sal_data:
+                    sal_table = Table(sal_data, colWidths=[5.5*inch, 2*inch])
+                    sal_table.setStyle(TableStyle([
+                        ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+                        ('FONTSIZE', (0, 0), (-1, -1), 10),
+                        ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                        ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+                        ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                        ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                        ('TOPPADDING', (0, 0), (-1, -1), 4),
+                        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                    ]))
+                    elements.append(sal_table)
                 
-                sal_table = Table(sal_data, colWidths=[5.5*inch, 2*inch])
-                sal_table.setStyle(TableStyle([
-                    # Header row
-                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 0), (-1, 0), 10),
-                    ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.9, 0.9, 0.9)),
-                    
-                    # Body rows
-                    ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),
-                    ('FONTSIZE', (0, 1), (-1, -2), 10),
-                    
-                    # Total row
-                    ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, -1), (-1, -1), 10),
-                    ('BACKGROUND', (0, -1), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
-                    
-                    # General styling
+                # Total Salary row
+                total_sal_data = [['Total Salary', f"{float(context['gross_salary']):,.0f}"]]
+                total_sal_table = Table(total_sal_data, colWidths=[5.5*inch, 2*inch])
+                total_sal_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 11),
+                    ('FONTSIZE', (1, 0), (1, -1), 10),
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
                     ('GRID', (0, 0), (-1, -1), 1, colors.black),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                     ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
                     ('LEFTPADDING', (0, 0), (-1, -1), 6),
                     ('RIGHTPADDING', (0, 0), (-1, -1), 6),
-                    ('TOPPADDING', (0, 0), (-1, -1), 4),
-                    ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                    ('TOPPADDING', (0, 0), (-1, -1), 6),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
                 ]))
-                elements.append(sal_table)
+                elements.append(total_sal_table)
                 
-                # Deductions
-                ded_data = [['Deduction', 'Amount BDT']]
+                # Deductions Header
+                deduction_header_data = [['Deduction', 'Amount BDT']]
+                deduction_header_table = Table(deduction_header_data, colWidths=[5.5*inch, 2*inch])
+                deduction_header_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 11),
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 6),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+                ]))
+                elements.append(deduction_header_table)
+                
+                # Deduction details (without header row)
+                ded_data = []
                 
                 # Regular deductions
                 for deduction in context['deductions']:
@@ -3955,26 +4020,28 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 if float(context['tax_deductions']) > 0:
                     ded_data.append(['TAX', f"{float(context['tax_deductions']):,.0f}"])
                 
-                # Total Deduction
-                ded_data.append(['Total Deduction', f"{float(context['total_deductions']):,.0f}"])
+                # Only create deduction details table if there are deductions
+                if ded_data:
+                    ded_table = Table(ded_data, colWidths=[5.5*inch, 2*inch])
+                    ded_table.setStyle(TableStyle([
+                        ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+                        ('FONTSIZE', (0, 0), (-1, -1), 10),
+                        ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                        ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+                        ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                        ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                        ('TOPPADDING', (0, 0), (-1, -1), 4),
+                        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                    ]))
+                    elements.append(ded_table)
                 
-                ded_table = Table(ded_data, colWidths=[5.5*inch, 2*inch])
-                ded_table.setStyle(TableStyle([
-                    # Header row
-                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 0), (-1, 0), 10),
-                    ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.9, 0.9, 0.9)),
-                    
-                    # Body rows
-                    ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),
-                    ('FONTSIZE', (0, 1), (-1, -2), 10),
-                    
-                    # Total row
-                    ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, -1), (-1, -1), 10),
-                    ('BACKGROUND', (0, -1), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
-                    
-                    # General styling
+                # Total Deduction row
+                total_ded_data = [['Total Deduction', f"{float(context['total_deductions']):,.0f}"]]
+                total_ded_table = Table(total_ded_data, colWidths=[5.5*inch, 2*inch])
+                total_ded_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 10),
                     ('GRID', (0, 0), (-1, -1), 1, colors.black),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                     ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
@@ -3983,22 +4050,24 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     ('TOPPADDING', (0, 0), (-1, -1), 4),
                     ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
                 ]))
-                elements.append(ded_table)
+                elements.append(total_ded_table)
                 
                 # Net Payment
                 net_data = [['Net Payment', f"{float(context['net_salary']):,.0f}"]]
                 net_table = Table(net_data, colWidths=[5.5*inch, 2*inch])
                 net_table.setStyle(TableStyle([
                     ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 0), (-1, -1), 12),
+                    ('FONTSIZE', (0, 0), (-1, -1), 11),
+                    ('FONTSIZE', (1, 0), (1, -1), 10),
                     ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
                     ('GRID', (0, 0), (-1, -1), 1, colors.black),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                     ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
                     ('LEFTPADDING', (0, 0), (-1, -1), 6),
                     ('RIGHTPADDING', (0, 0), (-1, -1), 6),
-                    ('TOPPADDING', (0, 0), (-1, -1), 6),
-                    ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 8),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
                 ]))
                 elements.append(net_table)
                 
@@ -4009,190 +4078,328 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 return buffer.getvalue()
             
             def generate_excel_payroll(context):
+                import openpyxl
+                from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
+                from openpyxl.utils import get_column_letter
+                
                 wb = openpyxl.Workbook()
                 ws = wb.active
                 ws.title = "Payroll Statement"
                 
-                # Styles
-                title_font = Font(bold=True, size=16)
-                header_font = Font(bold=True, size=12)
-                bold_font = Font(bold=True)
-                border = Border(left=Side(style='thin'), right=Side(style='thin'), 
-                            top=Side(style='thin'), bottom=Side(style='thin'))
+                # Define styles
+                title_font = Font(bold=True, size=16, color="FFFFFF")
+                header_font = Font(bold=True, size=12, color="000000")
+                bold_font = Font(bold=True, size=10)
+                normal_font = Font(size=10)
                 
-                row = 1
+                # Colors
+                blue_fill = PatternFill(start_color="3366CC", end_color="3366CC", fill_type="solid")
+                gray_fill = PatternFill(start_color="E6E6E6", end_color="E6E6E6", fill_type="solid")
+                
+                # Borders
+                border = Border(
+                    left=Side(style='thin', color='000000'),
+                    right=Side(style='thin', color='000000'),
+                    top=Side(style='thin', color='000000'),
+                    bottom=Side(style='thin', color='000000')
+                )
+                
+                # Alignments
+                center_align = Alignment(horizontal='center', vertical='center')
+                left_align = Alignment(horizontal='left', vertical='center')
+                right_align = Alignment(horizontal='right', vertical='center')
+                
+                row = 2  # Start with padding
                 
                 # Company Header
-                if context.get('company_logo'):
-                    row += 2  # Space for logo
-                
-                ws.merge_cells(f'A{row}:H{row}')
-                ws[f'A{row}'] = context['company_name']
-                ws[f'A{row}'].font = title_font
-                ws[f'A{row}'].alignment = Alignment(horizontal='center')
+                ws.merge_cells(f'B{row}:C{row}')
+                ws[f'B{row}'] = context['company_name']
+                ws[f'B{row}'].font = title_font
+                ws[f'B{row}'].alignment = center_align
+                ws[f'B{row}'].fill = blue_fill
+                ws[f'B{row}'].border = border
+                ws[f'C{row}'].border = border
                 row += 1
                 
-                ws.merge_cells(f'A{row}:H{row}')
-                ws[f'A{row}'] = f"Salary Calculation Sheet for {context['month_year']}"
-                ws[f'A{row}'].font = header_font
-                ws[f'A{row}'].alignment = Alignment(horizontal='center')
-                row += 2
+                # Title
+                ws.merge_cells(f'B{row}:C{row}')
+                ws[f'B{row}'] = f"Salary Calculation Sheet for {context['month_year']}"
+                ws[f'B{row}'].font = header_font
+                ws[f'B{row}'].alignment = center_align
+                ws[f'B{row}'].fill = gray_fill
+                ws[f'B{row}'].border = border
+                ws[f'C{row}'].border = border
+                row += 2  # Gap between sections
                 
-                # Employee Information
-                ws[f'A{row}'] = "Employee Information"
-                ws[f'A{row}'].font = bold_font
-                row += 1
-                
+                # Employee Information Section
                 employee_info = [
-                    ('ID No:', context['employee_id'], 'Name:', context['employee_name']),
-                    ('Designation:', context['designation'], 'Department:', context['department']),
-                    ('Bank Name:', context['bank_name'], 'Account No:', context['account_number'])
+                    ('ID No:', context['employee_id']),
+                    ('Name of Employee:', context['employee_name']),
+                    ('Designation:', context['designation']),
+                    ('Department:', context['department']),
+                    ('Bank Name:', context['bank_name']),
+                    ('Account No:', context['account_number'])
                 ]
                 
-                for info_row in employee_info:
-                    ws[f'A{row}'] = info_row[0]
-                    ws[f'A{row}'].font = bold_font
-                    ws[f'B{row}'] = info_row[1]
-                    ws[f'D{row}'] = info_row[2]
-                    ws[f'D{row}'].font = bold_font
-                    ws[f'E{row}'] = info_row[3]
+                for label, value in employee_info:
+                    ws[f'B{row}'] = label
+                    ws[f'B{row}'].font = bold_font
+                    ws[f'B{row}'].alignment = left_align
+                    ws[f'B{row}'].border = border
+                    
+                    ws[f'C{row}'] = value
+                    ws[f'C{row}'].font = normal_font
+                    ws[f'C{row}'].alignment = left_align
+                    ws[f'C{row}'].border = border
                     row += 1
                 
-                row += 1
+                row += 1  # Gap between sections
+
+                ws.merge_cells(f'B{row}:C{row}')
+                ws[f'B{row}'] = f"Attendance Summary"
+                ws[f'B{row}'].font = header_font
+                ws[f'B{row}'].alignment = center_align
+                ws[f'B{row}'].fill = gray_fill
+                ws[f'B{row}'].border = border
+                ws[f'C{row}'].border = border
+                row += 1 
                 
-                # Attendance Summary
-                ws[f'A{row}'] = "Attendance Summary"
-                ws[f'A{row}'].font = bold_font
-                row += 1
-                
+                # Attendance Summary Section
                 attendance_data = [
-                    ('Present Days', context['attendance']['present_days'], 'Late Days', context['attendance']['late_days']),
-                    ('Half Days', context['attendance']['half_days'], 'Absent Days', context['attendance']['absent_days']),
-                    ('Leave Days', context['attendance']['leave_days'], 'Total Working Days', context['total_working_days'])
+                    ('Present Days:', context['attendance']['present_days']),
+                    ('Late Days:', context['attendance']['late_days']),
+                    ('Half Days:', context['attendance']['half_days']),
+                    ('Absent Days:', context['attendance']['absent_days']),
+                    ('Leave Days:', context['attendance']['leave_days']),
+                    ('Total Working Days:', context['total_working_days'])
                 ]
                 
-                for att_row in attendance_data:
-                    ws[f'A{row}'] = att_row[0]
-                    ws[f'B{row}'] = att_row[1]
-                    ws[f'D{row}'] = att_row[2]
-                    ws[f'E{row}'] = att_row[3]
-                    if 'Total' in att_row[2]:
-                        ws[f'D{row}'].font = bold_font
-                        ws[f'E{row}'].font = bold_font
+                for label, value in attendance_data:
+                    ws[f'B{row}'] = label
+                    ws[f'B{row}'].font = bold_font if 'Total' in label else normal_font
+                    ws[f'B{row}'].alignment = left_align
+                    ws[f'B{row}'].border = border
+                    
+                    ws[f'C{row}'] = str(value)
+                    ws[f'C{row}'].font = bold_font if 'Total' in label else normal_font
+                    ws[f'C{row}'].alignment = right_align
+                    ws[f'C{row}'].border = border
                     row += 1
                 
-                row += 1
+                row += 1  # Gap between sections
                 
-                # Salary Components
-                ws[f'A{row}'] = "Salary Components"
-                ws[f'A{row}'].font = bold_font
-                row += 1
-                
-                ws[f'A{row}'] = "Particulars"
-                ws[f'A{row}'].font = bold_font
-                ws[f'B{row}'] = "Amount (BDT)"
+                ws.merge_cells(f'B{row}:C{row}')
+                ws[f'B{row}'] = f"Salary Components"
+                ws[f'B{row}'].font = header_font
+                ws[f'B{row}'].alignment = center_align
+                ws[f'B{row}'].fill = gray_fill
+                ws[f'B{row}'].border = border
+                ws[f'C{row}'].border = border
+                row += 1 
+
+                # Salary Components Header
+                ws[f'B{row}'] = "Particulars"
                 ws[f'B{row}'].font = bold_font
+                ws[f'B{row}'].alignment = center_align
+                ws[f'B{row}'].fill = gray_fill
+                ws[f'B{row}'].border = border
+                
+                ws[f'C{row}'] = "Amount (BDT)"
+                ws[f'C{row}'].font = bold_font
+                ws[f'C{row}'].alignment = center_align
+                ws[f'C{row}'].fill = gray_fill
+                ws[f'C{row}'].border = border
                 row += 1
                 
                 # Base Salary
-                ws[f'A{row}'] = "Base Salary"
-                ws[f'B{row}'] = float(context['base_salary'])
+                ws[f'B{row}'] = "Base Salary"
+                ws[f'B{row}'].font = normal_font
+                ws[f'B{row}'].alignment = left_align
+                ws[f'B{row}'].border = border
+                
+                ws[f'C{row}'] = float(context['base_salary'])
+                ws[f'C{row}'].font = normal_font
+                ws[f'C{row}'].alignment = right_align
+                ws[f'C{row}'].border = border
                 row += 1
                 
                 # Allowances
                 for allowance in context['allowances']:
-                    ws[f'A{row}'] = allowance['description']
-                    ws[f'B{row}'] = float(allowance['amount'])
+                    ws[f'B{row}'] = allowance['description']
+                    ws[f'B{row}'].font = normal_font
+                    ws[f'B{row}'].alignment = left_align
+                    ws[f'B{row}'].border = border
+                    
+                    ws[f'C{row}'] = float(allowance['amount'])
+                    ws[f'C{row}'].font = normal_font
+                    ws[f'C{row}'].alignment = right_align
+                    ws[f'C{row}'].border = border
                     row += 1
                 
                 # Overtime
                 for overtime in context['overtime']:
-                    ws[f'A{row}'] = overtime['description']
-                    ws[f'B{row}'] = float(overtime['amount'])
+                    ws[f'B{row}'] = overtime['description']
+                    ws[f'B{row}'].font = normal_font
+                    ws[f'B{row}'].alignment = left_align
+                    ws[f'B{row}'].border = border
+                    
+                    ws[f'C{row}'] = float(overtime['amount'])
+                    ws[f'C{row}'].font = normal_font
+                    ws[f'C{row}'].alignment = right_align
+                    ws[f'C{row}'].border = border
                     row += 1
                 
                 # Bonuses
                 for bonus in context['bonuses']:
-                    ws[f'A{row}'] = bonus['description']
-                    ws[f'B{row}'] = float(bonus['amount'])
+                    ws[f'B{row}'] = bonus['description']
+                    ws[f'B{row}'].font = normal_font
+                    ws[f'B{row}'].alignment = left_align
+                    ws[f'B{row}'].border = border
+                    
+                    ws[f'C{row}'] = float(bonus['amount'])
+                    ws[f'C{row}'].font = normal_font
+                    ws[f'C{row}'].alignment = right_align
+                    ws[f'C{row}'].border = border
                     row += 1
                 
                 # Gross Salary
-                ws[f'A{row}'] = "Gross Salary"
-                ws[f'A{row}'].font = bold_font
-                ws[f'B{row}'] = float(context['gross_salary'])
+                ws[f'B{row}'] = "Gross Salary"
                 ws[f'B{row}'].font = bold_font
-                row += 2
+                ws[f'B{row}'].alignment = left_align
+                ws[f'B{row}'].fill = gray_fill
+                ws[f'B{row}'].border = border
                 
-                # Deductions
-                ws[f'A{row}'] = "Deductions"
-                ws[f'A{row}'].font = bold_font
-                row += 1
+                ws[f'C{row}'] = float(context['gross_salary'])
+                ws[f'C{row}'].font = bold_font
+                ws[f'C{row}'].alignment = right_align
+                ws[f'C{row}'].fill = gray_fill
+                ws[f'C{row}'].border = border
+                row += 2  # Gap between sections
+
+                ws.merge_cells(f'B{row}:C{row}')
+                ws[f'B{row}'] = f"Deductions"
+                ws[f'B{row}'].font = header_font
+                ws[f'B{row}'].alignment = center_align
+                ws[f'B{row}'].fill = gray_fill
+                ws[f'B{row}'].border = border
+                ws[f'C{row}'].border = border
+                row += 1 
                 
-                ws[f'A{row}'] = "Deductions"
-                ws[f'A{row}'].font = bold_font
-                ws[f'B{row}'] = "Amount (BDT)"
+                # Deductions Header
+                ws[f'B{row}'] = "Deductions"
                 ws[f'B{row}'].font = bold_font
+                ws[f'B{row}'].alignment = center_align
+                ws[f'B{row}'].fill = gray_fill
+                ws[f'B{row}'].border = border
+                
+                ws[f'C{row}'] = "Amount (BDT)"
+                ws[f'C{row}'].font = bold_font
+                ws[f'C{row}'].alignment = center_align
+                ws[f'C{row}'].fill = gray_fill
+                ws[f'C{row}'].border = border
                 row += 1
                 
                 # Regular deductions
                 for deduction in context['deductions']:
-                    ws[f'A{row}'] = deduction['description']
-                    ws[f'B{row}'] = float(deduction['amount'])
+                    ws[f'B{row}'] = deduction['description']
+                    ws[f'B{row}'].font = normal_font
+                    ws[f'B{row}'].alignment = left_align
+                    ws[f'B{row}'].border = border
+                    
+                    ws[f'C{row}'] = float(deduction['amount'])
+                    ws[f'C{row}'].font = normal_font
+                    ws[f'C{row}'].alignment = right_align
+                    ws[f'C{row}'].border = border
                     row += 1
                 
                 # Loan deductions
                 for loan in context['loan_deductions']:
-                    ws[f'A{row}'] = f"Loan - {loan['description']}"
-                    ws[f'B{row}'] = float(loan['amount'])
+                    ws[f'B{row}'] = f"Loan - {loan['description']}"
+                    ws[f'B{row}'].font = normal_font
+                    ws[f'B{row}'].alignment = left_align
+                    ws[f'B{row}'].border = border
+                    
+                    ws[f'C{row}'] = float(loan['amount'])
+                    ws[f'C{row}'].font = normal_font
+                    ws[f'C{row}'].alignment = right_align
+                    ws[f'C{row}'].border = border
                     row += 1
                 
                 # Advance deductions
                 for advance in context['advance_deductions']:
-                    ws[f'A{row}'] = f"Advance - {advance['description']}"
-                    ws[f'B{row}'] = float(advance['amount'])
+                    ws[f'B{row}'] = f"Advance - {advance['description']}"
+                    ws[f'B{row}'].font = normal_font
+                    ws[f'B{row}'].alignment = left_align
+                    ws[f'B{row}'].border = border
+                    
+                    ws[f'C{row}'] = float(advance['amount'])
+                    ws[f'C{row}'].font = normal_font
+                    ws[f'C{row}'].alignment = right_align
+                    ws[f'C{row}'].border = border
                     row += 1
                 
                 # Tax deductions
                 if context['tax_deductions'] > 0:
-                    ws[f'A{row}'] = "Income Tax"
-                    ws[f'B{row}'] = float(context['tax_deductions'])
+                    ws[f'B{row}'] = "Income Tax"
+                    ws[f'B{row}'].font = normal_font
+                    ws[f'B{row}'].alignment = left_align
+                    ws[f'B{row}'].border = border
+                    
+                    ws[f'C{row}'] = float(context['tax_deductions'])
+                    ws[f'C{row}'].font = normal_font
+                    ws[f'C{row}'].alignment = right_align
+                    ws[f'C{row}'].border = border
                     row += 1
                 
                 # Total Deductions
-                ws[f'A{row}'] = "Total Deductions"
-                ws[f'A{row}'].font = bold_font
-                ws[f'B{row}'] = float(context['total_deductions'])
+                ws[f'B{row}'] = "Total Deductions"
                 ws[f'B{row}'].font = bold_font
-                row += 2
+                ws[f'B{row}'].alignment = left_align
+                ws[f'B{row}'].fill = gray_fill
+                ws[f'B{row}'].border = border
+                
+                ws[f'C{row}'] = float(context['total_deductions'])
+                ws[f'C{row}'].font = bold_font
+                ws[f'C{row}'].alignment = right_align
+                ws[f'C{row}'].fill = gray_fill
+                ws[f'C{row}'].border = border
+                row += 2  # Gap between sections
                 
                 # Net Payment
-                ws[f'A{row}'] = "Net Payment"
-                ws[f'A{row}'].font = Font(bold=True, size=14)
-                ws[f'B{row}'] = float(context['net_salary'])
+                ws[f'B{row}'] = "Net Payment"
                 ws[f'B{row}'].font = Font(bold=True, size=14)
+                ws[f'B{row}'].alignment = center_align
+                ws[f'B{row}'].fill = gray_fill
+                ws[f'B{row}'].border = border
                 
-                # HR Signature (bottom right)
-                row += 4
-                ws[f'F{row}'] = "HR Department"
-                ws[f'F{row}'].font = bold_font
-                row += 1
-                ws[f'F{row}'] = context['hr_signature']
-                row += 1
-                ws[f'F{row}'] = str(context['hr_name']) if context['hr_name'] else ''
+                ws[f'C{row}'] = float(context['net_salary'])
+                ws[f'C{row}'].font = Font(bold=True, size=14)
+                ws[f'C{row}'].alignment = right_align
+                ws[f'C{row}'].fill = gray_fill
+                ws[f'C{row}'].border = border
+                row += 5  # Gap before signature
                 
-                # Auto-adjust column widths
-                for column in ws.columns:
-                    max_length = 0
-                    column_letter = get_column_letter(column[0].column)
-                    for cell in column:
-                        try:
-                            if len(str(cell.value)) > max_length:
-                                max_length = len(str(cell.value))
-                        except:
-                            pass
-                    adjusted_width = min(max_length + 2, 50)
-                    ws.column_dimensions[column_letter].width = adjusted_width
+                # HR Signature (bottom right area)
+                ws[f'C{row}'] = "HR Department"
+                ws[f'C{row}'].font = bold_font
+                ws[f'C{row}'].alignment = left_align
+                ws[f'C{row}'].border = Border(top=Side(style='thin', color='000000'))
+                row += 1
+                
+                ws[f'C{row}'] = context['hr_signature']
+                ws[f'C{row}'].font = normal_font
+                ws[f'C{row}'].alignment = left_align
+                row += 1
+                
+                ws[f'C{row}'] = str(context['hr_name']) if context['hr_name'] else ''
+                ws[f'C{row}'].font = normal_font
+                ws[f'C{row}'].alignment = left_align
+                
+                # Set column widths for better presentation
+                ws.column_dimensions['A'].width = 2   # Padding column
+                ws.column_dimensions['B'].width = 35  # Description column
+                ws.column_dimensions['C'].width = 18  # Amount column
+                ws.column_dimensions['D'].width = 2   # Padding column
                 
                 return wb
             
@@ -4221,7 +4428,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 context = {
                     'company_name': company.name,
-                    'company_logo': company.logo.url if company.logo else '',
+                    'company_logo': request.build_absolute_uri(company.logo.url) if company.logo else '',
                     'month_year': record.payroll_run.pay_period.period_name,
                     'employee_id': record.employee.employee_id,
                     'employee_name': f"{record.employee.employee_first_name} {record.employee.employee_last_name}",
@@ -4307,7 +4514,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         
                         context = {
                             'company_name': company.name,
-                            'company_logo': company.logo.url if company.logo else '',
+                            'company_logo': request.build_absolute_uri(company.logo.url) if company.logo else '',
                             'month_year': record.payroll_run.pay_period.period_name,
                             'employee_id': record.employee.employee_id,
                             'employee_name': f"{record.employee.employee_first_name} {record.employee.employee_last_name}",
