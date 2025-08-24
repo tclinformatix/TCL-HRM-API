@@ -1982,7 +1982,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'total_overtime_hours': float(company_totals['total_overtime_hours']),
                 'total_payroll_records': company_totals['total_records'],
                 'locations_with_data': company_totals['locations_with_data'],
-                'total_locations': company_totals['total_locations']
+                'total_locations': company_totals['total_locations'],
+                'total_deductions_without_tax': float(company_totals['total_deductions']),
+                'total_overtime_amount': float(company_totals['total_overtime']),
+                'total_net_salary': float(company_totals['net_payable_salary']),
+                'deduction_totals': {}
             }
             
             # Get additional metadata
