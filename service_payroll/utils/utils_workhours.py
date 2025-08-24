@@ -72,7 +72,7 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty):
             
             if penalty_days > 0:
                 # Calculate penalty amount per day
-                penalty_per_day = salary_per_day_this_month * (payroll_settings.late_penalty_percentage / 100)
+                penalty_per_day = salary_per_day_this_month * payroll_settings.late_days_amount * (payroll_settings.late_penalty_percentage / 100)
 
                 # Total late penalty
                 total_late_penalty = Decimal(penalty_per_day * penalty_days).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
