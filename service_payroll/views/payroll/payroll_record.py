@@ -378,6 +378,15 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                     else:
                                         results['errors'].append(f"Row {index + 2}: Error recalculating salary for employee {employee_id}: {salary_recalc_result.get('error', 'Unknown error')}")
                                         continue
+
+                                    if ((payroll_record.days_worked or 0)+ (payroll_record.days_absent or 0) + (payroll_record.days_on_leave or 0) != (payroll_record.total_working_days or 0)):
+                                        results['errors'].append(
+                                            f"Row {index + 2}: Attendance mismatch for employee {employee_id} - "
+                                            f"(Worked {payroll_record.days_worked}, Absent {payroll_record.days_absent}, "
+                                            f"Leave {payroll_record.days_on_leave}) != Total Working Days {payroll_record.total_working_days}"
+                                        )
+                                        results['failed'] += 1
+                                        continue
                                 
                                 # Validate the record before saving
                                 payroll_record.full_clean()
