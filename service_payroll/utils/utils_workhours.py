@@ -96,5 +96,9 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty):
 
     return {
         'salary_for_the_month': salary_for_the_month,
-        'line_items': line_items
+        'line_items': {
+            'line_items': line_items,
+            'total_salary_deduction_due_to_late_and_absent': Decimal(salary_deducted_for_absent_days + total_late_penalty).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        }
+        
     }

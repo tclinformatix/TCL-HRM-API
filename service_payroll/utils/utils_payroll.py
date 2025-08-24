@@ -146,6 +146,7 @@ class PayrollUtils:
 
                 employee_calc_data['working_data'] = working_data
                 monthly_salary_line_items = None
+                total_salary_deduction_due_to_late_and_absent = Decimal('0.00')
                 # Calculate actual base salary based on working hours/days. Less chances to use this
                 if salary_type == "HOURLY_RATE":
                     #base salary = an hour rate here
@@ -160,7 +161,8 @@ class PayrollUtils:
                     ground_truth_salary = Decimal(base_salary).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
                     monthly_salary_data = get_employee_salary_for_the_month(employee,working_data,payroll_settings.allow_late_penalty)
                     monthly_salary = monthly_salary_data['salary_for_the_month']
-                    monthly_salary_line_items = monthly_salary_data['line_items']
+                    monthly_salary_line_items = monthly_salary_data['line_items']['line_items']
+                    total_salary_deduction_due_to_late_and_absent = monthly_salary_data['line_items']['total_salary_deduction_due_to_late_and_absent']
 
                 employee_calc_data.update({
                     'salary_type': salary_type,
@@ -305,7 +307,7 @@ class PayrollUtils:
                 employee_calc_data['advance_details'] = advance_data['line_items']
 
                 # Calculate total deductions
-                total_deductions = (deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions']).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                total_deductions = (deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions'] + total_salary_deduction_due_to_late_and_absent ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
                 print("total deductions")
                 print(total_deductions)
@@ -355,6 +357,7 @@ class PayrollUtils:
                     payroll_run=payroll_run,
                     employee=employee,
                     base_salary=max(0,base_salary),
+                    salary_for_this_month = max(0,monthly_salary),
                     total_allowances=allowance_data['total_allowances'],
                     total_overtime=overtime_data['total_overtime'],
                     total_bonuses=bonus_data['total_bonuses'],
