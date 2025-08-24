@@ -56,12 +56,13 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty):
     #calculation for absent dats
     absent_days = working_data['days_absent']
     salary_deducted_for_absent_days = Decimal(salary_per_day_this_month * absent_days).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) if absent_days > 0 else 0
-    line_items.append({
-        'line_item_type': 'DEDUCTION',
-        'description': 'Salary Deduction for Absent Days',
-        'amount': salary_deducted_for_absent_days,
-        'calculation_type': 'ABSENT_DAYS'
-    })
+    if salary_deducted_for_absent_days > 0:
+        line_items.append({
+            'line_item_type': 'DEDUCTION',
+            'description': 'Salary Deduction for Absent Days',
+            'amount': salary_deducted_for_absent_days,
+            'calculation_type': 'ABSENT_DAYS'
+        })
 
     #calculation for late days
     total_late_penalty = Decimal('0.00')

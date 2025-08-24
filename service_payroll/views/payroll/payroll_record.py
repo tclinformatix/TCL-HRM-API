@@ -513,11 +513,10 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             # Remove existing attendance-based deduction line items using description
             removed_deductions = PayrollLineItem.objects.filter(
                 payroll_record=payroll_record,
-                line_item_type='DEDUCTION',
-                description__in=[
-                    'Salary Deduction for Absent Days',
-                    'Salary Deduction for Late Days'
-                ]
+                line_item_type='DEDUCTION'
+            ).filter(
+                Q(description='Salary Deduction for Absent Days') |
+                Q(description='Salary Deduction for Late Days')
             )
             
             # Calculate total removed deductions
