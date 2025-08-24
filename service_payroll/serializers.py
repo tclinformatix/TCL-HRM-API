@@ -46,6 +46,8 @@ class PayrollSettingsSerializer(serializers.ModelSerializer):
             'exemption_amount',
             'company_tax_percentage',
             'rebate_percentage',
+            'late_days_threshold',
+            'late_penalty_percentage',
             'created_at',
             'updated_at'
         ]
@@ -132,6 +134,8 @@ class PayrollSettingsListSerializer(serializers.ModelSerializer):
             'fiscal_end',
             'exemption_type',
             'exemption_amount',
+            'late_days_threshold',
+            'late_penalty_percentage',
             'company_tax_percentage',
             'rebate_percentage',
             'created_at',

@@ -16,7 +16,7 @@ from dateutil.relativedelta import relativedelta
 from service_payroll.utils.utils_salary_structure import PayrollCalculationUtils
 from attendance.models import AttendanceRecord
 from ..utils.utils_tax import TaxCalculationService
-from ..utils.utils_workhours import get_working_hours_per_month
+from ..utils.utils_workhours import get_employee_salary_for_the_month
 import pandas as pd
 from io import BytesIO
 import os
@@ -145,7 +145,7 @@ class PayrollUtils:
                 print()
 
                 employee_calc_data['working_data'] = working_data
-                
+                monthly_salary_line_items = None
                 # Calculate actual base salary based on working hours/days. Less chances to use this
                 if salary_type == "HOURLY_RATE":
                     #base salary = an hour rate here
@@ -158,15 +158,10 @@ class PayrollUtils:
                 else:
                     #base salary equals monthly salary here otherwise
                     if payroll_settings.allow_negative_pay:
-                        print("Negastive Pay Enabled in Payroll Settings")
-                        print()
-                        print("for salary type = monthly salary (fixed), but calculations are based on how many hours worked. If hours worked lower than overall total working hour in the month then penalised!")
-                        print()
                         ground_truth_salary = Decimal(base_salary).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
-                        working_hours_per_month = Decimal(get_working_hours_per_month(employee.employee_company)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-                        monthly_salary = Decimal((ground_truth_salary/working_hours_per_month) * working_data['total_workhours']).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-                        if monthly_salary > ground_truth_salary:
-                            monthly_salary = Decimal(base_salary)
+                        monthly_salary_data = get_employee_salary_for_the_month(employee,working_data)
+                        monthly_salary = monthly_salary_data['salary_for_the_month']
+                        monthly_salary_line_items = monthly_salary_data['line_items']
                     else:
                         ground_truth_salary = Decimal(base_salary).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
                         monthly_salary = base_salary
@@ -383,7 +378,7 @@ class PayrollUtils:
                 )
 
                 # Create all line items
-                all_line_items = (allowance_data['line_items'] + overtime_data['line_items'] + 
+                all_line_items = (monthly_salary_line_items + allowance_data['line_items'] + overtime_data['line_items'] + 
                                 bonus_data['line_items'] + deduction_data['line_items'] + 
                                 tax_data['line_items'] + loan_data['line_items'] + 
                                 advance_data['line_items'])
@@ -405,6 +400,25 @@ class PayrollUtils:
     @staticmethod
     def _calculate_working_data(employee, pay_period):
         """Calculate working days, hours, and leave data"""
+
+        actual_working_days = 0
+        total_days_in_month = 0
+        start_date = pay_period.start_date
+        end_date = pay_period.end_date
+        current_date = start_date
+
+        settings = employee.employee_company.attendance_settings
+        company_working_days = set(settings.working_days)
+
+        while current_date <= end_date:
+            total_days_in_month += 1
+            day_name = current_date.strftime('%A').lower()
+            
+            # Check if it's a working day and not a holiday
+            if (day_name in company_working_days and not Holiday.is_date_off(employee.employee_company, current_date)):
+                actual_working_days += 1
+            
+            current_date += timedelta(days=1)
 
 
         on_leave_records = AttendanceRecord.objects.filter(
@@ -435,12 +449,13 @@ class PayrollUtils:
             total_workhours=Sum('workhours'),
             total_overtime=Sum('overtime_hours')
         )
-        total_working_days_in_the_month = absent_days + on_leave_days + worked_days
-        total_days_in_the_month = (pay_period.end_date - pay_period.start_date).days + 1
+        # total_working_days_in_the_month = absent_days + on_leave_days + worked_days
+        # total_days_in_the_month = (pay_period.end_date - pay_period.start_date).days + 1
 
         return {
-            'total_working_days': total_working_days_in_the_month,
-            'total_days_in_the_month':total_days_in_the_month,
+            'total_working_days': actual_working_days,
+            'total_days_in_the_month':total_days_in_month,
+            'days_late': AttendanceRecord.objects.filter(employee=employee,date__range=[pay_period.start_date, pay_period.end_date],status='late').count(),
             'days_worked':worked_days,
             'days_absent': absent_days,
             'days_on_leave': on_leave_days,

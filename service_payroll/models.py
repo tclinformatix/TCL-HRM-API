@@ -75,6 +75,9 @@ class PayrollSettings(models.Model):
     # Other settings
     allow_negative_pay = models.BooleanField(default=False)
     round_to_nearest_cent = models.BooleanField(default=True)
+
+    late_days_threshold = models.IntegerField(default=3, validators=[MinValueValidator(1)], help_text="Number of late days that trigger 1 day salary deduction")
+    late_penalty_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=80.00,validators=[MinValueValidator(0), MaxValueValidator(100)],help_text="Percentage of daily salary to deduct for late penalty")
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -86,6 +89,12 @@ class PayrollSettings(models.Model):
                 raise ValidationError("Exemption rate must be within 0-100 percentage")
         if self.company_tax_percentage <= 0:
             raise ValidationError("Company tax percentage must be greater than 0") 
+        
+        if self.allow_negative_pay: 
+            if self.late_days_threshold < 1:
+                raise ValidationError("Late days threshold must be at least 1")
+            if not (0 <= self.late_penalty_percentage <= 100):
+                raise ValidationError("Late penalty percentage must be between 0 and 100")
 
     def save(self, *args, **kwargs):
         """Override save to call clean validation"""
