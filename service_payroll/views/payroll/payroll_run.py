@@ -1541,6 +1541,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 summary_totals['total_days_absent'] += record.days_absent or 0
                 summary_totals['total_days_on_leave'] += record.days_on_leave or 0
                 summary_totals['total_overtime_hours'] += Decimal(str(record.overtime_hours or 0))
+
+            deduction_totals = {}
+            for record in payroll_records:
+                deduction_line_items = record.line_items.filter(line_item_type='DEDUCTION')
+                for item in deduction_line_items:
+                    deduction_type = item.deduction_type.deduction_name if item.deduction_type else item.description
+                    if deduction_type not in deduction_totals:
+                        deduction_totals[deduction_type] = Decimal('0')
+                    deduction_totals[deduction_type] += Decimal(item.amount)
             
             # Convert Decimal to float for JSON serialization
             summary_totals_formatted = {
@@ -1551,14 +1560,17 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'total_bonuses': float(summary_totals['total_bonuses']),
                 'total_overtime': float(summary_totals['total_overtime']),
                 'total_deductions': float(summary_totals['total_deductions']),
-                'total_tax_deducted': float(summary_totals['total_tax_deducted']),
+                'total_tax_deductions': float(summary_totals['total_tax_deducted']),
                 'total_loan_deductions': float(summary_totals['total_loan_deductions']),
                 'total_advance_deductions': float(summary_totals['total_advance_deductions']),
-                'total_net_payable': float(summary_totals['total_net_payable']),
+                'total_net_salary': float(summary_totals['total_net_payable']),
                 'total_days_worked': summary_totals['total_days_worked'],
                 'total_days_absent': summary_totals['total_days_absent'],
                 'total_days_on_leave': summary_totals['total_days_on_leave'],
                 'total_overtime_hours': float(summary_totals['total_overtime_hours']),
+                'total_deductions_without_tax': float(summary_totals['total_deductions']),
+                'total_overtime_amount': float(summary_totals['total_overtime']), 
+                'deduction_totals': {k: float(v) for k, v in deduction_totals.items()} 
             }
             
             # Get additional metadata
@@ -1970,7 +1982,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'total_overtime_hours': float(company_totals['total_overtime_hours']),
                 'total_payroll_records': company_totals['total_records'],
                 'locations_with_data': company_totals['locations_with_data'],
-                'total_locations': company_totals['total_locations']
+                'total_locations': company_totals['total_locations'],
+                'total_deductions_without_tax': float(company_totals['total_deductions']),
+                'total_overtime_amount': float(company_totals['total_overtime']),
+                'total_net_salary': float(company_totals['net_payable_salary']),
+                'deduction_totals': {}
             }
             
             # Get additional metadata
@@ -2414,10 +2430,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Employee information
                 employee_name = f"{record.employee.employee_first_name or ''} {record.employee.employee_last_name or ''}".strip()
+
+                try:
+                    bank_info = record.employee.employeebankinformation
+                    bank_name = bank_info.bank_name or "Not Available"
+                    account_number = bank_info.account_number or "Not Available"
+                except:
+                    bank_name = "Not Available"
+                    account_number = "Not Available"
                 
                 employee_tax_record = {
                     'employee_id': record.employee.employee_id,
                     'employee_name': employee_name,
+                    'bank_name': bank_name, 
+                    'account_number': account_number,
                     'department': {
                         'id': record.employee.employee_department.id if record.employee.employee_department else None,
                         'name': record.employee.employee_department.name if record.employee.employee_department else ''
