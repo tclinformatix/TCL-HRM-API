@@ -39,6 +39,7 @@ class PayrollSettingsSerializer(serializers.ModelSerializer):
             'tax_calculation_enabled',
             'auto_calculate_statutory_deductions',
             'allow_negative_pay',
+            'allow_late_penalty',
             'round_to_nearest_cent',
             'fiscal_start',
             'fiscal_end',
@@ -46,6 +47,8 @@ class PayrollSettingsSerializer(serializers.ModelSerializer):
             'exemption_amount',
             'company_tax_percentage',
             'rebate_percentage',
+            'late_days_threshold',
+            'late_penalty_percentage',
             'created_at',
             'updated_at'
         ]
@@ -125,6 +128,7 @@ class PayrollSettingsListSerializer(serializers.ModelSerializer):
             'default_payment_date',
             'auto_calculate_statutory_deductions',
             'allow_negative_pay',
+            'allow_late_penalty',
             'round_to_nearest_cent',
             'tax_calculation_enabled',
             'overtime_multiplier',
@@ -132,6 +136,8 @@ class PayrollSettingsListSerializer(serializers.ModelSerializer):
             'fiscal_end',
             'exemption_type',
             'exemption_amount',
+            'late_days_threshold',
+            'late_penalty_percentage',
             'company_tax_percentage',
             'rebate_percentage',
             'created_at',

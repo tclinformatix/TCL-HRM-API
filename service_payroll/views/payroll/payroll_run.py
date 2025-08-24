@@ -1218,6 +1218,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             status_filter = request.query_params.get('status')
             employee_id = request.query_params.get('employee_id')
             department_id = request.query_params.get('department')
+            export_format = request.query_params.get('type', 'excel').lower()
+
+            if export_format not in ['csv', 'excel', 'pdf']:
+                return Response(
+                    {"error": "Invalid format. Use 'csv', 'excel', or 'pdf'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             
             # Log the request
             self.log_action(
@@ -1591,7 +1598,54 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 }
             )
             
-            return Response(response_data, status=status.HTTP_200_OK)
+            export_data = []
+            for record in employee_data:
+                row_data = {
+                    'Employee ID': record['employee_id'],
+                    'Employee Name': record['employee_name'],
+                    'Company': record['company']['name'],
+                    'Location': record['location']['name'],
+                    'Department': record['department']['name'],
+                    'Designation': record['designation']['title'],
+                    'Pay Period': record['payroll_run']['pay_period']['name'],
+                    'Payroll Run': record['payroll_run']['name'],
+                    'Base Salary': record['salary_breakdown']['base_salary'],
+                    'Total Allowances': record['salary_breakdown']['total_allowances'],
+                    'Total Overtime Amount': record['salary_breakdown']['total_overtime'],
+                    'Total Bonuses': record['salary_breakdown']['total_bonuses'],
+                    'Gross Salary': record['salary_breakdown']['gross_salary'],
+                    'Total Deductions (without Tax)': record['salary_breakdown']['total_deductions'],
+                    'Tax Deductions': record['salary_breakdown']['tax_deductions'],
+                    'Loan Deductions': record['salary_breakdown']['loan_deductions'],
+                    'Advance Deductions': record['salary_breakdown']['advance_deductions'],
+                    'Net Salary': record['salary_breakdown']['net_salary'],
+                    'Total Days in Month': record['attendance_info']['total_days_in_month'],
+                    'Total Working Days': record['attendance_info']['total_working_days'],
+                    'Days Worked': record['attendance_info']['days_worked'],
+                    'Days Absent': record['attendance_info']['days_absent'],
+                    'Days on Leave': record['attendance_info']['days_on_leave'],
+                    'Overtime Hours': record['attendance_info']['overtime_hours'],
+                    'Is Paid': 'Yes' if record['payment_info']['is_paid'] else 'No',
+                    'Payment Date': record['payment_info']['payment_date'] or '',
+                    'Created At': record['created_at'],
+                    'Bank Name': record['bank_name'],
+                    'Account Number': record['account_number'],
+                }
+                export_data.append(row_data)
+
+            # Generate filename
+            timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+            filename_base = f"Payroll_Main_Report_export_{timestamp}"
+
+            totals_data = summary_totals_formatted
+
+            # Export based on format
+            if export_format == 'csv':
+                return PayrollRunViewSet._export_csv(export_data, filename_base, totals_data)
+            elif export_format == 'excel':
+                return PayrollRunViewSet._export_excel(export_data, filename_base, totals_data)
+            elif export_format == 'pdf':
+                return PayrollRunViewSet._export_pdf(export_data, filename_base, totals_data)
             
         except Exception as e:
             # Log failure
@@ -1642,6 +1696,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             end_date = request.query_params.get('end_date')
             status_filter = request.query_params.get('status')
             include_inactive_locations = request.query_params.get('include_inactive_locations', 'false').lower() == 'true'
+            export_format = request.query_params.get('type', 'excel').lower()
+
+            if export_format not in ['csv', 'excel', 'pdf']:
+                return Response(
+                    {"error": "Invalid format. Use 'csv', 'excel', 'pdf', or 'json'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             
             # Validate required parameters
             if not company_id:
@@ -1975,7 +2036,53 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 }
             )
             
-            return Response(response_data, status=status.HTTP_200_OK)
+            export_data = []
+            for location in location_data:
+                if location['has_payroll_data']:
+                    row_data = {
+                        'Location ID': location['location_id'],
+                        'Location Name': location['location_name'],
+                        'Location Type': location['location_type'],
+                        'Location Address': location['location_address'],
+                        'Total Employees': location['payroll_summary']['total_employees'],
+                        'Total Gross Salary': location['payroll_summary']['total_gross_salary'],
+                        'Total Base Salary': location['payroll_summary']['total_base_salary'],
+                        'Total Allowances': location['payroll_summary']['total_allowances'],
+                        'Total Bonuses': location['payroll_summary']['total_bonuses'],
+                        'Total Overtime': location['payroll_summary']['total_overtime'],
+                        'Total Deductions': location['payroll_summary']['total_deductions'],
+                        'Total Tax Deductions': location['payroll_summary']['total_tax_deductions'],
+                        'Total Loan Deductions': location['payroll_summary']['total_loan_deductions'],
+                        'Total Advance Deductions': location['payroll_summary']['total_advance_deductions'],
+                        'Net Payable Salary': location['payroll_summary']['net_payable_salary'],
+                        'Total Days Worked': location['payroll_summary']['total_days_worked'],
+                        'Total Days Absent': location['payroll_summary']['total_days_absent'],
+                        'Total Days on Leave': location['payroll_summary']['total_days_on_leave'],
+                        'Total Overtime Hours': location['payroll_summary']['total_overtime_hours'],
+                        'Total Payroll Records': location['payroll_summary']['total_payroll_records']
+                    }
+                    export_data.append(row_data)
+
+            if not export_data:
+                return Response(
+                    {"error": "No location data available for export"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            # Generate filename
+            timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+            filename_base = f"Location_Payroll_Report_{company.name}_{timestamp}"
+
+            totals_data = company_totals_formatted
+
+            # Export based on format
+            if export_format == 'csv':
+                return PayrollRunViewSet._export_csv(export_data, filename_base, totals_data)
+            elif export_format == 'excel':
+                return PayrollRunViewSet._export_excel(export_data, filename_base, totals_data)
+            elif export_format == 'pdf':
+                return PayrollRunViewSet._export_pdf(export_data, filename_base, totals_data)
+
             
         except Exception as e:
             # Log failure
@@ -2031,7 +2138,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             employee_id = request.query_params.get('employee_id')
             department_id = request.query_params.get('department')
             min_tax_amount = request.query_params.get('min_tax_amount')
-            export_format = request.query_params.get('export_format', '').lower()
+            export_format = request.query_params.get('export_format', 'excel').lower()
+
+            if export_format not in ['csv', 'excel', 'pdf']:
+                return Response(
+                    {"error": "Invalid format. Use 'csv', 'excel', 'pdf', or 'json'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             
             # Validate required parameters
             if not company_id:
@@ -2702,121 +2815,262 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
     @staticmethod
     def _export_pdf(data, filename_base, totals_data=None):
-        """Export data as PDF"""
+        """Export data as PDF with improved design and layout"""
         buffer = io.BytesIO()
-        doc = SimpleDocTemplate(buffer, pagesize=landscape(letter), 
-                              rightMargin=30, leftMargin=30, topMargin=30, bottomMargin=30)
+        
+        # Use landscape orientation for better table fitting
+        doc = SimpleDocTemplate(
+            buffer, 
+            pagesize=landscape(letter), 
+            rightMargin=20, 
+            leftMargin=20, 
+            topMargin=30, 
+            bottomMargin=30
+        )
         
         elements = []
         styles = getSampleStyleSheet()
         
-        # Title
+        # Enhanced title style
         title_style = ParagraphStyle(
             'CustomTitle',
             parent=styles['Heading1'],
-            fontSize=16,
-            spaceAfter=30,
-            alignment=1  # Center alignment
+            fontSize=18,
+            spaceAfter=20,
+            alignment=1,  # Center alignment
+            textColor=colors.Color(0.2, 0.4, 0.8),  # Blue color
+            fontName='Helvetica-Bold'
         )
         title = Paragraph("Payroll Export Report", title_style)
         elements.append(title)
-        elements.append(Spacer(1, 12))
+        elements.append(Spacer(1, 15))
         
-        # Summary information
+        # Enhanced summary information
         summary_style = ParagraphStyle(
             'Summary',
             parent=styles['Normal'],
-            fontSize=10,
-            spaceAfter=20
+            fontSize=11,
+            spaceAfter=20,
+            alignment=1,  # Center alignment
+            fontName='Helvetica'
         )
         
         total_records = len(data)
         export_date = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
         
         summary_text = f"""
-        <b>Export Summary:</b><br/>
-        Total Records: {total_records}<br/>
-        Export Date: {export_date}<br/>
+        <b>Export Summary</b><br/>
+        <b>Total Records:</b> {total_records}<br/>
+        <b>Export Date:</b> {export_date}<br/>
         """
         
         summary = Paragraph(summary_text, summary_style)
         elements.append(summary)
-        elements.append(Spacer(1, 12))
+        elements.append(Spacer(1, 20))
         
         if data:
-            # Create table data
             df = pd.DataFrame(data)
             
-            # Select key columns for PDF (to fit on page)
-            pdf_columns = [
-                'Employee ID', 'Employee Name', 'Company', 'Location', 
-                'Pay Period', 'Gross Salary', 'Total Deductions', 'Net Salary',
-                'Days Worked', 'Days Absent', 'Days on Leave', 'Total Working Days'
-            ]
+            # Get available page width (landscape letter = ~10.5 inches usable)
+            available_width = landscape(letter)[0] - 40  # Subtract margins
             
-            # Filter existing columns
-            available_columns = [col for col in pdf_columns if col in df.columns]
+            # Define column priorities and widths
+            column_config = {
+                'Employee ID': {'width': 0.8, 'priority': 1},
+                'Employee Name': {'width': 1.5, 'priority': 2},
+                'Company': {'width': 1.2, 'priority': 8},
+                'Location': {'width': 1.0, 'priority': 9},
+                'Department': {'width': 1.0, 'priority': 10},
+                'Pay Period': {'width': 1.0, 'priority': 7},
+                'Payroll Run': {'width': 1.0, 'priority': 11},
+                'Base Salary': {'width': 0.8, 'priority': 6},
+                'Gross Salary': {'width': 0.9, 'priority': 3},
+                'Total Deductions': {'width': 0.9, 'priority': 5},
+                'Net Salary': {'width': 0.9, 'priority': 4},
+                'Days Worked': {'width': 0.7, 'priority': 12},
+                'Days Absent': {'width': 0.7, 'priority': 13},
+                'Days on Leave': {'width': 0.7, 'priority': 14},
+                'Total Working Days': {'width': 0.8, 'priority': 15},
+                'Total Allowances': {'width': 0.8, 'priority': 16},
+                'Total Bonuses': {'width': 0.8, 'priority': 17},
+                'Tax Deductions': {'width': 0.8, 'priority': 18},
+                'Is Paid': {'width': 0.6, 'priority': 19},
+                'Payment Date': {'width': 0.8, 'priority': 20}
+            }
+            
+            # Select columns that fit within available width
+            available_columns = []
+            total_width = 0
+            
+            # Sort columns by priority
+            sorted_columns = sorted(
+                [(col, config) for col, config in column_config.items() if col in df.columns],
+                key=lambda x: x[1]['priority']
+            )
+            
+            for col, config in sorted_columns:
+                if total_width + config['width'] * inch <= available_width:
+                    available_columns.append(col)
+                    total_width += config['width'] * inch
+                else:
+                    break
+            
+            # If no columns fit, take the most important ones and reduce font size
+            if not available_columns:
+                available_columns = [col for col, _ in sorted_columns[:6]]  # Take first 6 important columns
+            
+            # Create column widths list
+            col_widths = [column_config.get(col, {'width': 1.0})['width'] * inch for col in available_columns]
+            
             pdf_data = df[available_columns]
             
-            # Prepare table data
+            # Prepare table data with improved formatting
             table_data = [available_columns]  # Header
             
             for _, row in pdf_data.iterrows():
                 row_data = []
                 for col in available_columns:
                     value = row[col]
-                    if isinstance(value, float):
-                        if col in ['Gross Salary', 'Total Deductions', 'Net Salary']:
-                            row_data.append(f"${value:,.2f}")
+                    if pd.isna(value):
+                        row_data.append('')
+                    elif isinstance(value, (int, float)):
+                        if col in ['Gross Salary', 'Total Deductions', 'Net Salary', 'Base Salary', 
+                                'Total Allowances', 'Total Bonuses', 'Tax Deductions']:
+                            row_data.append(f"${value:,.0f}" if value != 0 else '$0')
+                        elif col in ['Days Worked', 'Days Absent', 'Days on Leave', 'Total Working Days']:
+                            row_data.append(f"{int(value)}" if value == int(value) else f"{value:.1f}")
                         else:
-                            row_data.append(f"{value:,.2f}")
+                            row_data.append(f"{value:,.0f}" if value == int(value) else f"{value:,.2f}")
                     else:
-                        row_data.append(str(value))
+                        # Truncate long text to fit in cells
+                        text = str(value)
+                        if len(text) > 15 and col not in ['Employee ID']:
+                            text = text[:12] + "..."
+                        row_data.append(text)
                 table_data.append(row_data)
-
+            
+            # Add totals row if provided
             if totals_data:
+                # Empty separator row
                 table_data.append([''] * len(available_columns))
                 
-                # Add totals row
-                totals_row = ['TOTALS', f"Employees: {totals_data['total_employees']}", '', '', '', 
-                            f"${totals_data['total_gross_salary']:,.2f}", 
-                            f"${totals_data['total_deductions_without_tax']:,.2f}",
-                            f"${totals_data['total_net_salary']:,.2f}"] + [''] * (len(available_columns) - 8)
-                table_data.append(totals_row[:len(available_columns)])
+                # Create totals row dynamically
+                totals_row = []
+                for col in available_columns:
+                    if col == available_columns[0]:  # First column
+                        totals_row.append('TOTALS')
+                    elif col == 'Employee Name':
+                        totals_row.append(f"({totals_data.get('total_employees', 0)} employees)")
+                    elif col == 'Gross Salary':
+                        totals_row.append(f"${totals_data.get('total_gross_salary', 0):,.0f}")
+                    elif col == 'Net Salary':
+                        totals_row.append(f"${totals_data.get('total_net_salary', 0):,.0f}")
+                    elif col == 'Total Deductions':
+                        totals_row.append(f"${totals_data.get('total_deductions_without_tax', 0):,.0f}")
+                    elif col == 'Tax Deductions':
+                        totals_row.append(f"${totals_data.get('total_tax_deductions', 0):,.0f}")
+                    elif col == 'Total Allowances':
+                        totals_row.append(f"${totals_data.get('total_allowances', 0):,.0f}")
+                    elif col == 'Total Bonuses':
+                        totals_row.append(f"${totals_data.get('total_bonuses', 0):,.0f}")
+                    else:
+                        totals_row.append('')
+                
+                table_data.append(totals_row)
             
-            # Create table
-            table = Table(table_data, repeatRows=1)
+            # Create table with dynamic column widths
+            table = Table(table_data, colWidths=col_widths, repeatRows=1)
             
-            # Table style
+            # Enhanced table style with better colors and formatting
             table_style = TableStyle([
-                ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
-                ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                # Header row styling
+                ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.2, 0.4, 0.8)),  # Blue header
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, 0), 8),
-                ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
-                ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
-                ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-                ('FONTSIZE', (0, 1), (-1, -1), 6),
-                ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ('FONTSIZE', (0, 0), (-1, 0), 9),
+                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                
+                # Data rows styling
+                ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+                ('FONTSIZE', (0, 1), (-1, -1), 8),
+                ('ALIGN', (0, 1), (-1, -1), 'LEFT'),
+                
+                # Numeric columns right alignment
+                ('ALIGN', (2, 1), (-1, -1), 'RIGHT'),  # Assuming numeric columns start from index 2
+                
+                # Grid lines
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.Color(0.7, 0.7, 0.7)),
+                ('LINEBELOW', (0, 0), (-1, 0), 2, colors.Color(0.2, 0.4, 0.8)),  # Thicker line under header
+                
+                # Padding
+                ('TOPPADDING', (0, 0), (-1, -1), 8),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+                ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 6),
             ])
-
-            if totals_data:
-                totals_row_idx = len(table_data) - 1
-                table_style.add('BACKGROUND', (0, totals_row_idx), (-1, totals_row_idx), colors.lightblue)
-                table_style.add('FONTNAME', (0, totals_row_idx), (-1, totals_row_idx), 'Helvetica-Bold')
             
-            # Alternate row colors
+            # Alternating row colors - white and light grey
             for i in range(1, len(table_data)):
-                if i % 2 == 0:
-                    table_style.add('BACKGROUND', (0, i), (-1, i), colors.lightgrey)
+                if totals_data and i >= len(table_data) - 2:  # Last two rows (empty + totals)
+                    if i == len(table_data) - 1:  # Totals row
+                        table_style.add('BACKGROUND', (0, i), (-1, i), colors.Color(0.9, 0.95, 1.0))  # Light blue
+                        table_style.add('FONTNAME', (0, i), (-1, i), 'Helvetica-Bold')
+                        table_style.add('FONTSIZE', (0, i), (-1, i), 9)
+                    # Empty row stays white
+                else:
+                    if i % 2 == 0:  # Even rows (white)
+                        table_style.add('BACKGROUND', (0, i), (-1, i), colors.white)
+                    else:  # Odd rows (light grey)
+                        table_style.add('BACKGROUND', (0, i), (-1, i), colors.Color(0.95, 0.95, 0.95))
+            
+            # Apply right alignment to specific numeric columns
+            numeric_columns = ['Gross Salary', 'Total Deductions', 'Net Salary', 'Base Salary', 
+                            'Total Allowances', 'Total Bonuses', 'Tax Deductions', 'Days Worked', 
+                            'Days Absent', 'Days on Leave', 'Total Working Days']
+            
+            for i, col in enumerate(available_columns):
+                if col in numeric_columns:
+                    table_style.add('ALIGN', (i, 1), (i, -1), 'RIGHT')
             
             table.setStyle(table_style)
             elements.append(table)
+            
+            # Add footer with additional information if table was truncated
+            if len(available_columns) < len(df.columns):
+                footer_style = ParagraphStyle(
+                    'Footer',
+                    parent=styles['Normal'],
+                    fontSize=8,
+                    spaceAfter=10,
+                    alignment=1,
+                    textColor=colors.Color(0.5, 0.5, 0.5)
+                )
+                
+                excluded_count = len(df.columns) - len(available_columns)
+                footer_text = f"<i>Note: {excluded_count} additional columns were excluded due to page width constraints.</i>"
+                footer = Paragraph(footer_text, footer_style)
+                elements.append(Spacer(1, 15))
+                elements.append(footer)
+        
+        else:
+            # No data message
+            no_data_style = ParagraphStyle(
+                'NoData',
+                parent=styles['Normal'],
+                fontSize=12,
+                alignment=1,
+                textColor=colors.Color(0.6, 0.6, 0.6)
+            )
+            no_data = Paragraph("No data available for export.", no_data_style)
+            elements.append(no_data)
         
         # Build PDF
-        doc.build(elements)
+        try:
+            doc.build(elements)
+        except Exception as e:
+            print(f"PDF build failed: {e}")
+            return
         
         # Create response
         buffer.seek(0)
@@ -3646,29 +3900,183 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         return response
 
     def _export_comparison_csv(self, data, filename_base):
-        """Export comparison as CSV (flattened data)"""
-        # For CSV, we'll create a comprehensive flat structure
-        export_data = []
+        """Export comparison as comprehensive CSV (all data flattened)"""
+        import zipfile
+        from io import BytesIO
         
-        # Add overview data
-        base_info = data['analysis_sheets']['overview_comparison']['base_run_info']
-        for comp_run in data['analysis_sheets']['overview_comparison']['comparison_runs_info']:
-            export_data.append({
-                'Analysis Type': 'Overview Comparison',
-                'Base Run Name': base_info['name'],
-                'Comparison Run Name': comp_run['name'],
-                'Employee Count Change': comp_run['changes_from_base']['employee_count_change'],
-                'Gross Salary Change': comp_run['changes_from_base']['gross_salary_change'],
-                'Net Salary Change': comp_run['changes_from_base']['net_salary_change'],
-                'New Employees': comp_run['changes_from_base']['new_employees'],
-                'Departed Employees': comp_run['changes_from_base']['departed_employees']
+        # Create ZIP file with multiple CSV files to match Excel sheets
+        zip_buffer = BytesIO()
+        
+        with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
+            
+            # CSV 1: Overview Comparison
+            overview_data = []
+            base_info = data['analysis_sheets']['overview_comparison']['base_run_info']
+            overview_data.append({
+                'Run Type': 'Base Run',
+                'Run ID': base_info['id'],
+                'Run Name': base_info['name'],
+                'Pay Period': base_info['pay_period'],
+                'Status': base_info['status'],
+                'Total Employees': base_info['totals']['total_employees'],
+                'Total Gross Salary': base_info['totals']['total_gross_salary'],
+                'Total Net Salary': base_info['totals']['total_net_salary']
             })
+            
+            for comp_run in data['analysis_sheets']['overview_comparison']['comparison_runs_info']:
+                overview_data.append({
+                    'Run Type': 'Comparison Run',
+                    'Run ID': comp_run['id'],
+                    'Run Name': comp_run['name'],
+                    'Pay Period': comp_run['pay_period'],
+                    'Status': comp_run['status'],
+                    'Total Employees': comp_run['totals']['total_employees'],
+                    'Total Gross Salary': comp_run['totals']['total_gross_salary'],
+                    'Total Net Salary': comp_run['totals']['total_net_salary'],
+                    'Employee Count Change': comp_run['changes_from_base']['employee_count_change'],
+                    'Gross Salary Change': comp_run['changes_from_base']['gross_salary_change'],
+                    'Net Salary Change': comp_run['changes_from_base']['net_salary_change'],
+                    'New Employees': comp_run['changes_from_base']['new_employees'],
+                    'Departed Employees': comp_run['changes_from_base']['departed_employees']
+                })
+            
+            df_overview = pd.DataFrame(overview_data)
+            csv_buffer = io.StringIO()
+            df_overview.to_csv(csv_buffer, index=False)
+            zip_file.writestr(f"{filename_base}_overview_comparison.csv", csv_buffer.getvalue())
+            
+            # CSV 2: Employee Movements
+            movements_data = []
+            
+            # New joinings
+            for emp in data['analysis_sheets']['employee_movements']['new_joinings']:
+                movements_data.append({
+                    'Movement Type': 'New Joining',
+                    'Employee ID': emp['employee_id'],
+                    'Employee Name': emp['employee_name'],
+                    'Bank Name': emp['bank_name'],
+                    'Account Number': emp['account_number'],
+                    'Department': emp['department'],
+                    'Designation': emp['designation'],
+                    'Location': emp['location'],
+                    'Gross Salary': emp['latest_salary_info']['gross_salary'],
+                    'Net Salary': emp['latest_salary_info']['net_salary']
+                })
+            
+            # Departures
+            for emp in data['analysis_sheets']['employee_movements']['departures']:
+                movements_data.append({
+                    'Movement Type': 'Departure',
+                    'Employee ID': emp['employee_id'],
+                    'Employee Name': emp['employee_name'],
+                    'Bank Name': emp['bank_name'],
+                    'Account Number': emp['account_number'],
+                    'Department': emp['department'],
+                    'Designation': emp['designation'],
+                    'Location': emp['location'],
+                    'Gross Salary': emp['last_salary_info']['gross_salary'],
+                    'Net Salary': emp['last_salary_info']['net_salary']
+                })
+            
+            if movements_data:
+                df_movements = pd.DataFrame(movements_data)
+                csv_buffer = io.StringIO()
+                df_movements.to_csv(csv_buffer, index=False)
+                zip_file.writestr(f"{filename_base}_employee_movements.csv", csv_buffer.getvalue())
+            
+            # CSV 3: Salary Changes
+            salary_changes_data = []
+            for emp in data['analysis_sheets']['salary_changes']['detailed_changes']:
+                for change in emp['comparison_changes']:
+                    salary_changes_data.append({
+                        'Employee ID': emp['employee_id'],
+                        'Employee Name': emp['employee_name'],
+                        'Department': emp['department'],
+                        'Designation': emp['designation'],
+                        'Comparison Run': change['run_name'],
+                        'Base Net Salary': emp['base_salary_info']['net_salary'],
+                        'New Net Salary': change['new_salary_info']['net_salary'],
+                        'Salary Change': change['salary_change'],
+                        'Percentage Change': change['percentage_change']
+                    })
+            
+            if salary_changes_data:
+                df_salary_changes = pd.DataFrame(salary_changes_data)
+                csv_buffer = io.StringIO()
+                df_salary_changes.to_csv(csv_buffer, index=False)
+                zip_file.writestr(f"{filename_base}_salary_changes.csv", csv_buffer.getvalue())
+            
+            # CSV 4: Cost Analysis
+            cost_data = []
+            base_costs = data['analysis_sheets']['cost_analysis']['base_costs']
+            cost_data.append({
+                'Run Type': 'Base Run',
+                'Total Employees': base_costs['total_employees'],
+                'Total Gross Salary': base_costs['total_gross_salary'],
+                'Total Net Salary': base_costs['total_net_salary'],
+                'Total Deductions': base_costs['total_deductions'],
+                'Total Tax Deductions': base_costs['total_tax_deductions'],
+                'Total Allowances': base_costs['total_allowances'],
+                'Total Bonuses': base_costs['total_bonuses']
+            })
+            
+            for comp_cost in data['analysis_sheets']['cost_analysis']['comparison_costs']:
+                cost_data.append({
+                    'Run Type': 'Comparison Run',
+                    'Run Name': comp_cost['run_name'],
+                    'Total Employees': comp_cost['costs']['total_employees'],
+                    'Total Gross Salary': comp_cost['costs']['total_gross_salary'],
+                    'Total Net Salary': comp_cost['costs']['total_net_salary'],
+                    'Total Deductions': comp_cost['costs']['total_deductions'],
+                    'Total Tax Deductions': comp_cost['costs']['total_tax_deductions'],
+                    'Total Allowances': comp_cost['costs']['total_allowances'],
+                    'Total Bonuses': comp_cost['costs']['total_bonuses'],
+                    'Gross Salary Change': comp_cost['cost_changes']['gross_salary_change'],
+                    'Net Salary Change': comp_cost['cost_changes']['net_salary_change'],
+                    'Deduction Change': comp_cost['cost_changes']['deduction_change'],
+                    'Tax Change': comp_cost['cost_changes']['tax_change']
+                })
+            
+            df_costs = pd.DataFrame(cost_data)
+            csv_buffer = io.StringIO()
+            df_costs.to_csv(csv_buffer, index=False)
+            zip_file.writestr(f"{filename_base}_cost_analysis.csv", csv_buffer.getvalue())
+            
+            # CSV 5: Department Analysis (if available)
+            if 'department_analysis' in data['analysis_sheets']:
+                dept_data = []
+                for dept in data['analysis_sheets']['department_analysis']['departments']:
+                    base_metrics = dept['base_metrics']
+                    dept_row = {
+                        'Department': dept['department_name'],
+                        'Base Employee Count': base_metrics['employee_count'],
+                        'Base Total Gross': base_metrics['total_gross_salary'],
+                        'Base Average Gross': base_metrics['average_gross_salary']
+                    }
+                    
+                    # Add comparison metrics
+                    for comp_metric in dept['comparison_metrics']:
+                        prefix = f"{comp_metric['run_name']}_"
+                        dept_row.update({
+                            f"{prefix}Employee Count": comp_metric['employee_count'],
+                            f"{prefix}Total Gross": comp_metric['total_gross_salary'],
+                            f"{prefix}Average Gross": comp_metric['average_gross_salary'],
+                            f"{prefix}Count Change": comp_metric['changes_from_base']['employee_count_change'],
+                            f"{prefix}Gross Change": comp_metric['changes_from_base']['total_gross_change']
+                        })
+                    
+                    dept_data.append(dept_row)
+                
+                if dept_data:
+                    df_dept = pd.DataFrame(dept_data)
+                    csv_buffer = io.StringIO()
+                    df_dept.to_csv(csv_buffer, index=False)
+                    zip_file.writestr(f"{filename_base}_department_analysis.csv", csv_buffer.getvalue())
         
-        df = pd.DataFrame(export_data)
+        zip_buffer.seek(0)
         
-        response = HttpResponse(content_type='text/csv')
-        response['Content-Disposition'] = f'attachment; filename="{filename_base}.csv"'
-        df.to_csv(response, index=False)
+        response = HttpResponse(zip_buffer.getvalue(), content_type='application/zip')
+        response['Content-Disposition'] = f'attachment; filename="{filename_base}.zip"'
         
         return response
 
@@ -3782,7 +4190,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             def generate_pdf_payroll(context):
                 """Generate PDF payroll statement with simple, clean design"""
                 from reportlab.lib.pagesizes import letter, A4
-                from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+                from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
+                import requests
+                from PIL import Image as PILImage
                 from reportlab.lib.styles import getSampleStyleSheet
                 from reportlab.lib import colors
                 from reportlab.lib.units import inch
@@ -3793,6 +4203,30 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                                     rightMargin=30, leftMargin=30, topMargin=30, bottomMargin=30)
                 
                 elements = []
+
+                if context.get('company_logo'):
+                    try:
+                        logo_path = context['company_logo']
+                        if logo_path.startswith('http'):
+                            # Download image from URL
+                            response = requests.get(logo_path)
+                            response.raise_for_status()
+                            
+                            # Create BytesIO object from response content
+                            img_buffer = io.BytesIO(response.content)
+                            
+                            # Use the buffer for ReportLab Image
+                            logo = Image(img_buffer, width=2*inch, height=1*inch)
+                        else:
+                            # Local file path
+                            logo = Image(logo_path, width=2*inch, height=1*inch)
+                            
+                        logo.hAlign = 'CENTER'
+                        elements.append(logo)
+                        elements.append(Spacer(1, 12))  # Add some space after logo
+                    except Exception as e:
+                        print(f"Logo loading failed: {e}")
+                        pass  # If logo fails to load, continue without it
                 
                 # Company Header - Blue background like the image
                 header_data = [[context['company_name']]]
@@ -3815,7 +4249,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 title_table = Table(title_data, colWidths=[7.5*inch])
                 title_table.setStyle(TableStyle([
                     ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 0), (-1, -1), 12),
+                    ('FONTSIZE', (0, 0), (-1, -1), 11),
                     ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),  # Light gray
                     ('TEXTCOLOR', (0, 0), (-1, -1), colors.black),
                     ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
@@ -3888,11 +4322,28 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ]))
                 elements.append(sal_header_table)
                 
-                # Salary breakdown
-                sal_data = [['Particulars', 'Amount BDT']]
+                # Particulars Header
+                particulars_header_data = [['Particulars', 'Amount BDT']]
+                particulars_header_table = Table(particulars_header_data, colWidths=[5.5*inch, 2*inch])
+                particulars_header_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 11),
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 6),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+                ]))
+                elements.append(particulars_header_table)
+                
+                # Salary details (without header row)
+                sal_data = []
                 
                 # Base salary
-                sal_data.append(['Salary & Allowances (After adjustment 12% for KPI)', f"{float(context['base_salary']):,.0f}"])
+                sal_data.append(['Base Salary', f"{float(context['base_salary']):,.0f}"])
                 
                 # Allowances
                 for allowance in context['allowances']:
@@ -3906,38 +4357,60 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 for bonus in context['bonuses']:
                     sal_data.append([bonus['description'], f"{float(bonus['amount']):,.0f}"])
                 
-                # Total Salary
-                sal_data.append(['Total Salary', f"{float(context['gross_salary']):,.0f}"])
+                # Only create salary details table if there are items
+                if sal_data:
+                    sal_table = Table(sal_data, colWidths=[5.5*inch, 2*inch])
+                    sal_table.setStyle(TableStyle([
+                        ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+                        ('FONTSIZE', (0, 0), (-1, -1), 10),
+                        ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                        ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+                        ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                        ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                        ('TOPPADDING', (0, 0), (-1, -1), 4),
+                        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                    ]))
+                    elements.append(sal_table)
                 
-                sal_table = Table(sal_data, colWidths=[5.5*inch, 2*inch])
-                sal_table.setStyle(TableStyle([
-                    # Header row
-                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 0), (-1, 0), 10),
-                    ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.9, 0.9, 0.9)),
-                    
-                    # Body rows
-                    ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),
-                    ('FONTSIZE', (0, 1), (-1, -2), 10),
-                    
-                    # Total row
-                    ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, -1), (-1, -1), 10),
-                    ('BACKGROUND', (0, -1), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
-                    
-                    # General styling
+                # Total Salary row
+                total_sal_data = [['Total Salary', f"{float(context['gross_salary']):,.0f}"]]
+                total_sal_table = Table(total_sal_data, colWidths=[5.5*inch, 2*inch])
+                total_sal_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 11),
+                    ('FONTSIZE', (1, 0), (1, -1), 10),
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
                     ('GRID', (0, 0), (-1, -1), 1, colors.black),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                     ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
                     ('LEFTPADDING', (0, 0), (-1, -1), 6),
                     ('RIGHTPADDING', (0, 0), (-1, -1), 6),
-                    ('TOPPADDING', (0, 0), (-1, -1), 4),
-                    ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                    ('TOPPADDING', (0, 0), (-1, -1), 6),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
                 ]))
-                elements.append(sal_table)
+                elements.append(total_sal_table)
                 
-                # Deductions
-                ded_data = [['Deduction', 'Amount BDT']]
+                # Deductions Header
+                deduction_header_data = [['Deduction', 'Amount BDT']]
+                deduction_header_table = Table(deduction_header_data, colWidths=[5.5*inch, 2*inch])
+                deduction_header_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 11),
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 6),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+                ]))
+                elements.append(deduction_header_table)
+                
+                # Deduction details (without header row)
+                ded_data = []
                 
                 # Regular deductions
                 for deduction in context['deductions']:
@@ -3955,26 +4428,28 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 if float(context['tax_deductions']) > 0:
                     ded_data.append(['TAX', f"{float(context['tax_deductions']):,.0f}"])
                 
-                # Total Deduction
-                ded_data.append(['Total Deduction', f"{float(context['total_deductions']):,.0f}"])
+                # Only create deduction details table if there are deductions
+                if ded_data:
+                    ded_table = Table(ded_data, colWidths=[5.5*inch, 2*inch])
+                    ded_table.setStyle(TableStyle([
+                        ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+                        ('FONTSIZE', (0, 0), (-1, -1), 10),
+                        ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                        ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+                        ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                        ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                        ('TOPPADDING', (0, 0), (-1, -1), 4),
+                        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                    ]))
+                    elements.append(ded_table)
                 
-                ded_table = Table(ded_data, colWidths=[5.5*inch, 2*inch])
-                ded_table.setStyle(TableStyle([
-                    # Header row
-                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 0), (-1, 0), 10),
-                    ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.9, 0.9, 0.9)),
-                    
-                    # Body rows
-                    ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),
-                    ('FONTSIZE', (0, 1), (-1, -2), 10),
-                    
-                    # Total row
-                    ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, -1), (-1, -1), 10),
-                    ('BACKGROUND', (0, -1), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
-                    
-                    # General styling
+                # Total Deduction row
+                total_ded_data = [['Total Deduction', f"{float(context['total_deductions']):,.0f}"]]
+                total_ded_table = Table(total_ded_data, colWidths=[5.5*inch, 2*inch])
+                total_ded_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 10),
                     ('GRID', (0, 0), (-1, -1), 1, colors.black),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                     ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
@@ -3983,22 +4458,24 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     ('TOPPADDING', (0, 0), (-1, -1), 4),
                     ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
                 ]))
-                elements.append(ded_table)
+                elements.append(total_ded_table)
                 
                 # Net Payment
                 net_data = [['Net Payment', f"{float(context['net_salary']):,.0f}"]]
                 net_table = Table(net_data, colWidths=[5.5*inch, 2*inch])
                 net_table.setStyle(TableStyle([
                     ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 0), (-1, -1), 12),
+                    ('FONTSIZE', (0, 0), (-1, -1), 11),
+                    ('FONTSIZE', (1, 0), (1, -1), 10),
                     ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
                     ('GRID', (0, 0), (-1, -1), 1, colors.black),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                     ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
                     ('LEFTPADDING', (0, 0), (-1, -1), 6),
                     ('RIGHTPADDING', (0, 0), (-1, -1), 6),
-                    ('TOPPADDING', (0, 0), (-1, -1), 6),
-                    ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 8),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
                 ]))
                 elements.append(net_table)
                 
@@ -4009,190 +4486,328 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 return buffer.getvalue()
             
             def generate_excel_payroll(context):
+                import openpyxl
+                from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
+                from openpyxl.utils import get_column_letter
+                
                 wb = openpyxl.Workbook()
                 ws = wb.active
                 ws.title = "Payroll Statement"
                 
-                # Styles
-                title_font = Font(bold=True, size=16)
-                header_font = Font(bold=True, size=12)
-                bold_font = Font(bold=True)
-                border = Border(left=Side(style='thin'), right=Side(style='thin'), 
-                            top=Side(style='thin'), bottom=Side(style='thin'))
+                # Define styles
+                title_font = Font(bold=True, size=16, color="FFFFFF")
+                header_font = Font(bold=True, size=12, color="000000")
+                bold_font = Font(bold=True, size=10)
+                normal_font = Font(size=10)
                 
-                row = 1
+                # Colors
+                blue_fill = PatternFill(start_color="3366CC", end_color="3366CC", fill_type="solid")
+                gray_fill = PatternFill(start_color="E6E6E6", end_color="E6E6E6", fill_type="solid")
+                
+                # Borders
+                border = Border(
+                    left=Side(style='thin', color='000000'),
+                    right=Side(style='thin', color='000000'),
+                    top=Side(style='thin', color='000000'),
+                    bottom=Side(style='thin', color='000000')
+                )
+                
+                # Alignments
+                center_align = Alignment(horizontal='center', vertical='center')
+                left_align = Alignment(horizontal='left', vertical='center')
+                right_align = Alignment(horizontal='right', vertical='center')
+                
+                row = 2  # Start with padding
                 
                 # Company Header
-                if context.get('company_logo'):
-                    row += 2  # Space for logo
-                
-                ws.merge_cells(f'A{row}:H{row}')
-                ws[f'A{row}'] = context['company_name']
-                ws[f'A{row}'].font = title_font
-                ws[f'A{row}'].alignment = Alignment(horizontal='center')
+                ws.merge_cells(f'B{row}:C{row}')
+                ws[f'B{row}'] = context['company_name']
+                ws[f'B{row}'].font = title_font
+                ws[f'B{row}'].alignment = center_align
+                ws[f'B{row}'].fill = blue_fill
+                ws[f'B{row}'].border = border
+                ws[f'C{row}'].border = border
                 row += 1
                 
-                ws.merge_cells(f'A{row}:H{row}')
-                ws[f'A{row}'] = f"Salary Calculation Sheet for {context['month_year']}"
-                ws[f'A{row}'].font = header_font
-                ws[f'A{row}'].alignment = Alignment(horizontal='center')
-                row += 2
+                # Title
+                ws.merge_cells(f'B{row}:C{row}')
+                ws[f'B{row}'] = f"Salary Calculation Sheet for {context['month_year']}"
+                ws[f'B{row}'].font = header_font
+                ws[f'B{row}'].alignment = center_align
+                ws[f'B{row}'].fill = gray_fill
+                ws[f'B{row}'].border = border
+                ws[f'C{row}'].border = border
+                row += 2  # Gap between sections
                 
-                # Employee Information
-                ws[f'A{row}'] = "Employee Information"
-                ws[f'A{row}'].font = bold_font
-                row += 1
-                
+                # Employee Information Section
                 employee_info = [
-                    ('ID No:', context['employee_id'], 'Name:', context['employee_name']),
-                    ('Designation:', context['designation'], 'Department:', context['department']),
-                    ('Bank Name:', context['bank_name'], 'Account No:', context['account_number'])
+                    ('ID No:', context['employee_id']),
+                    ('Name of Employee:', context['employee_name']),
+                    ('Designation:', context['designation']),
+                    ('Department:', context['department']),
+                    ('Bank Name:', context['bank_name']),
+                    ('Account No:', context['account_number'])
                 ]
                 
-                for info_row in employee_info:
-                    ws[f'A{row}'] = info_row[0]
-                    ws[f'A{row}'].font = bold_font
-                    ws[f'B{row}'] = info_row[1]
-                    ws[f'D{row}'] = info_row[2]
-                    ws[f'D{row}'].font = bold_font
-                    ws[f'E{row}'] = info_row[3]
+                for label, value in employee_info:
+                    ws[f'B{row}'] = label
+                    ws[f'B{row}'].font = bold_font
+                    ws[f'B{row}'].alignment = left_align
+                    ws[f'B{row}'].border = border
+                    
+                    ws[f'C{row}'] = value
+                    ws[f'C{row}'].font = normal_font
+                    ws[f'C{row}'].alignment = left_align
+                    ws[f'C{row}'].border = border
                     row += 1
                 
-                row += 1
+                row += 1  # Gap between sections
+
+                ws.merge_cells(f'B{row}:C{row}')
+                ws[f'B{row}'] = f"Attendance Summary"
+                ws[f'B{row}'].font = header_font
+                ws[f'B{row}'].alignment = center_align
+                ws[f'B{row}'].fill = gray_fill
+                ws[f'B{row}'].border = border
+                ws[f'C{row}'].border = border
+                row += 1 
                 
-                # Attendance Summary
-                ws[f'A{row}'] = "Attendance Summary"
-                ws[f'A{row}'].font = bold_font
-                row += 1
-                
+                # Attendance Summary Section
                 attendance_data = [
-                    ('Present Days', context['attendance']['present_days'], 'Late Days', context['attendance']['late_days']),
-                    ('Half Days', context['attendance']['half_days'], 'Absent Days', context['attendance']['absent_days']),
-                    ('Leave Days', context['attendance']['leave_days'], 'Total Working Days', context['total_working_days'])
+                    ('Present Days:', context['attendance']['present_days']),
+                    ('Late Days:', context['attendance']['late_days']),
+                    ('Half Days:', context['attendance']['half_days']),
+                    ('Absent Days:', context['attendance']['absent_days']),
+                    ('Leave Days:', context['attendance']['leave_days']),
+                    ('Total Working Days:', context['total_working_days'])
                 ]
                 
-                for att_row in attendance_data:
-                    ws[f'A{row}'] = att_row[0]
-                    ws[f'B{row}'] = att_row[1]
-                    ws[f'D{row}'] = att_row[2]
-                    ws[f'E{row}'] = att_row[3]
-                    if 'Total' in att_row[2]:
-                        ws[f'D{row}'].font = bold_font
-                        ws[f'E{row}'].font = bold_font
+                for label, value in attendance_data:
+                    ws[f'B{row}'] = label
+                    ws[f'B{row}'].font = bold_font if 'Total' in label else normal_font
+                    ws[f'B{row}'].alignment = left_align
+                    ws[f'B{row}'].border = border
+                    
+                    ws[f'C{row}'] = str(value)
+                    ws[f'C{row}'].font = bold_font if 'Total' in label else normal_font
+                    ws[f'C{row}'].alignment = right_align
+                    ws[f'C{row}'].border = border
                     row += 1
                 
-                row += 1
+                row += 1  # Gap between sections
                 
-                # Salary Components
-                ws[f'A{row}'] = "Salary Components"
-                ws[f'A{row}'].font = bold_font
-                row += 1
-                
-                ws[f'A{row}'] = "Particulars"
-                ws[f'A{row}'].font = bold_font
-                ws[f'B{row}'] = "Amount (BDT)"
+                ws.merge_cells(f'B{row}:C{row}')
+                ws[f'B{row}'] = f"Salary Components"
+                ws[f'B{row}'].font = header_font
+                ws[f'B{row}'].alignment = center_align
+                ws[f'B{row}'].fill = gray_fill
+                ws[f'B{row}'].border = border
+                ws[f'C{row}'].border = border
+                row += 1 
+
+                # Salary Components Header
+                ws[f'B{row}'] = "Particulars"
                 ws[f'B{row}'].font = bold_font
+                ws[f'B{row}'].alignment = center_align
+                ws[f'B{row}'].fill = gray_fill
+                ws[f'B{row}'].border = border
+                
+                ws[f'C{row}'] = "Amount (BDT)"
+                ws[f'C{row}'].font = bold_font
+                ws[f'C{row}'].alignment = center_align
+                ws[f'C{row}'].fill = gray_fill
+                ws[f'C{row}'].border = border
                 row += 1
                 
                 # Base Salary
-                ws[f'A{row}'] = "Base Salary"
-                ws[f'B{row}'] = float(context['base_salary'])
+                ws[f'B{row}'] = "Base Salary"
+                ws[f'B{row}'].font = normal_font
+                ws[f'B{row}'].alignment = left_align
+                ws[f'B{row}'].border = border
+                
+                ws[f'C{row}'] = float(context['base_salary'])
+                ws[f'C{row}'].font = normal_font
+                ws[f'C{row}'].alignment = right_align
+                ws[f'C{row}'].border = border
                 row += 1
                 
                 # Allowances
                 for allowance in context['allowances']:
-                    ws[f'A{row}'] = allowance['description']
-                    ws[f'B{row}'] = float(allowance['amount'])
+                    ws[f'B{row}'] = allowance['description']
+                    ws[f'B{row}'].font = normal_font
+                    ws[f'B{row}'].alignment = left_align
+                    ws[f'B{row}'].border = border
+                    
+                    ws[f'C{row}'] = float(allowance['amount'])
+                    ws[f'C{row}'].font = normal_font
+                    ws[f'C{row}'].alignment = right_align
+                    ws[f'C{row}'].border = border
                     row += 1
                 
                 # Overtime
                 for overtime in context['overtime']:
-                    ws[f'A{row}'] = overtime['description']
-                    ws[f'B{row}'] = float(overtime['amount'])
+                    ws[f'B{row}'] = overtime['description']
+                    ws[f'B{row}'].font = normal_font
+                    ws[f'B{row}'].alignment = left_align
+                    ws[f'B{row}'].border = border
+                    
+                    ws[f'C{row}'] = float(overtime['amount'])
+                    ws[f'C{row}'].font = normal_font
+                    ws[f'C{row}'].alignment = right_align
+                    ws[f'C{row}'].border = border
                     row += 1
                 
                 # Bonuses
                 for bonus in context['bonuses']:
-                    ws[f'A{row}'] = bonus['description']
-                    ws[f'B{row}'] = float(bonus['amount'])
+                    ws[f'B{row}'] = bonus['description']
+                    ws[f'B{row}'].font = normal_font
+                    ws[f'B{row}'].alignment = left_align
+                    ws[f'B{row}'].border = border
+                    
+                    ws[f'C{row}'] = float(bonus['amount'])
+                    ws[f'C{row}'].font = normal_font
+                    ws[f'C{row}'].alignment = right_align
+                    ws[f'C{row}'].border = border
                     row += 1
                 
                 # Gross Salary
-                ws[f'A{row}'] = "Gross Salary"
-                ws[f'A{row}'].font = bold_font
-                ws[f'B{row}'] = float(context['gross_salary'])
+                ws[f'B{row}'] = "Gross Salary"
                 ws[f'B{row}'].font = bold_font
-                row += 2
+                ws[f'B{row}'].alignment = left_align
+                ws[f'B{row}'].fill = gray_fill
+                ws[f'B{row}'].border = border
                 
-                # Deductions
-                ws[f'A{row}'] = "Deductions"
-                ws[f'A{row}'].font = bold_font
-                row += 1
+                ws[f'C{row}'] = float(context['gross_salary'])
+                ws[f'C{row}'].font = bold_font
+                ws[f'C{row}'].alignment = right_align
+                ws[f'C{row}'].fill = gray_fill
+                ws[f'C{row}'].border = border
+                row += 2  # Gap between sections
+
+                ws.merge_cells(f'B{row}:C{row}')
+                ws[f'B{row}'] = f"Deductions"
+                ws[f'B{row}'].font = header_font
+                ws[f'B{row}'].alignment = center_align
+                ws[f'B{row}'].fill = gray_fill
+                ws[f'B{row}'].border = border
+                ws[f'C{row}'].border = border
+                row += 1 
                 
-                ws[f'A{row}'] = "Deductions"
-                ws[f'A{row}'].font = bold_font
-                ws[f'B{row}'] = "Amount (BDT)"
+                # Deductions Header
+                ws[f'B{row}'] = "Deductions"
                 ws[f'B{row}'].font = bold_font
+                ws[f'B{row}'].alignment = center_align
+                ws[f'B{row}'].fill = gray_fill
+                ws[f'B{row}'].border = border
+                
+                ws[f'C{row}'] = "Amount (BDT)"
+                ws[f'C{row}'].font = bold_font
+                ws[f'C{row}'].alignment = center_align
+                ws[f'C{row}'].fill = gray_fill
+                ws[f'C{row}'].border = border
                 row += 1
                 
                 # Regular deductions
                 for deduction in context['deductions']:
-                    ws[f'A{row}'] = deduction['description']
-                    ws[f'B{row}'] = float(deduction['amount'])
+                    ws[f'B{row}'] = deduction['description']
+                    ws[f'B{row}'].font = normal_font
+                    ws[f'B{row}'].alignment = left_align
+                    ws[f'B{row}'].border = border
+                    
+                    ws[f'C{row}'] = float(deduction['amount'])
+                    ws[f'C{row}'].font = normal_font
+                    ws[f'C{row}'].alignment = right_align
+                    ws[f'C{row}'].border = border
                     row += 1
                 
                 # Loan deductions
                 for loan in context['loan_deductions']:
-                    ws[f'A{row}'] = f"Loan - {loan['description']}"
-                    ws[f'B{row}'] = float(loan['amount'])
+                    ws[f'B{row}'] = f"Loan - {loan['description']}"
+                    ws[f'B{row}'].font = normal_font
+                    ws[f'B{row}'].alignment = left_align
+                    ws[f'B{row}'].border = border
+                    
+                    ws[f'C{row}'] = float(loan['amount'])
+                    ws[f'C{row}'].font = normal_font
+                    ws[f'C{row}'].alignment = right_align
+                    ws[f'C{row}'].border = border
                     row += 1
                 
                 # Advance deductions
                 for advance in context['advance_deductions']:
-                    ws[f'A{row}'] = f"Advance - {advance['description']}"
-                    ws[f'B{row}'] = float(advance['amount'])
+                    ws[f'B{row}'] = f"Advance - {advance['description']}"
+                    ws[f'B{row}'].font = normal_font
+                    ws[f'B{row}'].alignment = left_align
+                    ws[f'B{row}'].border = border
+                    
+                    ws[f'C{row}'] = float(advance['amount'])
+                    ws[f'C{row}'].font = normal_font
+                    ws[f'C{row}'].alignment = right_align
+                    ws[f'C{row}'].border = border
                     row += 1
                 
                 # Tax deductions
                 if context['tax_deductions'] > 0:
-                    ws[f'A{row}'] = "Income Tax"
-                    ws[f'B{row}'] = float(context['tax_deductions'])
+                    ws[f'B{row}'] = "Income Tax"
+                    ws[f'B{row}'].font = normal_font
+                    ws[f'B{row}'].alignment = left_align
+                    ws[f'B{row}'].border = border
+                    
+                    ws[f'C{row}'] = float(context['tax_deductions'])
+                    ws[f'C{row}'].font = normal_font
+                    ws[f'C{row}'].alignment = right_align
+                    ws[f'C{row}'].border = border
                     row += 1
                 
                 # Total Deductions
-                ws[f'A{row}'] = "Total Deductions"
-                ws[f'A{row}'].font = bold_font
-                ws[f'B{row}'] = float(context['total_deductions'])
+                ws[f'B{row}'] = "Total Deductions"
                 ws[f'B{row}'].font = bold_font
-                row += 2
+                ws[f'B{row}'].alignment = left_align
+                ws[f'B{row}'].fill = gray_fill
+                ws[f'B{row}'].border = border
+                
+                ws[f'C{row}'] = float(context['total_deductions'])
+                ws[f'C{row}'].font = bold_font
+                ws[f'C{row}'].alignment = right_align
+                ws[f'C{row}'].fill = gray_fill
+                ws[f'C{row}'].border = border
+                row += 2  # Gap between sections
                 
                 # Net Payment
-                ws[f'A{row}'] = "Net Payment"
-                ws[f'A{row}'].font = Font(bold=True, size=14)
-                ws[f'B{row}'] = float(context['net_salary'])
+                ws[f'B{row}'] = "Net Payment"
                 ws[f'B{row}'].font = Font(bold=True, size=14)
+                ws[f'B{row}'].alignment = center_align
+                ws[f'B{row}'].fill = gray_fill
+                ws[f'B{row}'].border = border
                 
-                # HR Signature (bottom right)
-                row += 4
-                ws[f'F{row}'] = "HR Department"
-                ws[f'F{row}'].font = bold_font
-                row += 1
-                ws[f'F{row}'] = context['hr_signature']
-                row += 1
-                ws[f'F{row}'] = str(context['hr_name']) if context['hr_name'] else ''
+                ws[f'C{row}'] = float(context['net_salary'])
+                ws[f'C{row}'].font = Font(bold=True, size=14)
+                ws[f'C{row}'].alignment = right_align
+                ws[f'C{row}'].fill = gray_fill
+                ws[f'C{row}'].border = border
+                row += 5  # Gap before signature
                 
-                # Auto-adjust column widths
-                for column in ws.columns:
-                    max_length = 0
-                    column_letter = get_column_letter(column[0].column)
-                    for cell in column:
-                        try:
-                            if len(str(cell.value)) > max_length:
-                                max_length = len(str(cell.value))
-                        except:
-                            pass
-                    adjusted_width = min(max_length + 2, 50)
-                    ws.column_dimensions[column_letter].width = adjusted_width
+                # HR Signature (bottom right area)
+                ws[f'C{row}'] = "HR Department"
+                ws[f'C{row}'].font = bold_font
+                ws[f'C{row}'].alignment = left_align
+                ws[f'C{row}'].border = Border(top=Side(style='thin', color='000000'))
+                row += 1
+                
+                ws[f'C{row}'] = context['hr_signature']
+                ws[f'C{row}'].font = normal_font
+                ws[f'C{row}'].alignment = left_align
+                row += 1
+                
+                ws[f'C{row}'] = str(context['hr_name']) if context['hr_name'] else ''
+                ws[f'C{row}'].font = normal_font
+                ws[f'C{row}'].alignment = left_align
+                
+                # Set column widths for better presentation
+                ws.column_dimensions['A'].width = 2   # Padding column
+                ws.column_dimensions['B'].width = 35  # Description column
+                ws.column_dimensions['C'].width = 18  # Amount column
+                ws.column_dimensions['D'].width = 2   # Padding column
                 
                 return wb
             
@@ -4221,7 +4836,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 context = {
                     'company_name': company.name,
-                    'company_logo': company.logo.url if company.logo else '',
+                    'company_logo': request.build_absolute_uri(company.logo.url) if company.logo else '',
                     'month_year': record.payroll_run.pay_period.period_name,
                     'employee_id': record.employee.employee_id,
                     'employee_name': f"{record.employee.employee_first_name} {record.employee.employee_last_name}",
@@ -4307,7 +4922,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         
                         context = {
                             'company_name': company.name,
-                            'company_logo': company.logo.url if company.logo else '',
+                            'company_logo': request.build_absolute_uri(company.logo.url) if company.logo else '',
                             'month_year': record.payroll_run.pay_period.period_name,
                             'employee_id': record.employee.employee_id,
                             'employee_name': f"{record.employee.employee_first_name} {record.employee.employee_last_name}",
