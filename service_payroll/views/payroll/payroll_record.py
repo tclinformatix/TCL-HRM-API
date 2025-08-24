@@ -375,11 +375,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                             'old_value': 0,
                                             'new_value': float(salary_recalc_result['net_deduction_change'])
                                         })
-                                        updated_fields.append({
-                                            'field': 'Line Items Recreated',
-                                            'old_value': 'false',
-                                            'new_value': 'true'
-                                        })
                                     else:
                                         results['errors'].append(f"Row {index + 2}: Error recalculating salary for employee {employee_id}: {salary_recalc_result.get('error', 'Unknown error')}")
                                         continue
@@ -515,11 +510,14 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             old_salary = payroll_record.salary_for_this_month
             old_total_deductions = payroll_record.total_deductions
             
-            # Remove existing attendance-based deduction line items
+            # Remove existing attendance-based deduction line items using description
             removed_deductions = PayrollLineItem.objects.filter(
                 payroll_record=payroll_record,
                 line_item_type='DEDUCTION',
-                calculation_type__in=['ABSENT_DAYS', 'LATE_PENALTY']
+                description__in=[
+                    'Salary Deduction for Absent Days',
+                    'Salary Deduction for Late Days'
+                ]
             )
             
             # Calculate total removed deductions
@@ -531,18 +529,20 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee, working_data, payroll_settings.allow_late_penalty
             )
             
-            # Update the salary_for_this_month field
+            # Update both salary fields
             payroll_record.salary_for_this_month = monthly_salary_data['salary_for_the_month']
             
             # Create new line items for attendance deductions
             new_line_items = monthly_salary_data['line_items']['line_items']
             total_new_deductions = monthly_salary_data['line_items']['total_salary_deduction_due_to_late_and_absent']
             
-            # Create new PayrollLineItem records
+            # Create new PayrollLineItem records (exclude calculation_type)
             for item_data in new_line_items:
+                # Remove calculation_type from item_data before creating
+                filtered_item_data = {k: v for k, v in item_data.items() if k != 'calculation_type'}
                 PayrollLineItem.objects.create(
                     payroll_record=payroll_record,
-                    **item_data
+                    **filtered_item_data
                 )
             
             # Update total deductions
