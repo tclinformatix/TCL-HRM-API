@@ -153,7 +153,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     self._recalculate_payroll_run_totals(updated_record.payroll_run)
 
                     new_data = PayrollRecordSerializer(updated_record).data
-                    changes = self._get_changes(old_data, new_data)
+                    changes = self._get_changes(old_data, new_data) or {}
 
                     # Add salary recalculation info to changes if applicable
                     if attendance_fields_updated and salary_recalc_result.get('success'):
