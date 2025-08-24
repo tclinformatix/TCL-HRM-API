@@ -40,7 +40,7 @@ def get_working_days_per_month(company, payroll_run):
 
     return Decimal(total_working_days)
 
-def get_employee_salary_for_the_month(employee,working_data):
+def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty):
 
     from service_payroll.models import EmployeeSalaryStructure,PayrollSettings
     payroll_settings = PayrollSettings.objects.filter(company=employee.employee_company).first()
@@ -65,31 +65,32 @@ def get_employee_salary_for_the_month(employee,working_data):
 
     #calculation for late days
     total_late_penalty = Decimal('0.00')
-    late_days = working_data['days_late']
-    if late_days > 0:
-        penalty_days = int(late_days // payroll_settings.late_days_threshold)
-        
-        if penalty_days > 0:
-            # Calculate penalty amount per day
-            penalty_per_day = salary_per_day_this_month * (payroll_settings.late_penalty_percentage / 100)
-
-            # Total late penalty
-            total_late_penalty = Decimal((penalty_per_day * penalty_days).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+    if allow_late_penalty:
+        late_days = working_data['days_late']
+        if late_days > 0:
+            penalty_days = int(late_days // payroll_settings.late_days_threshold)
             
-            line_items.append({
-                'line_item_type': 'DEDUCTION',
-                'description': f'Late Penalty: {late_days} late days → {penalty_days} day(s) × {payroll_settings.late_penalty_percentage}% deduction',
-                'amount': total_late_penalty,
-                'calculation_type': 'LATE_PENALTY',
-                'calculation_details': {
-                    'total_late_days': late_days,
-                    'threshold': payroll_settings.late_days_threshold,
-                    'penalty_days': penalty_days,
-                    'penalty_percentage': Decimal(payroll_settings.late_penalty_percentage),
-                    'daily_salary': Decimal(salary_per_day_this_month),
-                    'penalty_per_day': Decimal(penalty_per_day)
-                }
-            })
+            if penalty_days > 0:
+                # Calculate penalty amount per day
+                penalty_per_day = salary_per_day_this_month * (payroll_settings.late_penalty_percentage / 100)
+
+                # Total late penalty
+                total_late_penalty = Decimal((penalty_per_day * penalty_days).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+                
+                line_items.append({
+                    'line_item_type': 'DEDUCTION',
+                    'description': f'Late Penalty: {late_days} late days → {penalty_days} day(s) × {payroll_settings.late_penalty_percentage}% deduction',
+                    'amount': total_late_penalty,
+                    'calculation_type': 'LATE_PENALTY',
+                    'calculation_details': {
+                        'total_late_days': late_days,
+                        'threshold': payroll_settings.late_days_threshold,
+                        'penalty_days': penalty_days,
+                        'penalty_percentage': Decimal(payroll_settings.late_penalty_percentage),
+                        'daily_salary': Decimal(salary_per_day_this_month),
+                        'penalty_per_day': Decimal(penalty_per_day)
+                    }
+                })
 
     salary_for_the_month = Decimal((employee_salary - salary_deducted_for_absent_days - total_late_penalty).quantize(Decimal('0.01')),rounding=ROUND_HALF_UP)
     

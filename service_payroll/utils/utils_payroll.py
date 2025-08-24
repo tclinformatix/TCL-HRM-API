@@ -157,15 +157,10 @@ class PayrollUtils:
                     print()
                 else:
                     #base salary equals monthly salary here otherwise
-                    if payroll_settings.allow_negative_pay:
-                        ground_truth_salary = Decimal(base_salary).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
-                        monthly_salary_data = get_employee_salary_for_the_month(employee,working_data)
-                        monthly_salary = monthly_salary_data['salary_for_the_month']
-                        monthly_salary_line_items = monthly_salary_data['line_items']
-                    else:
-                        ground_truth_salary = Decimal(base_salary).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
-                        monthly_salary = base_salary
-                        print()
+                    ground_truth_salary = Decimal(base_salary).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
+                    monthly_salary_data = get_employee_salary_for_the_month(employee,working_data,payroll_settings.allow_late_penalty)
+                    monthly_salary = monthly_salary_data['salary_for_the_month']
+                    monthly_salary_line_items = monthly_salary_data['line_items']
 
                 employee_calc_data.update({
                     'salary_type': salary_type,
