@@ -1218,6 +1218,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             status_filter = request.query_params.get('status')
             employee_id = request.query_params.get('employee_id')
             department_id = request.query_params.get('department')
+            export_format = request.query_params.get('type', 'excel').lower()
+
+            if export_format not in ['csv', 'excel', 'pdf']:
+                return Response(
+                    {"error": "Invalid format. Use 'csv', 'excel', or 'pdf'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             
             # Log the request
             self.log_action(
@@ -1591,7 +1598,54 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 }
             )
             
-            return Response(response_data, status=status.HTTP_200_OK)
+            export_data = []
+            for record in employee_data:
+                row_data = {
+                    'Employee ID': record['employee_id'],
+                    'Employee Name': record['employee_name'],
+                    'Company': record['company']['name'],
+                    'Location': record['location']['name'],
+                    'Department': record['department']['name'],
+                    'Designation': record['designation']['title'],
+                    'Pay Period': record['payroll_run']['pay_period']['name'],
+                    'Payroll Run': record['payroll_run']['name'],
+                    'Base Salary': record['salary_breakdown']['base_salary'],
+                    'Total Allowances': record['salary_breakdown']['total_allowances'],
+                    'Total Overtime Amount': record['salary_breakdown']['total_overtime'],
+                    'Total Bonuses': record['salary_breakdown']['total_bonuses'],
+                    'Gross Salary': record['salary_breakdown']['gross_salary'],
+                    'Total Deductions (without Tax)': record['salary_breakdown']['total_deductions'],
+                    'Tax Deductions': record['salary_breakdown']['tax_deductions'],
+                    'Loan Deductions': record['salary_breakdown']['loan_deductions'],
+                    'Advance Deductions': record['salary_breakdown']['advance_deductions'],
+                    'Net Salary': record['salary_breakdown']['net_salary'],
+                    'Total Days in Month': record['attendance_info']['total_days_in_month'],
+                    'Total Working Days': record['attendance_info']['total_working_days'],
+                    'Days Worked': record['attendance_info']['days_worked'],
+                    'Days Absent': record['attendance_info']['days_absent'],
+                    'Days on Leave': record['attendance_info']['days_on_leave'],
+                    'Overtime Hours': record['attendance_info']['overtime_hours'],
+                    'Is Paid': 'Yes' if record['payment_info']['is_paid'] else 'No',
+                    'Payment Date': record['payment_info']['payment_date'] or '',
+                    'Created At': record['created_at'],
+                    'Bank Name': record['bank_name'],
+                    'Account Number': record['account_number'],
+                }
+                export_data.append(row_data)
+
+            # Generate filename
+            timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+            filename_base = f"Payroll_Main_Report_export_{timestamp}"
+
+            totals_data = summary_totals_formatted
+
+            # Export based on format
+            if export_format == 'csv':
+                return PayrollRunViewSet._export_csv(export_data, filename_base, totals_data)
+            elif export_format == 'excel':
+                return PayrollRunViewSet._export_excel(export_data, filename_base, totals_data)
+            elif export_format == 'pdf':
+                return PayrollRunViewSet._export_pdf(export_data, filename_base, totals_data)
             
         except Exception as e:
             # Log failure
@@ -1642,6 +1696,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             end_date = request.query_params.get('end_date')
             status_filter = request.query_params.get('status')
             include_inactive_locations = request.query_params.get('include_inactive_locations', 'false').lower() == 'true'
+            export_format = request.query_params.get('type', 'excel').lower()
+
+            if export_format not in ['csv', 'excel', 'pdf']:
+                return Response(
+                    {"error": "Invalid format. Use 'csv', 'excel', 'pdf', or 'json'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             
             # Validate required parameters
             if not company_id:
@@ -1975,7 +2036,53 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 }
             )
             
-            return Response(response_data, status=status.HTTP_200_OK)
+            export_data = []
+            for location in location_data:
+                if location['has_payroll_data']:
+                    row_data = {
+                        'Location ID': location['location_id'],
+                        'Location Name': location['location_name'],
+                        'Location Type': location['location_type'],
+                        'Location Address': location['location_address'],
+                        'Total Employees': location['payroll_summary']['total_employees'],
+                        'Total Gross Salary': location['payroll_summary']['total_gross_salary'],
+                        'Total Base Salary': location['payroll_summary']['total_base_salary'],
+                        'Total Allowances': location['payroll_summary']['total_allowances'],
+                        'Total Bonuses': location['payroll_summary']['total_bonuses'],
+                        'Total Overtime': location['payroll_summary']['total_overtime'],
+                        'Total Deductions': location['payroll_summary']['total_deductions'],
+                        'Total Tax Deductions': location['payroll_summary']['total_tax_deductions'],
+                        'Total Loan Deductions': location['payroll_summary']['total_loan_deductions'],
+                        'Total Advance Deductions': location['payroll_summary']['total_advance_deductions'],
+                        'Net Payable Salary': location['payroll_summary']['net_payable_salary'],
+                        'Total Days Worked': location['payroll_summary']['total_days_worked'],
+                        'Total Days Absent': location['payroll_summary']['total_days_absent'],
+                        'Total Days on Leave': location['payroll_summary']['total_days_on_leave'],
+                        'Total Overtime Hours': location['payroll_summary']['total_overtime_hours'],
+                        'Total Payroll Records': location['payroll_summary']['total_payroll_records']
+                    }
+                    export_data.append(row_data)
+
+            if not export_data:
+                return Response(
+                    {"error": "No location data available for export"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            # Generate filename
+            timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+            filename_base = f"Location_Payroll_Report_{company.name}_{timestamp}"
+
+            totals_data = company_totals_formatted
+
+            # Export based on format
+            if export_format == 'csv':
+                return PayrollRunViewSet._export_csv(export_data, filename_base, totals_data)
+            elif export_format == 'excel':
+                return PayrollRunViewSet._export_excel(export_data, filename_base, totals_data)
+            elif export_format == 'pdf':
+                return PayrollRunViewSet._export_pdf(export_data, filename_base, totals_data)
+
             
         except Exception as e:
             # Log failure
@@ -2031,7 +2138,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             employee_id = request.query_params.get('employee_id')
             department_id = request.query_params.get('department')
             min_tax_amount = request.query_params.get('min_tax_amount')
-            export_format = request.query_params.get('export_format', '').lower()
+            export_format = request.query_params.get('export_format', 'excel').lower()
+
+            if export_format not in ['csv', 'excel', 'pdf']:
+                return Response(
+                    {"error": "Invalid format. Use 'csv', 'excel', 'pdf', or 'json'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             
             # Validate required parameters
             if not company_id:
@@ -2702,121 +2815,262 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
     @staticmethod
     def _export_pdf(data, filename_base, totals_data=None):
-        """Export data as PDF"""
+        """Export data as PDF with improved design and layout"""
         buffer = io.BytesIO()
-        doc = SimpleDocTemplate(buffer, pagesize=landscape(letter), 
-                              rightMargin=30, leftMargin=30, topMargin=30, bottomMargin=30)
+        
+        # Use landscape orientation for better table fitting
+        doc = SimpleDocTemplate(
+            buffer, 
+            pagesize=landscape(letter), 
+            rightMargin=20, 
+            leftMargin=20, 
+            topMargin=30, 
+            bottomMargin=30
+        )
         
         elements = []
         styles = getSampleStyleSheet()
         
-        # Title
+        # Enhanced title style
         title_style = ParagraphStyle(
             'CustomTitle',
             parent=styles['Heading1'],
-            fontSize=16,
-            spaceAfter=30,
-            alignment=1  # Center alignment
+            fontSize=18,
+            spaceAfter=20,
+            alignment=1,  # Center alignment
+            textColor=colors.Color(0.2, 0.4, 0.8),  # Blue color
+            fontName='Helvetica-Bold'
         )
         title = Paragraph("Payroll Export Report", title_style)
         elements.append(title)
-        elements.append(Spacer(1, 12))
+        elements.append(Spacer(1, 15))
         
-        # Summary information
+        # Enhanced summary information
         summary_style = ParagraphStyle(
             'Summary',
             parent=styles['Normal'],
-            fontSize=10,
-            spaceAfter=20
+            fontSize=11,
+            spaceAfter=20,
+            alignment=1,  # Center alignment
+            fontName='Helvetica'
         )
         
         total_records = len(data)
         export_date = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
         
         summary_text = f"""
-        <b>Export Summary:</b><br/>
-        Total Records: {total_records}<br/>
-        Export Date: {export_date}<br/>
+        <b>Export Summary</b><br/>
+        <b>Total Records:</b> {total_records}<br/>
+        <b>Export Date:</b> {export_date}<br/>
         """
         
         summary = Paragraph(summary_text, summary_style)
         elements.append(summary)
-        elements.append(Spacer(1, 12))
+        elements.append(Spacer(1, 20))
         
         if data:
-            # Create table data
             df = pd.DataFrame(data)
             
-            # Select key columns for PDF (to fit on page)
-            pdf_columns = [
-                'Employee ID', 'Employee Name', 'Company', 'Location', 
-                'Pay Period', 'Gross Salary', 'Total Deductions', 'Net Salary',
-                'Days Worked', 'Days Absent', 'Days on Leave', 'Total Working Days'
-            ]
+            # Get available page width (landscape letter = ~10.5 inches usable)
+            available_width = landscape(letter)[0] - 40  # Subtract margins
             
-            # Filter existing columns
-            available_columns = [col for col in pdf_columns if col in df.columns]
+            # Define column priorities and widths
+            column_config = {
+                'Employee ID': {'width': 0.8, 'priority': 1},
+                'Employee Name': {'width': 1.5, 'priority': 2},
+                'Company': {'width': 1.2, 'priority': 8},
+                'Location': {'width': 1.0, 'priority': 9},
+                'Department': {'width': 1.0, 'priority': 10},
+                'Pay Period': {'width': 1.0, 'priority': 7},
+                'Payroll Run': {'width': 1.0, 'priority': 11},
+                'Base Salary': {'width': 0.8, 'priority': 6},
+                'Gross Salary': {'width': 0.9, 'priority': 3},
+                'Total Deductions': {'width': 0.9, 'priority': 5},
+                'Net Salary': {'width': 0.9, 'priority': 4},
+                'Days Worked': {'width': 0.7, 'priority': 12},
+                'Days Absent': {'width': 0.7, 'priority': 13},
+                'Days on Leave': {'width': 0.7, 'priority': 14},
+                'Total Working Days': {'width': 0.8, 'priority': 15},
+                'Total Allowances': {'width': 0.8, 'priority': 16},
+                'Total Bonuses': {'width': 0.8, 'priority': 17},
+                'Tax Deductions': {'width': 0.8, 'priority': 18},
+                'Is Paid': {'width': 0.6, 'priority': 19},
+                'Payment Date': {'width': 0.8, 'priority': 20}
+            }
+            
+            # Select columns that fit within available width
+            available_columns = []
+            total_width = 0
+            
+            # Sort columns by priority
+            sorted_columns = sorted(
+                [(col, config) for col, config in column_config.items() if col in df.columns],
+                key=lambda x: x[1]['priority']
+            )
+            
+            for col, config in sorted_columns:
+                if total_width + config['width'] * inch <= available_width:
+                    available_columns.append(col)
+                    total_width += config['width'] * inch
+                else:
+                    break
+            
+            # If no columns fit, take the most important ones and reduce font size
+            if not available_columns:
+                available_columns = [col for col, _ in sorted_columns[:6]]  # Take first 6 important columns
+            
+            # Create column widths list
+            col_widths = [column_config.get(col, {'width': 1.0})['width'] * inch for col in available_columns]
+            
             pdf_data = df[available_columns]
             
-            # Prepare table data
+            # Prepare table data with improved formatting
             table_data = [available_columns]  # Header
             
             for _, row in pdf_data.iterrows():
                 row_data = []
                 for col in available_columns:
                     value = row[col]
-                    if isinstance(value, float):
-                        if col in ['Gross Salary', 'Total Deductions', 'Net Salary']:
-                            row_data.append(f"${value:,.2f}")
+                    if pd.isna(value):
+                        row_data.append('')
+                    elif isinstance(value, (int, float)):
+                        if col in ['Gross Salary', 'Total Deductions', 'Net Salary', 'Base Salary', 
+                                'Total Allowances', 'Total Bonuses', 'Tax Deductions']:
+                            row_data.append(f"${value:,.0f}" if value != 0 else '$0')
+                        elif col in ['Days Worked', 'Days Absent', 'Days on Leave', 'Total Working Days']:
+                            row_data.append(f"{int(value)}" if value == int(value) else f"{value:.1f}")
                         else:
-                            row_data.append(f"{value:,.2f}")
+                            row_data.append(f"{value:,.0f}" if value == int(value) else f"{value:,.2f}")
                     else:
-                        row_data.append(str(value))
+                        # Truncate long text to fit in cells
+                        text = str(value)
+                        if len(text) > 15 and col not in ['Employee ID']:
+                            text = text[:12] + "..."
+                        row_data.append(text)
                 table_data.append(row_data)
-
+            
+            # Add totals row if provided
             if totals_data:
+                # Empty separator row
                 table_data.append([''] * len(available_columns))
                 
-                # Add totals row
-                totals_row = ['TOTALS', f"Employees: {totals_data['total_employees']}", '', '', '', 
-                            f"${totals_data['total_gross_salary']:,.2f}", 
-                            f"${totals_data['total_deductions_without_tax']:,.2f}",
-                            f"${totals_data['total_net_salary']:,.2f}"] + [''] * (len(available_columns) - 8)
-                table_data.append(totals_row[:len(available_columns)])
+                # Create totals row dynamically
+                totals_row = []
+                for col in available_columns:
+                    if col == available_columns[0]:  # First column
+                        totals_row.append('TOTALS')
+                    elif col == 'Employee Name':
+                        totals_row.append(f"({totals_data.get('total_employees', 0)} employees)")
+                    elif col == 'Gross Salary':
+                        totals_row.append(f"${totals_data.get('total_gross_salary', 0):,.0f}")
+                    elif col == 'Net Salary':
+                        totals_row.append(f"${totals_data.get('total_net_salary', 0):,.0f}")
+                    elif col == 'Total Deductions':
+                        totals_row.append(f"${totals_data.get('total_deductions_without_tax', 0):,.0f}")
+                    elif col == 'Tax Deductions':
+                        totals_row.append(f"${totals_data.get('total_tax_deductions', 0):,.0f}")
+                    elif col == 'Total Allowances':
+                        totals_row.append(f"${totals_data.get('total_allowances', 0):,.0f}")
+                    elif col == 'Total Bonuses':
+                        totals_row.append(f"${totals_data.get('total_bonuses', 0):,.0f}")
+                    else:
+                        totals_row.append('')
+                
+                table_data.append(totals_row)
             
-            # Create table
-            table = Table(table_data, repeatRows=1)
+            # Create table with dynamic column widths
+            table = Table(table_data, colWidths=col_widths, repeatRows=1)
             
-            # Table style
+            # Enhanced table style with better colors and formatting
             table_style = TableStyle([
-                ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
-                ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                # Header row styling
+                ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.2, 0.4, 0.8)),  # Blue header
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, 0), 8),
-                ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
-                ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
-                ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-                ('FONTSIZE', (0, 1), (-1, -1), 6),
-                ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ('FONTSIZE', (0, 0), (-1, 0), 9),
+                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                
+                # Data rows styling
+                ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+                ('FONTSIZE', (0, 1), (-1, -1), 8),
+                ('ALIGN', (0, 1), (-1, -1), 'LEFT'),
+                
+                # Numeric columns right alignment
+                ('ALIGN', (2, 1), (-1, -1), 'RIGHT'),  # Assuming numeric columns start from index 2
+                
+                # Grid lines
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.Color(0.7, 0.7, 0.7)),
+                ('LINEBELOW', (0, 0), (-1, 0), 2, colors.Color(0.2, 0.4, 0.8)),  # Thicker line under header
+                
+                # Padding
+                ('TOPPADDING', (0, 0), (-1, -1), 8),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+                ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 6),
             ])
-
-            if totals_data:
-                totals_row_idx = len(table_data) - 1
-                table_style.add('BACKGROUND', (0, totals_row_idx), (-1, totals_row_idx), colors.lightblue)
-                table_style.add('FONTNAME', (0, totals_row_idx), (-1, totals_row_idx), 'Helvetica-Bold')
             
-            # Alternate row colors
+            # Alternating row colors - white and light grey
             for i in range(1, len(table_data)):
-                if i % 2 == 0:
-                    table_style.add('BACKGROUND', (0, i), (-1, i), colors.lightgrey)
+                if totals_data and i >= len(table_data) - 2:  # Last two rows (empty + totals)
+                    if i == len(table_data) - 1:  # Totals row
+                        table_style.add('BACKGROUND', (0, i), (-1, i), colors.Color(0.9, 0.95, 1.0))  # Light blue
+                        table_style.add('FONTNAME', (0, i), (-1, i), 'Helvetica-Bold')
+                        table_style.add('FONTSIZE', (0, i), (-1, i), 9)
+                    # Empty row stays white
+                else:
+                    if i % 2 == 0:  # Even rows (white)
+                        table_style.add('BACKGROUND', (0, i), (-1, i), colors.white)
+                    else:  # Odd rows (light grey)
+                        table_style.add('BACKGROUND', (0, i), (-1, i), colors.Color(0.95, 0.95, 0.95))
+            
+            # Apply right alignment to specific numeric columns
+            numeric_columns = ['Gross Salary', 'Total Deductions', 'Net Salary', 'Base Salary', 
+                            'Total Allowances', 'Total Bonuses', 'Tax Deductions', 'Days Worked', 
+                            'Days Absent', 'Days on Leave', 'Total Working Days']
+            
+            for i, col in enumerate(available_columns):
+                if col in numeric_columns:
+                    table_style.add('ALIGN', (i, 1), (i, -1), 'RIGHT')
             
             table.setStyle(table_style)
             elements.append(table)
+            
+            # Add footer with additional information if table was truncated
+            if len(available_columns) < len(df.columns):
+                footer_style = ParagraphStyle(
+                    'Footer',
+                    parent=styles['Normal'],
+                    fontSize=8,
+                    spaceAfter=10,
+                    alignment=1,
+                    textColor=colors.Color(0.5, 0.5, 0.5)
+                )
+                
+                excluded_count = len(df.columns) - len(available_columns)
+                footer_text = f"<i>Note: {excluded_count} additional columns were excluded due to page width constraints.</i>"
+                footer = Paragraph(footer_text, footer_style)
+                elements.append(Spacer(1, 15))
+                elements.append(footer)
+        
+        else:
+            # No data message
+            no_data_style = ParagraphStyle(
+                'NoData',
+                parent=styles['Normal'],
+                fontSize=12,
+                alignment=1,
+                textColor=colors.Color(0.6, 0.6, 0.6)
+            )
+            no_data = Paragraph("No data available for export.", no_data_style)
+            elements.append(no_data)
         
         # Build PDF
-        doc.build(elements)
+        try:
+            doc.build(elements)
+        except Exception as e:
+            print(f"PDF build failed: {e}")
+            return
         
         # Create response
         buffer.seek(0)
