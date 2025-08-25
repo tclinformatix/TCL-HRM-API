@@ -2599,7 +2599,7 @@ class PayrollLineItemSerializer(serializers.ModelSerializer):
         model = PayrollLineItem
         fields = [
             'id', 'payroll_record', 'line_item_type', 'description', 'amount',
-            'allowance_type', 'allowance_type_name', 'deduction_type',
+            'allowance_type', 'allowance_type_name', 'deduction_type','explanation','formula',
             'deduction_type_name', 'overtime_record', 'bonus_record',
             'loan', 'advance', 'created_at', 'updated_at'
         ]
