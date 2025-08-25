@@ -9,7 +9,7 @@ from .views.views import (
     EmployeeContactInformationViewSet,
     EmployeeMedicalHistoryViewSet,
     EmployeePoliceCaseInformationViewSet,
-    EmployeeBankInformationViewSet,
+    EmployeeBankInformationViewSet
 )
 from .views import employee_export_data_viewset
 from .views.bulk_employee_add import BulkEmployeeAddViewset
@@ -21,6 +21,7 @@ from core_hr.reports.employee_information_download_viewsets import EmployeeAllIn
 from .employee_document_file_upload_viewset import EmployeeDocumentFileViewset
 from .views.employee_attendance_records import EmployeeAttendanceRecordViewset
 from .views.employee_newcomer_termination_count import EmployeeNewComerTerminationCountViewset
+from .views.investment_signatory_layer import InvestmentSignatoryLayerViewSet
 # Create the URL patterns for each viewset
 
 # Employee Basic Information routes
@@ -183,6 +184,18 @@ employee_hierarchy_routes = [
     path('filter-hierarchy/',EmployeeReportingHierarchyViewSet.as_view({'get':'filtered_hierarchy_tree'}), name='employee-hierarchy-filter')
 ]
 
+employee_investments = [
+
+    #creating signatory layers
+    path('fetch-signatory-layers/',InvestmentSignatoryLayerViewSet.as_view({'get': 'fetch_all'}), name='fetch-all'),
+    path('<int:pk>/fetch-signatory-layer/', InvestmentSignatoryLayerViewSet.as_view({'get': 'fetch_layer'}), name='fetch-layer'),
+    path('create-layer/',InvestmentSignatoryLayerViewSet.as_view({'post': 'create_layer'}), name='create-layer'),
+    path('<int:pk>/update-layer/',InvestmentSignatoryLayerViewSet.as_view({'put': 'update_layer'}), name='update-layer'),
+    path('<int:pk>/delete-layer/',InvestmentSignatoryLayerViewSet.as_view({'delete': 'delete_layer'}), name='delete-layer')
+
+
+]
+
 external_scripts_routes = [
     path('write-basic-info-in-employee-info/', ExternalOperationsViewSet.as_view({'post': 'write_basic_info_in_Employee_info'}), name='write-basic-info-in-employee-info'),
 ]
@@ -234,6 +247,7 @@ urlpatterns = [
     path('employee-document-uploads/',include(employee_document_routes)),
     path('employee-information-download/', include(employee_information_download_routes)),
     path('employee-document-uploads/',include(employee_document_routes)),
-    path('employee-newcomer/',include(employee_newcomer_routes))
+    path('employee-newcomer/',include(employee_newcomer_routes)),
+    path('employee-investments/',include(employee_investments))
     
 ]

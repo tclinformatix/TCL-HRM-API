@@ -10,7 +10,7 @@ from .models import (
     EmployeePoliceCaseInformation,
     EmployeeBankInformation,
     EmployeeWorkSchedule,EmployeeResignation,CompanyTermination,TerminationApproval,TerminationSignatoryLayer,EmployeeReportingHierarchy,
-    EmployeeAdditionalDocuments
+    EmployeeAdditionalDocuments, InvestmentSignatoryLayer, InvestmentSignatoryApproval
 )
 from attendance.models import WorkShift
 from datetime import timezone
@@ -19,6 +19,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from core_hr.models import DocumentCategory, DocumentType, DocumentRecieved, DocumentRequest, DocumentFile, DocumentTag
 from django.utils.translation import gettext_lazy as _
+from django.db.models import Max
 
 class EmployeeBasicInformationSerializer(serializers.ModelSerializer):
     employee_full_name = serializers.SerializerMethodField()
@@ -1132,3 +1133,144 @@ class DocumentUploadSerializer(serializers.Serializer):
     #             )
         
     #     return attrs
+
+
+class InvestmentSignatoryLayerSerializer(serializers.ModelSerializer):
+    signatory_name = serializers.SerializerMethodField()
+    company_name = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = InvestmentSignatoryLayer
+        fields = '__all__'
+    
+    def get_signatory_name(self, obj):
+        if obj.signatory_employee:
+            return obj.signatory_employee.employee_full_name()
+        return None
+    
+    def get_company_name(self, obj):
+        if obj.company:
+            return obj.company.name
+        return None
+    
+    def validate_signatory_layer(self, value):
+        """Validate signatory layer"""
+        if value < 1:
+            raise serializers.ValidationError("Signatory layer must be at least 1.")
+        if value > 10:
+            raise serializers.ValidationError("Signatory layer cannot exceed 10.")
+        return value
+    
+    def validate(self, data):
+        """Cross-field validation"""
+        company = data.get('company')
+        signatory_layer = data.get('signatory_layer')
+        signatory_employee = data.get('signatory_employee')
+        
+        # Check for duplicate layer in same company
+        if company and signatory_layer:
+            existing_query = InvestmentSignatoryLayer.objects.filter(
+                company=company,
+                signatory_layer=signatory_layer
+            )
+            
+            # Exclude current instance if updating
+            if self.instance:
+                existing_query = existing_query.exclude(pk=self.instance.pk)
+            
+            if existing_query.exists():
+                raise serializers.ValidationError({
+                    'signatory_layer': f'A signatory layer with number {signatory_layer} already exists for this company.'
+                })
+        
+        # Signatory employee is required
+        if not signatory_employee:
+            raise serializers.ValidationError({
+                'signatory_employee': 'Signatory employee is required.'
+            })
+        
+        # Validate that signatory employee belongs to the same company
+        if signatory_employee and company:
+            if signatory_employee.employee_company != company:
+                raise serializers.ValidationError({
+                    'signatory_employee': 'Signatory employee must belong to the same company.'
+                })
+        
+        return data
+    
+class InvestmentSignatoryApprovalSerializer(serializers.ModelSerializer):
+    signatory_layer_number = serializers.SerializerMethodField()
+    signatory_name = serializers.SerializerMethodField()
+    investment_details = serializers.SerializerMethodField()
+    highest_layer_number = serializers.SerializerMethodField()
+    approval_status_display = serializers.CharField(source='get_approval_status_display', read_only=True)
+    
+    class Meta:
+        model = InvestmentSignatoryApproval
+        fields = '__all__'
+        read_only_fields = ('approval_date')
+    
+    def get_signatory_layer_number(self, obj):
+        """Get the signatory layer number"""
+        if obj.signatory_layer:
+            return obj.signatory_layer.signatory_layer
+        return None
+    
+    def get_signatory_name(self, obj):
+        """Get the name of the person who needs to approve"""
+        if obj.signatory_layer and obj.signatory_layer.signatory_employee:
+            return obj.signatory_layer.signatory_employee.employee_full_name()
+        return None
+    
+    def get_investment_details(self, obj):
+        """Get detailed information about the investment"""
+        investment = obj.investment
+        return {
+            "id": investment.id,
+            "employee_id": investment.employee.employee_id,
+            "employee_name": investment.employee.employee_full_name(),
+            "investment_type": investment.investment_type,
+            "investment_amount": investment.investment_amount,
+            "investment_date": investment.investment_date,
+            "maturity_date": investment.maturity_date,
+            "fiscal_year": investment.fiscal_year,
+            "declaration_status": investment.declaration_status,
+            "declaration_date": investment.declaration_date,
+            "description": investment.investment_description
+        }
+    
+    def get_highest_layer_number(self, obj):
+        """Get the highest layer number for this company"""
+        if not obj.investment:
+            return None
+            
+        highest_layer = InvestmentSignatoryLayer.objects.filter(
+            company=obj.investment.employee.employee_company
+        ).aggregate(Max('signatory_layer'))['signatory_layer__max']
+        
+        return highest_layer
+    
+    def validate_approval_status(self, value):
+        """Validate approval status"""
+        valid_statuses = ['pending', 'approved', 'rejected']
+        if value not in valid_statuses:
+            raise serializers.ValidationError(f"Approval status must be one of: {', '.join(valid_statuses)}")
+        return value
+    
+    def validate(self, data):
+        """Cross-field validation"""
+        approval_status = data.get('approval_status')
+        comments = data.get('comments')
+        
+        # Comments required for rejection
+        if approval_status == 'rejected' and not comments:
+            raise serializers.ValidationError({
+                'comments': 'Comments are required when rejecting an investment.'
+            })
+        
+        # Cannot change status from approved/rejected back to pending
+        if self.instance and self.instance.approval_status in ['approved', 'rejected']:
+            if approval_status == 'pending':
+                raise serializers.ValidationError("Cannot change status back to pending once approved or rejected.")
+        
+        return data
