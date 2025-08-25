@@ -709,7 +709,7 @@ class PayrollUtils:
 
         line_items.append({
                 'line_item_type': 'EXEMPTION AMOUNT',
-                'description': f'exemption amount: Min({Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP)}, {exemption_amount}) i.e Min (annual_net_salary/3,{exemption_amount})',
+                'description': f"exemption amount: Min({Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP)}, {exemption_amount}) i.e Min (annual_net_salary/3,{exemption_amount})",
                 'amount': exemption_amount
             })
         exemption_amount = min(Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP),exemption_amount)
