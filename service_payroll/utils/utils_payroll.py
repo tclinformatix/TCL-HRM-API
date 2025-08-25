@@ -709,7 +709,7 @@ class PayrollUtils:
 
         line_items.append({
                 'line_item_type': 'EXEMPTION AMOUNT',
-                'description': f"exemption amount: Min({Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP)}, {exemption_amount}) i.e Min (annual_net_salary/3,{exemption_amount})",
+                'description': f"Exemption amount: Min({Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP)}, {exemption_amount}) i.e Min (annual_net_salary/3,{exemption_amount})",
                 'amount': exemption_amount
             })
         exemption_amount = min(Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP),exemption_amount)
@@ -718,7 +718,7 @@ class PayrollUtils:
 
         line_items.append({
                 'line_item_type': 'EXEMPTION AMOUNT',
-                'description': 'exemption amount calculated',
+                'description': 'Exemption amount calculated',
                 'amount': exemption_amount
             })
         
@@ -726,13 +726,13 @@ class PayrollUtils:
 
         line_items.append({
                 'line_item_type': 'EXEMPTION AMOUNT',
-                'description': 'exemption amount deducted from annual net salary',
+                'description': 'Exemption amount deducted from annual net salary',
                 'amount': exemption_amount
             })
         if annual_net_salary <= 0:
             line_items.append({
                 'line_item_type': 'EXEMPTION AMOUNT MORE',
-                'description': 'net annual salary after exemption amount deducted is 0 or less. No tax calculation required',
+                'description': 'Net annual salary after exemption amount deducted is 0 or less. No tax calculation required',
                 'amount': exemption_amount
             })
             print("net annual salary after exemption amount deducted is 0 or less, so no tax calculation needed")
@@ -819,7 +819,7 @@ class PayrollUtils:
         return {
             'total_tax': total_tax,
             'monthly_tax':monthly_payable_tax,
-            'line_items':line_items
+            'line_items':line_items[::-1]
         }
 
     @staticmethod
