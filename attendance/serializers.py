@@ -320,6 +320,7 @@ class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
             'approval_status',
             'reviewed_at',
             'reviewer_comments',
+            'requested_status',
             'created_at',
             'updated_at'
         ]

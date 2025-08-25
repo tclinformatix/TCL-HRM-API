@@ -62,7 +62,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             print(f"Error creating CRUD log: {str(e)}")
 
-    @action(detail=False, methods=['POST'], url_path='request-regularization',url_name='request-regularization')
+    @action(detail=False, methods=['POST'], url_path='request-regularization', url_name='request-regularization')
     def request_regularization(self, request):
         """
         Create a new attendance regularization request.
@@ -71,8 +71,9 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
             "attendance_record_id": "pk",
             "employee_id": "string",
             "date": "YYYY-MM-DD",
-            "requested_check_in_time": "YYYY-MM-DD HH:MM:SS",
-            "requested_check_out_time": "YYYY-MM-DD HH:MM:SS",
+            "requested_check_in_time": "YYYY-MM-DD HH:MM:SS", (optional for status-only requests)
+            "requested_check_out_time": "YYYY-MM-DD HH:MM:SS", (optional for status-only requests)
+            "requested_status": "present|absent|late|half day|on leave|exchanged leave", (case insensitive, optional)
             "reason": "string"
         }
         """
@@ -84,8 +85,19 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 date_str = request.data.get('date')
                 requested_check_in_str = request.data.get('requested_check_in_time')
                 requested_check_out_str = request.data.get('requested_check_out_time')
-                reason = request.data.get('reason','')
+                reason = request.data.get('reason', '')
+                requested_status = request.data.get('requested_status')
+                
+                # Validate requested status if provided
+                if requested_status:
+                    valid_statuses = [choice[0] for choice in AttendanceRegularizationRequest.ATTENDANCE_STATUS]
+                    if requested_status not in valid_statuses:
+                        return Response(
+                            {"detail": f"Invalid status. Must be one of: {', '.join(valid_statuses)}"},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
 
+                # Basic required field validations
                 if not attendance_record_id:
                     return Response(
                         {"detail": "attendance_record_id is required."},
@@ -104,15 +116,10 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         status=status.HTTP_400_BAD_REQUEST
                     )
                 
-                if not requested_check_in_str:
+                # At least one of time change or status change should be requested
+                if not requested_check_in_str and not requested_check_out_str and not requested_status:
                     return Response(
-                        {"detail": "requested_check_in_time is required."},
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
-                
-                if not requested_check_out_str:
-                    return Response(
-                        {"detail": "requested_check_out_time is required."},
+                        {"detail": "At least one of requested_check_in_time, requested_check_out_time, or requested_status is required."},
                         status=status.HTTP_400_BAD_REQUEST
                     )
                 
@@ -124,26 +131,40 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         {"detail": "Invalid date format. Use YYYY-MM-DD."},
                         status=status.HTTP_400_BAD_REQUEST
                     )
-                print(requested_check_in_str)
-                # Parse and validate datetime fields
-                try:
-                    requested_check_in = datetime.fromisoformat(requested_check_in_str)
-                    requested_check_out = datetime.fromisoformat(requested_check_out_str)
-                except ValueError:
-                    return Response(
-                        {"detail": "Invalid datetime format. Use YYYY-MM-DD HH:MM:SS."},
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
+
+                # Initialize datetime variables
+                requested_check_in = None
+                requested_check_out = None
+
+                # Parse datetime fields if provided
+                if requested_check_in_str:
+                    try:
+                        requested_check_in = datetime.fromisoformat(requested_check_in_str)
+                    except ValueError:
+                        return Response(
+                            {"detail": "Invalid check-in datetime format. Use YYYY-MM-DD HH:MM:SS or ISO format."},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+
+                if requested_check_out_str:
+                    try:
+                        requested_check_out = datetime.fromisoformat(requested_check_out_str)
+                    except ValueError:
+                        return Response(
+                            {"detail": "Invalid check-out datetime format. Use YYYY-MM-DD HH:MM:SS or ISO format."},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
                 
-                # Validate check-in is before check-out
-                if requested_check_in >= requested_check_out:
-                    return Response(
-                        {"detail": "Requested check-out time must be after check-in time."},
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
+                # Validate time logic if both times are provided
+                if requested_check_in and requested_check_out:
+                    if requested_check_in >= requested_check_out:
+                        return Response(
+                            {"detail": "Requested check-out time must be after check-in time."},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
                 
-                # Validate date matches check-in date
-                if target_date != requested_check_in.date():
+                # Validate date matches check-in date if check-in is provided
+                if requested_check_in and target_date != requested_check_in.date():
                     return Response(
                         {"detail": "Date must match the date of requested check-in time."},
                         status=status.HTTP_400_BAD_REQUEST
@@ -191,17 +212,34 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         status=status.HTTP_400_BAD_REQUEST
                     )
 
-                # Create regularization request
+                # Create regularization request with all fields
                 regularization_request = AttendanceRegularizationRequest.objects.create(
                     attendance_record=attendance_record,
                     employee=employee,
                     date=target_date,
                     requested_check_in_time=requested_check_in,
                     requested_check_out_time=requested_check_out,
+                    requested_status=requested_status,
                     reason=reason,
-                    reviewer_comments="",  # Empty initially,
+                    reviewer_comments="",  # Empty initially
                     status='pending',
                 )
+                
+                # Prepare changes for logging
+                changes = {
+                    'attendance_record_id': str(attendance_record_id),
+                    'employee_id': employee_id,
+                    'date': date_str,
+                    'reason': reason,
+                    'status': 'pending',
+                }
+                
+                if requested_check_in_str:
+                    changes['requested_check_in_time'] = requested_check_in_str
+                if requested_check_out_str:
+                    changes['requested_check_out_time'] = requested_check_out_str
+                if requested_status:
+                    changes['requested_status'] = requested_status
                 
                 # Log the creation
                 self.create_log(
@@ -209,18 +247,14 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     action='CREATE',
                     model_name='AttendanceRegularizationRequest',
                     record_id=regularization_request.id,
-                    changes={
-                        'attendance_record_id': str(attendance_record_id),
-                        'employee_id': employee_id,
-                        'date': date_str,
-                        'requested_check_in_time': requested_check_in_str,
-                        'requested_check_out_time': requested_check_out_str,
-                        'reason': reason,
-                        'status': 'pending',
-                    }
+                    changes=changes
                 )
 
-                permissions = Permission.objects.filter(feature__name='attendance-regularization-request',actions__name__in=['approve', 'reject'])
+                # Send notifications
+                permissions = Permission.objects.filter(
+                    feature__name='attendance-regularization-request',
+                    actions__name__in=['approve', 'reject']
+                )
                 users = ManagePermission.get_users_with_permission(permissions)
 
                 if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
@@ -228,20 +262,31 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 else:
                     link = 'https://hrm.tclinformatix.com/attendance/attendance-regularization-request'
 
-                notification = notification_service.create_notification(title=f"Attendance Regularization Request",description=f"A New Attendance Regularization Request Has Been Made",
-                                                                    link=link,company=employee.employee_company)
-                notification_service.send_to_multiple_users(notification=notification,users=users)
+                notification = notification_service.create_notification(
+                    title=f"Attendance Regularization Request",
+                    description=f"A New Attendance Regularization Request Has Been Made by {employee}",
+                    link=link,
+                    company=employee.employee_company
+                )
+                notification_service.send_to_multiple_users(notification=notification, users=users)
+                
                 # Serialize and return response
                 serializer = AttendanceRegularizationRequestSerializer(regularization_request)
                 return Response({
                     "message": "Regularization request created successfully.",
-                    "regularization_request": serializer.data
+                    "regularization_request": serializer.data,
+                    "current_attendance_status": attendance_record.status,
+                    "requested_changes": {
+                        "check_in_time": requested_check_in_str,
+                        "check_out_time": requested_check_out_str,
+                        "status": requested_status
+                    }
                 }, status=status.HTTP_201_CREATED)
-                
+                    
         except Exception as e:
             return Response(
                 {"detail": f"An error occurred: {str(e)}"},
-                status=status.HTTP_400_BAD_REQUEST
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
     @action(detail=True, methods=['PUT'], url_path='update-request', url_name='update-request')
@@ -251,7 +296,8 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
         Expected payload:
         {
             "requested_check_in_time": "YYYY-MM-DD HH:MM:SS",
-            "requested_check_out_time": "YYYY-MM-DD HH:MM:SS", 
+            "requested_check_out_time": "YYYY-MM-DD HH:MM:SS",
+            "requested_status": "present|absent|late|half day|on leave|exchanged leave", (case insensitive, optional),
             "reason": "string"
         }
         """
@@ -284,12 +330,14 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 # Extract and validate request data
                 requested_check_in_str = request.data.get('requested_check_in_time')
                 requested_check_out_str = request.data.get('requested_check_out_time')
+                requested_status = request.data.get('requested_status')
                 reason = request.data.get('reason','')
                 
                 # Store original data for logging
                 original_data = {
                     'requested_check_in_time': regularization_request.requested_check_in_time.isoformat() if regularization_request.requested_check_in_time else None,
                     'requested_check_out_time': regularization_request.requested_check_out_time.isoformat() if regularization_request.requested_check_out_time else None,
+                    'requested_status': regularization_request.requested_status,
                     'reason': regularization_request.reason
                 }
                 
@@ -338,13 +386,27 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                             status=status.HTTP_400_BAD_REQUEST
                         )
                 
+                # Update requested_status if provided
+                if requested_status:
+                    valid_statuses = [choice[0] for choice in AttendanceRegularizationRequest.ATTENDANCE_STATUS]
+                    if requested_status not in valid_statuses:
+                        return Response(
+                            {"detail": f"Invalid status. Must be one of: {', '.join(valid_statuses)}"},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+                    
+                regularization_request.requested_status = requested_status
+                updated_fields['requested_status'] = requested_status
+                
                 # Update reason if provided
                 if reason is not None:
                     regularization_request.reason = reason
                     updated_fields['reason'] = reason
                 
                 # Validate that check-in is before check-out (if both are being updated or already exist)
-                if regularization_request.requested_check_in_time >= regularization_request.requested_check_out_time:
+                if (regularization_request.requested_check_in_time and 
+                    regularization_request.requested_check_out_time and
+                    regularization_request.requested_check_in_time >= regularization_request.requested_check_out_time):
                     return Response(
                         {"detail": "Requested check-out time must be after check-in time."},
                         status=status.HTTP_400_BAD_REQUEST
@@ -353,7 +415,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 # Check if any fields were actually updated
                 if not updated_fields:
                     return Response(
-                        {"detail": "No valid fields provided for update. Provide at least one of: requested_check_in_time, requested_check_out_time, reason."},
+                        {"detail": "No valid fields provided for update. Provide at least one of: requested_check_in_time, requested_check_out_time, requested_status, reason."},
                         status=status.HTTP_400_BAD_REQUEST
                     )
                 
@@ -370,13 +432,15 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         'action': 'update_request',
                         'updated_fields': updated_fields,
                         'before': {
-                            'requested_check_in_time': original_data['requested_check_in_time'] if original_data['requested_check_in_time'] else None,
-                            'requested_check_out_time': original_data['requested_check_out_time'] if original_data['requested_check_out_time'] else None,
+                            'requested_check_in_time': original_data['requested_check_in_time'],
+                            'requested_check_out_time': original_data['requested_check_out_time'],
+                            'requested_status': original_data['requested_status'],
                             'reason': original_data['reason']
                         },
                         'after': {
                             'requested_check_in_time': regularization_request.requested_check_in_time.isoformat() if regularization_request.requested_check_in_time else None,
                             'requested_check_out_time': regularization_request.requested_check_out_time.isoformat() if regularization_request.requested_check_out_time else None,
+                            'requested_status': regularization_request.requested_status,
                             'reason': regularization_request.reason
                         }
                     }
@@ -467,12 +531,14 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     original_attendance_data = {
                         'check_in_time': attendance_record.check_in_time.isoformat() if attendance_record.check_in_time else None,
                         'check_out_time': attendance_record.check_out_time.isoformat() if attendance_record.check_out_time else None,
+                        'status': attendance_record.status,
                         'is_regularized': attendance_record.is_regularized
                     }
                     
-                    # Update attendance record with requested times
+                    # Update attendance record with requested times and status
                     attendance_record.check_in_time = regularization_request.requested_check_in_time
                     attendance_record.check_out_time = regularization_request.requested_check_out_time
+                    attendance_record.status = regularization_request.requested_status
                     attendance_record.is_regularized = True
 
                     attendance_date = datetime.strptime(str(attendance_record.date), '%Y-%m-%d').date()
@@ -481,7 +547,6 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     # Calculate work hours based on new times
                     if attendance_record.check_in_time and attendance_record.check_out_time:
                         # Calculate time difference
-
                         time_diff = attendance_record.check_out_time - attendance_record.check_in_time
                         total_minutes = int(time_diff.total_seconds() / 60) 
                         
@@ -500,36 +565,23 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                             standard_shift_duration = (shift_end - shift_start).total_seconds() / 60
                             standard_work_minutes = int(standard_shift_duration - work_shift.break_duration_minutes)
 
-                            break_minutes = 0
                             break_minutes = work_shift.break_duration_minutes
                             net_working_minutes = max(0, total_minutes - break_minutes)
                             overtime_minutes = max(0, net_working_minutes - standard_work_minutes)
+                            
 
                             overtime_hours = overtime_minutes / 60
                             working_hours = net_working_minutes / 60
-                            if working_hours > 0:
-                                standard_work_duration = (shift_end - shift_start).total_seconds() / 3600
-                                standard_work_hours = max(0, standard_work_duration - (work_shift.break_duration_minutes / 60))
-                                half_day_threshold = standard_work_hours / 2
-                                tolerance = 0.5
-                                if is_holiday:
-                                    attendance_status = "present"
-                                elif abs(working_hours - half_day_threshold) <= tolerance:
-                                    attendance_status = "half day"   
-                                elif attendance_record.check_in_time > shift_start + timedelta(minutes=work_shift.grace_period_minutes):
-                                    attendance_status = "late"
-                                
-                                
+                            
+                            attendance_record.workhours = working_hours
+                            attendance_record.overtime_hours = overtime_hours
+                            
                         except:
                             print("No work schedule found for employee, using default calculation.")
                             overtime_hours = 0
                             working_hours = total_minutes / 60
-                            attendance_status = "present"
-                        
-                        attendance_record.workhours = working_hours
-                        attendance_record.overtime_hours = overtime_hours
-                        attendance_record.status = attendance_status
-                        
+                            attendance_record.workhours = working_hours
+                            attendance_record.overtime_hours = overtime_hours
                             
                     # Add regularization note
                     existing_notes = attendance_record.notes or ''
@@ -552,6 +604,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                             'after': {
                                 'check_in_time': attendance_record.check_in_time.isoformat() if attendance_record.check_in_time else None,
                                 'check_out_time': attendance_record.check_out_time.isoformat() if attendance_record.check_out_time else None,
+                                'status': attendance_record.status,
                                 'is_regularized': attendance_record.is_regularized,
                                 'workhours': float(attendance_record.workhours) if attendance_record.workhours else 0,
                                 'overtime_hours': float(attendance_record.overtime_hours) if attendance_record.overtime_hours else 0
