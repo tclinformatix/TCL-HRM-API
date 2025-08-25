@@ -316,7 +316,7 @@ class PayrollUtils:
                 employee_calc_data['total_deductions'] = total_deductions
                 
                 # Calculate net salary
-                net_salary = (monthly_gross_salary - total_deductions).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                net_salary = Decimal(monthly_gross_salary - total_deductions).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
                 print("net salary for the month")
                 print(net_salary)
@@ -328,7 +328,7 @@ class PayrollUtils:
                     print(annual_salary)
                     print()
                     tax_data = PayrollUtils._calculate_tax(annual_salary=annual_salary,company=payroll_run.company,employee=employee,
-                                                        monthly_salary=monthly_salary,payroll_run=payroll_run,taxable=True,fiscal_start_year=fiscal_start_year,
+                                                        monthly_salary=base_salary,payroll_run=payroll_run,taxable=True,fiscal_start_year=fiscal_start_year,
                                                         fiscal_end_year=fiscal_end_year,months_in_fiscal_year=months_in_fiscal_year,annual=True)
                     print("tax_data")
                     print(tax_data)
