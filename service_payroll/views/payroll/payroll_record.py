@@ -486,9 +486,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     def _recalculate_payroll_run_totals(self,payroll_run):
         records = payroll_run.payroll_records.all()
         payroll_run.total_employees = records.count()
-        payroll_run.total_gross_pay = sum(record.gross_salary for record in records)
-        payroll_run.total_deductions = sum(record.total_deductions for record in records)
-        payroll_run.total_net_pay = sum(record.net_salary for record in records)
+        payroll_run.total_gross_pay = Decimal(sum(record.gross_salary for record in records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        payroll_run.total_deductions = Decimal(sum(record.total_deductions for record in records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        payroll_run.total_net_pay = Decimal(sum(record.net_salary for record in records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         payroll_run.save()
 
     def _recalculate_salary_based_on_attendance(self, payroll_record):
@@ -554,9 +554,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
             
             # Update total deductions
-            payroll_record.total_deductions = (
+            payroll_record.total_deductions = Decimal(
                 old_total_deductions - total_removed_deductions + total_new_deductions
-            )
+            ).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
             
             return {
                 'success': True,
