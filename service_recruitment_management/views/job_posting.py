@@ -1196,11 +1196,47 @@ class QuestionViewset(AuditLogMixin,viewsets.ViewSet):
             return Response(
                 {'error':"Something went wrong. Please try again later."}
             )
-
-        
-
-
-
+    
+    @action(detail=True,methods=['delete'])
+    def delete_question(self,request,pk=None):
+        '''Delete question'''
+        try:
+            question_id=request.data.gt('question_id')
+            if question_id:
+                try:
+                    question=Question.objects.get(id=question_id)
+                except Question.DoesNotExist:
+                    return Response(
+                        {'error':"Question not found with this ID"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                
+                question_data=QuestionSerializer(question).data
+                
+                with transaction.atomic():
+                    question.delete()
+                    
+                    # log the delete action
+                    self.log_action(
+                        request=request,
+                        action='DELETE',
+                        model_name='Question',
+                        record_id=str(question.id),
+                        changes=question_data
+                    )
+                    return Response(
+                        status=status.HTTP_204_NO_CONTENT
+                    )
+                
+            return Response(
+                {'error':"question_id is missing!"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            return Response(
+                {'error':'Something went wrong! Please try again later.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
     
 
         
