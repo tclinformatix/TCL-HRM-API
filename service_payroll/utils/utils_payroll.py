@@ -770,15 +770,19 @@ class PayrollUtils:
             rebate_amount = Decimal((payroll_settings.rebate_percentage * annual_net_salary)/100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
             line_items.append({
                 'line_item_type': 'INVESTMENT REBATE',
-                'description': f'Investment Rebate Applied\nFormula: (Rebate % × Annual Net Salary) ÷ 100\nCalculation: ({payroll_settings.rebate_percentage}% × {annual_net_salary:,.2f}) ÷ 100 = {rebate_amount:,.2f}',
-                'amount': rebate_amount
+                'description': 'Investment Rebate Applied',
+                'amount': rebate_amount,
+                'explanation': f'Tax rebate of {payroll_settings.rebate_percentage}% applied on annual net salary due to qualifying investment activities',
+                'formula': f'({payroll_settings.rebate_percentage}% × {annual_net_salary:,.2f}) ÷ 100 = {rebate_amount:,.2f}'
             })
         else:
             print(f"No investments found for employee: {employee.employee_id}, so no rebate amount applied")
             line_items.append({
                 'line_item_type': 'NO INVESTMENT REBATE',
-                'description': f'No Investment Rebate Available\nReason: No qualifying investments found for employee {employee.employee_id}\nRebate Amount: 0.00',
-                'amount': Decimal('0.00')
+                'description': 'No Investment Rebate Available',
+                'amount': Decimal('0.00'),
+                'explanation': f'Employee {employee.employee_id} does not have any qualifying approved investments for this fiscal year',
+                'formula': 'No calculation applicable - Rebate amount: 0.00'
             })
 
         minimum_tax_payable = total_tax - rebate_amount if (total_tax - rebate_amount) > 0 else 0
@@ -787,8 +791,10 @@ class PayrollUtils:
             print()
         line_items.append({
             'line_item_type': 'MINIMUM TAX PAYABLE',
-            'description': f'Minimum Tax Payable (Before Company Policy)\nFormula: max(Total Tax - Investment Rebate, 0)\nCalculation: max({total_tax:,.2f} - {rebate_amount:,.2f}, 0) = {minimum_tax_payable:,.2f}',
-            'amount': minimum_tax_payable
+            'description': 'Minimum Tax Payable (Before Company Policy)',
+            'amount': minimum_tax_payable,
+            'explanation': 'Net tax liability after applying investment rebate, ensuring minimum value cannot be negative',
+            'formula': f'max({total_tax:,.2f} - {rebate_amount:,.2f}, 0.00) = {minimum_tax_payable:,.2f}'
         })
         
         company_tax_percentage = payroll_settings.company_tax_percentage
@@ -796,15 +802,19 @@ class PayrollUtils:
         full_tax_amount = minimum_tax_payable
         company_tax_amount = (company_tax_percentage * minimum_tax_payable / 100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         line_items.append({
-            'line_item_type': 'COMPANY TAX PERCENTAGE',
-            'description': f'Company Tax Percentage (Annual)\nFormula: (Company Tax Percentage × Minimum Tax Payable) ÷ 100\nCalculation: ({company_tax_percentage}% × {minimum_tax_payable:,.2f}) ÷ 100\nResult: {company_tax_amount:,.2f}\nExplanation: Portion of employee tax that company pays as per company policy ({company_tax_percentage}% contribution)',
-            'amount': company_tax_amount
+            'line_item_type': 'COMPANY TAX CONTRIBUTION',
+            'description': 'Company Tax Contribution (Annual)',
+            'amount': company_tax_amount,
+            'explanation': f'{company_tax_percentage}% of the employee\'s tax liability as per company policy',
+            'formula': f'({company_tax_percentage} × {minimum_tax_payable:,.2f}) ÷ 100 = {company_tax_amount:,.2f}'
         })
         remaining_tax_amount = (full_tax_amount - company_tax_amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         line_items.append({
-            'line_item_type': 'EMPLOYEE TAX REMAINING',
-            'description': f'Employee Tax Remaining (Annual)\nFormula: Minimum Tax Payable - Company Tax Contribution\nCalculation: {full_tax_amount:,.2f} - {company_tax_amount:,.2f}\nResult: {remaining_tax_amount:,.2f}\nExplanation: Remaining tax amount after company contribution',
-            'amount': remaining_tax_amount
+            'line_item_type': 'EMPLOYEE REMAINING TAX',
+            'description': 'Employee Remaining Tax (Annual)',
+            'amount': remaining_tax_amount,
+            'explanation': f'Remaining tax amount that employee gets with net salary',
+            'formula': f'{full_tax_amount:,.2f} - {company_tax_amount:,.2f} = {remaining_tax_amount:,.2f}'
         })
 
         monthly_remaining_tax = Decimal(remaining_tax_amount / 12).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
@@ -812,8 +822,10 @@ class PayrollUtils:
         monthly_payable_tax = monthly_payable_tax - monthly_remaining_tax
         line_items.append({
             'line_item_type': 'MONTHLY TAX DEDUCTION',
-            'description': f'Monthly Tax Deduction from Salary\nFormula: (Company Tax Amount ÷ 12) - (Employee Remaining Tax ÷ 12)\nCalculation: ({company_tax_amount:,.2f} ÷ 12) - ({remaining_tax_amount:,.2f} ÷ 12)\nBreakdown: {company_tax_amount/12:,.2f} - {remaining_tax_amount/12:,.2f}\nResult: {monthly_payable_tax:,.2f}\nExplanation: Net monthly amount deducted from employee salary for tax purposes',
-            'amount': monthly_payable_tax
+            'description': 'Monthly Tax Deduction from Salary',
+            'amount': monthly_payable_tax,
+            'explanation': 'Net monthly amount calculated as difference between company monthly contribution and remaining amount for employee to be added to net salary',
+            'formula': f'({company_tax_amount:,.2f} ÷ 12) - ({remaining_tax_amount:,.2f} ÷ 12) = {monthly_payable_tax:,.2f}'
         })
 
         return {
