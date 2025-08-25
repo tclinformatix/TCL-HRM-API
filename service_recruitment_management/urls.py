@@ -13,6 +13,7 @@ applicant_routes=[
 ]
 
 job_posting_routes = [
+    # ######################################## JobPosting #################################################
     # Fetch operations
     path('fetch_all/', JobPostingViewSet.as_view({'get': 'fetch_all'}), name='fetch_all_job_postings'),
     path('fetch_all_published_jobs/', JobPostingViewSet.as_view({'get': 'fetch_all_published_jobs'}), name='fetch_all_published_jobs'),
@@ -39,6 +40,13 @@ job_posting_routes = [
     # Audit history endpoint
     path('<int:pk>/audit_history/', JobPostingViewSet.as_view({'get': 'audit_history'}), name='job_posting_audit_history'),
 
+    # ########################################### Questionnaire Section ##############################################
+    
+    path('fetch_questionnaire_section_by_job/',JobSpecificQuestionnaireSectionViewset.as_view({'get':'fetch_questionnaire_section_by_job'}),name='fetch_questionnaire_section_by_job'),
+    path('create_questionnaire_section/',JobSpecificQuestionnaireSectionViewset.as_view({'post':'create_questionnaire_section'}),name='create_questionnaire_section'),
+    path('update_questionnaire_section/<int:pk>/',JobSpecificQuestionnaireSectionViewset.as_view({'put':'update_questionnaire_section'}),name='update_questionnaire_section'),
+    path('update_status_questionnaire_section/<int:pk>/',JobSpecificQuestionnaireSectionViewset.as_view({'patch':'update_status_questionnaire_section'}),name='update_status_questionnaire_section'),
+    path('delete_questionnaire_section/<int:pk>/',JobSpecificQuestionnaireSectionViewset.as_view({'delete':'delete_questionnaire_section'}),name='delete_questionnaire_section'),
     
 ]
 

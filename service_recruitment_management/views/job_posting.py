@@ -21,6 +21,7 @@ from ..serializers import (
     JobPostingBulkDeleteSerializer,
     JobSpecificQuestionnaireSectionsCreateSerializer,
     JobSpecificQuestionnaireSectionsSerializer,
+    QuestionSerializer,
     QuestionnaireListSerializer
 )
 
@@ -1084,6 +1085,121 @@ class JobSpecificQuestionnaireSectionViewset(AuditLogMixin,viewsets.ViewSet):
             return Response({
                 'error':"Error deleting questionnaire response"
             },status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+class QuestionViewset(AuditLogMixin,viewsets.ViewSet):
+    """
+    ViewSet for managing questions within questionnaires.
+    """
+    permission_classes=[IsAuthenticated]
+    
+    def get_queryset(self):
+        return Question.objects.select_related('questionnaire').prefetch_related('options')
+    
+    @action(detail=False,methods=['get'])
+    def fetch_by_questionnaire(self,request):
+        """Fetch all questions for a specific questionnaire"""
+        try:
+            questionnaire_id = request.query_params.get('questionnaire_id')
+            if not questionnaire_id:
+                return Response(
+                    {"error": "questionnaire_id parameter is required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            queryset = self.get_queryset().filter(questionnaire_id=questionnaire_id).order_by('order')
+            serializer=QuestionSerializer(queryset,many=True)
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='Question',
+                record_id=f'{questionnaire_id}'
+            )
+            return Response(serializer.data,status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {'error':"Error fetching questions for this questionnaire"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False,methods=['post'])
+    def create_question(self,request):
+        """Create a new question"""
+        try:
+            serializer = QuestionSerializer(data=request.data)
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    question=serializer.save()
+                    # Log the create action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='Question',
+                        record_id=str(question.id),
+                        changes=serializer.data
+                    )
+                    return Response(serializer.data,status=status.HTTP_201_CREATED)
+            
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        except Exception as e:
+            return Response(
+                {'error':"Something went wrong. Please try again later!"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @action(detail=False,methods=['post'])
+    def update_question(self,request,pk=None):
+        """Update a question"""
+        try:
+            question_id=request.data.get('question_id')
+            if question_id:
+                try:
+                    question=Question.objects.get(id=question_id)
+                except Question.DoesNotExist:
+                    return Response(
+                        {'error':"No question was found with this ID."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                # Get old data for change tracking
+                old_data = QuestionSerializer(question).data
+                serializer = QuestionSerializer(question, data=request.data, partial=True)
+
+                if serializer.is_valid():
+                    with transaction.atomic():
+                        updated_question=serializer.save()
+                        # Get new data and compare for changes
+                        new_data = QuestionSerializer(updated_question).data
+                        changes = self._get_changes(old_data, new_data)
+                        # Log update action
+                        self.log_action(
+                            request=request,
+                            action='UPDATE',
+                            model_name='Question',
+                            record_id=str(pk),
+                            changes=changes
+                        )
+                        return Response(
+                            new_data,status=status.HTTP_200_OK
+                        )
+                return Response(
+                    {'error':serializer.errors},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+                
+            else:
+                return Response(
+                    {'error':"question_id is missing."},
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
+        except Exception as e:
+            return Response(
+                {'error':"Something went wrong. Please try again later."}
+            )
+
+        
+
+
 
     
 

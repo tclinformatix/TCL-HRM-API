@@ -868,8 +868,8 @@ class PayrollRun(models.Model):
         ('DRAFT', 'Draft'),
         ('PROCESSING', 'Processing'),
         ('CALCULATED', 'Calculated'),
-        ('APPROVED', 'Approved'),
         ('FINALIZED', 'Finalized'),
+        ('APPROVED', 'Approved'),
         ('PAID', 'Paid'),
         ('CANCELLED', 'Cancelled'),
     ]

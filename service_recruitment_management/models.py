@@ -460,7 +460,7 @@ class Question(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ["questionnaire", "order"]
+        ordering = ["questionnaire", "order","created_at"]
         verbose_name = "Question"
         verbose_name_plural = "Questions"
         unique_together = ("questionnaire", "order")
