@@ -1023,6 +1023,9 @@ class PayrollLineItem(models.Model):
     bonus_record = models.ForeignKey(BonusRecord, on_delete=models.SET_NULL, null=True, blank=True)
     loan = models.ForeignKey(EmployeeLoan, on_delete=models.SET_NULL, null=True, blank=True)
     advance = models.ForeignKey(SalaryAdvance, on_delete=models.SET_NULL, null=True, blank=True)
+
+    explanation = models.CharField(max_length=2000,null=True,blank=True,help_text="Additional details about this line item")
+    formula = models.CharField(max_length=2000,null=True,blank=True,help_text="Formula used to calculate this line item")
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
