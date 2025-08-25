@@ -2938,3 +2938,18 @@ class BulkPayrollActionSerializer(serializers.Serializer):
             )
 
         return data
+
+
+class PayrollSignatoryLayerSerializer(serializers.ModelSerializer):
+    """Serializer for payroll signatory layers"""
+
+    class Meta:
+        model = PayrollSignatoryLayer
+        fields = '__all__'
+
+class PayrollSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
+    """Serializer for payroll signatory approval layers"""
+
+    class Meta:
+        model = PayrollSignatoryApprovalLayer
+        fields = '__all__'

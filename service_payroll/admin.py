@@ -2097,3 +2097,12 @@ class LoanRepaymentAdmin(admin.ModelAdmin):
         )
 
     recalculate_loan_balances.short_description = "Recalculate loan balances"
+
+
+@admin.register(PayrollSignatoryLayer)
+class PayrollSignatoryLayerAdmin(admin.ModelAdmin):
+    pass
+
+@admin.register(PayrollSignatoryApprovalLayer)
+class PayrollSignatoryApprovalLayerAdmin(admin.ModelAdmin):
+    pass

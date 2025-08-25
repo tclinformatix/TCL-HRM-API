@@ -877,10 +877,9 @@ class PayrollRun(models.Model):
     """Payroll processing run for a specific pay period"""
     STATUS_CHOICES = [
         ('DRAFT', 'Draft'),
-        ('PROCESSING', 'Processing'),
         ('CALCULATED', 'Calculated'),
-        ('APPROVED', 'Approved'),
         ('FINALIZED', 'Finalized'),
+        ('APPROVED', 'Approved'),
         ('PAID', 'Paid'),
         ('CANCELLED', 'Cancelled'),
     ]
@@ -1099,3 +1098,161 @@ class PaymentMethod(models.Model):
 
     def __str__(self):
         return f"{self.employee.employee_id} → {self.get_method_type_display()}" # type: ignore
+    
+
+class PayrollSignatoryLayer(models.Model):
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='payroll_signatory_layers')
+    signatory_layer = models.IntegerField(default=1)
+    signatory = models.ManyToManyField(EmployeeBasicInformation)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    def clean(self):
+        super().clean()
+
+        if (self.signatory_layer < 0):
+            raise ValidationError(
+                "Signatory layer must be more than 0"
+            )
+        
+        if PayrollSignatoryLayer.objects.filter(
+            company=self.company,
+            signatory_layer=self.signatory_layer
+        ).exclude(pk=self.pk).exists():
+            raise ValidationError(
+                f"A signatory layer with number {self.signatory_layer} already exists for this company."
+            )
+        
+        existing_layers = PayrollSignatoryLayer.objects.filter(
+            company=self.company
+        ).exclude(pk=self.pk).order_by('signatory_layer')
+
+        if existing_layers.exists():
+            existing_layer_numbers = list(existing_layers.values_list('signatory_layer', flat=True))
+            
+            # If this is not the first layer, check sequential order
+            if self.signatory_layer != 1:
+                expected_layer = max(existing_layer_numbers) + 1
+                if self.signatory_layer != expected_layer and self.signatory_layer not in existing_layer_numbers:
+                    raise ValidationError(
+                        f"Signatory layer must be sequential. Expected layer {expected_layer}, but got {self.signatory_layer}."
+                    )
+        
+        if self.pk:
+            current_employees = self.signatory.all()
+            for employee in current_employees:
+                existing_layers = PayrollSignatoryLayer.objects.filter(
+                    company=self.company,
+                    signatory=employee
+                ).exclude(pk=self.pk)
+                
+                if existing_layers.exists():
+                    raise ValidationError(
+                        f"Employee {employee} is already assigned to another signatory layer for this company."
+                    )
+                
+    def validate_employees_not_in_other_layers(self, employees):
+
+        for employee in employees:
+            existing_layers = PayrollSignatoryLayer.objects.filter(
+                company=self.company,
+                signatory=employee
+            ).exclude(pk=self.pk)
+            
+            if existing_layers.exists():
+                raise ValidationError(
+                    f"Employee {employee} is already assigned to another signatory layer for this company."
+                )
+    
+    def add_signatories(self, *employees):
+
+        self.validate_employees_not_in_other_layers(employees)
+        self.signatory.add(*employees)
+        
+    def set_signatories(self, employees):
+
+        self.validate_employees_not_in_other_layers(employees)
+        self.signatory.set(employees)
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.company.name} - Layer {self.signatory_layer}"
+
+    def _get_lowest_layer(self):
+        lowest_layer = PayrollSignatoryLayer.objects.filter(company=self.company).order_by('signatory_layer').first()
+        return lowest_layer
+    
+    def _get_highest_layer(self):
+        highest_layer = PayrollSignatoryLayer.objects.filter(company=self.company).order_by('-signatory_layer').first()
+        return highest_layer
+
+    @staticmethod
+    def get_employee_signatory_layers(employee, company):
+        return PayrollSignatoryLayer.objects.filter(company=company,signatory__in=[employee])
+    
+    @staticmethod
+    def is_employee_in_highest_layer(employee, company):
+        highest_layer = PayrollSignatoryLayer.objects.filter(company=company).order_by('-signatory_layer').first()
+        if highest_layer:
+            return highest_layer.signatory.filter(id=employee.id).exists()
+        return False
+
+    class Meta:
+        verbose_name = "Payroll Signatory Layer"
+        verbose_name_plural = "Payroll Signatory Layers"
+        ordering = ['company', 'signatory_layer']
+
+class PayrollSignatoryApprovalLayer(models.Model):
+
+    APPROVAL_STATUS_CHOICES = [
+        ('Pending', 'Pending'),
+        ('Approved', 'Approved'),
+        ('Rejected', 'Rejected'),
+    ]
+
+    payroll_run = models.ForeignKey(PayrollRun, on_delete=models.CASCADE, related_name='approval_layers')
+    signatory = models.ForeignKey(PayrollSignatoryLayer, on_delete=models.CASCADE)
+    status = models.CharField(max_length=50, default='Pending', choices=APPROVAL_STATUS_CHOICES)
+    comments = models.TextField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Approval Layer for {self.payroll_run} - {self.signatory}"
+    
+    @staticmethod
+    def get_current_approval_layer(payroll_run):
+        return PayrollSignatoryApprovalLayer.objects.filter(payroll_run=payroll_run, status='Pending').order_by('signatory__signatory_layer').first()
+    
+    @staticmethod
+    def get_current_approval_layer_people(payroll_run):
+        current_layer = PayrollSignatoryApprovalLayer.get_current_approval_layer(payroll_run)
+        if current_layer:
+            return current_layer.signatory.signatory.all()
+        return EmployeeBasicInformation.objects.none()
+    
+    def is_previous_layer_approved(self):
+    
+        current_layer_number = self.signatory.signatory_layer
+        
+        # Get the previous layer (one level lower)
+        previous_layer_number = current_layer_number - 1
+        
+        if previous_layer_number < 1:
+            # No previous layer exists, so return True
+            return True
+        
+        try:
+            previous_approval_layer = PayrollSignatoryApprovalLayer.objects.get(
+                payroll_run=self.payroll_run,
+                signatory__signatory_layer=previous_layer_number
+            )
+            return previous_approval_layer.status == 'Approved'
+        except PayrollSignatoryApprovalLayer.DoesNotExist:
+            return True

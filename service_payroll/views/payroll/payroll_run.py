@@ -10,12 +10,13 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
+from service_payroll.models import PayrollSignatoryLayer, PayrollSignatoryApprovalLayer
 from django.db.models import Q
 from ...utils.utils_payroll import PayrollUtils
 from system_manager.utils import PrivateUserData
 from django.http import HttpResponse
 import pandas as pd
-import io
+import io,os
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter, landscape
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
@@ -24,10 +25,9 @@ from reportlab.lib.units import inch
 from openpyxl.utils import get_column_letter
 from business_company.models import CompanyDepartment
 import calendar
-import openpyxl
-from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
 from openpyxl.utils import get_column_letter
 from django.http import HttpResponse
+from notification.service import notification_service
 from business_company.models import Designation
 
 class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -231,9 +231,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
 
             # Check if payroll run can be updated
-            if payroll_run.status in ['FINALIZED', 'PAID']:
+            if payroll_run.status not in ['DRAFT', 'CALCULATED', 'FINALIZED']:
                 return Response(
-                    {"error": "Cannot update finalized or paid payroll run"},
+                    {"error": "Cannot update approved or paid payroll run"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
@@ -283,9 +283,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
 
             # Check if payroll run can be deleted
-            if payroll_run.status in ['FINALIZED', 'PAID']:
+            if payroll_run.status not in ['DRAFT', 'CALCULATED', 'FINALIZED']:
                 return Response(
-                    {"error": "Cannot delete finalized or paid payroll run"},
+                    {"error": "Cannot delete approved or paid payroll run"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
@@ -322,16 +322,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
 
             # Check if payroll run can be calculated
-            if payroll_run.status not in ['DRAFT', 'PROCESSING']:
+            if payroll_run.status not in ['DRAFT']:
                 return Response(
-                    {"error": "Payroll run must be in DRAFT or PROCESSING status to calculate"},
+                    {"error": "Payroll run must be in DRAFT status to calculate"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
             errors = []
             with transaction.atomic():
                 # Update status to processing
-                payroll_run.status = 'PROCESSING'
                 payroll_run.calculation_started_at = timezone.now() 
                 payroll_run.save()
 
@@ -347,9 +346,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 overtime_taxable = calc_data.get('overtime_taxable', True)
                 bonus_taxable = calc_data.get('bonus_taxable', True)
                 employee_ids = calc_data.get('employee_ids', [])
-
-                # #Dont show this in frontend
-                # generate_excel_file = calc_data.get('generate_excel_file',False)
 
                 # Get employees to calculate
                 employee_filter = Q(
@@ -427,17 +423,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 payroll_run.calculation_completed_at = timezone.now()
                 payroll_run.save()
 
-                # if generate_excel_file:
-                #     try:
-                #         excel_file_path = PayrollUtils.export_payroll_calculations_to_excel(
-                #             calculation_data_list, payroll_run
-                #         )
-                #         if excel_file_path:
-                #             print(f"Excel file exported to: {excel_file_path}")
-                #     except Exception as e:
-                #         print(f"Failed to export Excel file: {str(e)}")
-                #         calculation_summary['excel_export_error'] = str(e)
-
                 # Log the action
                 self.log_action(
                     request=request,
@@ -469,60 +454,60 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
-    @action(detail=True, methods=['post'])
-    def approve_payroll(self, request, pk=None):
-        """Approve a calculated payroll run"""
-        try:
-            payroll_run = get_object_or_404(PayrollRun, pk=pk)
+    # @action(detail=True, methods=['post'])
+    # def approve_payroll(self, request, pk=None):
+    #     """Approve a calculated payroll run"""
+    #     try:
+    #         payroll_run = get_object_or_404(PayrollRun, pk=pk)
 
-            if payroll_run.status != 'CALCULATED':
-                return Response(
-                    {"error": "Payroll run must be calculated before approval"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
+    #         if payroll_run.status != 'CALCULATED':
+    #             return Response(
+    #                 {"error": "Payroll run must be calculated before approval"},
+    #                 status=status.HTTP_400_BAD_REQUEST
+    #             )
 
-            serializer = PayrollApprovalSerializer(data=request.data)
-            if serializer.is_valid():
-                # approved_by_id = serializer.validated_data['approved_by']
-                # approval_notes = serializer.validated_data.get('approval_notes', '')
+    #         serializer = PayrollApprovalSerializer(data=request.data)
+    #         if serializer.is_valid():
+    #             # approved_by_id = serializer.validated_data['approved_by']
+    #             # approval_notes = serializer.validated_data.get('approval_notes', '')
 
-                # approved_by = get_object_or_404(EmployeeBasicInformation, employee_id=approved_by_id)
+    #             # approved_by = get_object_or_404(EmployeeBasicInformation, employee_id=approved_by_id)
 
-                with transaction.atomic():
-                    payroll_run.status = 'APPROVED'
-                    # payroll_run.approved_by = approved_by
-                    payroll_run.approved_at = timezone.now()
-                    # payroll_run.notes = approval_notes
-                    payroll_run.save()
+    #             with transaction.atomic():
+    #                 payroll_run.status = 'APPROVED'
+    #                 # payroll_run.approved_by = approved_by
+    #                 payroll_run.approved_at = timezone.now()
+    #                 # payroll_run.notes = approval_notes
+    #                 payroll_run.save()
 
-                    # Log the action
-                    self.log_action(
-                        request=request,
-                        action='UPDATE',
-                        model_name='PayrollRun',
-                        record_id=str(pk),
-                        changes={
-                            'action': 'APPROVE_PAYROLL',
-                            # 'approved_by': approved_by_id,
-                            # 'approval_notes': approval_notes,
-                            'approved_at': str(payroll_run.approved_at)
-                        }
-                    )
+    #                 # Log the action
+    #                 self.log_action(
+    #                     request=request,
+    #                     action='UPDATE',
+    #                     model_name='PayrollRun',
+    #                     record_id=str(pk),
+    #                     changes={
+    #                         'action': 'APPROVE_PAYROLL',
+    #                         # 'approved_by': approved_by_id,
+    #                         # 'approval_notes': approval_notes,
+    #                         'approved_at': str(payroll_run.approved_at)
+    #                     }
+    #                 )
 
-                    return Response({
-                        'message': 'Payroll run approved successfully',
-                        'status': payroll_run.status,
-                        # 'approved_by': approved_by_id,
-                        'approved_at': payroll_run.approved_at
-                    }, status=status.HTTP_200_OK)
+    #                 return Response({
+    #                     'message': 'Payroll run approved successfully',
+    #                     'status': payroll_run.status,
+    #                     # 'approved_by': approved_by_id,
+    #                     'approved_at': payroll_run.approved_at
+    #                 }, status=status.HTTP_200_OK)
 
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    #         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-        except Exception as e:
-            return Response(
-                {"error": f"Failed to approve payroll: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
+    #     except Exception as e:
+    #         return Response(
+    #             {"error": f"Failed to approve payroll: {str(e)}"},
+    #             status=status.HTTP_500_INTERNAL_SERVER_ERROR
+    #         )
 
     @action(detail=True, methods=['post'])
     def finalize_payroll(self, request, pk=None):
@@ -530,9 +515,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
 
-            if payroll_run.status != 'APPROVED':
+            if payroll_run.status != 'CALCULATED':
                 return Response(
-                    {"error": "Payroll run must be approved before finalization"},
+                    {"error": "Payroll run must be calculated before finalization"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
@@ -542,90 +527,33 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 payroll_run.finalized_at = timezone.now()
                 payroll_run.save()
 
-                # Process loan and advance updates
-                loan_updates = []
-                advance_updates = []
-                repayment_records = []
+                #logic for creating signatory layer requests
 
-                for record in payroll_run.payroll_records.all():
-                    # Process loan deductions
-                    loan_line_items = record.line_items.filter(line_item_type='LOAN')
-                    for item in loan_line_items:
-                        if item.loan:
-                            # Update loan balance
-                            item.loan.remaining_balance -= item.amount
-                            item.loan.total_paid += item.amount
-                            
-                            # Check if loan is fully paid
-                            if item.loan.remaining_balance <= 0:
-                                item.loan.status = 'COMPLETED'
-                            
-                            loan_updates.append(item.loan)
-                            
-                            # Create repayment record
-                            repayment_records.append(LoanRepayment(
-                                loan=item.loan,
-                                pay_period=payroll_run.pay_period,
-                                repayment_date=payroll_run.pay_period.payment_date,
-                                amount_paid=item.amount,
-                                principal_amount=item.amount,  # Simplified - could calculate interest separately
-                                interest_amount=Decimal('0.00')
-                            ))
+                #creating payroll approval signatory layers
+                signatory_layers = PayrollSignatoryLayer.objects.filter(company=payroll_run.company).order_by('signatory_layer')
+                for layer in signatory_layers:
+                    PayrollSignatoryApprovalLayer.objects.create(
+                        payroll_run=payroll_run,
+                        signatory_layer=layer
+                    )
 
-                    # Process advance deductions
-                    advance_line_items = record.line_items.filter(line_item_type='ADVANCE')
-                    for item in advance_line_items:
-                        if item.advance:
-                            # Update advance balance
-                            item.advance.remaining_balance -= item.amount
-                            item.advance.total_recovered += item.amount
-                            
-                            # Check if advance is fully recovered
-                            if item.advance.remaining_balance <= 0:
-                                item.advance.status = 'RECOVERED'
-                            
-                            advance_updates.append(item.advance)
-
-                # Bulk update loans and advances
-                if loan_updates:
-                    EmployeeLoan.objects.bulk_update(loan_updates, ['remaining_balance', 'total_paid', 'status'])
-                
-                if advance_updates:
-                    SalaryAdvance.objects.bulk_update(advance_updates, ['remaining_balance', 'total_recovered', 'status'])
-                
-                if repayment_records:
-                    LoanRepayment.objects.bulk_create(repayment_records)
-
-                # Update overtime and bonus records status
-                overtime_line_items = PayrollLineItem.objects.filter(
-                    payroll_record__payroll_run=payroll_run,
-                    line_item_type='OVERTIME',
-                    overtime_record__isnull=False
-                ).select_related('overtime_record')
-                
-                overtime_records = []
-                for item in overtime_line_items:
-                    if item.overtime_record:
-                        item.overtime_record.status = 'PAID'
-                        overtime_records.append(item.overtime_record)
-                
-                if overtime_records:
-                    OvertimeRecord.objects.bulk_update(overtime_records, ['status'])
-                
-                bonus_line_items = PayrollLineItem.objects.filter(
-                    payroll_record__payroll_run=payroll_run,
-                    line_item_type='BONUS',
-                    bonus_record__isnull=False
-                ).select_related('bonus_record')
-                
-                bonus_records = []
-                for item in bonus_line_items:
-                    if item.bonus_record:
-                        item.bonus_record.status = 'PAID'
-                        bonus_records.append(item.bonus_record)
-                
-                if bonus_records:
-                    BonusRecord.objects.bulk_update(bonus_records, ['status'])
+                    #notify all people in lowest layer
+                    if layer._get_lowest_layer() == layer:
+                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                            link = ''
+                        else:
+                            link = ''
+                        
+                        people_in_current_signatory_layer = layer.signatory.all()
+                        for people in people_in_current_signatory_layer:
+                            title = f"Payroll Approval Required - Month: {payroll_run.pay_period.start_date.month}"
+                            notification = notification_service.create_notification(
+                                title=title,
+                                link=link,
+                                description=f"Payroll run for {payroll_run.pay_period.period_name} requires your approval.",
+                                company=payroll_run.company
+                            )
+                            notification_service.send_to_user(notification, people.employee_id)
 
                 # Log the action
                 self.log_action(
@@ -636,8 +564,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     changes={
                         'action': 'FINALIZE_PAYROLL',
                         'finalized_at': str(payroll_run.finalized_at),
-                        'loans_updated': len(loan_updates),
-                        'advances_updated': len(advance_updates)
+                        #'loans_updated': len(loan_updates),
+                        #'advances_updated': len(advance_updates)
                     }
                 )
 
@@ -658,9 +586,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
 
-            if payroll_run.status != 'FINALIZED':
+            if payroll_run.status != 'APPROVED':
                 return Response(
-                    {"error": "Payroll run must be finalized before marking as paid"},
+                    {"error": "Payroll run must be approved before marking as paid"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
