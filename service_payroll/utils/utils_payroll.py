@@ -335,6 +335,7 @@ class PayrollUtils:
                     print()
                     
                     net_salary = net_salary - tax_data['monthly_tax']
+                    net_salary = net_salary + tax_data['monthly_remaining_tax']
                     employee_calc_data['tax_deductions'] = tax_data['monthly_tax']
                     employee_calc_data['tax_details'] = tax_data['line_items']
                 else:
@@ -819,18 +820,27 @@ class PayrollUtils:
 
         monthly_remaining_tax = Decimal(remaining_tax_amount / 12).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         monthly_payable_tax = Decimal(company_tax_amount / 12).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-        monthly_payable_tax = monthly_payable_tax - monthly_remaining_tax
+        
         line_items.append({
             'line_item_type': 'MONTHLY TAX DEDUCTION',
             'description': 'Monthly Tax Deduction from Salary',
             'amount': monthly_payable_tax,
-            'explanation': 'Net monthly amount calculated as difference between company monthly contribution and remaining amount for employee to be added to net salary',
-            'formula': f'({company_tax_amount:,.2f} ÷ 12) - ({remaining_tax_amount:,.2f} ÷ 12) = {monthly_payable_tax:,.2f}'
+            'explanation': 'Net monthly tax to be paid',
+            'formula': f'({company_tax_amount:,.2f} ÷ 12)  = {monthly_payable_tax:,.2f}'
+        })
+
+        line_items.append({
+            'line_item_type': 'REMAINING TAX ADDITION',
+            'description': 'Monthly Remaining Tax Addition to Net Salary',
+            'amount': monthly_remaining_tax,
+            'explanation': 'Net monthly remaining tax to be added to employee\'s salary',
+            'formula': f'({remaining_tax_amount:,.2f} ÷ 12)  = {monthly_remaining_tax:,.2f}'
         })
 
         return {
             'total_tax': total_tax,
             'monthly_tax':monthly_payable_tax,
+            'monthly_remaining_tax': monthly_remaining_tax,
             'line_items':line_items[::-1]
         }
 
