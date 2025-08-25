@@ -48,6 +48,13 @@ job_posting_routes = [
     path('update_status_questionnaire_section/<int:pk>/',JobSpecificQuestionnaireSectionViewset.as_view({'patch':'update_status_questionnaire_section'}),name='update_status_questionnaire_section'),
     path('delete_questionnaire_section/<int:pk>/',JobSpecificQuestionnaireSectionViewset.as_view({'delete':'delete_questionnaire_section'}),name='delete_questionnaire_section'),
     
+    # ######################################### Question Section #######################################################
+    
+    path('fetch_by_questionnaire/',QuestionViewset.as_view({'get':'fetch_by_questionnaire'}),name='fetch_by_questionnaire'),
+    path('create_question/',QuestionViewset.as_view({'post':'create_question'}),name='create_question'),
+    path('update_question/<int:pk>/',QuestionViewset.as_view({'post':'update_question'}),name='update_question'),
+    path('delete_question/<int:pk>/',QuestionViewset.as_view({'post':'delete_question'}),name='delete_question'),
+    
 ]
 
 urlpatterns = [
