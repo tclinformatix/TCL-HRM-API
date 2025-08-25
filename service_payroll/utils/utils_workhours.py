@@ -63,7 +63,7 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty):
             'amount': salary_deducted_for_absent_days,
             'calculation_type': 'ABSENT_DAYS',
             'explanation': f'Employee was absent for {absent_days} days out of {total_working_days_in_the_current_month} working days',
-            'formula': f'${salary_per_day_this_month:.2f} (daily salary) × {absent_days} (absent days) = ${salary_deducted_for_absent_days:.2f}'
+            'formula': f'{salary_per_day_this_month:.2f} (daily salary) × {absent_days} (absent days) = {salary_deducted_for_absent_days:.2f}'
         })
 
     #calculation for late days
