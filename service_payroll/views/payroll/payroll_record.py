@@ -96,6 +96,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
                     payroll_record = get_object_or_404(PayrollRecord, pk=pk)
 
+                    if payroll_record.payroll_run.status not in ['DRAFT','CALCULATED','FINALIZED']:
+                        return Response({"error": "You cannot update payroll records as already approved"}, status=status.HTTP_400_BAD_REQUEST)
+
                     # Check if payroll record can be updated
                     if payroll_record.payroll_run.status in ['FINALIZED', 'PAID']:
                         raise serializers.ValidationError(
@@ -278,6 +281,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         # If multiple records, take the most recent one or add logic to specify which one
                         payroll_record = payroll_records.first()
                         
+                        if payroll_record.payroll_run.status not in ['DRAFT','CALCULATED','FINALIZED']:
+                            return Response({"error": "You cannot update payroll records as already approved"}, status=status.HTTP_400_BAD_REQUEST)
+
                         # Check if payroll record can be updated
                         if payroll_record.payroll_run.status in ['FINALIZED', 'PAID']:
                             results['errors'].append(f"Row {index + 2}: Cannot update employee {employee_id} - payroll run is finalized or paid")
