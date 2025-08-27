@@ -95,21 +95,19 @@ class PayrollSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
 
-    @action(detail=False,methods=['put'])
+    @action(detail=True,methods=['put'])
     def update_payroll_signatory_layer(self,request,pk=None):
-
         try:
-
             signatory_layer_obj = get_object_or_404(PayrollSignatoryLayer,pk=pk)
             employee_ids = request.data.get('employee_ids',[])
-            signatory_layer = int(request.data.get('signatory_layer'))
+            signatory_layer = request.data.get('signatory_layer')
             company_id = request.data.get('company_id')
 
             if company_id:
                 company = Company.objects.get(id=company_id)
                 signatory_layer_obj.company = company
             if signatory_layer:
-                signatory_layer_obj.signatory_layer = signatory_layer
+                signatory_layer_obj.signatory_layer = int(signatory_layer)
             if employee_ids:
                 employee_list = EmployeeBasicInformation.objects.filter(employee_id__in=employee_ids)
                 signatory_layer_obj.set_signatories(employee_list)
@@ -130,7 +128,7 @@ class PayrollSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
-    @action(detail=False,methods=['delete'])
+    @action(detail=True,methods=['delete'])
     def delete_payroll_signatory_layer(self,request,pk=None):
 
         try:

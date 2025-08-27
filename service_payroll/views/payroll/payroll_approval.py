@@ -33,7 +33,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
 
         try:
 
-            payroll_run_id = request.data.get('payroll_run_id')
+            payroll_run_id = request.query_params.get('payroll_run_id')
             payroll_run = get_object_or_404(PayrollRun, pk=payroll_run_id)
 
             if not payroll_run_id:
