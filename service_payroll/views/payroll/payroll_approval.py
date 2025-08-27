@@ -239,7 +239,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 payroll_run_instance.save()
 
                 #notify those who have permission to calculate and finalize
-                permissions = Permission.objects.filter(feature__name='payroll-run',actions__name__in=['calculate', 'finalize'])
+                permissions = Permission.objects.filter(feature__name='payroll-run-management',actions__name__in=['calculate', 'finalize'])
                 users = ManagePermission.get_users_with_permission(permissions)
 
                 if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
