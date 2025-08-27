@@ -532,7 +532,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 #creating payroll approval signatory layers
                 signatory_layers = PayrollSignatoryLayer.objects.filter(company=payroll_run.company).order_by('signatory_layer')
                 for layer in signatory_layers:
-                    PayrollSignatoryApprovalLayer.objects.create(
+                    payroll, created = PayrollSignatoryApprovalLayer.objects.get_or_create(
                         payroll_run=payroll_run,
                         signatory_layer=layer
                     )

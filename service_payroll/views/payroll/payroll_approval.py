@@ -4,7 +4,6 @@ from rest_framework.decorators import action
 from service_leave_management.audit_utils import AuditLogMixin
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from service_payroll.views.payroll import payroll_run
 from system_manager.utils import PrivateUserData
 from notification.service import notification_service
 import os
@@ -16,6 +15,8 @@ from employee.models import EmployeeBasicInformation
 from service_payroll.serializers import PayrollSignatoryApprovalLayerSerializer
 from decimal import Decimal,ROUND_HALF_UP
 from django.db import transaction
+from manage_permissions.models import Permission
+from manage_permissions.utils import ManagePermission
 
 class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -41,10 +42,17 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             approvals = self.get_queryset(request).filter(payroll_run=payroll_run)
             serializer = PayrollSignatoryApprovalLayerSerializer(approvals, many=True)
 
-            return Response(serializer.data)
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayrollSignatoryApprovalLayer',
+                record_id='all '
+            )
+
+            return Response(serializer.data,status=status.HTTP_200_OK)
 
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
 
     @action(detail=False, methods=['get'])
@@ -86,7 +94,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             record_id='all'
         )
         
-        return Response(serializer.data)
+        return Response(serializer.data,status=status.HTTP_200_OK)
     
     @action(detail=True, methods=['get'])
     def fetch_approval(self, request, pk=None):
@@ -103,9 +111,9 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 record_id=pk
             )
             
-            return Response(serializer.data)
+            return Response(serializer.data,status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
     @action(detail=True, methods=['post'])
     def approve(self, request, pk=None):
@@ -132,7 +140,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
 
             # Check if previous layer is approved
             if not approval.is_previous_layer_approved():
-                return Response({"error": "Previous layer approval is still pending"}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({"error": "Previous layer approval is still pending. You cannot approve now."}, status=status.HTTP_400_BAD_REQUEST)
             
             
             with transaction.atomic():
@@ -169,12 +177,96 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 model_name='PayrollSignatoryApprovalLayer',
                 record_id=pk,
                 changes={
-                    'action': f"{current_employee.employee_full_name()} approved payroll signatory layer"
+                    'action': f"{current_employee.employee_full_name()} approved payroll signatory layer for the month {approval.payroll_run.pay_period.start_date.strftime('%B')}"
                 }
             )
 
-            return Response({"message": "Approval granted successfully"}, status=status.HTTP_200_OK)
+            serializer = PayrollSignatoryApprovalLayerSerializer(approval)
 
+            return Response({"message": "Approval granted successfully",
+                             "data":serializer.data}, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    @action(detail=True, methods=['post'])
+    def reject(self, request, pk=None):
+
+        try:
+
+            reject_layer = get_object_or_404(PayrollSignatoryApprovalLayer, pk=pk)
+            comment = request.data.get('comment', '')
+
+            if reject_layer.status != 'Pending':
+                return Response({"error": "Cannot reject as not in Pending status"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            if reject_layer.payroll_run.status not in ['FINALIZED']:
+                return Response({"error": "Cannot reject as payroll run is not finalized"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            try:
+                current_employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
+
+            # Check authorization - is user a signatory for THIS specific approval layer?
+            if not reject_layer.signatory.signatory.filter(employee_id=current_employee.employee_id).exists():
+                return Response({"error": "You are not authorized to reject this payroll layer."}, status=status.HTTP_403_FORBIDDEN)
+            
+            if not reject_layer.is_previous_layer_approved():
+                return Response({"error": "Previous layer approval is still pending. You cannot reject now."}, status=status.HTTP_400_BAD_REQUEST)
+            
+            with transaction.atomic():
+
+                reject_layer = PayrollSignatoryApprovalLayer.objects.select_for_update().get(pk=pk)
+
+                if reject_layer.status != 'Pending':
+                    return Response({"error": "This layer has already been processed"}, status=status.HTTP_400_BAD_REQUEST)
+                
+                # Reject this layer, and mark all layers and pending and notify
+                reject_layer.status = 'Rejected'
+                reject_layer.comments = comment
+                reject_layer.save()
+
+                all_layers_for_this_payroll_run = PayrollSignatoryApprovalLayer.objects.filter(payroll_run=reject_layer.payroll_run)
+
+                for layer in all_layers_for_this_payroll_run:
+                    layer.status = 'Pending'
+                    layer.save()
+
+                #marking payroll run as calculated again.
+                payroll_run_instance = reject_layer.payroll_run
+                payroll_run_instance.status = 'CALCULATED'
+                payroll_run_instance.save()
+
+                #notify those who have permission to calculate and finalize
+                permissions = Permission.objects.filter(feature__name='payroll-run',actions__name__in=['calculate', 'finalize'])
+                users = ManagePermission.get_users_with_permission(permissions)
+
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    link = ''
+                else:
+                    link = ''
+
+                notification = notification_service.create_notification(title=f"Payroll Rejected for the Month {payroll_run_instance.pay_period.start_date.strftime('%B')}",description=f"Signatory layer - {current_employee.employee_full_name()} has rejected the payroll for the month {payroll_run_instance.pay_period.start_date.strftime("%B")}.",
+                                                                    link=link,company=current_employee.employee_company)
+                notification_service.send_to_multiple_users(notification=notification,users=users)
+
+
+                self.log_action(
+                    request=request,
+                    action='REJECT',
+                    model_name='PayrollSignatoryApprovalLayer',
+                    record_id=pk,
+                    changes={
+                        'action': f"{current_employee.employee_full_name()} rejected payroll signatory layer for the month {payroll_run_instance.pay_period.start_date.strftime('%B')}"
+                    }
+                )
+
+                serializer = PayrollSignatoryApprovalLayerSerializer(reject_layer)
+
+                return Response({"message": "Payroll rejected successfully",
+                                "data": serializer.data}, status=status.HTTP_200_OK)
+        
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
@@ -271,7 +363,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             link = ''
         
         for person in current_approval_layer:
-            title = f"Payroll Approval Required - Month: {payroll_run.pay_period.start_date.month}"
+            title = f"Payroll Approval Required - Month: {payroll_run.pay_period.start_date.strftime('%B')}"
             notification = notification_service.create_notification(
                 title=title,
                 link=link,
