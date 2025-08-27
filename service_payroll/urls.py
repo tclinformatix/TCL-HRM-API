@@ -460,7 +460,7 @@ payment_method_routes = [
          name='payment-method-set-primary'),
 ]
 
-from views.payroll.payroll_signatory_layers import PayrollSignatoryLayerViewSet
+from service_payroll.views.payroll.payroll_signatory_layers import PayrollSignatoryLayerViewSet
 payroll_signatory_layer = [
     path('fetch-all/',PayrollSignatoryLayerViewSet.as_view({'get':'fetch_all'},name='fetch-all')),
     path('<int:pk>/fetch-signatory-layer/',PayrollSignatoryLayerViewSet.as_view({'get':'fetch_signatory_layer'}),name='fetch-signatory-layer'),
@@ -470,7 +470,7 @@ payroll_signatory_layer = [
 
 ]
 
-from views.payroll.payroll_approval import PayrollApprovalViewSet
+from service_payroll.views.payroll.payroll_approval import PayrollApprovalViewSet
 payroll_approval = [
 
     path('fetch-all-approval-status/',PayrollApprovalViewSet.as_view({'get':'fetch_all_payroll_approval_status'}),name='fetch-all-payroll-approval-status'),

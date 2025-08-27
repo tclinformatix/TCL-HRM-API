@@ -247,7 +247,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 else:
                     link = ''
 
-                notification = notification_service.create_notification(title=f"Payroll Rejected for the Month {payroll_run_instance.pay_period.start_date.strftime('%B')}",description=f"Signatory layer - {current_employee.employee_full_name()} has rejected the payroll for the month {payroll_run_instance.pay_period.start_date.strftime("%B")}.",
+                notification = notification_service.create_notification(title=f"Payroll Rejected for the Month {payroll_run_instance.pay_period.start_date.strftime('%B')}",description=f"Signatory layer - {current_employee.employee_full_name()} has rejected the payroll for the month {payroll_run_instance.pay_period.start_date.strftime('%B')}.",
                                                                     link=link,company=current_employee.employee_company)
                 notification_service.send_to_multiple_users(notification=notification,users=users)
 
