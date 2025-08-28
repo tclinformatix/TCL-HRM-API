@@ -2683,7 +2683,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
                 )
 
         # Validate payroll run status
-        if payroll_run and payroll_run.status in ['FINALIZED', 'PAID', 'CANCELLED']:
+        if payroll_run and payroll_run.status in ['PAID', 'CANCELLED']:
             raise serializers.ValidationError(
                 "Cannot modify payroll records for finalized, paid, or cancelled payroll runs."
             )
