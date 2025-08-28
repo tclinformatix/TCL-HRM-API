@@ -2965,7 +2965,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         # Payment method distribution
                         net_salary = row.get('Net Salary', 0)
                         payment_method = row.get('Payment Method', 'BANK')
-                        
                         if payment_method == 'CASH':
                             location_breakdown[location]['cash_payment'] += net_salary
                         else:  # BANK
@@ -3058,16 +3057,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     # Total Salary Payable
                     worksheet[f'A{start_row}'] = 'Total Salary Payable'
                     worksheet[f'A{start_row}'].font = Font(bold=True)
-                    total_payable = total_gross - total_all_deductions - total_tax
+                    total_payable = 0
                     for i, location in enumerate(locations[:-1]):
                         col_letter = get_column_letter(col_start + i)
-                        loc_deductions_total = sum(location_breakdown[location]['deductions'].values())
-                        loc_payable = (location_breakdown[location]['gross_salary'] - 
-                                    loc_deductions_total - 
-                                    location_breakdown[location]['tax_deduction'])
-                        worksheet[f'{col_letter}{start_row}'] = loc_payable
+                        # Use sum of net salaries for this location
+                        location_net_total = sum(row.get('Net Salary', 0) for row in data if row.get('Location') == location)
+                        worksheet[f'{col_letter}{start_row}'] = location_net_total
                         worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
                         worksheet[f'{col_letter}{start_row}'].font = Font(bold=True)
+                        total_payable += location_net_total
                     worksheet[f'{total_col_letter}{start_row}'] = total_payable
                     worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
                     worksheet[f'{total_col_letter}{start_row}'].font = Font(bold=True)

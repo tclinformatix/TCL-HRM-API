@@ -227,11 +227,11 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 reject_layer.comments = comment
                 reject_layer.save()
 
-                all_layers_for_this_payroll_run = PayrollSignatoryApprovalLayer.objects.filter(payroll_run=reject_layer.payroll_run)
+                # all_layers_for_this_payroll_run = PayrollSignatoryApprovalLayer.objects.filter(payroll_run=reject_layer.payroll_run)
 
-                for layer in all_layers_for_this_payroll_run:
-                    layer.status = 'Pending'
-                    layer.save()
+                # for layer in all_layers_for_this_payroll_run:
+                #     layer.status = 'Pending'
+                #     layer.save()
 
                 #marking payroll run as calculated again.
                 payroll_run_instance = reject_layer.payroll_run
