@@ -78,11 +78,11 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         # If user is highest layer or superuser, show all approvals
         if user.is_superuser:
             queryset = self.get_queryset(request)
-        elif employee_signatory_layer.exists():
-            # Check if user is highest layer
-            is_user_highest_layer = PayrollSignatoryLayer.is_employee_in_highest_layer(employee, employee.employee_company)
-            if is_user_highest_layer:
-                queryset = self.get_queryset(request)
+        # elif employee_signatory_layer.exists():
+        #     # Check if user is highest layer
+        #     is_user_highest_layer = PayrollSignatoryLayer.is_employee_in_highest_layer(employee, employee.employee_company)
+        #     if is_user_highest_layer:
+        #         queryset = self.get_queryset(request)
         
             
         serializer = PayrollSignatoryApprovalLayerSerializer(queryset, many=True)
