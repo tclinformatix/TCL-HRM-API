@@ -207,6 +207,12 @@ class AttendanceRegularizationRequest(models.Model):
     requested_check_in_time=models.DateTimeField(auto_now=False,auto_now_add=False)
     requested_check_out_time=models.DateTimeField(auto_now=False,auto_now_add=False)
     status=models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+
+    # HR Approvaal
+    approved_check_in_time=models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)
+    approved_check_out_time=models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)
+    approved_requested_status=models.CharField(max_length=50,choices=ATTENDANCE_STATUS,default='absent',null=True,blank=True)
+
     reason=models.TextField()
     reviewed_by = models.ForeignKey(User,on_delete=models.DO_NOTHING,related_name='attendance_regularization_request',null=True,blank=True)
     reviewed_at=models.DateTimeField(auto_now_add=True)

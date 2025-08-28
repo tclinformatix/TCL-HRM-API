@@ -21,6 +21,7 @@ from business_company.models import Company,CompanyLocation
 from business_company.serializers import CompanyLocationSerializer
 import os
 
+
 class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
     """
     ViewSet for managing attendance regularization.
@@ -468,7 +469,15 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
         Expected payload:
         {
             "action": "approved" or "rejected",
-            "reviewer_comments": "string"
+            "reviewer_comments": "string",
+            
+            # Optional HR override fields (only used when action is "approved")
+            "approved_check_in_time": "YYYY-MM-DD HH:MM:SS", (optional)
+            "approved_check_out_time": "YYYY-MM-DD HH:MM:SS", (optional)
+            "approved_status": "present|absent|late|half day|on leave|exchanged leave" (optional)
+            
+            # New field for leave type when approved_status is "on leave"
+            "leave_type": "leave_policy_id" (required when approved_status is "on leave")
         }
         """
         try:
@@ -487,6 +496,12 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 # Extract request data
                 action_type = request.data.get('action', '').lower()
                 reviewer_comments = request.data.get('reviewer_comments', '')
+                
+                # Extract optional HR override fields
+                approved_check_in_str = request.data.get('approved_check_in_time')
+                approved_check_out_str = request.data.get('approved_check_out_time')
+                approved_status = request.data.get('approved_status')
+                leave_type_id = request.data.get('leave_type')  # New field
                 
                 # Validate action
                 if action_type not in ['approved', 'rejected']:
@@ -515,17 +530,173 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     'attendance_record_regularized': regularization_request.attendance_record.is_regularized
                 }
                 
+                # Process HR overrides if action is approved
+                final_approved_check_in = None
+                final_approved_check_out = None
+                final_approved_status = None
+                leave_policy = None
+                
+                if action_type == 'approved':
+                    # Validate and parse approved_check_in_time
+                    if approved_check_in_str:
+                        try:
+                            final_approved_check_in = datetime.fromisoformat(approved_check_in_str)
+                            # Make timezone-aware if needed
+                            if final_approved_check_in.tzinfo is None:
+                                final_approved_check_in = timezone.make_aware(final_approved_check_in)
+                            # Validate date matches the original request date
+                            if final_approved_check_in.date() != regularization_request.date:
+                                return Response(
+                                    {"detail": "Approved check-in time must be on the same date as the original request."},
+                                    status=status.HTTP_400_BAD_REQUEST
+                                )
+                        except ValueError:
+                            return Response(
+                                {"detail": "Invalid approved_check_in_time format. Use YYYY-MM-DD HH:MM:SS or ISO format."},
+                                status=status.HTTP_400_BAD_REQUEST
+                            )
+                    else:
+                        # Use originally requested value
+                        final_approved_check_in = regularization_request.requested_check_in_time
+                    
+                    # Validate and parse approved_check_out_time
+                    if approved_check_out_str:
+                        try:
+                            final_approved_check_out = datetime.fromisoformat(approved_check_out_str)
+                            # Make timezone-aware if needed
+                            if final_approved_check_out.tzinfo is None:
+                                final_approved_check_out = timezone.make_aware(final_approved_check_out)
+                            # Validate date matches the original request date
+                            if final_approved_check_out.date() != regularization_request.date:
+                                return Response(
+                                    {"detail": "Approved check-out time must be on the same date as the original request."},
+                                    status=status.HTTP_400_BAD_REQUEST
+                                )
+                        except ValueError:
+                            return Response(
+                                {"detail": "Invalid approved_check_out_time format. Use YYYY-MM-DD HH:MM:SS or ISO format."},
+                                status=status.HTTP_400_BAD_REQUEST
+                            )
+                    else:
+                        # Use originally requested value
+                        final_approved_check_out = regularization_request.requested_check_out_time
+                    
+                    # Validate approved_status
+                    if approved_status:
+                        valid_statuses = [choice[0] for choice in AttendanceRegularizationRequest.ATTENDANCE_STATUS]
+                        if approved_status not in valid_statuses:
+                            return Response(
+                                {"detail": f"Invalid approved status. Must be one of: {', '.join(valid_statuses)}"},
+                                status=status.HTTP_400_BAD_REQUEST
+                            )
+                        final_approved_status = approved_status
+                        
+                        # NEW: Handle 'on leave' status with leave type validation
+                        if approved_status == 'on leave':
+                            if not leave_type_id:
+                                return Response(
+                                    {"detail": "leave_type is required when approved_status is 'on leave'"},
+                                    status=status.HTTP_400_BAD_REQUEST
+                                )
+                            
+                            # Validate leave type exists and belongs to employee's company
+                            try:
+                                from service_leave_management.models import CompanyLeavePolicy, EmployeeLeaveBalance
+                                leave_policy = CompanyLeavePolicy.objects.get(
+                                    id=leave_type_id,
+                                    company=regularization_request.employee.employee_company
+                                )
+                            except CompanyLeavePolicy.DoesNotExist:
+                                return Response(
+                                    {"detail": "Invalid leave type or leave type not available for this employee's company"},
+                                    status=status.HTTP_400_BAD_REQUEST
+                                )
+                            
+                            # Check employee's leave balance
+                            current_year = timezone.now().year
+                            try:
+                                leave_balance = EmployeeLeaveBalance.objects.get(
+                                    employee=regularization_request.employee,
+                                    leave_policy=leave_policy,
+                                    year=current_year
+                                )
+                                
+                                if leave_balance.get_available_balance() < 1:
+                                    return Response(
+                                        {"detail": f"Insufficient {leave_policy.leave_type} balance. Available: {leave_balance.get_available_balance()} days"},
+                                        status=status.HTTP_400_BAD_REQUEST
+                                    )
+                            except EmployeeLeaveBalance.DoesNotExist:
+                                # Create balance record if it doesn't exist
+                                if leave_policy.leave_days_per_year < 1:
+                                    return Response(
+                                        {"detail": f"No {leave_policy.leave_type} balance available for this employee"},
+                                        status=status.HTTP_400_BAD_REQUEST
+                                    )
+                                
+                                leave_balance = EmployeeLeaveBalance.objects.create(
+                                    employee=regularization_request.employee,
+                                    leave_policy=leave_policy,
+                                    year=current_year,
+                                    total_used_days=0,
+                                    leave_balance=leave_policy.leave_days_per_year
+                                )
+                    
+                    else:
+                        # Use originally requested value
+                        final_approved_status = regularization_request.requested_status
+                    
+                    # Validate time logic if both times are provided
+                    if final_approved_check_in and final_approved_check_out:
+                        if final_approved_check_in >= final_approved_check_out:
+                            return Response(
+                                {"detail": "Approved check-out time must be after check-in time."},
+                                status=status.HTTP_400_BAD_REQUEST
+                            )
+                
                 # Update regularization request
                 regularization_request.reviewer_comments = reviewer_comments
                 regularization_request.reviewed_at = timezone.now()
                 regularization_request.reviewed_by = request.user
-                regularization_request.save()
                 
-                # If approved, update the attendance record
+                # If approved, update the attendance record and store approved values
                 if action_type == 'approved':
-                    attendance_record = regularization_request.attendance_record
                     regularization_request.status = 'approved'
+                    
+                    # Store the approved values in the regularization request
+                    regularization_request.approved_check_in_time = final_approved_check_in
+                    regularization_request.approved_check_out_time = final_approved_check_out
+                    regularization_request.approved_requested_status = final_approved_status
                     regularization_request.save()
+                    
+                    # Create HR modifications data structure (used for logging and response)
+                    # Ensure all times are in local timezone for consistency
+                    original_check_in_local = timezone.localtime(regularization_request.requested_check_in_time) if regularization_request.requested_check_in_time else None
+                    original_check_out_local = timezone.localtime(regularization_request.requested_check_out_time) if regularization_request.requested_check_out_time else None
+                    approved_check_in_local = timezone.localtime(final_approved_check_in) if final_approved_check_in else None
+                    approved_check_out_local = timezone.localtime(final_approved_check_out) if final_approved_check_out else None
+                    
+                    hr_modifications_data = {
+                        'original_requested': {
+                            'check_in_time': original_check_in_local.isoformat() if original_check_in_local else None,
+                            'check_out_time': original_check_out_local.isoformat() if original_check_out_local else None,
+                            'status': regularization_request.requested_status
+                        },
+                        'hr_approved': {
+                            'check_in_time': approved_check_in_local.isoformat() if approved_check_in_local else None,
+                            'check_out_time': approved_check_out_local.isoformat() if approved_check_out_local else None,
+                            'status': final_approved_status,
+                            'leave_type': leave_policy.leave_type if leave_policy else None
+                        },
+                        'hr_overrides_applied': {
+                            'check_in_time': approved_check_in_str is not None,
+                            'check_out_time': approved_check_out_str is not None,
+                            'status': approved_status is not None,
+                            'leave_deduction_applied': leave_policy is not None
+                        }
+                    }
+                    
+                    attendance_record = regularization_request.attendance_record
                     
                     # Store original attendance data for logging
                     original_attendance_data = {
@@ -535,17 +706,17 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         'is_regularized': attendance_record.is_regularized
                     }
                     
-                    # Update attendance record with requested times and status
-                    attendance_record.check_in_time = regularization_request.requested_check_in_time
-                    attendance_record.check_out_time = regularization_request.requested_check_out_time
-                    attendance_record.status = regularization_request.requested_status
+                    # Update attendance record with APPROVED values (not originally requested)
+                    attendance_record.check_in_time = final_approved_check_in
+                    attendance_record.check_out_time = final_approved_check_out
+                    attendance_record.status = final_approved_status
                     attendance_record.is_regularized = True
 
                     attendance_date = datetime.strptime(str(attendance_record.date), '%Y-%m-%d').date()
                     is_holiday = Holiday.is_date_off(attendance_record.employee.employee_company, attendance_date)
                     
-                    # Calculate work hours based on new times
-                    if attendance_record.check_in_time and attendance_record.check_out_time:
+                    # Calculate work hours based on new times (only if not on leave)
+                    if final_approved_status != 'on leave' and attendance_record.check_in_time and attendance_record.check_out_time:
                         # Calculate time difference
                         time_diff = attendance_record.check_out_time - attendance_record.check_in_time
                         total_minutes = int(time_diff.total_seconds() / 60) 
@@ -582,12 +753,56 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                             working_hours = total_minutes / 60
                             attendance_record.workhours = working_hours
                             attendance_record.overtime_hours = overtime_hours
+                    else:
+                        # For 'on leave' status, set work hours to 0
+                        attendance_record.workhours = 0
+                        attendance_record.overtime_hours = 0
+                    
+                    # NEW: Deduct from leave balance if status is 'on leave'
+                    if final_approved_status == 'on leave' and leave_policy:
+                        current_year = timezone.now().year
+                        try:
+                            leave_balance = EmployeeLeaveBalance.objects.get(
+                                employee=regularization_request.employee,
+                                leave_policy=leave_policy,
+                                year=current_year
+                            )
+                            leave_balance.total_used_days += 1  # Deduct 1 day
+                            leave_balance.save()
                             
+                            print(f"Deducted 1 day from {regularization_request.employee.employee_id}'s {leave_policy.leave_type} balance")
+                            
+                        except EmployeeLeaveBalance.DoesNotExist:
+                            # This shouldn't happen as we validated earlier, but handle just in case
+                            EmployeeLeaveBalance.objects.create(
+                                employee=regularization_request.employee,
+                                leave_policy=leave_policy,
+                                year=current_year,
+                                total_used_days=1,
+                                leave_balance=leave_policy.leave_days_per_year - 1
+                            )
+                            
+                            print(f"Created new balance record and deducted 1 day from {regularization_request.employee.employee_id}'s {leave_policy.leave_type} balance")
+                    
                     # Add regularization note
                     existing_notes = attendance_record.notes or ''
                     regularization_note = f"Regularized on {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}"
                     if reviewer_comments:
                         regularization_note += f" - {reviewer_comments}"
+                    
+                    # Add HR modification note if values were overridden
+                    hr_overrides = []
+                    if approved_check_in_str:
+                        hr_overrides.append("check-in time")
+                    if approved_check_out_str:
+                        hr_overrides.append("check-out time")
+                    if approved_status:
+                        hr_overrides.append("status")
+                    if leave_policy:
+                        hr_overrides.append(f"leave type: {leave_policy.leave_type}")
+                    
+                    if hr_overrides:
+                        regularization_note += f" (HR modified: {', '.join(hr_overrides)})"
                     
                     attendance_record.notes = f"{existing_notes}\n{regularization_note}".strip()
                     attendance_record.save()
@@ -600,6 +815,12 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         record_id=attendance_record.id,
                         changes={
                             'regularization_approved': True,
+                            'hr_overrides_applied': {
+                                'check_in_time': approved_check_in_str is not None,
+                                'check_out_time': approved_check_out_str is not None,
+                                'status': approved_status is not None,
+                                'leave_deduction_applied': leave_policy is not None
+                            },
                             'before': original_attendance_data,
                             'after': {
                                 'check_in_time': attendance_record.check_in_time.isoformat() if attendance_record.check_in_time else None,
@@ -608,6 +829,12 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                                 'is_regularized': attendance_record.is_regularized,
                                 'workhours': float(attendance_record.workhours) if attendance_record.workhours else 0,
                                 'overtime_hours': float(attendance_record.overtime_hours) if attendance_record.overtime_hours else 0
+                            },
+                            'approved_values': {
+                                'check_in_time': final_approved_check_in.isoformat() if final_approved_check_in else None,
+                                'check_out_time': final_approved_check_out.isoformat() if final_approved_check_out else None,
+                                'status': final_approved_status,
+                                'leave_type': leave_policy.leave_type if leave_policy else None
                             }
                         }
                     )
@@ -616,20 +843,26 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     regularization_request.save()
                 
                 # Log the approval/rejection
+                log_changes = {
+                    'action': action_type,
+                    'before': original_state,
+                    'after': {
+                        'status': action_type,
+                        'reviewer_comments': reviewer_comments,
+                        'reviewed_at': regularization_request.reviewed_at.isoformat()
+                    }
+                }
+                
+                # Add HR override information to log if applicable
+                if action_type == 'approved':
+                    log_changes['hr_modifications'] = hr_modifications_data
+                
                 self.create_log(
                     request=request,
                     action='UPDATE',
                     model_name='AttendanceRegularizationRequest',
                     record_id=regularization_request.id,
-                    changes={
-                        'action': action_type,
-                        'before': original_state,
-                        'after': {
-                            'status': action_type,
-                            'reviewer_comments': reviewer_comments,
-                            'reviewed_at': regularization_request.reviewed_at.isoformat()
-                        }
-                    }
+                    changes=log_changes
                 )
                 
                 # Serialize and return response
@@ -643,6 +876,21 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 response_message = f"Regularization request {action_type} successfully."
                 if action_type == 'approved':
                     response_message += " Attendance record has been updated and marked as regularized."
+                    
+                    # Add information about HR modifications
+                    hr_modifications = []
+                    if approved_check_in_str:
+                        hr_modifications.append("check-in time")
+                    if approved_check_out_str:
+                        hr_modifications.append("check-out time")
+                    if approved_status:
+                        hr_modifications.append("status")
+                    if leave_policy:
+                        hr_modifications.append(f"leave deducted: 1 day of {leave_policy.leave_type}")
+                    
+                    if hr_modifications:
+                        response_message += f" HR modified: {', '.join(hr_modifications)}."
+                    
                     title= "Attendance Regularization Request Approved"
                     description = f"Your requested regularization has been approved by {request.user}"
                 elif action_type == 'rejected':
@@ -654,18 +902,44 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                                                                     link=link,company=regularization_request.employee.employee_company)
                 notification_service.send_to_user(notification,regularization_request.employee.employee_id)
                 
-                return Response({
+                response_data = {
                     "message": response_message,
                     "regularization_request": serializer.data,
                     "action_taken": action_type
-                }, status=status.HTTP_200_OK)
+                }
                 
+                # Add HR modification details to response if approved
+                if action_type == 'approved':
+                    response_data["hr_modifications"] = {
+                        "original_request": hr_modifications_data['original_requested'],
+                        "approved_values": hr_modifications_data['hr_approved'],
+                        "hr_overrides_applied": hr_modifications_data['hr_overrides_applied']
+                    }
+                    
+                    # Add leave balance information if leave was deducted
+                    if leave_policy:
+                        try:
+                            updated_balance = EmployeeLeaveBalance.objects.get(
+                                employee=regularization_request.employee,
+                                leave_policy=leave_policy,
+                                year=timezone.now().year
+                            )
+                            response_data["leave_balance_update"] = {
+                                "leave_type": leave_policy.leave_type,
+                                "days_deducted": 1,
+                                "remaining_balance": updated_balance.get_available_balance()
+                            }
+                        except EmployeeLeaveBalance.DoesNotExist:
+                            pass
+                
+                return Response(response_data, status=status.HTTP_200_OK)
+                    
         except Exception as e:
             return Response(
                 {"detail": f"An error occurred: {str(e)}"},
                 status=status.HTTP_400_BAD_REQUEST
             )
-        
+            
     @action(detail=False, methods=['GET'], url_path='pending-requests',url_name='get_pending_requests')
     def get_pending_requests(self, request):
         """
