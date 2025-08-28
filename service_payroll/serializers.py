@@ -2941,15 +2941,52 @@ class BulkPayrollActionSerializer(serializers.Serializer):
 
 
 class PayrollSignatoryLayerSerializer(serializers.ModelSerializer):
-    """Serializer for payroll signatory layers"""
-
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    signatory_details = serializers.SerializerMethodField()
+    signatory_count = serializers.SerializerMethodField()
+    
     class Meta:
         model = PayrollSignatoryLayer
-        fields = '__all__'
+        fields = ['id', 'company', 'company_name', 'signatory_layer', 
+                 'signatory', 'signatory_details', 'signatory_count', 
+                 'created_at', 'updated_at']
+        read_only_fields = ['id', 'created_at', 'updated_at']
+    
+    def get_signatory_details(self, obj):
+        return [
+            {
+                'employee_id': emp.employee_id,
+                'name': emp.employee_full_name(),
+                'designation': emp.employee_designation.title if emp.employee_designation else None
+            }
+            for emp in obj.signatory.all()
+        ]
+    
+    def get_signatory_count(self, obj):
+        return obj.signatory.count()
 
 class PayrollSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
-    """Serializer for payroll signatory approval layers"""
-
+    payroll_run_name = serializers.CharField(source='payroll_run.run_name', read_only=True)
+    pay_period_name = serializers.CharField(source='payroll_run.pay_period.period_name', read_only=True)
+    company_name = serializers.CharField(source='payroll_run.company.name', read_only=True)
+    signatory_layer_number = serializers.IntegerField(source='signatory.signatory_layer', read_only=True)
+    signatory_details = serializers.SerializerMethodField()
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    
     class Meta:
         model = PayrollSignatoryApprovalLayer
-        fields = '__all__'
+        fields = ['id', 'payroll_run', 'payroll_run_name', 'pay_period_name', 
+                 'company_name', 'signatory', 'signatory_layer_number', 
+                 'signatory_details', 'status', 'status_display', 'comments', 
+                 'created_at', 'updated_at']
+        read_only_fields = ['id', 'created_at', 'updated_at']
+    
+    def get_signatory_details(self, obj):
+        return [
+            {
+                'employee_id': emp.employee_id,
+                'name': emp.employee_full_name(),
+                'designation': emp.employee_designation.title if emp.employee_designation else None
+            }
+            for emp in obj.signatory.signatory.all()
+        ]

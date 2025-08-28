@@ -1530,8 +1530,8 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     # Notify department head if required
                     if leave_request.leave_policy.is_department_lead_first_signatory:
-                        department_head = leave_request.get_department_head()
-                        if department_head and department_head != leave_request.employee:
+                        department_heads = leave_request.get_department_head()
+                        if department_heads and  leave_request.employee not in department_heads:
                             dept_head_title = "Department Leave Request for Approval"
                             dept_head_description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_first_name} {leave_request.employee.employee_last_name}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval as department head."
                             
@@ -1546,7 +1546,8 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                                 description=dept_head_description,
                                 company=employee.employee_company
                             )
-                            notification_service.send_to_user(dept_head_notification, department_head.employee_id)
+                            for department_head in department_heads:
+                                notification_service.send_to_user(dept_head_notification, department_head.employee_id)
                     
                     # Get ALL signatories in first layer and notify them
                     first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
