@@ -446,7 +446,7 @@ class Question(models.Model):
     max_file_size_mb = models.PositiveIntegerField(null=True, blank=True, default=10)
     allowed_file_types = models.JSONField(
         null=True, blank=True,
-        help_text='List of allowed file extensions, e.g. ["pdf","jpg","png"]'
+        help_text='List of allowed file extensions in lowercase, e.g. ["pdf","jpg","png","docx"]'
     )
 
     # Grid settings
@@ -574,8 +574,7 @@ class FileUploadAnswers(models.Model):
 
     question = models.ForeignKey(Question, null=False, blank=False, on_delete=models.CASCADE)
     file = models.FileField(
-        upload_to=get_questionnaire_file_responses_path,
-        validators=[FileExtensionValidator(allowed_extensions=["pdf", "jpg", "jpeg", "png"])],
+        upload_to=get_questionnaire_file_responses_path
     )
 
     class Meta:
