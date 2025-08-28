@@ -1199,7 +1199,7 @@ class PayrollSignatoryLayer(models.Model):
     def is_employee_in_highest_layer(employee, company):
         highest_layer = PayrollSignatoryLayer.objects.filter(company=company).order_by('-signatory_layer').first()
         if highest_layer:
-            return highest_layer.signatory.filter(id=employee.employee_id).exists()
+            return highest_layer.signatory.filter(employee_id=employee.employee_id).exists()
         return False
 
     class Meta:
