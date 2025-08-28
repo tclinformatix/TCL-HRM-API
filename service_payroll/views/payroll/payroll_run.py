@@ -537,7 +537,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 for layer in signatory_layers:
                     payroll, created = PayrollSignatoryApprovalLayer.objects.get_or_create(
                         payroll_run=payroll_run,
-                        signatory_layer=layer
+                        signatory=layer
                     )
 
                     #notify all people in lowest layer
