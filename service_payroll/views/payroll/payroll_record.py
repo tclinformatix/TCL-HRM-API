@@ -99,12 +99,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     if payroll_record.payroll_run.status not in ['DRAFT','CALCULATED','FINALIZED']:
                         return Response({"error": "You cannot update payroll records as already approved"}, status=status.HTTP_400_BAD_REQUEST)
 
-                    # Check if payroll record can be updated
-                    if payroll_record.payroll_run.status in ['FINALIZED', 'PAID']:
-                        raise serializers.ValidationError(
-                            f"Cannot update record {pk}: Payroll run is finalized or paid."
-                        )
-
                     old_data = PayrollRecordSerializer(payroll_record).data
 
                     # Check if attendance fields are being updated
