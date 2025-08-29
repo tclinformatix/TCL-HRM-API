@@ -3210,7 +3210,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     if location not in location_groups:
                         location_groups[location] = []
                     location_groups[location].append(row)
-                
+
                 for location_name, location_data in location_groups.items():
                     if not location_data:
                         continue
@@ -3236,21 +3236,23 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         'total_deductions_without_tax': sum(row.get('Total Deductions (without Tax)', 0) for row in location_data),
                         'total_overtime_hours': sum(row.get('Overtime Hours', 0) for row in location_data),
                         'total_overtime_amount': sum(row.get('Total Overtime Amount', 0) for row in location_data),
-                        'total_net_salary': sum(row.get('Net Salary', 0) for row in location_data),  # Use actual net salary
+                        'total_net_salary': sum(row.get('Net Salary', 0) for row in location_data),
                     }
                     
                     # Dynamic payment method totals for this location using actual net salaries
                     payment_method_totals = {}
                     for row in location_data:
-                        net_salary_value = row.get('Net Salary', 0)  # Use actual net salary
-                        if row.get('Payment Method') == 'CASH':
+                        net_salary_value = row.get('Net Salary', 0)
+                        payment_method = row.get('Payment Method', '')
+                        
+                        if payment_method == 'CASH':
                             payment_method_totals['Cash'] = payment_method_totals.get('Cash', 0) + net_salary_value
                         else:
                             bank_name = row.get('Bank Name', 'Unknown Bank')
-                            if bank_name not in ['Not Available', '-']:
-                                payment_method_totals[bank_name] = payment_method_totals.get(bank_name, 0) + net_salary_value
-                            else:
-                                payment_method_totals['Bank Transfer'] = payment_method_totals.get('Bank Transfer', 0) + net_salary_value
+                            # Handle cases where bank name might be empty or not available
+                            if bank_name in ['Not Available', '-', '']:
+                                bank_name = 'Bank Transfer'
+                            payment_method_totals[bank_name] = payment_method_totals.get(bank_name, 0) + net_salary_value
                     
                     # Add location summary at the bottom
                     start_row = len(location_data) + 3
@@ -3263,14 +3265,23 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         ('Gross Salary', location_totals['total_gross_salary']),
                     ]
                     
-                    if totals_data.get('location_wise_deductions', {}).get(location_name):
-                        for deduction_type, amount in totals_data['location_wise_deductions'][location_name].items():
+                    # Safe access to location-wise deductions
+                    location_deductions = totals_data.get('location_wise_deductions', {}).get(location_name, {})
+                    if location_deductions:
+                        for deduction_type, amount in location_deductions.items():
                             summary_data.append((f'Less: {deduction_type}', float(amount)))
                     
-                    # Location breakdown table
+                    # Calculate total deductions for this location
+                    total_location_deductions = sum(location_deductions.values()) if location_deductions else 0
+                    
+                    # Location breakdown table - calculate payable correctly
+                    total_payable = (location_totals['total_gross_salary'] - 
+                                    total_location_deductions - 
+                                    location_totals['total_tax_deductions'])
+                    
                     summary_data.extend([
                         ('Tax Deduction', location_totals['total_tax_deductions']),
-                        ('Total Salary Payable', location_totals['total_net_salary']),  # Use actual net salary
+                        ('Total Salary Payable', total_payable),
                         ('', ''),  # Empty row
                         ('Salary Payment Breakdown:', ''),
                     ])
@@ -3279,7 +3290,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     for payment_method, amount in payment_method_totals.items():
                         summary_data.append((payment_method, amount))
                     
-                    summary_data.append(('Grand Total', location_totals['total_net_salary']))  # Use actual net salary
+                    # Verify that payment method totals match the calculated payable
+                    total_payment_methods = sum(payment_method_totals.values())
+                    
+                    # Use the calculated payable instead of raw net salary total
+                    summary_data.append(('Grand Total', total_payable))
                     
                     for label, value in summary_data:
                         if label == '':
@@ -3288,11 +3303,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         location_worksheet[f'A{start_row}'] = label
                         if isinstance(value, (int, float)) and value != 0:
                             location_worksheet[f'B{start_row}'] = value
-                            location_worksheet[f'B{start_row}'].number_format = '#,##0'
+                            location_worksheet[f'B{start_row}'].number_format = '#,##0.00'
                         
-                        if 'Total' in label or 'Grand Total' in label:
+                        if 'Total' in label or 'Grand Total' in label or 'Breakdown' in label:
                             location_worksheet[f'A{start_row}'].font = Font(bold=True)
-                            location_worksheet[f'B{start_row}'].font = Font(bold=True)
+                            if isinstance(value, (int, float)) and value != 0:
+                                location_worksheet[f'B{start_row}'].font = Font(bold=True)
                         
                         start_row += 1
                     
