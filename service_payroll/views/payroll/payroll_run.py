@@ -1117,7 +1117,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                                                                 Q(line_item_type=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{record.payroll_run.pay_period.start_date.strftime('%B')}-{record.payroll_run.pay_period.end_date.year}')|
                                                                 Q(line_item_type=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{record.payroll_run.pay_period.start_date.strftime('%B')}-{record.payroll_run.pay_period.end_date.year}'))
                 for item in deduction_line_items:
-                    deduction_type = item.deduction_type.deduction_name if item.deduction_type else item.line_item_type.lower()
+                    deduction_type = item.deduction_type.deduction_name if item.deduction_type else item.description
                     
                     # Overall totals
                     if deduction_type not in deduction_totals:
