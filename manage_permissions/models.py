@@ -45,6 +45,8 @@ class Action(models.Model):
         ('export', 'Export'),
         ('import', 'Import'),
         ('approve', 'Approve'),
+        ('finalize','Finalize'),
+        ('mark-as-pay','Mark As Pay'),
         ('reject', 'Reject'),
         ('analysis', 'Analysis'),
         ('generate', 'Generate'),
