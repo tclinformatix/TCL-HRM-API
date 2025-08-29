@@ -970,7 +970,7 @@ class PayrollUtils:
                 if deduction_amount > 0:
                     loan_deductions += deduction_amount
                     line_items.append({
-                        'line_item_type': 'DEDUCTION',
+                        'line_item_type': 'LOAN',
                         'description': f"Annual Loan Repayment - {loan.loan_type.loan_name}",
                         'amount': deduction_amount,
                         'loan': loan
@@ -984,7 +984,7 @@ class PayrollUtils:
                 if deduction_amount > 0:
                     loan_deductions += deduction_amount
                     line_items.append({
-                        'line_item_type': 'DEDUCTION',
+                        'line_item_type': 'LOAN',
                         'description': f"Loan Repayment - {loan.loan_type.loan_name}",
                         'amount': deduction_amount,
                         'loan': loan
@@ -1141,7 +1141,7 @@ class PayrollUtils:
                 if deduction_amount > 0:
                     advance_deductions += deduction_amount
                     line_items.append({
-                        'line_item_type': 'DEDUCTION',
+                        'line_item_type': 'ADVANCE',
                         'description': f"Annual Advance Recovery - {advance.advance_date}",
                         'amount': deduction_amount,
                         'advance': advance
@@ -1155,7 +1155,7 @@ class PayrollUtils:
                 if deduction_amount > 0:
                     advance_deductions += deduction_amount
                     line_items.append({
-                        'line_item_type': 'DEDUCTION',
+                        'line_item_type': 'ADVANCE',
                         'description': f"Advance Recovery - {advance.advance_date}",
                         'amount': deduction_amount,
                         'advance': advance
