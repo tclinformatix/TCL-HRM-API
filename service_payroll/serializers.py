@@ -2978,7 +2978,7 @@ class PayrollSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
         model = PayrollSignatoryApprovalLayer
         fields = ['id', 'payroll_run', 'payroll_run_name', 'pay_period_name', 
                  'company_name', 'signatory', 'signatory_layer_number', 
-                 'signatory_details', 'status', 'status_display', 'comments', 
+                 'signatory_details', 'status', 'status_display', 'comments','action_by',
                  'created_at', 'updated_at']
         read_only_fields = ['id', 'created_at', 'updated_at']
     
