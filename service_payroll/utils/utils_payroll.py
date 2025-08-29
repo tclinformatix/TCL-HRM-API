@@ -307,7 +307,7 @@ class PayrollUtils:
                 employee_calc_data['advance_details'] = advance_data['line_items']
 
                 # Calculate total deductions
-                total_deductions = (deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions'] + total_salary_deduction_due_to_late_and_absent ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                total_deductions = Decimal(deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions'] + total_salary_deduction_due_to_late_and_absent ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
                 print("total deductions")
                 print(total_deductions)
@@ -970,7 +970,7 @@ class PayrollUtils:
                 if deduction_amount > 0:
                     loan_deductions += deduction_amount
                     line_items.append({
-                        'line_item_type': 'LOAN',
+                        'line_item_type': 'DEDUCTION',
                         'description': f"Annual Loan Repayment - {loan.loan_type.loan_name}",
                         'amount': deduction_amount,
                         'loan': loan
@@ -984,7 +984,7 @@ class PayrollUtils:
                 if deduction_amount > 0:
                     loan_deductions += deduction_amount
                     line_items.append({
-                        'line_item_type': 'LOAN',
+                        'line_item_type': 'DEDUCTION',
                         'description': f"Loan Repayment - {loan.loan_type.loan_name}",
                         'amount': deduction_amount,
                         'loan': loan
@@ -1141,7 +1141,7 @@ class PayrollUtils:
                 if deduction_amount > 0:
                     advance_deductions += deduction_amount
                     line_items.append({
-                        'line_item_type': 'ADVANCE',
+                        'line_item_type': 'DEDUCTION',
                         'description': f"Annual Advance Recovery - {advance.advance_date}",
                         'amount': deduction_amount,
                         'advance': advance
@@ -1155,7 +1155,7 @@ class PayrollUtils:
                 if deduction_amount > 0:
                     advance_deductions += deduction_amount
                     line_items.append({
-                        'line_item_type': 'ADVANCE',
+                        'line_item_type': 'DEDUCTION',
                         'description': f"Advance Recovery - {advance.advance_date}",
                         'amount': deduction_amount,
                         'advance': advance
