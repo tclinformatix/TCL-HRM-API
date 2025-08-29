@@ -383,10 +383,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 }
 
                 calculation_data_list = []
-                i = 0
+
                 # Calculate payroll for each employee
                 for employee in employees:
-                    
                     payroll_settings = PayrollSettings.objects.get(company=employee.employee_company)
                     try:
 
@@ -417,9 +416,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         calculation_summary['calculation_errors'].append(
                             f"Error calculating payroll for employee {employee.employee_id}: {str(e)}"
                         )
-                    i += 1
-                    if i==6:
-                        break
 
                 # Update payroll run totals
                 payroll_run.total_employees = calculation_summary['total_employees']
