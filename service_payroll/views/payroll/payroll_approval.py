@@ -298,7 +298,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
 
         for record in payroll_run.payroll_records.all():
             # Process loan deductions
-            loan_line_items = record.line_items.filter(line_item_type='LOAN')
+            loan_line_items = record.line_items.filter(line_item_type=f'MONTHLY-LOAN-{payroll_run.pay_period.start_date.strftime('%B')}-{payroll_run.pay_period.end_date.year}')
             for item in loan_line_items:
                 if item.loan:
                     item.loan.remaining_balance -= item.amount
@@ -319,7 +319,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     ))
 
             # Process advance deductions
-            advance_line_items = record.line_items.filter(line_item_type='ADVANCE')
+            advance_line_items = record.line_items.filter(line_item_type=f'MONTHLY-ADVANCE-{payroll_run.pay_period.start_date.strftime('%B')}-{payroll_run.pay_period.end_date.year}')
             for item in advance_line_items:
                 if item.advance:
                     item.advance.remaining_balance -= item.amount
@@ -348,7 +348,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         # Update overtime records
         overtime_line_items = PayrollLineItem.objects.filter(
             payroll_record__payroll_run=payroll_run,
-            line_item_type='OVERTIME',
+            line_item_type=f'MONTHLY-OVERTIME-{payroll_run.pay_period.start_date.strftime('%B')}-{payroll_run.pay_period.end_date.year}',
             overtime_record__isnull=False
         ).select_related('overtime_record')
         
@@ -362,7 +362,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         # Update bonus records
         bonus_line_items = PayrollLineItem.objects.filter(
             payroll_record__payroll_run=payroll_run,
-            line_item_type='BONUS',
+            line_item_type=f'MONTHLY-BONUS-{payroll_run.pay_period.start_date.strftime('%B')}-{payroll_run.pay_period.end_date.year}',
             bonus_record__isnull=False
         ).select_related('bonus_record')
         

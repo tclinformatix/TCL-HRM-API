@@ -159,7 +159,7 @@ class PayrollUtils:
                 else:
                     #base salary equals monthly salary here otherwise
                     ground_truth_salary = Decimal(base_salary).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
-                    monthly_salary_data = get_employee_salary_for_the_month(employee,working_data,payroll_settings.allow_late_penalty)
+                    monthly_salary_data = get_employee_salary_for_the_month(employee,working_data,payroll_settings.allow_late_penalty,payroll_run)
                     monthly_salary = monthly_salary_data['salary_for_the_month']
                     monthly_salary_line_items = monthly_salary_data['line_items']['line_items']
                     total_salary_deduction_due_to_late_and_absent = monthly_salary_data['line_items']['total_salary_deduction_due_to_late_and_absent']
@@ -510,7 +510,7 @@ class PayrollUtils:
                     salary_structure_allowances.remove(allowance.allowance_type)
                 total_allowances += amount
                 line_items.append({
-                    'line_item_type': 'ALLOWANCE',
+                    'line_item_type': f'YEARLY-ALLOWANCE-{fiscal_year_start.year}-{fiscal_year_end.year}',
                     'description': allowance.allowance_type.allowance_name,
                     'amount': amount,
                     'allowance_type': allowance.allowance_type,
@@ -521,7 +521,7 @@ class PayrollUtils:
                 amount = Decimal(allowance.default_amount * months_in_fiscal_year)
                 total_allowances += amount
                 line_items.append({
-                    'line_item_type': 'ALLOWANCE',
+                    'line_item_type': f'YEARLY-ALLOWANCE-{fiscal_year_start.year}-{fiscal_year_end.year}',
                     'description': allowance.allowance_name,
                     'amount': amount,
                     'calculation_type':allowance.calculation_type
@@ -534,7 +534,7 @@ class PayrollUtils:
                     salary_structure_allowances.remove(allowance.allowance_type)
                 total_allowances += amount
                 line_items.append({
-                    'line_item_type': 'ALLOWANCE',
+                    'line_item_type': f'MONTHLY-ALLOWANCE-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}',
                     'description': allowance.allowance_type.allowance_name,
                     'amount': amount,
                     'allowance_type': allowance.allowance_type,
@@ -545,7 +545,7 @@ class PayrollUtils:
                 amount = allowance.default_amount
                 total_allowances += amount
                 line_items.append({
-                    'line_item_type': 'ALLOWANCE',
+                    'line_item_type': f'MONTHLY-ALLOWANCE-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}',
                     'description': allowance.allowance_name,
                     'amount': amount,
                     'calculation_type':allowance.calculation_type
@@ -586,7 +586,7 @@ class PayrollUtils:
                     salary_structure_deduction.remove(deduction.deduction_type)
                 total_deduction += amount
                 line_items.append({
-                    'line_item_type': 'DEDUCTION',
+                    'line_item_type': f'YEARLY-DEDUCTION-{fiscal_year_start.year}-{fiscal_year_end.year}',
                     'description': deduction.deduction_type.deduction_name,
                     'amount': amount,
                     'deduction_type': deduction.deduction_type,
@@ -597,7 +597,7 @@ class PayrollUtils:
                 amount = Decimal(deduction.default_amount * months_in_fiscal_year)
                 total_deduction += amount
                 line_items.append({
-                    'line_item_type': 'DEDUCTION',
+                    'line_item_type': f'YEARLY-DEDUCTION-{fiscal_year_start.year}-{fiscal_year_end.year}',
                     'description': deduction.deduction_name,
                     'amount': amount,
                     'calculation_type':deduction.calculation_type
@@ -610,7 +610,7 @@ class PayrollUtils:
                     salary_structure_deduction.remove(deduction.deduction_type)
                 total_deduction += amount
                 line_items.append({
-                    'line_item_type': 'DEDUCTION',
+                    'line_item_type': f'MONTHLY-DEDUCTION-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}',
                     'description': deduction.deduction_type.deduction_name,
                     'amount': amount,
                     'deduction_type': deduction.deduction_type,
@@ -621,7 +621,7 @@ class PayrollUtils:
                 amount = Decimal(deduction.default_amount)
                 total_deduction += amount
                 line_items.append({
-                    'line_item_type': 'DEDUCTION',
+                    'line_item_type': f'MONTHLY-DEDUCTION-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}',
                     'description': deduction.deduction_name,
                     'amount': amount,
                     'calculation_type':deduction.calculation_type
@@ -855,13 +855,28 @@ class PayrollUtils:
             # Include only non-taxable allowances
             tax_filter = Q(overtime_type__is_taxable=False)
 
+        total_overtime = Decimal('0.00')
+        overtime_hours = Decimal('0.00')
+        line_items = []
+
         if annual:
-                overtime_records = OvertimeRecord.objects.filter(
+            overtime_records = OvertimeRecord.objects.filter(
                 employee=employee,
                 overtime_date__range=[fiscal_year_start, fiscal_year_end],
                 status='APPROVED',
                 overtime_type__is_taxable = True
             ).select_related('overtime_type')
+            
+            for overtime in overtime_records:
+                total_overtime += overtime.total_amount
+                overtime_hours += overtime.hours_worked
+                line_items.append({
+                    'line_item_type': f'YEARLY-OVERTIME-{fiscal_year_start.year}-{fiscal_year_end.year}',
+                    'description': f"Overtime - {overtime.overtime_date}",
+                    'amount': overtime.total_amount,
+                    'overtime_record': overtime,
+                    'overtime_paid':True
+                })
         else:
             overtime_records = OvertimeRecord.objects.filter(
                 employee=employee,
@@ -869,20 +884,16 @@ class PayrollUtils:
                 status='APPROVED'
             ).filter(tax_filter).select_related('overtime_type')
 
-        total_overtime = Decimal('0.00')
-        overtime_hours = Decimal('0.00')
-        line_items = []
-
-        for overtime in overtime_records:
-            total_overtime += overtime.total_amount
-            overtime_hours += overtime.hours_worked
-            line_items.append({
-                'line_item_type': 'OVERTIME',
-                'description': f"Overtime - {overtime.overtime_date}",
-                'amount': overtime.total_amount,
-                'overtime_record': overtime,
-                'overtime_paid':True
-            })
+            for overtime in overtime_records:
+                total_overtime += overtime.total_amount
+                overtime_hours += overtime.hours_worked
+                line_items.append({
+                    'line_item_type': f'MONTHLY-OVERTIME-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}',
+                    'description': f"Overtime - {overtime.overtime_date}",
+                    'amount': overtime.total_amount,
+                    'overtime_record': overtime,
+                    'overtime_paid':True
+                })
 
         return {
             'total_overtime': total_overtime,
@@ -900,14 +911,26 @@ class PayrollUtils:
         else:
             # Include only non-taxable allowances
             tax_filter = Q(bonus_type__is_taxable=False)
+
+        total_bonuses = Decimal('0.00')
+        line_items = []
         
         if annual:
-                bonus_records = BonusRecord.objects.filter(
+            bonus_records = BonusRecord.objects.filter(
                 employee=employee,
                 bonus_date__range=[fiscal_start_year,fiscal_end_year],
                 status='APPROVED',
                 bonus_type__is_taxable = True
             ).select_related('bonus_type')
+                
+            for bonus in bonus_records:
+                total_bonuses += bonus.get_bonus_amount()
+                line_items.append({
+                    'line_item_type': f'YEARLY-BONUS-{fiscal_start_year.year}-{fiscal_end_year.year}',
+                    'description': f"Bonus - {bonus.bonus_type.bonus_name}",
+                    'amount': bonus.get_bonus_amount(),
+                    'bonus_record': bonus
+                })
         else:
             bonus_records = BonusRecord.objects.filter(
                 employee=employee,
@@ -917,18 +940,15 @@ class PayrollUtils:
                 Q(pay_period__isnull=True, bonus_date__range=[pay_period.start_date,pay_period.end_date])
             ).filter(tax_filter).select_related('bonus_type')
 
-
-        total_bonuses = Decimal('0.00')
-        line_items = []
-
-        for bonus in bonus_records:
-            total_bonuses += bonus.get_bonus_amount()
-            line_items.append({
-                'line_item_type': 'BONUS',
-                'description': f"Bonus - {bonus.bonus_type.bonus_name}",
-                'amount': bonus.get_bonus_amount(),
-                'bonus_record': bonus
-            })
+            for bonus in bonus_records:
+                total_bonuses += bonus.get_bonus_amount()
+                line_items.append({
+                    'line_item_type': f'MONTHLY-BONUS-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}',
+                    'description': f"Bonus - {bonus.bonus_type.bonus_name}",
+                    'amount': bonus.get_bonus_amount(),
+                    'bonus_record': bonus
+                })
+        
 
         return {
             'total_bonuses': total_bonuses,
@@ -970,7 +990,7 @@ class PayrollUtils:
                 if deduction_amount > 0:
                     loan_deductions += deduction_amount
                     line_items.append({
-                        'line_item_type': 'LOAN',
+                        'line_item_type': f'YEARLY-LOAN-{fiscal_year_start.year}-{fiscal_year_end.year}',
                         'description': f"Annual Loan Repayment - {loan.loan_type.loan_name}",
                         'amount': deduction_amount,
                         'loan': loan
@@ -984,7 +1004,7 @@ class PayrollUtils:
                 if deduction_amount > 0:
                     loan_deductions += deduction_amount
                     line_items.append({
-                        'line_item_type': 'LOAN',
+                        'line_item_type': f'MONTHLY-LOAN-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}',
                         'description': f"Loan Repayment - {loan.loan_type.loan_name}",
                         'amount': deduction_amount,
                         'loan': loan
@@ -1141,7 +1161,7 @@ class PayrollUtils:
                 if deduction_amount > 0:
                     advance_deductions += deduction_amount
                     line_items.append({
-                        'line_item_type': 'ADVANCE',
+                        'line_item_type': f'YEARLY-ADVANCE-{fiscal_year_start.year}-{fiscal_year_end.year}',
                         'description': f"Annual Advance Recovery - {advance.advance_date}",
                         'amount': deduction_amount,
                         'advance': advance
@@ -1155,7 +1175,7 @@ class PayrollUtils:
                 if deduction_amount > 0:
                     advance_deductions += deduction_amount
                     line_items.append({
-                        'line_item_type': 'ADVANCE',
+                        'line_item_type': f'MONTHLY-ADVANCE-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}',
                         'description': f"Advance Recovery - {advance.advance_date}",
                         'amount': deduction_amount,
                         'advance': advance
