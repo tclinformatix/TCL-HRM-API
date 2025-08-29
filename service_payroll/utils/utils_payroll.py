@@ -328,7 +328,7 @@ class PayrollUtils:
                     print(annual_salary)
                     print()
                     tax_data = PayrollUtils._calculate_tax(annual_salary=annual_salary,company=payroll_run.company,employee=employee,
-                                                        monthly_salary=base_salary,payroll_run=payroll_run,taxable=True,fiscal_start_year=fiscal_start_year,
+                                                        monthly_salary=net_salary,payroll_run=payroll_run,taxable=True,fiscal_start_year=fiscal_start_year,
                                                         fiscal_end_year=fiscal_end_year,months_in_fiscal_year=months_in_fiscal_year,annual=True)
                     print("tax_data")
                     print(tax_data)
