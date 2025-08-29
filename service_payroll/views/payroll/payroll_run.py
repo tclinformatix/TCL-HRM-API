@@ -3265,22 +3265,31 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         ('Gross Salary', location_totals['total_gross_salary']),
                     ]
                     
-                    # Safe access to location-wise deductions
+                    # Safe access to location-wise deductions and convert decimal to float
                     location_deductions = totals_data.get('location_wise_deductions', {}).get(location_name, {})
                     if location_deductions:
                         for deduction_type, amount in location_deductions.items():
-                            summary_data.append((f'Less: {deduction_type}', float(amount)))
+                            # Convert decimal.Decimal to float for arithmetic operations
+                            amount_float = float(amount) if hasattr(amount, '__float__') else amount
+                            summary_data.append((f'Less: {deduction_type}', amount_float))
                     
-                    # Calculate total deductions for this location
-                    total_location_deductions = sum(location_deductions.values()) if location_deductions else 0
+                    # Calculate total deductions for this location (convert decimals to floats)
+                    total_location_deductions = 0
+                    if location_deductions:
+                        for amount in location_deductions.values():
+                            # Convert each decimal value to float before summing
+                            amount_float = float(amount) if hasattr(amount, '__float__') else amount
+                            total_location_deductions += amount_float
                     
                     # Location breakdown table - calculate payable correctly
-                    total_payable = (location_totals['total_gross_salary'] - 
-                                    total_location_deductions - 
-                                    location_totals['total_tax_deductions'])
+                    # Ensure all values are floats before arithmetic operations
+                    gross_salary_float = float(location_totals['total_gross_salary'])
+                    tax_deductions_float = float(location_totals['total_tax_deductions'])
+                    
+                    total_payable = gross_salary_float - total_location_deductions - tax_deductions_float
                     
                     summary_data.extend([
-                        ('Tax Deduction', location_totals['total_tax_deductions']),
+                        ('Tax Deduction', tax_deductions_float),
                         ('Total Salary Payable', total_payable),
                         ('', ''),  # Empty row
                         ('Salary Payment Breakdown:', ''),
@@ -3301,13 +3310,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             start_row += 1
                             continue
                         location_worksheet[f'A{start_row}'] = label
-                        if isinstance(value, (int, float)) and value != 0:
-                            location_worksheet[f'B{start_row}'] = value
+                        if isinstance(value, (int, float, Decimal)) and value != 0:
+                            # Convert Decimal to float for Excel compatibility
+                            value_float = float(value) if isinstance(value, Decimal) else value
+                            location_worksheet[f'B{start_row}'] = value_float
                             location_worksheet[f'B{start_row}'].number_format = '#,##0.00'
                         
                         if 'Total' in label or 'Grand Total' in label or 'Breakdown' in label:
                             location_worksheet[f'A{start_row}'].font = Font(bold=True)
-                            if isinstance(value, (int, float)) and value != 0:
+                            if isinstance(value, (int, float, Decimal)) and value != 0:
                                 location_worksheet[f'B{start_row}'].font = Font(bold=True)
                         
                         start_row += 1
