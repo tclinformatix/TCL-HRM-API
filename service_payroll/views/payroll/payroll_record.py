@@ -87,7 +87,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             payroll_records_data = request.data.get('payroll_records', [])
             updated_data = []
-            changes_list = []
 
             with transaction.atomic():
                 for record_data in payroll_records_data:
@@ -172,19 +171,17 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                 if field in record_data  # or row for Excel
                             }
                         }
-                        changes_list.append(changes)
 
                     self.log_action(
                         request=request,
                         action='UPDATE',
                         model_name='PayrollRecord',
-                        record_id=str(pk),
-                        changes=changes
+                        record_id=str(pk)
                     )
 
                     updated_data.append(new_data)
 
-            return Response({"data":updated_data,"changes":changes_list}, status=status.HTTP_200_OK)
+            return Response(updated_data, status=status.HTTP_200_OK)
 
         except serializers.ValidationError as ve:
             return Response({"error": str(ve)}, status=status.HTTP_400_BAD_REQUEST)
