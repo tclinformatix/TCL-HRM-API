@@ -3030,7 +3030,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                                 bank_name = row.get('Bank Name', 'Unknown Bank')
                                 # Handle cases where bank name might be empty or not available
                                 if bank_name in ['Not Available', '-', '']:
-                                    bank_name = 'Bank Transfer'
+                                    payment_breakdown['Cash'] = payment_breakdown.get('Cash', 0) + net_salary_value
                                 payment_breakdown[bank_name] = payment_breakdown.get(bank_name, 0) + net_salary_value
                         
                         if 'payment_methods' not in location_breakdown[location]:
@@ -3251,7 +3251,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             bank_name = row.get('Bank Name', 'Unknown Bank')
                             # Handle cases where bank name might be empty or not available
                             if bank_name in ['Not Available', '-', '']:
-                                bank_name = 'Bank Transfer'
+                                payment_method_totals['Cash'] = payment_method_totals.get('Cash', 0) + net_salary_value
                             payment_method_totals[bank_name] = payment_method_totals.get(bank_name, 0) + net_salary_value
                     
                     # Add location summary at the bottom
