@@ -1057,6 +1057,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 except:
                     bank_name = "Not Available"
                     account_number = "Not Available"
+                    payment_method = 'CASH'
                 
                 row_data = {
                     'Employee ID': record.employee.employee_id,
