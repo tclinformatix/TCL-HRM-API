@@ -411,7 +411,6 @@ payroll_run_routes = [
 
     # Payroll processing operations
     path('<int:pk>/calculate/', PayrollRunViewSet.as_view({'post': 'calculate_payroll'}), name='payroll-run-calculate'),
-    #path('<int:pk>/approve/', PayrollRunViewSet.as_view({'post': 'approve_payroll'}), name='payroll-run-approve'),
     path('<int:pk>/finalize/', PayrollRunViewSet.as_view({'post': 'finalize_payroll'}), name='payroll-run-finalize'),
     path('<int:pk>/mark-paid/', PayrollRunViewSet.as_view({'post': 'mark_as_paid'}), name='payroll-run-mark-paid'),
 

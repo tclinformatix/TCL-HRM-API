@@ -2972,6 +2972,7 @@ class PayrollSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
     signatory_layer_number = serializers.IntegerField(source='signatory.signatory_layer', read_only=True)
     signatory_details = serializers.SerializerMethodField()
     status_display = serializers.CharField(source='get_status_display', read_only=True)
+    action_by = serializers.SerializerMethodField()
     
     class Meta:
         model = PayrollSignatoryApprovalLayer
@@ -2990,3 +2991,7 @@ class PayrollSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
             }
             for emp in obj.signatory.signatory.all()
         ]
+    
+    def get_action_by(self,obj):
+        if obj.action_by:
+            return f"{obj.action_by.employee_id} - {obj.action_by.employee_full_name()}"

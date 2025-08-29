@@ -1645,19 +1645,44 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 }
                 export_data.append(row_data)
 
-            # Generate filename
             timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
             filename_base = f"Payroll_Main_Report_export_{timestamp}"
 
-            totals_data = summary_totals_formatted
+            # Prepare comprehensive report data
+            comprehensive_data = {
+                'employee_records': response_data['employee_records'],
+                'summary_totals': response_data['summary_totals'],
+                'metadata': response_data['metadata']
+            }
+
+            # Add location-wise analysis
+            location_analysis = {}
+            location_groups = {}
+            for record in employee_data:
+                location = record['location']['name'] or 'Unknown'
+                if location not in location_groups:
+                    location_groups[location] = []
+                location_groups[location].append(record)
+
+            for location_name, location_records in location_groups.items():
+                location_analysis[location_name] = {
+                    'total_employees': len(location_records),
+                    'total_gross_salary': sum(r['salary_breakdown']['gross_salary'] for r in location_records),
+                    'total_net_salary': sum(r['salary_breakdown']['net_salary'] for r in location_records),
+                    'total_tax_deductions': sum(r['salary_breakdown']['tax_deductions'] for r in location_records),
+                    'total_deductions': sum(r['salary_breakdown']['total_deductions'] for r in location_records),
+                    'employees': location_records
+                }
+
+            comprehensive_data['location_analysis'] = location_analysis
 
             # Export based on format
             if export_format == 'csv':
-                return PayrollRunViewSet._export_csv(export_data, filename_base, totals_data)
+                return PayrollRunViewSet._export_csv(export_data, filename_base, summary_totals_formatted)
             elif export_format == 'excel':
-                return PayrollRunViewSet._export_excel(export_data, filename_base, totals_data)
+                return PayrollRunViewSet._export_main_report_excel(comprehensive_data, filename_base)
             elif export_format == 'pdf':
-                return PayrollRunViewSet._export_pdf(export_data, filename_base, totals_data)
+                return PayrollRunViewSet._export_main_report_pdf(comprehensive_data, filename_base)
             
         except Exception as e:
             # Log failure
@@ -1693,6 +1718,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         Query Parameters:
         - company: Company ID (required)
+        - locations: Comma-separated location IDs (optional - if empty, all accessible locations will be used)
         - payroll_run: Payroll run ID (optional)
         - start_date: Start date for filtering (YYYY-MM-DD)
         - end_date: End date for filtering (YYYY-MM-DD)
@@ -1703,6 +1729,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             # Get query parameters
             company_id = request.query_params.get('company')
+            location_ids = request.query_params.get('locations', '').split(',') if request.query_params.get('locations') else []
             payroll_run_id = request.query_params.get('payroll_run')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
@@ -1756,11 +1783,29 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Get all locations for the company that user has access to
             accessible_location_ids = [loc.id for loc in user_locations if loc.company_id == int(company_id)]
+            if location_ids and location_ids[0]:
+                try:
+                    location_ids = [int(lid) for lid in location_ids if lid.strip()]
+                    for loc_id in location_ids:
+                        if loc_id not in accessible_location_ids:
+                            location = CompanyLocation.objects.get(id=loc_id)
+                            return Response(
+                                {"error": f"You don't have access to location: {location.name}"},
+                                status=status.HTTP_403_FORBIDDEN
+                            )
+                    target_location_ids = location_ids
+                except (ValueError, CompanyLocation.DoesNotExist):
+                    return Response(
+                        {"error": "Invalid location IDs provided"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            else:
+                target_location_ids = accessible_location_ids
+
             company_locations = CompanyLocation.objects.filter(
                 company=company,
-                id__in=accessible_location_ids
+                id__in=target_location_ids
             ).order_by('name')
             
             if not company_locations.exists():
@@ -2095,9 +2140,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             if export_format == 'csv':
                 return PayrollRunViewSet._export_csv(export_data, filename_base, totals_data)
             elif export_format == 'excel':
-                return PayrollRunViewSet._export_excel(export_data, filename_base, totals_data)
+                return PayrollRunViewSet._export_location_excel(export_data, filename_base, totals_data)
             elif export_format == 'pdf':
-                return PayrollRunViewSet._export_pdf(export_data, filename_base, totals_data)
+                return PayrollRunViewSet._export_location_pdf(export_data, filename_base, totals_data)
 
             
         except Exception as e:
@@ -2827,7 +2872,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         return response
     
     @staticmethod
-    def _export_csv(self, data, filename_base,totals_data=None):
+    def _export_csv(data, filename_base,totals_data=None):
         """Export data as CSV"""
         df = pd.DataFrame(data)
 
@@ -5967,3 +6012,838 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         return response
 
     
+    @staticmethod
+    def _export_location_excel(data, filename_base, totals_data):
+        """Export location report as Excel with enhanced visual formatting"""
+        df = pd.DataFrame(data)
+        
+        response = HttpResponse(
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        response['Content-Disposition'] = f'attachment; filename="{filename_base}.xlsx"'
+        
+        with pd.ExcelWriter(response, engine='openpyxl') as writer:
+            from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
+            from openpyxl.utils import get_column_letter
+            
+            # ===== LOCATION SUMMARY SHEET =====
+            df.to_excel(writer, sheet_name='Location Summary', index=False)
+            workbook = writer.book
+            worksheet = writer.sheets['Location Summary']
+            
+            # Header styling
+            header_fill = PatternFill(start_color='2F5597', end_color='2F5597', fill_type='solid')
+            header_font = Font(color='FFFFFF', bold=True, size=12)
+            center_align = Alignment(horizontal='center', vertical='center', wrap_text=True)
+            thin_border = Border(
+                left=Side(style="thin"), right=Side(style="thin"),
+                top=Side(style="thin"), bottom=Side(style="thin")
+            )
+            
+            # Apply header formatting
+            for cell in worksheet[1]:
+                cell.fill = header_fill
+                cell.font = header_font
+                cell.alignment = center_align
+                cell.border = thin_border
+            
+            # Apply data formatting
+            for row in worksheet.iter_rows(min_row=2, max_row=worksheet.max_row, max_col=worksheet.max_column):
+                for cell in row:
+                    cell.border = thin_border
+                    cell.alignment = center_align
+                    # Alternate row colors
+                    if row[0].row % 2 == 0:
+                        cell.fill = PatternFill(start_color='F8F9FA', end_color='F8F9FA', fill_type='solid')
+            
+            # Auto-adjust column widths
+            for column in worksheet.columns:
+                max_length = max(len(str(cell.value)) if cell.value is not None else 0 for cell in column)
+                worksheet.column_dimensions[get_column_letter(column[0].column)].width = min(max_length + 3, 35)
+            
+            # Add summary section
+            if totals_data:
+                start_row = len(df) + 3
+                
+                # Company totals section
+                worksheet[f'A{start_row}'] = 'COMPANY TOTALS'
+                worksheet[f'A{start_row}'].font = Font(bold=True, size=14, color='2F5597')
+                worksheet[f'A{start_row}'].fill = PatternFill(start_color='E8F1FF', end_color='E8F1FF', fill_type='solid')
+                start_row += 2
+                
+                # Financial summary with enhanced styling
+                financial_summary = [
+                    ('Total Locations:', totals_data['total_locations']),
+                    ('Locations with Data:', totals_data['locations_with_data']),
+                    ('Total Employees:', totals_data['total_employees']),
+                    ('Total Gross Salary:', f"{totals_data['total_gross_salary']:,.0f}"),
+                    ('Total Tax Deductions:', f"{totals_data['total_tax_deductions']:,.0f}"),
+                    ('Total Deductions:', f"{totals_data['total_deductions']:,.0f}"),
+                    ('Total Net Salary:', f"{totals_data['total_net_salary']:,.0f}"),
+                ]
+                
+                for i, (label, value) in enumerate(financial_summary):
+                    row_num = start_row + i
+                    worksheet[f'A{row_num}'] = label
+                    worksheet[f'B{row_num}'] = value
+                    
+                    # Style labels
+                    worksheet[f'A{row_num}'].font = Font(bold=True)
+                    worksheet[f'A{row_num}'].border = thin_border
+                    worksheet[f'A{row_num}'].fill = PatternFill(start_color='F0F0F0', end_color='F0F0F0', fill_type='solid')
+                    
+                    # Style values
+                    worksheet[f'B{row_num}'].border = thin_border
+                    worksheet[f'B{row_num}'].alignment = Alignment(horizontal='right')
+                    if isinstance(value, str) and ',' in str(value):
+                        worksheet[f'B{row_num}'].number_format = '#,##0'
+            
+            # ===== DETAILED BREAKDOWN SHEET =====
+            if totals_data and data:
+                # Group data by location for detailed breakdown
+                location_groups = {}
+                for row in data:
+                    location = row.get('Location Name', 'Unknown')
+                    if location not in location_groups:
+                        location_groups[location] = []
+                    location_groups[location].append(row)
+                
+                # Create matrix-style breakdown
+                breakdown_data = []
+                
+                # Build comprehensive breakdown table
+                all_metrics = [
+                    'Total Employees', 'Total Gross Salary', 'Total Base Salary',
+                    'Total Allowances', 'Total Bonuses', 'Total Overtime',
+                    'Total Tax Deductions', 'Total Loan Deductions', 
+                    'Total Advance Deductions', 'Net Payable Salary'
+                ]
+                
+                # Header row
+                header_row = ['Metrics'] + list(location_groups.keys()) + ['TOTAL']
+                breakdown_data.append(header_row)
+                
+                # Data rows
+                for metric in all_metrics:
+                    row = [metric]
+                    total_value = 0
+                    
+                    for location_name in location_groups.keys():
+                        location_data = location_groups[location_name]
+                        if metric == 'Total Employees':
+                            value = len(location_data)
+                        else:
+                            # Map metric names to data fields
+                            field_map = {
+                                'Total Gross Salary': 'Total Gross Salary',
+                                'Total Base Salary': 'Total Base Salary',
+                                'Total Allowances': 'Total Allowances',
+                                'Total Bonuses': 'Total Bonuses',
+                                'Total Overtime': 'Total Overtime',
+                                'Total Tax Deductions': 'Total Tax Deductions',
+                                'Total Loan Deductions': 'Total Loan Deductions',
+                                'Total Advance Deductions': 'Total Advance Deductions',
+                                'Net Payable Salary': 'Net Payable Salary'
+                            }
+                            
+                            field_name = field_map.get(metric, metric)
+                            value = sum(row.get(field_name, 0) for row in location_data)
+                        
+                        row.append(value)
+                        total_value += value
+                    
+                    row.append(total_value)
+                    breakdown_data.append(row)
+                
+                # Create breakdown sheet
+                breakdown_df = pd.DataFrame(breakdown_data[1:], columns=breakdown_data[0])
+                breakdown_df.to_excel(writer, sheet_name='Location Breakdown', index=False)
+                
+                breakdown_ws = writer.sheets['Location Breakdown']
+                
+                # Enhanced styling for breakdown sheet
+                for cell in breakdown_ws[1]:
+                    cell.fill = PatternFill(start_color='1F4E79', end_color='1F4E79', fill_type='solid')
+                    cell.font = Font(color='FFFFFF', bold=True, size=11)
+                    cell.alignment = center_align
+                    cell.border = thin_border
+                
+                # Style metrics column (first column)
+                for row in range(2, len(breakdown_data) + 1):
+                    breakdown_ws[f'A{row}'].font = Font(bold=True)
+                    breakdown_ws[f'A{row}'].fill = PatternFill(start_color='E8F1FF', end_color='E8F1FF', fill_type='solid')
+                    breakdown_ws[f'A{row}'].border = thin_border
+                
+                # Style total column (last column)
+                last_col = get_column_letter(len(breakdown_data[0]))
+                for row in range(2, len(breakdown_data) + 1):
+                    breakdown_ws[f'{last_col}{row}'].font = Font(bold=True)
+                    breakdown_ws[f'{last_col}{row}'].fill = PatternFill(start_color='FFE6CC', end_color='FFE6CC', fill_type='solid')
+                    breakdown_ws[f'{last_col}{row}'].border = thin_border
+                    breakdown_ws[f'{last_col}{row}'].number_format = '#,##0'
+                
+                # Format data cells
+                for row in range(2, len(breakdown_data) + 1):
+                    for col in range(2, len(breakdown_data[0])):  # Skip metrics and total columns
+                        col_letter = get_column_letter(col)
+                        breakdown_ws[f'{col_letter}{row}'].border = thin_border
+                        breakdown_ws[f'{col_letter}{row}'].alignment = Alignment(horizontal='right')
+                        breakdown_ws[f'{col_letter}{row}'].number_format = '#,##0'
+                
+                # Auto-adjust column widths
+                for column in breakdown_ws.columns:
+                    max_length = max(len(str(cell.value)) if cell.value is not None else 0 for cell in column)
+                    breakdown_ws.column_dimensions[get_column_letter(column[0].column)].width = min(max_length + 2, 20)
+        
+        return response
+
+    @staticmethod
+    def _export_location_pdf(data, filename_base, totals_data):
+        """Export location report as PDF with professional formatting"""
+        import io
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import letter, landscape, A4
+        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib.units import inch
+        from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+        import pandas as pd
+        from django.utils import timezone
+        
+        buffer = io.BytesIO()
+        doc = SimpleDocTemplate(
+            buffer, 
+            pagesize=landscape(A4), 
+            rightMargin=20, 
+            leftMargin=20, 
+            topMargin=30, 
+            bottomMargin=30
+        )
+        
+        elements = []
+        styles = getSampleStyleSheet()
+        
+        # Custom styles
+        title_style = ParagraphStyle(
+            'CustomTitle',
+            parent=styles['Heading1'],
+            fontSize=22,
+            spaceAfter=20,
+            alignment=TA_CENTER,
+            textColor=colors.Color(0.12, 0.31, 0.59),
+            fontName='Helvetica-Bold'
+        )
+        
+        section_header_style = ParagraphStyle(
+            'SectionHeader',
+            parent=styles['Heading2'],
+            fontSize=16,
+            spaceAfter=15,
+            alignment=TA_CENTER,
+            textColor=colors.Color(0.2, 0.4, 0.6),
+            fontName='Helvetica-Bold'
+        )
+        
+        # Extract company name from data if available
+        company_name = "Company"  # Default fallback
+        if data and len(data) > 0:
+            company_name = data[0].get('Location Address', '').split(',')[-1].strip() or "Company"
+        
+        # Title
+        title = Paragraph(f"Location-wise Payroll Report - {company_name}", title_style)
+        elements.append(title)
+        elements.append(Spacer(1, 15))
+        
+        # Report metadata
+        export_date = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
+        metadata_text = f"""
+        <b>Report Generated:</b> {export_date}<br/>
+        <b>Report Type:</b> Location-wise Payroll Summary<br/>
+        <b>Total Locations:</b> {totals_data.get('total_locations', 0) if totals_data else len(set(row.get('Location Name', '') for row in data))}<br/>
+        """
+        metadata = Paragraph(metadata_text, styles['Normal'])
+        elements.append(metadata)
+        elements.append(Spacer(1, 20))
+        
+        # ===== EXECUTIVE SUMMARY =====
+        if totals_data:
+            section_title = Paragraph("Executive Summary", section_header_style)
+            elements.append(section_title)
+            elements.append(Spacer(1, 10))
+            
+            available_width = landscape(A4)[0] - 40
+            
+            summary_data = [
+                ['Key Metrics', 'Values'],
+                ['Total Locations Analyzed', str(totals_data['total_locations'])],
+                ['Locations with Payroll Data', str(totals_data['locations_with_data'])],
+                ['Total Employees', f"{totals_data['total_employees']:,}"],
+                ['Total Gross Salary', f"{totals_data['total_gross_salary']:,.0f}"],
+                ['Total Tax Deductions', f"{totals_data['total_tax_deductions']:,.0f}"],
+                ['Total Net Payable', f"{totals_data['total_net_salary']:,.0f}"],
+                ['Average Salary per Employee', f"{totals_data['total_gross_salary']/totals_data['total_employees']:,.0f}" if totals_data['total_employees'] > 0 else "0"],
+            ]
+            
+            summary_table = Table(summary_data, colWidths=[available_width * 0.6, available_width * 0.4])
+            summary_table.setStyle(TableStyle([
+                # Header row
+                ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.12, 0.31, 0.59)),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, 0), 14),
+                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                
+                # Data rows
+                ('FONTNAME', (0, 1), (-1, -1), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 1), (-1, -1), 11),
+                ('ALIGN', (0, 1), (0, -1), 'LEFT'),
+                ('ALIGN', (1, 1), (1, -1), 'RIGHT'),
+                
+                # Borders and styling
+                ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('TOPPADDING', (0, 0), (-1, -1), 12),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 12),
+                ('LEFTPADDING', (0, 0), (-1, -1), 15),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 15),
+                
+                # Alternate row colors
+                ('BACKGROUND', (0, 2), (-1, 2), colors.Color(0.95, 0.97, 1.0)),
+                ('BACKGROUND', (0, 4), (-1, 4), colors.Color(0.95, 0.97, 1.0)),
+                ('BACKGROUND', (0, 6), (-1, 6), colors.Color(0.95, 0.97, 1.0)),
+            ]))
+            elements.append(summary_table)
+            elements.append(PageBreak())
+        
+        # ===== DETAILED LOCATION BREAKDOWN =====
+        section_title = Paragraph("Detailed Location Analysis", section_header_style)
+        elements.append(section_title)
+        elements.append(Spacer(1, 15))
+        
+        if data:
+            df = pd.DataFrame(data)
+            
+            # Define columns for the detailed table
+            detail_columns = [
+                'Location Name', 'Location Type', 'Total Employees', 
+                'Total Gross Salary', 'Total Tax Deductions', 'Net Payable Salary',
+                'Total Overtime Hours', 'Total Payroll Records'
+            ]
+            available_columns = [col for col in detail_columns if col in df.columns]
+            
+            if available_columns:
+                # Calculate dynamic column widths
+                num_cols = len(available_columns)
+                col_width = available_width / num_cols
+                col_widths = [col_width] * num_cols
+                
+                # Adjust specific column widths for better readability
+                if 'Location Name' in available_columns:
+                    idx = available_columns.index('Location Name')
+                    col_widths[idx] = available_width * 0.25
+                    remaining_width = available_width - col_widths[idx]
+                    other_col_width = remaining_width / (num_cols - 1)
+                    for i in range(num_cols):
+                        if i != idx:
+                            col_widths[i] = other_col_width
+                
+                # Prepare table data with enhanced formatting
+                table_data = [available_columns]  # Header
+                
+                for _, row in df.iterrows():
+                    row_data = []
+                    for col in available_columns:
+                        value = row[col]
+                        if pd.isna(value):
+                            row_data.append('')
+                        elif col in ['Total Gross Salary', 'Total Tax Deductions', 'Net Payable Salary']:
+                            row_data.append(f"{value:,.0f}" if value != 0 else '0')
+                        elif col in ['Total Overtime Hours']:
+                            row_data.append(f"{value:,.1f}" if value != 0 else '0')
+                        elif col in ['Total Employees', 'Total Payroll Records']:
+                            row_data.append(str(int(value)) if value != 0 else '0')
+                        else:
+                            # Truncate long text
+                            text = str(value)
+                            if len(text) > 20 and col != 'Location Name':
+                                text = text[:17] + "..."
+                            row_data.append(text)
+                    table_data.append(row_data)
+                
+                # Create professional table
+                detail_table = Table(table_data, colWidths=col_widths, repeatRows=1)
+                detail_table.setStyle(TableStyle([
+                    # Header styling
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.12, 0.31, 0.59)),
+                    ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, 0), 10),
+                    ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                    
+                    # Data styling
+                    ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+                    ('FONTSIZE', (0, 1), (-1, -1), 9),
+                    ('ALIGN', (0, 1), (1, -1), 'LEFT'),  # First two columns left
+                    ('ALIGN', (2, 1), (-1, -1), 'RIGHT'),  # Numbers right-aligned
+                    
+                    # Professional grid and padding
+                    ('GRID', (0, 0), (-1, -1), 0.5, colors.Color(0.7, 0.7, 0.7)),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('TOPPADDING', (0, 0), (-1, -1), 8),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                ]))
+                
+                # Add alternating row colors for better readability
+                for i in range(1, len(table_data)):
+                    if i % 2 == 0:
+                        detail_table.setStyle(TableStyle([
+                            ('BACKGROUND', (0, i), (-1, i), colors.Color(0.97, 0.98, 1.0))
+                        ]))
+                
+                elements.append(detail_table)
+        
+        # ===== FOOTER =====
+        elements.append(Spacer(1, 30))
+        footer_text = f"""
+        <i>This comprehensive location-wise payroll report was generated on {export_date}.<br/>
+        Report provides detailed analysis of payroll distribution across company locations with financial summaries.</i>
+        """
+        footer = Paragraph(footer_text, ParagraphStyle(
+            'Footer',
+            parent=styles['Normal'],
+            fontSize=8,
+            alignment=TA_CENTER,
+            textColor=colors.Color(0.5, 0.5, 0.5)
+        ))
+        elements.append(footer)
+        
+        # Build PDF
+        try:
+            doc.build(elements)
+        except Exception as e:
+            print(f"Location PDF build failed: {e}")
+            import traceback
+            traceback.print_exc()
+            return None
+        
+        # Create response
+        buffer.seek(0)
+        response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+        response['Content-Disposition'] = f'attachment; filename="{filename_base}.pdf"'
+        
+        return response
+    
+    @staticmethod
+    def _export_main_report_excel(comprehensive_data, filename_base):
+        """Export comprehensive main report as Excel in single sheet with proper column widths"""
+        response = HttpResponse(
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        response['Content-Disposition'] = f'attachment; filename="{filename_base}.xlsx"'
+        
+        with pd.ExcelWriter(response, engine='openpyxl') as writer:
+            from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
+            from openpyxl.utils import get_column_letter
+            
+            # Prepare comprehensive single sheet data
+            comprehensive_sheet_data = []
+            
+            # Add executive summary section
+            summary_totals = comprehensive_data['summary_totals']
+            location_analysis = comprehensive_data['location_analysis']
+            
+            comprehensive_sheet_data.extend([
+                ['EXECUTIVE SUMMARY', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+                ['Total Employees', summary_totals['total_employees'], '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+                ['Total Locations', len(location_analysis), '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+                ['Total Gross Salary', summary_totals['total_gross_salary'], '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+                ['Total Tax Deductions', summary_totals['total_tax_deductions'], '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+                ['Total Net Salary', summary_totals['total_net_salary'], '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+                ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+                ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+            ])
+            
+            # Add location summary section
+            comprehensive_sheet_data.extend([
+                ['LOCATION SUMMARY', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+                ['Location', 'Employees', 'Gross Salary', 'Tax Deductions', 'Net Salary', 'Average Salary', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+            ])
+            
+            for location_name, location_info in location_analysis.items():
+                avg_salary = location_info['total_gross_salary'] / location_info['total_employees'] if location_info['total_employees'] > 0 else 0
+                comprehensive_sheet_data.append([
+                    location_name,
+                    location_info['total_employees'],
+                    location_info['total_gross_salary'],
+                    location_info['total_tax_deductions'],
+                    location_info['total_net_salary'],
+                    avg_salary,
+                    '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''
+                ])
+            
+            comprehensive_sheet_data.extend([
+                ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+                ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+            ])
+            
+            # Add detailed employee data section
+            comprehensive_sheet_data.extend([
+                ['EMPLOYEE DETAILS', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+                ['Employee ID', 'Employee Name', 'Company', 'Location', 'Department', 'Designation', 'Pay Period', 
+                'Base Salary', 'Total Allowances', 'Total Overtime', 'Total Bonuses', 'Gross Salary', 
+                'Tax Deductions', 'Total Deductions', 'Net Salary', 'Days Worked', 'Days Absent', 
+                'Bank Name', 'Account Number', 'Payment Method', 'Tax Rate %'],
+            ])
+            
+            for record in comprehensive_data['employee_records']:
+                tax_rate = (record['salary_breakdown']['tax_deductions'] / record['salary_breakdown']['gross_salary'] * 100) if record['salary_breakdown']['gross_salary'] > 0 else 0
+                payment_method = 'CASH' if 'cash' in record['bank_name'].lower() else 'BANK'
+                
+                comprehensive_sheet_data.append([
+                    record['employee_id'],
+                    record['employee_name'],
+                    record['company']['name'],
+                    record['location']['name'],
+                    record['department']['name'],
+                    record['designation']['title'],
+                    record['payroll_run']['pay_period']['name'],
+                    record['salary_breakdown']['base_salary'],
+                    record['salary_breakdown']['total_allowances'],
+                    record['salary_breakdown']['total_overtime'],
+                    record['salary_breakdown']['total_bonuses'],
+                    record['salary_breakdown']['gross_salary'],
+                    record['salary_breakdown']['tax_deductions'],
+                    record['salary_breakdown']['total_deductions'],
+                    record['salary_breakdown']['net_salary'],
+                    record['attendance_info']['days_worked'],
+                    record['attendance_info']['days_absent'],
+                    record['bank_name'],
+                    record['account_number'],
+                    payment_method,
+                    round(tax_rate, 2)
+                ])
+            
+            # Create DataFrame and write to single sheet
+            max_cols = max(len(row) for row in comprehensive_sheet_data)
+            for row in comprehensive_sheet_data:
+                while len(row) < max_cols:
+                    row.append('')
+            
+            df_comprehensive = pd.DataFrame(comprehensive_sheet_data)
+            df_comprehensive.to_excel(writer, sheet_name='Comprehensive Report', index=False, header=False)
+            
+            # Format the sheet
+            workbook = writer.book
+            worksheet = writer.sheets['Comprehensive Report']
+            
+            # Define styles
+            header_fill = PatternFill(start_color='366092', end_color='366092', fill_type='solid')
+            section_fill = PatternFill(start_color='D9E2F3', end_color='D9E2F3', fill_type='solid')
+            header_font = Font(color='FFFFFF', bold=True, size=12)
+            section_font = Font(bold=True, size=14, color='366092')
+            bold_font = Font(bold=True, size=11)
+            normal_font = Font(size=10)
+            center_align = Alignment(horizontal='center', vertical='center')
+            right_align = Alignment(horizontal='right', vertical='center')
+            
+            # Apply formatting to sections
+            current_row = 1
+            
+            # Executive Summary formatting
+            worksheet[f'A{current_row}'].font = section_font
+            worksheet[f'A{current_row}'].fill = section_fill
+            for col in range(1, max_cols + 1):
+                worksheet[f'{get_column_letter(col)}{current_row}'].fill = section_fill
+            
+            # Format summary data rows
+            for i in range(5):
+                current_row += 1
+                worksheet[f'A{current_row}'].font = bold_font
+                worksheet[f'B{current_row}'].font = normal_font
+                worksheet[f'B{current_row}'].alignment = right_align
+            
+            current_row += 3  # Skip empty rows
+            
+            # Location Summary formatting
+            worksheet[f'A{current_row}'].font = section_font
+            worksheet[f'A{current_row}'].fill = section_fill
+            for col in range(1, max_cols + 1):
+                worksheet[f'{get_column_letter(col)}{current_row}'].fill = section_fill
+            
+            current_row += 1
+            # Format location headers
+            for col in range(1, 7):
+                cell = worksheet[f'{get_column_letter(col)}{current_row}']
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.alignment = center_align
+            
+            # Format location data
+            for location_name in location_analysis.keys():
+                current_row += 1
+                worksheet[f'A{current_row}'].font = normal_font
+                for col in range(2, 7):
+                    cell = worksheet[f'{get_column_letter(col)}{current_row}']
+                    cell.font = normal_font
+                    cell.alignment = right_align
+                    if col > 2:  # Numeric columns
+                        cell.number_format = '#,##0'
+            
+            current_row += 3  # Skip empty rows
+            
+            # Employee Details formatting
+            worksheet[f'A{current_row}'].font = section_font
+            worksheet[f'A{current_row}'].fill = section_fill
+            for col in range(1, max_cols + 1):
+                worksheet[f'{get_column_letter(col)}{current_row}'].fill = section_fill
+            
+            current_row += 1
+            # Format employee headers
+            for col in range(1, 22):  # 21 columns for employee data
+                cell = worksheet[f'{get_column_letter(col)}{current_row}']
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.alignment = center_align
+            
+            # Format employee data
+            for record in comprehensive_data['employee_records']:
+                current_row += 1
+                for col in range(1, 22):
+                    cell = worksheet[f'{get_column_letter(col)}{current_row}']
+                    cell.font = normal_font
+                    if col in [8, 9, 10, 11, 12, 13, 14, 15]:  # Salary columns
+                        cell.alignment = right_align
+                        cell.number_format = '#,##0'
+                    elif col in [2, 3, 4, 5, 6, 7]:  # Text columns
+                        cell.alignment = Alignment(horizontal='left', vertical='center')
+                    else:
+                        cell.alignment = center_align
+            
+            # Auto-adjust column widths based on content
+            for column in worksheet.columns:
+                max_length = 0
+                column_letter = get_column_letter(column[0].column)
+                
+                for cell in column:
+                    try:
+                        cell_value = str(cell.value) if cell.value is not None else ''
+                        if len(cell_value) > max_length:
+                            max_length = len(cell_value)
+                    except:
+                        pass
+                
+                # Set minimum and maximum width limits
+                adjusted_width = min(max(max_length + 2, 10), 50)
+                worksheet.column_dimensions[column_letter].width = adjusted_width
+            
+            # Set specific widths for important columns
+            worksheet.column_dimensions['A'].width = 15  # Employee ID
+            worksheet.column_dimensions['B'].width = 25  # Employee Name
+            worksheet.column_dimensions['C'].width = 20  # Company
+            worksheet.column_dimensions['D'].width = 20  # Location
+            worksheet.column_dimensions['E'].width = 20  # Department
+            worksheet.column_dimensions['F'].width = 20  # Designation
+            worksheet.column_dimensions['G'].width = 15  # Pay Period
+            worksheet.column_dimensions['R'].width = 25  # Bank Name
+            worksheet.column_dimensions['S'].width = 20  # Account Number
+        
+        return response
+    
+    @staticmethod
+    def _export_main_report_pdf(comprehensive_data, filename_base):
+        """Export comprehensive main report as PDF in single comprehensive view"""
+        import io
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import letter, landscape, A4
+        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib.units import inch
+        from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+        from django.utils import timezone
+        
+        buffer = io.BytesIO()
+        doc = SimpleDocTemplate(
+            buffer, 
+            pagesize=landscape(A4), 
+            rightMargin=15, 
+            leftMargin=15, 
+            topMargin=20, 
+            bottomMargin=20
+        )
+        
+        elements = []
+        styles = getSampleStyleSheet()
+        
+        title_style = ParagraphStyle(
+            'CustomTitle',
+            parent=styles['Heading1'],
+            fontSize=18,
+            spaceAfter=15,
+            alignment=TA_CENTER,
+            textColor=colors.Color(0.2, 0.4, 0.8),
+            fontName='Helvetica-Bold'
+        )
+        
+        # Title
+        title = Paragraph("Comprehensive Payroll Report", title_style)
+        elements.append(title)
+        elements.append(Spacer(1, 10))
+        
+        # Get data
+        summary_totals = comprehensive_data['summary_totals']
+        location_analysis = comprehensive_data['location_analysis']
+        employee_records = comprehensive_data['employee_records']
+        
+        available_width = landscape(A4)[0] - 30
+        
+        # Executive Summary Section
+        summary_data = [
+            ['EXECUTIVE SUMMARY', ''],
+            ['Total Employees', f"{summary_totals['total_employees']:,}"],
+            ['Total Locations', str(len(location_analysis))],
+            ['Total Gross Salary', f"{summary_totals['total_gross_salary']:,.0f}"],
+            ['Total Tax Deductions', f"{summary_totals['total_tax_deductions']:,.0f}"],
+            ['Total Net Salary', f"{summary_totals['total_net_salary']:,.0f}"],
+        ]
+        
+        summary_table = Table(summary_data, colWidths=[available_width * 0.5, available_width * 0.5])
+        summary_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.2, 0.4, 0.8)),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, 0), 12),
+            ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+            ('FONTNAME', (0, 1), (-1, -1), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 1), (-1, -1), 10),
+            ('ALIGN', (0, 1), (0, -1), 'LEFT'),
+            ('ALIGN', (1, 1), (1, -1), 'RIGHT'),
+            ('GRID', (0, 0), (-1, -1), 1, colors.black),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 8),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+            ('LEFTPADDING', (0, 0), (-1, -1), 10),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 10),
+        ]))
+        elements.append(summary_table)
+        elements.append(Spacer(1, 15))
+        
+        # Location Summary Section
+        location_data = [
+            ['LOCATION SUMMARY', '', '', '', ''],
+            ['Location', 'Employees', 'Gross Salary', 'Tax Deductions', 'Net Salary']
+        ]
+        
+        for location_name, location_info in location_analysis.items():
+            location_data.append([
+                location_name[:15] + "..." if len(location_name) > 15 else location_name,
+                str(location_info['total_employees']),
+                f"{location_info['total_gross_salary']:,.0f}",
+                f"{location_info['total_tax_deductions']:,.0f}",
+                f"{location_info['total_net_salary']:,.0f}"
+            ])
+        
+        location_col_widths = [
+            available_width * 0.25,  # Location
+            available_width * 0.15,  # Employees  
+            available_width * 0.2,   # Gross
+            available_width * 0.2,   # Tax
+            available_width * 0.2    # Net
+        ]
+        
+        location_table = Table(location_data, colWidths=location_col_widths, repeatRows=2)
+        location_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.2, 0.4, 0.8)),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, 0), 12),
+            ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+            ('SPAN', (0, 0), (-1, 0)),
+            ('BACKGROUND', (0, 1), (-1, 1), colors.Color(0.3, 0.5, 0.8)),
+            ('TEXTCOLOR', (0, 1), (-1, 1), colors.white),
+            ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 1), (-1, 1), 10),
+            ('ALIGN', (0, 1), (-1, 1), 'CENTER'),
+            ('FONTNAME', (0, 2), (-1, -1), 'Helvetica'),
+            ('FONTSIZE', (0, 2), (-1, -1), 8),
+            ('ALIGN', (0, 2), (0, -1), 'LEFT'),
+            ('ALIGN', (1, 2), (-1, -1), 'RIGHT'),
+            ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ('LEFTPADDING', (0, 0), (-1, -1), 5),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+        ]))
+        elements.append(location_table)
+        elements.append(PageBreak())
+        
+        # Employee Details Section
+        employee_data = [
+            ['EMPLOYEE DETAILS', '', '', '', '', '', '', ''],
+            ['Employee ID', 'Name', 'Location', 'Gross Salary', 'Tax Deductions', 'Net Salary', 'Bank Name', 'Account No']
+        ]
+        
+        for record in employee_records:
+            employee_data.append([
+                record['employee_id'],
+                record['employee_name'][:12] + "..." if len(record['employee_name']) > 12 else record['employee_name'],
+                record['location']['name'][:10] + "..." if len(record['location']['name']) > 10 else record['location']['name'],
+                f"{record['salary_breakdown']['gross_salary']:,.0f}",
+                f"{record['salary_breakdown']['tax_deductions']:,.0f}",
+                f"{record['salary_breakdown']['net_salary']:,.0f}",
+                record['bank_name'][:12] + "..." if len(record['bank_name']) > 12 else record['bank_name'],
+                str(record['account_number'])[:12] + "..." if len(str(record['account_number'])) > 12 else str(record['account_number'])
+            ])
+        
+        employee_col_widths = [
+            available_width * 0.12,  # ID
+            available_width * 0.15,  # Name
+            available_width * 0.12,  # Location
+            available_width * 0.15,  # Gross
+            available_width * 0.13,  # Tax
+            available_width * 0.15,  # Net
+            available_width * 0.1,   # Bank
+            available_width * 0.08   # Account
+        ]
+        
+        employee_table = Table(employee_data, colWidths=employee_col_widths, repeatRows=2)
+        employee_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.2, 0.4, 0.8)),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, 0), 12),
+            ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+            ('SPAN', (0, 0), (-1, 0)),
+            ('BACKGROUND', (0, 1), (-1, 1), colors.Color(0.3, 0.5, 0.8)),
+            ('TEXTCOLOR', (0, 1), (-1, 1), colors.white),
+            ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 1), (-1, 1), 9),
+            ('ALIGN', (0, 1), (-1, 1), 'CENTER'),
+            ('FONTNAME', (0, 2), (-1, -1), 'Helvetica'),
+            ('FONTSIZE', (0, 2), (-1, -1), 7),
+            ('ALIGN', (0, 2), (2, -1), 'LEFT'),
+            ('ALIGN', (3, 2), (-1, -1), 'RIGHT'),
+            ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 3),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+        ]))
+        
+        elements.append(employee_table)
+        
+        # Build PDF
+        try:
+            doc.build(elements)
+        except Exception as e:
+            print(f"Main report PDF build failed: {e}")
+            return None
+        
+        buffer.seek(0)
+        response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+        response['Content-Disposition'] = f'attachment; filename="{filename_base}.pdf"'
+        
+        return response

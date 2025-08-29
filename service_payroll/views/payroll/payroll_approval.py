@@ -153,6 +153,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Approve this layer
                 approval.status = 'Approved'
                 approval.comments = comment
+                approval.action_by = current_employee
                 approval.save()
 
                 # Check if this is the highest/final layer
@@ -225,6 +226,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Reject this layer, and mark all layers and pending and notify
                 reject_layer.status = 'Rejected'
                 reject_layer.comments = comment
+                reject_layer.action_by = current_employee
                 reject_layer.save()
 
                 # all_layers_for_this_payroll_run = PayrollSignatoryApprovalLayer.objects.filter(payroll_run=reject_layer.payroll_run)
