@@ -2920,16 +2920,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
     @staticmethod
     def _export_excel(data, filename_base, totals_data=None, location_wise_summary=False):
-
         df = pd.DataFrame(data)
         
-        # Create Excel response
         response = HttpResponse(
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
         )
         response['Content-Disposition'] = f'attachment; filename="{filename_base}.xlsx"'
         
-        # Create Excel file in memory
         with pd.ExcelWriter(response, engine='openpyxl') as writer:
             from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
             from openpyxl.utils import get_column_letter
@@ -2950,12 +2947,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 if totals_data:
                     start_row = len(df) + 3
                     
-                    # Add totals header
                     worksheet[f'A{start_row}'] = 'SUMMARY TOTALS'
                     worksheet[f'A{start_row}'].font = Font(bold=True, size=12)
                     start_row += 1
                     
-                    # Add totals
                     totals_data_rows = [
                         ('Total Employees:', totals_data['total_employees']),
                         ('Total Gross Salary:', totals_data['total_gross_salary']),
@@ -2973,7 +2968,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         worksheet[f'A{start_row}'].font = Font(bold=True)
                         start_row += 1
                     
-                    # Add deduction type totals
                     if totals_data.get('deduction_totals'):
                         start_row += 1
                         worksheet[f'A{start_row}'] = 'DEDUCTION TYPE TOTALS'
@@ -2987,54 +2981,50 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             worksheet[f'B{start_row}'].number_format = '#,##0'
                             start_row += 1
                     
-                    # ADD OVERALL LOCATION-WISE BREAKDOWN TABLE
+                    # OVERALL LOCATION-WISE BREAKDOWN TABLE
                     start_row += 3
                     
-                    # Group data by location for the breakdown - use actual values
+                    # Build location breakdown using actual net salary from data
                     location_breakdown = {}
                     for row in data:
                         location = row.get('Location', 'Unknown')
                         if location not in location_breakdown:
                             location_breakdown[location] = {
-                                'gross_salary': 0,
-                                'tax_deduction': 0,
-                                'net_salary': 0,  # Use actual net salary
+                                'gross_salary': Decimal('0'),
+                                'net_salary': Decimal('0'),
+                                'tax_deduction': Decimal('0'),
                                 'deductions': {},
                                 'payment_methods': {}
                             }
                         
-                        # Use actual values from the data
-                        location_breakdown[location]['gross_salary'] += row.get('Gross Salary', 0)
-                        location_breakdown[location]['tax_deduction'] += row.get('Tax Deductions', 0)
-                        location_breakdown[location]['net_salary'] += row.get('Net Salary', 0)  # Actual net salary
+                        # Use actual values from data - these should be consistent
+                        location_breakdown[location]['gross_salary'] += Decimal(str(row.get('Gross Salary', 0)))
+                        location_breakdown[location]['net_salary'] += Decimal(str(row.get('Net Salary', 0)))  # Actual net
+                        location_breakdown[location]['tax_deduction'] += Decimal(str(row.get('Tax Deductions', 0)))
                     
-                    # Add location-wise deductions from totals_data
+                    # Add deductions from totals_data
                     if totals_data.get('location_wise_deductions'):
                         for location, deductions in totals_data['location_wise_deductions'].items():
                             if location in location_breakdown:
-                                location_breakdown[location]['deductions'] = {k: float(v) for k, v in deductions.items()}
+                                location_breakdown[location]['deductions'] = {k: Decimal(str(v)) for k, v in deductions.items()}
                     
-                    # Build payment method breakdown for each location using actual net salaries
-                    # Fix the payment method breakdown calculation
+                    # Build payment method breakdown using actual net salaries
                     for location in location_breakdown.keys():
                         location_data = [row for row in data if row.get('Location', 'Unknown') == location]
                         payment_breakdown = {}
                         
                         for row in location_data:
-                            net_salary_value = row.get('Net Salary', 0)
+                            net_salary_value = Decimal(str(row.get('Net Salary', 0)))
                             payment_method = row.get('Payment Method', '')
                             
                             if payment_method == 'CASH':
-                                payment_breakdown['Cash'] = payment_breakdown.get('Cash', 0) + net_salary_value
+                                payment_breakdown['Cash'] = payment_breakdown.get('Cash', Decimal('0')) + net_salary_value
                             else:
                                 bank_name = row.get('Bank Name', 'Unknown Bank')
-                                # Handle cases where bank name might be empty or not available
                                 if bank_name in ['Not Available', '-', '']:
                                     bank_name = 'Cash'
-                                payment_breakdown[bank_name] = payment_breakdown.get(bank_name, 0) + net_salary_value
+                                payment_breakdown[bank_name] = payment_breakdown.get(bank_name, Decimal('0')) + net_salary_value
                         
-                        if 'payment_methods' not in location_breakdown[location]:
-                            location_breakdown[location]['payment_methods'] = {}
                         location_breakdown[location]['payment_methods'] = payment_breakdown
                     
                     # Get all unique deduction types
@@ -3047,11 +3037,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     worksheet[f'A{start_row}'].font = Font(bold=True, size=14)
                     start_row += 2
                     
-                    # Table headers
                     locations = list(location_breakdown.keys())
                     locations.append('Total')
                     
-                    # Header row with locations
                     col_start = 2
                     worksheet[f'A{start_row}'] = 'Particulars'
                     worksheet[f'A{start_row}'].font = Font(bold=True)
@@ -3069,128 +3057,116 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     # Gross Salary row
                     worksheet[f'A{start_row}'] = 'Gross Salary'
                     worksheet[f'A{start_row}'].font = Font(bold=True)
-                    total_gross = 0
+                    total_gross = Decimal('0')
                     for i, location in enumerate(locations[:-1]):
                         col_letter = get_column_letter(col_start + i)
                         value = location_breakdown[location]['gross_salary']
-                        worksheet[f'{col_letter}{start_row}'] = value
+                        worksheet[f'{col_letter}{start_row}'] = float(value)
                         worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
                         total_gross += value
                     
                     total_col_letter = get_column_letter(col_start + len(locations) - 1)
-                    worksheet[f'{total_col_letter}{start_row}'] = total_gross
+                    worksheet[f'{total_col_letter}{start_row}'] = float(total_gross)
                     worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
                     worksheet[f'{total_col_letter}{start_row}'].font = Font(bold=True)
                     start_row += 1
                     
                     # Dynamic deduction rows
-                    total_all_deductions = 0
+                    total_all_deductions = Decimal('0')
                     for deduction_type in all_deduction_types:
                         worksheet[f'A{start_row}'] = f'Less: {deduction_type}'
-                        total_deduction = 0
+                        total_deduction = Decimal('0')
                         for i, location in enumerate(locations[:-1]):
                             col_letter = get_column_letter(col_start + i)
-                            value = location_breakdown[location]['deductions'].get(deduction_type, 0)
-                            worksheet[f'{col_letter}{start_row}'] = value
+                            value = location_breakdown[location]['deductions'].get(deduction_type, Decimal('0'))
+                            worksheet[f'{col_letter}{start_row}'] = float(value)
                             worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
                             total_deduction += value
                         
-                        worksheet[f'{total_col_letter}{start_row}'] = total_deduction
+                        worksheet[f'{total_col_letter}{start_row}'] = float(total_deduction)
                         worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
                         total_all_deductions += total_deduction
                         start_row += 1
                     
                     # Tax Deduction row
                     worksheet[f'A{start_row}'] = 'Tax Deduction'
-                    total_tax = 0
+                    total_tax = Decimal('0')
                     for i, location in enumerate(locations[:-1]):
                         col_letter = get_column_letter(col_start + i)
                         value = location_breakdown[location]['tax_deduction']
-                        worksheet[f'{col_letter}{start_row}'] = value
+                        worksheet[f'{col_letter}{start_row}'] = float(value)
                         worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
                         total_tax += value
-                    worksheet[f'{total_col_letter}{start_row}'] = total_tax
+                    worksheet[f'{total_col_letter}{start_row}'] = float(total_tax)
                     worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
                     start_row += 1
                     
                     # Total Salary Payable - Use actual net salary values
                     worksheet[f'A{start_row}'] = 'Total Salary Payable'
                     worksheet[f'A{start_row}'].font = Font(bold=True)
-
-                    total_payable = 0
+                    
+                    total_payable = Decimal('0')
                     for i, location in enumerate(locations[:-1]):
                         col_letter = get_column_letter(col_start + i)
-                        gross = location_breakdown[location]['gross_salary']
-                        deductions = sum(location_breakdown[location]['deductions'].values())
-                        tax = location_breakdown[location]['tax_deduction']
-                        payable = gross - deductions - tax
-                        
-                        worksheet[f'{col_letter}{start_row}'] = payable
+                        # Use actual net salary instead of calculation
+                        payable = location_breakdown[location]['net_salary']
+                        worksheet[f'{col_letter}{start_row}'] = float(payable)
                         worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
                         worksheet[f'{col_letter}{start_row}'].font = Font(bold=True)
                         total_payable += payable
-
-                    total_col_letter = get_column_letter(col_start + len(locations) - 1)
-                    worksheet[f'{total_col_letter}{start_row}'] = total_payable
+                    
+                    worksheet[f'{total_col_letter}{start_row}'] = float(total_payable)
                     worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
                     worksheet[f'{total_col_letter}{start_row}'].font = Font(bold=True)
                     start_row += 3
                     
-                    # Salary Payment Section - Use actual net salaries for payment methods
+                    # Salary Payment Section - Use payment method totals
                     worksheet[f'A{start_row}'] = 'Salary Payment'
                     worksheet[f'A{start_row}'].font = Font(bold=True, size=12)
                     start_row += 1
-
-                    # Get all unique payment methods across all locations with safety check
+                    
+                    # Get all unique payment methods
                     all_payment_methods = set()
                     for loc_data in location_breakdown.values():
                         payment_methods = loc_data.get('payment_methods', {})
                         all_payment_methods.update(payment_methods.keys())
-
+                    
                     # Create rows for each payment method
-                    grand_total = 0
                     for payment_method in sorted(all_payment_methods):
                         worksheet[f'A{start_row}'] = payment_method
-                        total_for_method = 0
+                        total_for_method = Decimal('0')
                         
                         for i, location in enumerate(locations[:-1]):
                             col_letter = get_column_letter(col_start + i)
-                            # Safe access to payment_methods with default value
                             payment_methods = location_breakdown[location].get('payment_methods', {})
-                            amount = payment_methods.get(payment_method, 0)
-                            worksheet[f'{col_letter}{start_row}'] = amount
+                            amount = payment_methods.get(payment_method, Decimal('0'))
+                            worksheet[f'{col_letter}{start_row}'] = float(amount)
                             worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
                             total_for_method += amount
                         
-                        worksheet[f'{total_col_letter}{start_row}'] = total_for_method
+                        worksheet[f'{total_col_letter}{start_row}'] = float(total_for_method)
                         worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
-                        grand_total += total_for_method
                         start_row += 1
-
+                    
+                    # Grand Total - should match Total Salary Payable
                     worksheet[f'A{start_row}'] = 'Grand Total'
                     worksheet[f'A{start_row}'].font = Font(bold=True)
-
+                    
+                    grand_total = Decimal('0')
                     for i, location in enumerate(locations[:-1]):
                         col_letter = get_column_letter(col_start + i)
-                        gross = location_breakdown[location]['gross_salary']
-                        deductions = sum(location_breakdown[location]['deductions'].values())
-                        tax = location_breakdown[location]['tax_deduction']
-                        payable = gross - deductions - tax  # same formula as Total Salary Payable
-                        
-                        worksheet[f'{col_letter}{start_row}'] = payable
+                        # Use sum of payment methods which should equal net salary
+                        location_total = sum(location_breakdown[location]['payment_methods'].values())
+                        worksheet[f'{col_letter}{start_row}'] = float(location_total)
                         worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
                         worksheet[f'{col_letter}{start_row}'].font = Font(bold=True)
-
-                    worksheet[f'{total_col_letter}{start_row}'] = sum(
-                        location_breakdown[loc]['gross_salary'] 
-                        - sum(location_breakdown[loc]['deductions'].values()) 
-                        - location_breakdown[loc]['tax_deduction'] 
-                        for loc in locations[:-1]
-                    )
+                        grand_total += location_total
+                    
+                    worksheet[f'{total_col_letter}{start_row}'] = float(grand_total)
                     worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
                     worksheet[f'{total_col_letter}{start_row}'].font = Font(bold=True)
                 
-                # Auto-adjust column widths for summary sheet
+                # Auto-adjust column widths
                 for column in worksheet.columns:
                     max_length = 0
                     column_letter = column[0].column_letter
@@ -3215,19 +3191,17 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     if not location_data:
                         continue
                         
-                    # Create sheet for this location
-                    safe_sheet_name = location_name.replace('/', '_').replace('\\', '_')[:31]  # Excel sheet name limit
+                    safe_sheet_name = location_name.replace('/', '_').replace('\\', '_')[:31]
                     location_df = pd.DataFrame(location_data)
                     location_df.to_excel(writer, sheet_name=safe_sheet_name, index=False)
                     
                     location_worksheet = writer.sheets[safe_sheet_name]
                     
-                    # Apply header formatting
                     for cell in location_worksheet[1]:
                         cell.fill = header_fill
                         cell.font = header_font
                     
-                    # Calculate location-specific totals using actual values
+                    # Calculate location totals using actual values
                     location_totals = {
                         'total_employees': len(location_data),
                         'total_gross_salary': sum(row.get('Gross Salary', 0) for row in location_data),
@@ -3239,7 +3213,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         'total_net_salary': sum(row.get('Net Salary', 0) for row in location_data),
                     }
                     
-                    # Dynamic payment method totals for this location using actual net salaries
+                    # Payment method totals using actual net salaries
                     payment_method_totals = {}
                     for row in location_data:
                         net_salary_value = row.get('Net Salary', 0)
@@ -3249,12 +3223,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             payment_method_totals['Cash'] = payment_method_totals.get('Cash', 0) + net_salary_value
                         else:
                             bank_name = row.get('Bank Name', 'Unknown Bank')
-                            # Handle cases where bank name might be empty or not available
                             if bank_name in ['Not Available', '-', '']:
                                 bank_name = 'Cash'
                             payment_method_totals[bank_name] = payment_method_totals.get(bank_name, 0) + net_salary_value
                     
-                    # Add location summary at the bottom
+                    # Add location summary at bottom
                     start_row = len(location_data) + 3
                     
                     location_worksheet[f'A{start_row}'] = f'{location_name.upper()} SUMMARY'
@@ -3265,45 +3238,31 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         ('Gross Salary', location_totals['total_gross_salary']),
                     ]
                     
-                    # Safe access to location-wise deductions and convert decimal to float
+                    # Add deductions safely
                     location_deductions = totals_data.get('location_wise_deductions', {}).get(location_name, {})
-                    if location_deductions:
-                        for deduction_type, amount in location_deductions.items():
-                            # Convert decimal.Decimal to float for arithmetic operations
-                            amount_float = float(amount) if hasattr(amount, '__float__') else amount
-                            summary_data.append((f'Less: {deduction_type}', amount_float))
-                    
-                    # Calculate total deductions for this location (convert decimals to floats)
                     total_location_deductions = 0
                     if location_deductions:
-                        for amount in location_deductions.values():
-                            # Convert each decimal value to float before summing
+                        for deduction_type, amount in location_deductions.items():
                             amount_float = float(amount) if hasattr(amount, '__float__') else amount
+                            summary_data.append((f'Less: {deduction_type}', amount_float))
                             total_location_deductions += amount_float
                     
-                    # Location breakdown table - calculate payable correctly
-                    # Ensure all values are floats before arithmetic operations
-                    gross_salary_float = float(location_totals['total_gross_salary'])
-                    tax_deductions_float = float(location_totals['total_tax_deductions'])
-                    
-                    total_payable = gross_salary_float - total_location_deductions - tax_deductions_float
+                    # Calculate payable using actual net salary
+                    actual_net_total = location_totals['total_net_salary']
                     
                     summary_data.extend([
-                        ('Tax Deduction', tax_deductions_float),
-                        ('Total Salary Payable', total_payable),
-                        ('', ''),  # Empty row
+                        ('Tax Deduction', location_totals['total_tax_deductions']),
+                        ('Total Salary Payable', actual_net_total),  # Use actual net
+                        ('', ''),
                         ('Salary Payment Breakdown:', ''),
                     ])
                     
-                    # Add each payment method to summary_data
+                    # Add payment methods
                     for payment_method, amount in payment_method_totals.items():
                         summary_data.append((payment_method, amount))
                     
-                    # Verify that payment method totals match the calculated payable
-                    total_payment_methods = sum(payment_method_totals.values())
-                    
-                    # Use the calculated payable instead of raw net salary total
-                    summary_data.append(('Grand Total', total_payable))
+                    # Grand total should match the payable amount
+                    summary_data.append(('Grand Total', sum(payment_method_totals.values())))
                     
                     for label, value in summary_data:
                         if label == '':
@@ -3311,7 +3270,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             continue
                         location_worksheet[f'A{start_row}'] = label
                         if isinstance(value, (int, float, Decimal)) and value != 0:
-                            # Convert Decimal to float for Excel compatibility
                             value_float = float(value) if isinstance(value, Decimal) else value
                             location_worksheet[f'B{start_row}'] = value_float
                             location_worksheet[f'B{start_row}'].number_format = '#,##0.00'
@@ -3323,7 +3281,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         
                         start_row += 1
                     
-                    # Auto-adjust column widths for location sheet
+                    # Auto-adjust column widths
                     for column in location_worksheet.columns:
                         max_length = 0
                         column_letter = column[0].column_letter
@@ -3415,7 +3373,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         buffer = io.BytesIO()
         
-        # Use A4 landscape for better table fitting
         doc = SimpleDocTemplate(
             buffer, 
             pagesize=landscape(A4), 
@@ -3428,7 +3385,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         elements = []
         styles = getSampleStyleSheet()
         
-        # Define custom styles
         title_style = ParagraphStyle(
             'CustomTitle',
             parent=styles['Heading1'],
@@ -3468,12 +3424,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontName='Helvetica'
         )
         
-        # ===== TITLE AND METADATA =====
+        # Title and metadata
         title = Paragraph("Payroll Export Report", title_style)
         elements.append(title)
         elements.append(Spacer(1, 15))
         
-        # Report metadata
         total_records = len(data)
         export_date = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
         
@@ -3488,13 +3443,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         elements.append(metadata)
         elements.append(Spacer(1, 20))
         
-        # ===== SECTION 1: SUMMARY TOTALS =====
+        # Section 1: Summary Totals
         if totals_data:
             section_title = Paragraph("Summary Totals", section_header_style)
             elements.append(section_title)
             elements.append(Spacer(1, 10))
             
-            # Calculate available width
             available_width = landscape(A4)[0] - 40
             
             summary_totals_data = [
@@ -3511,20 +3465,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             summary_table = Table(summary_totals_data, colWidths=[available_width * 0.7, available_width * 0.3])
             summary_table.setStyle(TableStyle([
-                # Header row
                 ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.2, 0.4, 0.8)),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, 0), (-1, 0), 12),
                 ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
-                
-                # Data rows
                 ('FONTNAME', (0, 1), (-1, -1), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, 1), (-1, -1), 11),
                 ('ALIGN', (0, 1), (0, -1), 'LEFT'),
                 ('ALIGN', (1, 1), (1, -1), 'RIGHT'),
-                
-                # Borders and padding
                 ('GRID', (0, 0), (-1, -1), 1, colors.black),
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                 ('TOPPADDING', (0, 0), (-1, -1), 10),
@@ -3535,7 +3484,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             elements.append(summary_table)
             elements.append(Spacer(1, 20))
             
-            # ===== DEDUCTION TYPE TOTALS =====
             if totals_data.get('deduction_totals'):
                 deduction_title = Paragraph("Deduction Type Totals", subsection_style)
                 elements.append(deduction_title)
@@ -3546,20 +3494,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 deduction_table = Table(deduction_totals_data, colWidths=[available_width * 0.6, available_width * 0.4])
                 deduction_table.setStyle(TableStyle([
-                    # Header
                     ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.3, 0.5, 0.8)),
                     ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                     ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                     ('FONTSIZE', (0, 0), (-1, 0), 11),
                     ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
-                    
-                    # Data
                     ('FONTNAME', (0, 1), (-1, -1), 'Helvetica-Bold'),
                     ('FONTSIZE', (0, 1), (-1, -1), 10),
                     ('ALIGN', (0, 1), (0, -1), 'LEFT'),
                     ('ALIGN', (1, 1), (1, -1), 'RIGHT'),
-                    
-                    # Styling
                     ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                     ('TOPPADDING', (0, 0), (-1, -1), 8),
@@ -3570,28 +3513,28 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 elements.append(deduction_table)
                 elements.append(PageBreak())
             
-            # ===== SECTION 2: LOCATION-WISE BREAKDOWN =====
+            # Section 2: Location-wise Breakdown
             section_title = Paragraph("Overall Location-wise Breakdown", section_header_style)
             elements.append(section_title)
             elements.append(Spacer(1, 15))
             
-            # Group data by location for the breakdown - use actual values
+            # Build location breakdown using actual net salary from data
             location_breakdown = {}
             for row in data:
                 location = row.get('Location', 'Unknown')
                 if location not in location_breakdown:
                     location_breakdown[location] = {
                         'gross_salary': 0,
-                        'tax_deduction': 0,
                         'net_salary': 0,  # Use actual net salary
+                        'tax_deduction': 0,
                         'deductions': {},
                         'payment_methods': {}
                     }
                 
-                # Use actual values from the data
+                # Use actual values from data
                 location_breakdown[location]['gross_salary'] += row.get('Gross Salary', 0)
+                location_breakdown[location]['net_salary'] += row.get('Net Salary', 0)  # Actual net salary
                 location_breakdown[location]['tax_deduction'] += row.get('Tax Deductions', 0)
-                location_breakdown[location]['net_salary'] += row.get('Net Salary', 0)  # Use actual net salary
             
             # Add location-wise deductions from totals_data
             if totals_data.get('location_wise_deductions'):
@@ -3599,21 +3542,22 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     if location in location_breakdown:
                         location_breakdown[location]['deductions'] = {k: float(v) for k, v in deductions.items()}
             
-            # Build dynamic payment method breakdown for each location using actual net salaries
+            # Build payment method breakdown using actual net salaries
             for location in location_breakdown.keys():
                 location_data = [row for row in data if row.get('Location', 'Unknown') == location]
                 payment_breakdown = {}
                 
                 for row in location_data:
                     net_salary_value = row.get('Net Salary', 0)  # Use actual net salary
-                    if row.get('Payment Method') == 'CASH':
+                    payment_method = row.get('Payment Method', '')
+                    
+                    if payment_method == 'CASH':
                         payment_breakdown['Cash'] = payment_breakdown.get('Cash', 0) + net_salary_value
                     else:
                         bank_name = row.get('Bank Name', 'Unknown Bank')
-                        if bank_name not in ['Not Available', '-']:
-                            payment_breakdown[bank_name] = payment_breakdown.get(bank_name, 0) + net_salary_value
-                        else:
-                            payment_breakdown['Bank Transfer'] = payment_breakdown.get('Bank Transfer', 0) + net_salary_value
+                        if bank_name in ['Not Available', '-', '']:
+                            bank_name = 'Cash'
+                        payment_breakdown[bank_name] = payment_breakdown.get(bank_name, 0) + net_salary_value
                 
                 location_breakdown[location]['payment_methods'] = payment_breakdown
             
@@ -3648,7 +3592,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             breakdown_data.append(gross_row)
             
             # Dynamic deduction rows
-            total_all_deductions = 0
             for deduction_type in all_deduction_types:
                 deduction_row = [f'Less: {deduction_type}']
                 total_deduction = 0
@@ -3658,7 +3601,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     total_deduction += value
                 deduction_row.append(f"{total_deduction:,.0f}")
                 breakdown_data.append(deduction_row)
-                total_all_deductions += total_deduction
             
             # Tax Deduction row
             tax_row = ['Tax Deduction']
@@ -3672,10 +3614,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Total Salary Payable - Use actual net salary values
             payable_row = ['Total Salary Payable']
-            total_payable = sum(location_breakdown[loc]['net_salary'] for loc in locations[:-1])
+            total_payable = 0
             for location in locations[:-1]:
-                loc_payable = location_breakdown[location]['net_salary']  # Use actual net salary
-                payable_row.append(f"{loc_payable:,.0f}")
+                # Use actual net salary instead of calculation
+                payable = location_breakdown[location]['net_salary']
+                payable_row.append(f"{payable:,.0f}")
+                total_payable += payable
             payable_row.append(f"{total_payable:,.0f}")
             breakdown_data.append(payable_row)
             
@@ -3690,8 +3634,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             for loc_data in location_breakdown.values():
                 all_payment_methods.update(loc_data['payment_methods'].keys())
             
-            # Create rows for each payment method dynamically using actual net salaries
-            grand_total = 0
+            # Create rows for each payment method using actual net salaries
             for payment_method in sorted(all_payment_methods):
                 payment_row = [payment_method]
                 total_for_method = 0
@@ -3703,13 +3646,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 payment_row.append(f"{total_for_method:,.0f}")
                 breakdown_data.append(payment_row)
-                grand_total += total_for_method
             
-            # Grand Total using actual net salaries
+            # Grand Total - should match Total Salary Payable
             grand_total_row = ['Grand Total']
+            grand_total = 0
             for location in locations[:-1]:
-                loc_total = sum(location_breakdown[location]['payment_methods'].values())
-                grand_total_row.append(f"{loc_total:,.0f}")
+                # Use sum of payment methods which should equal net salary
+                location_total = sum(location_breakdown[location]['payment_methods'].values())
+                grand_total_row.append(f"{location_total:,.0f}")
+                grand_total += location_total
             grand_total_row.append(f"{grand_total:,.0f}")
             breakdown_data.append(grand_total_row)
             
@@ -3752,7 +3697,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             elements.append(breakdown_table)
             elements.append(PageBreak())
         
-        # ===== SECTION 3: EMPLOYEE DETAILS =====
+        # Section 3: Employee Details
         if data:
             section_title = Paragraph("Employee Details", section_header_style)
             elements.append(section_title)
@@ -3765,7 +3710,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             available_columns = [col for col in detail_columns if col in df.columns]
             
             # Calculate column widths
-            available_width = landscape(A4)[0] - 40
             num_cols = len(available_columns)
             col_width = available_width / num_cols
             col_widths = [col_width] * num_cols
@@ -3828,7 +3772,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             elements.append(detail_table)
         
-        # ===== FOOTER =====
+        # Footer
         elements.append(Spacer(1, 30))
         footer_text = f"""
         <i>This comprehensive payroll report was generated on {export_date} by the Payroll Management System.<br/>
