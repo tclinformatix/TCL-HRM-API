@@ -217,8 +217,8 @@ class TaxCalculationService:
                 'bracket_breakdown': bracket_breakdown
             }
         
-        #gender = EmployeePersonalInformation.objects.get(employee_id=employee).employee_gender
-        tax_brackets = TaxBracket.objects.filter(company=company).order_by('min_amount')
+        gender = EmployeePersonalInformation.objects.get(employee_id=employee).employee_gender
+        tax_brackets = TaxBracket.objects.filter(company=company,gender=gender).order_by('min_amount')
         total_tax = Decimal('0.00')
         remaining_amount = Decimal(str(net_amount))
         processed_amount = Decimal('0.00')  # Track how much we've processed
