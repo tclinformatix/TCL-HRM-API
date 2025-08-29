@@ -3022,13 +3022,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         for row in location_data:
                             net_salary_value = row.get('Net Salary', 0)  # Use actual net salary
                             if row.get('Payment Method') == 'CASH':
-                                payment_breakdown['Cash'] = payment_breakdown.get('Cash', 0) + net_salary_value
+                                if 'CASH' not in payment_breakdown:
+                                    payment_breakdown['Cash'] = 0 + net_salary_value
+                                else:
+                                    payment_breakdown['Cash'] += net_salary_value
                             else:
                                 bank_name = row.get('Bank Name', 'Unknown Bank')
-                                if bank_name not in ['Not Available', '-']:
-                                    payment_breakdown[bank_name] = payment_breakdown.get(bank_name, 0) + net_salary_value
+                                if bank_name not in payment_breakdown:
+                                    payment_breakdown[bank_name] = 0 + net_salary_value
                                 else:
-                                    payment_breakdown['Bank Transfer'] = payment_breakdown.get('Bank Transfer', 0) + net_salary_value
+                                    payment_breakdown[bank_name] += net_salary_value
                         
                         location_breakdown[location]['payment_methods'] = payment_breakdown
                     
@@ -3111,13 +3114,21 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     # Total Salary Payable - Use actual net salary values
                     worksheet[f'A{start_row}'] = 'Total Salary Payable'
                     worksheet[f'A{start_row}'].font = Font(bold=True)
-                    total_payable = sum(location_breakdown[loc]['net_salary'] for loc in locations[:-1])
+
+                    total_payable = 0
                     for i, location in enumerate(locations[:-1]):
                         col_letter = get_column_letter(col_start + i)
-                        loc_payable = location_breakdown[location]['net_salary']  # Use actual net salary
-                        worksheet[f'{col_letter}{start_row}'] = loc_payable
+                        gross = location_breakdown[location]['gross_salary']
+                        deductions = sum(location_breakdown[location]['deductions'].values())
+                        tax = location_breakdown[location]['tax_deduction']
+                        payable = gross - deductions - tax
+                        
+                        worksheet[f'{col_letter}{start_row}'] = payable
                         worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
                         worksheet[f'{col_letter}{start_row}'].font = Font(bold=True)
+                        total_payable += payable
+
+                    total_col_letter = get_column_letter(col_start + len(locations) - 1)
                     worksheet[f'{total_col_letter}{start_row}'] = total_payable
                     worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
                     worksheet[f'{total_col_letter}{start_row}'].font = Font(bold=True)
@@ -3153,13 +3164,24 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     worksheet[f'A{start_row}'] = 'Grand Total'
                     worksheet[f'A{start_row}'].font = Font(bold=True)
+
                     for i, location in enumerate(locations[:-1]):
                         col_letter = get_column_letter(col_start + i)
-                        loc_total = sum(location_breakdown[location]['payment_methods'].values())
-                        worksheet[f'{col_letter}{start_row}'] = loc_total
+                        gross = location_breakdown[location]['gross_salary']
+                        deductions = sum(location_breakdown[location]['deductions'].values())
+                        tax = location_breakdown[location]['tax_deduction']
+                        payable = gross - deductions - tax  # same formula as Total Salary Payable
+                        
+                        worksheet[f'{col_letter}{start_row}'] = payable
                         worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
                         worksheet[f'{col_letter}{start_row}'].font = Font(bold=True)
-                    worksheet[f'{total_col_letter}{start_row}'] = grand_total
+
+                    worksheet[f'{total_col_letter}{start_row}'] = sum(
+                        location_breakdown[loc]['gross_salary'] 
+                        - sum(location_breakdown[loc]['deductions'].values()) 
+                        - location_breakdown[loc]['tax_deduction'] 
+                        for loc in locations[:-1]
+                    )
                     worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
                     worksheet[f'{total_col_letter}{start_row}'].font = Font(bold=True)
                 
