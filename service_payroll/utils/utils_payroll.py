@@ -1005,7 +1005,7 @@ class PayrollUtils:
                     loan_deductions += deduction_amount
                     line_items.append({
                         'line_item_type': f'MONTHLY-LOAN-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}',
-                        'description': f"Loan Repayment - {loan.loan_type.loan_name}",
+                        'description': f"Loan Repayment",
                         'amount': deduction_amount,
                         'loan': loan
                     })
@@ -1176,7 +1176,7 @@ class PayrollUtils:
                     advance_deductions += deduction_amount
                     line_items.append({
                         'line_item_type': f'MONTHLY-ADVANCE-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}',
-                        'description': f"Advance Recovery - {advance.advance_date}",
+                        'description': f"Advance Recovery",
                         'amount': deduction_amount,
                         'advance': advance
                     })
