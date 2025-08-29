@@ -539,17 +539,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         payroll_run=payroll_run,
                         signatory=layer
                     )
-
+                    payroll.status = 'Pending'
+                    payroll.comments = {}
+                    payroll.save()
+                        
                     #notify all people in lowest layer
                     if layer._get_lowest_layer() == layer:
                         if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                            link = ''
+                            link = 'http://localhost:3000/payroll/payroll-approval/'
                         else:
-                            link = ''
+                            link = 'https://hrm.tclinformatix.com/payroll/payroll-approval/'
                         
                         people_in_current_signatory_layer = layer.signatory.all()
                         for people in people_in_current_signatory_layer:
-                            title = f"Payroll Approval Required - Month: {payroll_run.pay_period.start_date.month}"
+                            title = f"Payroll Approval Required - Month: {payroll_run.pay_period.start_date.strftime('%B')} {payroll_run.pay_period.start_date.year}"
                             notification = notification_service.create_notification(
                                 title=title,
                                 link=link,

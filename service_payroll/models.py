@@ -1218,7 +1218,7 @@ class PayrollSignatoryApprovalLayer(models.Model):
     payroll_run = models.ForeignKey(PayrollRun, on_delete=models.CASCADE, related_name='approval_layers')
     signatory = models.ForeignKey(PayrollSignatoryLayer, on_delete=models.CASCADE)
     status = models.CharField(max_length=50, default='Pending', choices=APPROVAL_STATUS_CHOICES)
-    comments = models.TextField(null=True, blank=True)
+    comments = models.JSONField(default=dict,blank=True,help_text="Store method-specific fields as JSON")
 
     action_by = models.ForeignKey(EmployeeBasicInformation,null=True,blank=True,on_delete=models.SET_NULL)
 

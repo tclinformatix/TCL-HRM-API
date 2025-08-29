@@ -17,6 +17,7 @@ from decimal import Decimal,ROUND_HALF_UP
 from django.db import transaction
 from manage_permissions.models import Permission
 from manage_permissions.utils import ManagePermission
+from django.utils import timezone
 
 class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -139,9 +140,12 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({"error": "You are not authorized to approve this payroll layer."}, status=status.HTTP_403_FORBIDDEN)
 
             # Check if previous layer is approved
-            if not approval.is_previous_layer_approved():
+            if not PayrollSignatoryLayer.is_employee_in_highest_layer(current_employee,current_employee.employee_company) and not approval.is_previous_layer_approved():
                 return Response({"error": "Previous layer approval is still pending. You cannot approve now."}, status=status.HTTP_400_BAD_REQUEST)
             
+            top_most_layer = PayrollSignatoryApprovalLayer.objects.filter(payroll_run=approval.payroll_run).order_by('-signatory__signatory_layer').first()
+            if top_most_layer.status == 'Approved':
+                return Response({"error": "Cannot approve now, top layer has approved the request"}, status=status.HTTP_400_BAD_REQUEST)
             
             with transaction.atomic():
 
@@ -152,7 +156,12 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Approve this layer
                 approval.status = 'Approved'
-                approval.comments = comment
+                if approval.comments is None:
+                    approval.comments = {}
+                elif not isinstance(approval.comments, dict):
+                    approval.comments = {}
+                timestamp = timezone.now().strftime("%Y-%m-%d %I:%M %p")  
+                approval.comments[timestamp] = comment
                 approval.action_by = current_employee
                 approval.save()
 
@@ -164,6 +173,12 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     # Final approval - update payroll status
                     approval.payroll_run.status = 'APPROVED'
                     approval.payroll_run.save()
+
+                    #override logic
+                    layers = PayrollSignatoryApprovalLayer.objects.filter(payroll_run=approval.payroll_run).exclude(id=approval.pk)
+                    for lay in layers:
+                        lay.status = 'Approved'
+                        lay.save()
                     
                     # Process financial updates
                     self._process_financial_updates(approval.payroll_run)
@@ -178,7 +193,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 model_name='PayrollSignatoryApprovalLayer',
                 record_id=pk,
                 changes={
-                    'action': f"{current_employee.employee_full_name()} approved payroll signatory layer for the month {approval.payroll_run.pay_period.start_date.strftime('%B')}"
+                    'action': f"{current_employee.employee_full_name()} approved payroll signatory layer for the month {approval.payroll_run.pay_period.start_date.strftime('%B')} {approval.payroll_run.pay_period.start_date.year}"
                 }
             )
 
@@ -213,8 +228,12 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             if not reject_layer.signatory.signatory.filter(employee_id=current_employee.employee_id).exists():
                 return Response({"error": "You are not authorized to reject this payroll layer."}, status=status.HTTP_403_FORBIDDEN)
             
-            if not reject_layer.is_previous_layer_approved():
+            if not PayrollSignatoryLayer.is_employee_in_highest_layer(current_employee,current_employee.employee_company) and not reject_layer.is_previous_layer_approved():
                 return Response({"error": "Previous layer approval is still pending. You cannot reject now."}, status=status.HTTP_400_BAD_REQUEST)
+            
+            top_most_layer = PayrollSignatoryApprovalLayer.objects.filter(payroll_run=reject_layer.payroll_run).order_by('-signatory__signatory_layer').first()
+            if top_most_layer.status == 'Rejected':
+                return Response({"error": "Cannot approve now, top layer has rejected the request"}, status=status.HTTP_400_BAD_REQUEST)
             
             with transaction.atomic():
 
@@ -225,13 +244,14 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Reject this layer, and mark all layers and pending and notify
                 reject_layer.status = 'Rejected'
-                reject_layer.comments = comment
+                if reject_layer.comments is None:
+                    reject_layer.comments = {}
+                elif not isinstance(reject_layer.comments, dict):
+                    reject_layer.comments = {}
+                timestamp = timezone.now().strftime("%Y-%m-%d %I:%M %p")  
+                reject_layer.comments[timestamp] = comment
                 reject_layer.action_by = current_employee
                 reject_layer.save()
-
-                all_layers_for_this_payroll_run = PayrollSignatoryApprovalLayer.objects.filter(payroll_run=reject_layer.payroll_run)
-
-                all_layers_for_this_payroll_run.delete()
 
                 #marking payroll run as calculated again.
                 payroll_run_instance = reject_layer.payroll_run
@@ -243,9 +263,9 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 users = ManagePermission.get_users_with_permission(permissions)
 
                 if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = ''
+                    link = 'http://localhost:3000/payroll/payroll-approval/'
                 else:
-                    link = ''
+                    link = 'https://hrm.tclinformatix.com/payroll/payroll-approval/'
 
                 notification = notification_service.create_notification(title=f"Payroll Rejected for the Month {payroll_run_instance.pay_period.start_date.strftime('%B')}",description=f"Signatory layer - {current_employee.employee_full_name()} has rejected the payroll for the month {payroll_run_instance.pay_period.start_date.strftime('%B')}.",
                                                                     link=link,company=current_employee.employee_company)
@@ -358,9 +378,9 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         current_approval_layer = PayrollSignatoryApprovalLayer.get_current_approval_layer_people(payroll_run)
         
         if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-            link = ''
+            link = 'http://localhost:3000/payroll/payroll-approval/'
         else:
-            link = ''
+            link = 'https://hrm.tclinformatix.com/payroll/payroll-approval/'
         
         for person in current_approval_layer:
             title = f"Payroll Approval Required - Month: {payroll_run.pay_period.start_date.strftime('%B')}"
