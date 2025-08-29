@@ -2659,7 +2659,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'employee_working_location','total_days_in_the_month',
             'base_salary', 'salary_for_this_month','total_allowances', 'total_overtime', 'total_bonuses',
             'gross_salary', 'total_deductions', 'tax_deductions', 'loan_deductions',
-            'advance_deductions', 'net_salary', 'total_working_days', 'days_worked',
+            'advance_deductions', 'net_salary', 'total_working_days', 'days_worked','remaining_amount_after_company_tax_policy',
             'days_absent', 'days_on_leave', 'overtime_hours', 'is_paid',
             'payment_date', 'remarks', 'line_items', 'created_at', 'updated_at'
         ]

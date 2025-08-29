@@ -942,6 +942,7 @@ class PayrollRecord(models.Model):
     advance_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
     
     net_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
+    remaining_amount_after_company_tax_policy = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     
     # Working days information
     total_working_days = models.IntegerField(default=0)

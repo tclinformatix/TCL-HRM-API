@@ -365,6 +365,7 @@ class PayrollUtils:
                     gross_salary=max(0,monthly_gross_salary.quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
                     total_deductions=total_deductions,
                     tax_deductions=Decimal(tax_data['monthly_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
+                    remaining_amount_after_company_tax_policy = Decimal(tax_data['monthly_remaining_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     loan_deductions=Decimal(loan_data['loan_deductions']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     advance_deductions=Decimal(advance_data['advance_deductions']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     net_salary=max(0,net_salary.quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
