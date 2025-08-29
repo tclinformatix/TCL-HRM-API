@@ -2916,7 +2916,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
     @staticmethod
     def _export_excel(data, filename_base, totals_data=None, location_wise_summary=False):
-        """Export data as Excel with location-wise sheets and dynamic payment method breakdown"""
+
         df = pd.DataFrame(data)
         
         # Create Excel response
@@ -2986,7 +2986,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     # ADD OVERALL LOCATION-WISE BREAKDOWN TABLE
                     start_row += 3
                     
-                    # Group data by location for the breakdown
+                    # Group data by location for the breakdown - use actual values
                     location_breakdown = {}
                     for row in data:
                         location = row.get('Location', 'Unknown')
@@ -2994,12 +2994,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             location_breakdown[location] = {
                                 'gross_salary': 0,
                                 'tax_deduction': 0,
+                                'net_salary': 0,  # Use actual net salary
                                 'deductions': {},
                                 'payment_methods': {}
                             }
                         
+                        # Use actual values from the data
                         location_breakdown[location]['gross_salary'] += row.get('Gross Salary', 0)
                         location_breakdown[location]['tax_deduction'] += row.get('Tax Deductions', 0)
+                        location_breakdown[location]['net_salary'] += row.get('Net Salary', 0)  # Actual net salary
                     
                     # Add location-wise deductions from totals_data
                     if totals_data.get('location_wise_deductions'):
@@ -3007,20 +3010,21 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             if location in location_breakdown:
                                 location_breakdown[location]['deductions'] = {k: float(v) for k, v in deductions.items()}
                     
-                    # Build dynamic payment method breakdown for each location
+                    # Build payment method breakdown for each location using actual net salaries
                     for location in location_breakdown.keys():
                         location_data = [row for row in data if row.get('Location', 'Unknown') == location]
                         payment_breakdown = {}
                         
                         for row in location_data:
+                            net_salary_value = row.get('Net Salary', 0)  # Use actual net salary
                             if row.get('Payment Method') == 'CASH':
-                                payment_breakdown['Cash'] = payment_breakdown.get('Cash', 0) + row.get('Net Salary', 0)
+                                payment_breakdown['Cash'] = payment_breakdown.get('Cash', 0) + net_salary_value
                             else:
                                 bank_name = row.get('Bank Name', 'Unknown Bank')
                                 if bank_name not in ['Not Available', '-']:
-                                    payment_breakdown[bank_name] = payment_breakdown.get(bank_name, 0) + row.get('Net Salary', 0)
+                                    payment_breakdown[bank_name] = payment_breakdown.get(bank_name, 0) + net_salary_value
                                 else:
-                                    payment_breakdown['Bank Transfer'] = payment_breakdown.get('Bank Transfer', 0) + row.get('Net Salary', 0)
+                                    payment_breakdown['Bank Transfer'] = payment_breakdown.get('Bank Transfer', 0) + net_salary_value
                         
                         location_breakdown[location]['payment_methods'] = payment_breakdown
                     
@@ -3100,16 +3104,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
                     start_row += 1
                     
-                    # Total Salary Payable
+                    # Total Salary Payable - Use actual net salary values
                     worksheet[f'A{start_row}'] = 'Total Salary Payable'
                     worksheet[f'A{start_row}'].font = Font(bold=True)
-                    total_payable = total_gross - total_all_deductions - total_tax
+                    total_payable = sum(location_breakdown[loc]['net_salary'] for loc in locations[:-1])
                     for i, location in enumerate(locations[:-1]):
                         col_letter = get_column_letter(col_start + i)
-                        loc_deductions_total = sum(location_breakdown[location]['deductions'].values())
-                        loc_payable = (location_breakdown[location]['gross_salary'] - 
-                                    loc_deductions_total - 
-                                    location_breakdown[location]['tax_deduction'])
+                        loc_payable = location_breakdown[location]['net_salary']  # Use actual net salary
                         worksheet[f'{col_letter}{start_row}'] = loc_payable
                         worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
                         worksheet[f'{col_letter}{start_row}'].font = Font(bold=True)
@@ -3118,7 +3119,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     worksheet[f'{total_col_letter}{start_row}'].font = Font(bold=True)
                     start_row += 3
                     
-                    # Salary Payment Section - Dynamic Payment Methods
+                    # Salary Payment Section - Use actual net salaries for payment methods
                     worksheet[f'A{start_row}'] = 'Salary Payment'
                     worksheet[f'A{start_row}'].font = Font(bold=True, size=12)
                     start_row += 1
@@ -3195,7 +3196,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         cell.fill = header_fill
                         cell.font = header_font
                     
-                    # Calculate location-specific totals
+                    # Calculate location-specific totals using actual values
                     location_totals = {
                         'total_employees': len(location_data),
                         'total_gross_salary': sum(row.get('Gross Salary', 0) for row in location_data),
@@ -3204,20 +3205,21 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         'total_deductions_without_tax': sum(row.get('Total Deductions (without Tax)', 0) for row in location_data),
                         'total_overtime_hours': sum(row.get('Overtime Hours', 0) for row in location_data),
                         'total_overtime_amount': sum(row.get('Total Overtime Amount', 0) for row in location_data),
-                        'total_net_salary': sum(row.get('Net Salary', 0) for row in location_data),
+                        'total_net_salary': sum(row.get('Net Salary', 0) for row in location_data),  # Use actual net salary
                     }
                     
-                    # Dynamic payment method totals for this location
+                    # Dynamic payment method totals for this location using actual net salaries
                     payment_method_totals = {}
                     for row in location_data:
+                        net_salary_value = row.get('Net Salary', 0)  # Use actual net salary
                         if row.get('Payment Method') == 'CASH':
-                            payment_method_totals['Cash'] = payment_method_totals.get('Cash', 0) + row.get('Net Salary', 0)
+                            payment_method_totals['Cash'] = payment_method_totals.get('Cash', 0) + net_salary_value
                         else:
                             bank_name = row.get('Bank Name', 'Unknown Bank')
                             if bank_name not in ['Not Available', '-']:
-                                payment_method_totals[bank_name] = payment_method_totals.get(bank_name, 0) + row.get('Net Salary', 0)
+                                payment_method_totals[bank_name] = payment_method_totals.get(bank_name, 0) + net_salary_value
                             else:
-                                payment_method_totals['Bank Transfer'] = payment_method_totals.get('Bank Transfer', 0) + row.get('Net Salary', 0)
+                                payment_method_totals['Bank Transfer'] = payment_method_totals.get('Bank Transfer', 0) + net_salary_value
                     
                     # Add location summary at the bottom
                     start_row = len(location_data) + 3
@@ -3237,7 +3239,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     # Location breakdown table
                     summary_data.extend([
                         ('Tax Deduction', location_totals['total_tax_deductions']),
-                        ('Total Salary Payable', location_totals['total_net_salary']),
+                        ('Total Salary Payable', location_totals['total_net_salary']),  # Use actual net salary
                         ('', ''),  # Empty row
                         ('Salary Payment Breakdown:', ''),
                     ])
@@ -3246,7 +3248,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     for payment_method, amount in payment_method_totals.items():
                         summary_data.append((payment_method, amount))
                     
-                    summary_data.append(('Grand Total', location_totals['total_net_salary']))
+                    summary_data.append(('Grand Total', location_totals['total_net_salary']))  # Use actual net salary
                     
                     for label, value in summary_data:
                         if label == '':
@@ -3343,7 +3345,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
     @staticmethod
     def _export_pdf(data, filename_base, totals_data=None):
-        """Export payroll data as PDF with comprehensive breakdown and dynamic payment methods"""
         import io
         from reportlab.lib import colors
         from reportlab.lib.pagesizes import letter, landscape, A4
@@ -3516,7 +3517,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             elements.append(section_title)
             elements.append(Spacer(1, 15))
             
-            # Group data by location for the breakdown
+            # Group data by location for the breakdown - use actual values
             location_breakdown = {}
             for row in data:
                 location = row.get('Location', 'Unknown')
@@ -3524,12 +3525,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     location_breakdown[location] = {
                         'gross_salary': 0,
                         'tax_deduction': 0,
+                        'net_salary': 0,  # Use actual net salary
                         'deductions': {},
                         'payment_methods': {}
                     }
                 
+                # Use actual values from the data
                 location_breakdown[location]['gross_salary'] += row.get('Gross Salary', 0)
                 location_breakdown[location]['tax_deduction'] += row.get('Tax Deductions', 0)
+                location_breakdown[location]['net_salary'] += row.get('Net Salary', 0)  # Use actual net salary
             
             # Add location-wise deductions from totals_data
             if totals_data.get('location_wise_deductions'):
@@ -3537,20 +3541,21 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     if location in location_breakdown:
                         location_breakdown[location]['deductions'] = {k: float(v) for k, v in deductions.items()}
             
-            # Build dynamic payment method breakdown for each location
+            # Build dynamic payment method breakdown for each location using actual net salaries
             for location in location_breakdown.keys():
                 location_data = [row for row in data if row.get('Location', 'Unknown') == location]
                 payment_breakdown = {}
                 
                 for row in location_data:
+                    net_salary_value = row.get('Net Salary', 0)  # Use actual net salary
                     if row.get('Payment Method') == 'CASH':
-                        payment_breakdown['Cash'] = payment_breakdown.get('Cash', 0) + row.get('Net Salary', 0)
+                        payment_breakdown['Cash'] = payment_breakdown.get('Cash', 0) + net_salary_value
                     else:
                         bank_name = row.get('Bank Name', 'Unknown Bank')
                         if bank_name not in ['Not Available', '-']:
-                            payment_breakdown[bank_name] = payment_breakdown.get(bank_name, 0) + row.get('Net Salary', 0)
+                            payment_breakdown[bank_name] = payment_breakdown.get(bank_name, 0) + net_salary_value
                         else:
-                            payment_breakdown['Bank Transfer'] = payment_breakdown.get('Bank Transfer', 0) + row.get('Net Salary', 0)
+                            payment_breakdown['Bank Transfer'] = payment_breakdown.get('Bank Transfer', 0) + net_salary_value
                 
                 location_breakdown[location]['payment_methods'] = payment_breakdown
             
@@ -3607,14 +3612,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             tax_row.append(f"{total_tax:,.0f}")
             breakdown_data.append(tax_row)
             
-            # Total Salary Payable
+            # Total Salary Payable - Use actual net salary values
             payable_row = ['Total Salary Payable']
-            total_payable = total_gross - total_all_deductions - total_tax
+            total_payable = sum(location_breakdown[loc]['net_salary'] for loc in locations[:-1])
             for location in locations[:-1]:
-                loc_deductions_total = sum(location_breakdown[location]['deductions'].values())
-                loc_payable = (location_breakdown[location]['gross_salary'] - 
-                            loc_deductions_total - 
-                            location_breakdown[location]['tax_deduction'])
+                loc_payable = location_breakdown[location]['net_salary']  # Use actual net salary
                 payable_row.append(f"{loc_payable:,.0f}")
             payable_row.append(f"{total_payable:,.0f}")
             breakdown_data.append(payable_row)
@@ -3630,7 +3632,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             for loc_data in location_breakdown.values():
                 all_payment_methods.update(loc_data['payment_methods'].keys())
             
-            # Create rows for each payment method dynamically
+            # Create rows for each payment method dynamically using actual net salaries
             grand_total = 0
             for payment_method in sorted(all_payment_methods):
                 payment_row = [payment_method]
@@ -3645,7 +3647,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 breakdown_data.append(payment_row)
                 grand_total += total_for_method
             
-            # Grand Total
+            # Grand Total using actual net salaries
             grand_total_row = ['Grand Total']
             for location in locations[:-1]:
                 loc_total = sum(location_breakdown[location]['payment_methods'].values())
