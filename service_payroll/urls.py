@@ -411,7 +411,6 @@ payroll_run_routes = [
 
     # Payroll processing operations
     path('<int:pk>/calculate/', PayrollRunViewSet.as_view({'post': 'calculate_payroll'}), name='payroll-run-calculate'),
-    path('<int:pk>/approve/', PayrollRunViewSet.as_view({'post': 'approve_payroll'}), name='payroll-run-approve'),
     path('<int:pk>/finalize/', PayrollRunViewSet.as_view({'post': 'finalize_payroll'}), name='payroll-run-finalize'),
     path('<int:pk>/mark-paid/', PayrollRunViewSet.as_view({'post': 'mark_as_paid'}), name='payroll-run-mark-paid'),
 
@@ -460,6 +459,26 @@ payment_method_routes = [
          name='payment-method-set-primary'),
 ]
 
+from service_payroll.views.payroll.payroll_signatory_layers import PayrollSignatoryLayerViewSet
+payroll_signatory_layer = [
+    path('fetch-all/',PayrollSignatoryLayerViewSet.as_view({'get':'fetch_all'},name='fetch-all')),
+    path('<int:pk>/fetch-signatory-layer/',PayrollSignatoryLayerViewSet.as_view({'get':'fetch_signatory_layer'}),name='fetch-signatory-layer'),
+    path('create/',PayrollSignatoryLayerViewSet.as_view({'post':'create_payroll_signatory_layer'}),name='create-payroll-signatory-layer'),
+    path('<int:pk>/update/',PayrollSignatoryLayerViewSet.as_view({'put':'update_payroll_signatory_layer'}),name='update-payroll-signatory-layer'),
+    path('<int:pk>/delete/',PayrollSignatoryLayerViewSet.as_view({'delete':'delete_payroll_signatory_layer'}),name='delete-payroll-signatory-layer')
+
+]
+
+from service_payroll.views.payroll.payroll_approval import PayrollApprovalViewSet
+payroll_approval = [
+
+    path('fetch-all-approval-status/',PayrollApprovalViewSet.as_view({'get':'fetch_all_payroll_approval_status'}),name='fetch-all-payroll-approval-status'),
+    path('fetch-all/',PayrollApprovalViewSet.as_view({'get':'fetch_all'},name='fetch-all')),
+    path('<int:pk>/fetch-approval/',PayrollApprovalViewSet.as_view({'get':'fetch_approval'}),name='fetch-approval'),
+    path('<int:pk>/approve/',PayrollApprovalViewSet.as_view({'post':'approve'}),name='approve'),
+    path('<int:pk>/reject/',PayrollApprovalViewSet.as_view({'post':'reject'}),name='reject')
+]
+
 # Main URL patterns
 urlpatterns = [
     path('payroll-settings/', include(payroll_settings_routes)),
@@ -492,6 +511,12 @@ urlpatterns = [
 
     # Payroll Record URLs
     path('payroll-records/', include(payroll_record_routes)),
+
+    #payroll signatory layer
+    path('payroll-signatory-layers/',include(payroll_signatory_layer)),
+
+    #payroll Approval urls
+    path('payroll-approval/',include(payroll_approval)),
 
     # Payment Method URLs
     path('payment-methods/', include(payment_method_routes)),

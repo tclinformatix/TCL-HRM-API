@@ -96,11 +96,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
                     payroll_record = get_object_or_404(PayrollRecord, pk=pk)
 
-                    # Check if payroll record can be updated
-                    if payroll_record.payroll_run.status in ['FINALIZED', 'PAID']:
-                        raise serializers.ValidationError(
-                            f"Cannot update record {pk}: Payroll run is finalized or paid."
-                        )
+                    if payroll_record.payroll_run.status not in ['DRAFT','CALCULATED','FINALIZED']:
+                        return Response({"error": "You cannot update payroll records as already approved"}, status=status.HTTP_400_BAD_REQUEST)
 
                     old_data = PayrollRecordSerializer(payroll_record).data
 
@@ -179,8 +176,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         request=request,
                         action='UPDATE',
                         model_name='PayrollRecord',
-                        record_id=str(pk),
-                        changes=changes
+                        record_id=str(pk)
                     )
 
                     updated_data.append(new_data)
@@ -278,6 +274,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         # If multiple records, take the most recent one or add logic to specify which one
                         payroll_record = payroll_records.first()
                         
+                        if payroll_record.payroll_run.status not in ['DRAFT','CALCULATED','FINALIZED']:
+                            return Response({"error": "You cannot update payroll records as already approved"}, status=status.HTTP_400_BAD_REQUEST)
+
                         # Check if payroll record can be updated
                         if payroll_record.payroll_run.status in ['FINALIZED', 'PAID']:
                             results['errors'].append(f"Row {index + 2}: Cannot update employee {employee_id} - payroll run is finalized or paid")

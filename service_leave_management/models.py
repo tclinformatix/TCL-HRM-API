@@ -259,14 +259,23 @@ class LeaveRequest(models.Model):
         if not department_employees.exists():
             return None
         
-        # Find the employee with highest designation weight (department head)
-        department_head = department_employees.filter(employee_designation__is_management=True).order_by('-employee_designation__designation_weight').first()
+        highest_weight = department_employees.filter(
+            employee_designation__is_management=True
+        ).aggregate(models.Max('employee_designation__designation_weight'))['employee_designation__designation_weight__max']
         
-        # Don't return the same employee as department head of themselves
-        if department_head == self.employee:
+        if highest_weight is None:
             return None
         
-        return department_head
+        department_heads = department_employees.filter(
+            employee_designation__is_management=True,
+            employee_designation__designation_weight=highest_weight
+        )
+        
+        # Don't return the same employee as department head of themselves
+        if self.employee in department_heads:
+            return None
+        
+        return department_heads
 
     def _create_approval_records(self):
         """Create approval records with department head as layer 1 if needed"""
@@ -274,14 +283,15 @@ class LeaveRequest(models.Model):
 
         # If department head approval is required
         if self.leave_policy.is_department_lead_first_signatory:
-            department_head = self.get_department_head()
+            department_heads = self.get_department_head()
             
-            if department_head and department_head != self.employee and not self.created_by_hr:
-                dept_approval = LeaveRequestApproval.objects.create(
-                    leave_request=self,
-                    department_lead=department_head,
-                    status='Pending'
-                )
+            if department_heads and self.employee not in department_heads and not self.created_by_hr:
+                for department_head in department_heads:
+                    LeaveRequestApproval.objects.create(
+                        leave_request=self,
+                        department_lead=department_head,
+                        status='Pending'
+                    )
 
         employee_location = self.employee.employee_working_location
 
@@ -416,6 +426,36 @@ class LeaveRequestApproval(models.Model):
             
         super().save(*args, **kwargs)
 
+        if self.department_lead:
+            if (is_new or old_status != 'Approved') and self.status == 'Approved':
+                # Auto-approve all other pending department head approvals for same request
+                other_dept_approvals = LeaveRequestApproval.objects.filter(
+                    leave_request=self.leave_request,
+                    department_lead__isnull=False,
+                    status='Pending'
+                ).exclude(id=self.id)
+                
+                other_dept_approvals.update(
+                    status='Approved',
+                    comments='Auto-approved due to department head approval by another department head'
+                )
+                
+            elif (is_new or old_status != 'Rejected') and self.status == 'Rejected':
+                # Auto-reject all other department head approvals for same request
+                other_dept_approvals = LeaveRequestApproval.objects.filter(
+                    leave_request=self.leave_request,
+                    department_lead__isnull=False
+                ).exclude(id=self.id)
+                
+                other_dept_approvals.update(
+                    status='Rejected',
+                    comments='Auto-rejected due to department head rejection by another department head'
+                )
+                
+                # Reject the entire leave request
+                self.leave_request.status = 'Rejected'
+                self.leave_request.save(update_fields=['status'])
+
         if self.signatory:
             current_layer_num = self.signatory.signatory_layer
             employee_location = self.leave_request.employee.employee_working_location
@@ -544,8 +584,15 @@ class LeaveRequestApproval(models.Model):
                 return False
 
         if self.department_lead:
-            # Department head can always approve if department lead approval is required
-            return self.leave_request.leave_policy.is_department_lead_first_signatory
+            existing_dept_decision = LeaveRequestApproval.objects.filter(
+                leave_request=self.leave_request,
+                department_lead__isnull=False,
+                status__in=['Approved', 'Rejected']
+            ).exclude(id=self.id if self.id else 0).exists()
+            if not existing_dept_decision:
+                return True
+            else:
+                return False
         
         if not self.signatory:
             return False
