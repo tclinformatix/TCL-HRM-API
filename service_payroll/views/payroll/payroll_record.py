@@ -134,8 +134,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         salary_recalc_result = self._recalculate_salary_based_on_attendance(updated_record)
                         if salary_recalc_result['success']:
                             # Recalculate gross and net salary with updated line items
-                            updated_record.calculate_gross_salary()
-                            updated_record.calculate_net_salary()
+                            # updated_record.calculate_gross_salary()
+                            # updated_record.calculate_net_salary()
                             updated_record.save()
                             
                             # Log salary recalculation details
@@ -391,8 +391,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                 payroll_record.full_clean()
                                 
                                 # Recalculate gross and net salary (this will use the updated line items)
-                                payroll_record.calculate_gross_salary()
-                                payroll_record.calculate_net_salary()
+                                # payroll_record.calculate_gross_salary()
+                                # payroll_record.calculate_net_salary()
                                 
                                 payroll_record.save()
                                 
@@ -520,11 +520,10 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Remove existing attendance-based deduction line items using description
             removed_deductions = PayrollLineItem.objects.filter(
-                payroll_record=payroll_record,
-                line_item_type='DEDUCTION'
+                payroll_record=payroll_record
             ).filter(
-                Q(description='Salary Deduction for Absent Days') |
-                Q(description='Salary Deduction for Late Days')
+                Q(line_item_type=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}') |
+                Q(line_item_type=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}')
             )
             
             # Calculate total removed deductions
@@ -533,7 +532,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Recalculate monthly salary based on updated attendance
             monthly_salary_data = get_employee_salary_for_the_month(
-                employee, working_data, payroll_settings.allow_late_penalty
+                employee, working_data, payroll_settings.allow_late_penalty,payroll_record.payroll_run
             )
             
             # Update both salary fields

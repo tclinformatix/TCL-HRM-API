@@ -613,7 +613,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Update overtime records status to PAID
                 overtime_line_items = PayrollLineItem.objects.filter(
                     payroll_record__payroll_run=payroll_run,
-                    line_item_type='OVERTIME',
+                    line_item_type=f'MONTHLY-OVERTIME-{payroll_run.pay_period.start_date.strftime('%B')}-{payroll_run.pay_period.end_date.year}',
                     overtime_record__isnull=False
                 ).select_related('overtime_record')
                 
@@ -629,7 +629,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Update bonus records status to PAID
                 bonus_line_items = PayrollLineItem.objects.filter(
                     payroll_record__payroll_run=payroll_run,
-                    line_item_type='BONUS',
+                    line_item_type=f'MONTHLY-BONUS-{payroll_run.pay_period.start_date.strftime('%B')}-{payroll_run.pay_period.end_date.year}',
                     bonus_record__isnull=False
                 ).select_related('bonus_record')
                 
@@ -1111,9 +1111,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 if location_name not in location_wise_deductions:
                     location_wise_deductions[location_name] = {}
                 
-                deduction_line_items = record.line_items.filter(line_item_type='DEDUCTION')
+                deduction_line_items = record.line_items.filter(Q(line_item_type=f'MONTHLY-DEDUCTION-{record.payroll_run.pay_period.start_date.strftime('%B')}-{record.payroll_run.pay_period.end_date.year}')|
+                                                                Q(line_item_type=f'MONTHLY-LOAN-{record.payroll_run.pay_period.start_date.strftime('%B')}-{record.payroll_run.pay_period.end_date.year}')|
+                                                                Q(line_item_type=f'MONTHLY-ADVANCE-{record.payroll_run.pay_period.start_date.strftime('%B')}-{record.payroll_run.pay_period.end_date.year}')|
+                                                                Q(line_item_type=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{record.payroll_run.pay_period.start_date.strftime('%B')}-{record.payroll_run.pay_period.end_date.year}')|
+                                                                Q(line_item_type=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{record.payroll_run.pay_period.start_date.strftime('%B')}-{record.payroll_run.pay_period.end_date.year}'))
                 for item in deduction_line_items:
-                    deduction_type = item.deduction_type.deduction_name if item.deduction_type else item.description
+                    deduction_type = item.line_item_type
                     
                     # Overall totals
                     if deduction_type not in deduction_totals:
