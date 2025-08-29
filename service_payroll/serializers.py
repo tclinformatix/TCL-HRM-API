@@ -1224,6 +1224,7 @@ class TaxBracketSerializer(serializers.ModelSerializer):
         effective_from = data.get('effective_from')
         effective_to = data.get('effective_to')
         company = data.get('company')
+        gender = data.get('gender')
         
         # Validate amount range
         if max_amount and min_amount and max_amount < min_amount:
@@ -1241,7 +1242,8 @@ class TaxBracketSerializer(serializers.ModelSerializer):
         if company:
             queryset = TaxBracket.objects.filter(
                 company=company,
-                is_active=True
+                is_active=True,
+                gender=gender
             )
             
             # Exclude current instance if updating
