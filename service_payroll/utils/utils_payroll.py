@@ -534,7 +534,7 @@ class PayrollUtils:
                     salary_structure_allowances.remove(allowance.allowance_type)
                 total_allowances += amount
                 line_items.append({
-                    'line_item_type': f'MONTHLY-ALLOWANCE-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}',
+                    'line_item_type': f'MONTHLY-ALLOWANCE-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                     'description': allowance.allowance_type.allowance_name,
                     'amount': amount,
                     'allowance_type': allowance.allowance_type,
@@ -545,7 +545,7 @@ class PayrollUtils:
                 amount = allowance.default_amount
                 total_allowances += amount
                 line_items.append({
-                    'line_item_type': f'MONTHLY-ALLOWANCE-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}',
+                    'line_item_type': f'MONTHLY-ALLOWANCE-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                     'description': allowance.allowance_name,
                     'amount': amount,
                     'calculation_type':allowance.calculation_type
@@ -610,7 +610,7 @@ class PayrollUtils:
                     salary_structure_deduction.remove(deduction.deduction_type)
                 total_deduction += amount
                 line_items.append({
-                    'line_item_type': f'MONTHLY-DEDUCTION-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}',
+                    'line_item_type': f'MONTHLY-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                     'description': deduction.deduction_type.deduction_name,
                     'amount': amount,
                     'deduction_type': deduction.deduction_type,
@@ -621,7 +621,7 @@ class PayrollUtils:
                 amount = Decimal(deduction.default_amount)
                 total_deduction += amount
                 line_items.append({
-                    'line_item_type': f'MONTHLY-DEDUCTION-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}',
+                    'line_item_type': f'MONTHLY-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                     'description': deduction.deduction_name,
                     'amount': amount,
                     'calculation_type':deduction.calculation_type
@@ -888,7 +888,7 @@ class PayrollUtils:
                 total_overtime += overtime.total_amount
                 overtime_hours += overtime.hours_worked
                 line_items.append({
-                    'line_item_type': f'MONTHLY-OVERTIME-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}',
+                    'line_item_type': f'MONTHLY-OVERTIME-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                     'description': f"Overtime - {overtime.overtime_date}",
                     'amount': overtime.total_amount,
                     'overtime_record': overtime,
@@ -943,7 +943,7 @@ class PayrollUtils:
             for bonus in bonus_records:
                 total_bonuses += bonus.get_bonus_amount()
                 line_items.append({
-                    'line_item_type': f'MONTHLY-BONUS-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}',
+                    'line_item_type': f'MONTHLY-BONUS-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                     'description': f"Bonus - {bonus.bonus_type.bonus_name}",
                     'amount': bonus.get_bonus_amount(),
                     'bonus_record': bonus
@@ -1004,7 +1004,7 @@ class PayrollUtils:
                 if deduction_amount > 0:
                     loan_deductions += deduction_amount
                     line_items.append({
-                        'line_item_type': f'MONTHLY-LOAN-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}',
+                        'line_item_type': f'MONTHLY-LOAN-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                         'description': f"Loan Repayment",
                         'amount': deduction_amount,
                         'loan': loan
@@ -1175,7 +1175,7 @@ class PayrollUtils:
                 if deduction_amount > 0:
                     advance_deductions += deduction_amount
                     line_items.append({
-                        'line_item_type': f'MONTHLY-ADVANCE-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}',
+                        'line_item_type': f'MONTHLY-ADVANCE-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                         'description': f"Advance Recovery",
                         'amount': deduction_amount,
                         'advance': advance

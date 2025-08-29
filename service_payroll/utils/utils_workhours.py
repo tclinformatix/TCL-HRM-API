@@ -58,7 +58,7 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
     salary_deducted_for_absent_days = Decimal(salary_per_day_this_month * absent_days).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) if absent_days > 0 else 0
     if salary_deducted_for_absent_days > 0:
         line_items.append({
-            'line_item_type': f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{payroll_run.pay_period.start_date.strftime('%B')}-{payroll_run.pay_period.end_date.year}',
+            'line_item_type': f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
             'description': 'Salary Deduction for Absent Days',
             'amount': salary_deducted_for_absent_days,
             'calculation_type': 'ABSENT_DAYS',
@@ -81,7 +81,7 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
                 total_late_penalty = Decimal(penalty_per_day * penalty_days).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
                 line_items.append({
-                    'line_item_type': f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{payroll_run.pay_period.start_date.strftime('%B')}-{payroll_run.pay_period.end_date.year}',
+                    'line_item_type': f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
                     'description': f'Salary Deduction for Late Days',
                     'amount': total_late_penalty,
                     'calculation_type': 'LATE_PENALTY',

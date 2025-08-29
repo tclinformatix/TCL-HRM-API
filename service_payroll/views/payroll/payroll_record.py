@@ -522,8 +522,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             removed_deductions = PayrollLineItem.objects.filter(
                 payroll_record=payroll_record
             ).filter(
-                Q(line_item_type=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}') |
-                Q(line_item_type=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{pay_period.start_date.strftime('%B')}-{pay_period.end_date.year}')
+                Q(line_item_type=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}') |
+                Q(line_item_type=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}')
             )
             
             # Calculate total removed deductions
