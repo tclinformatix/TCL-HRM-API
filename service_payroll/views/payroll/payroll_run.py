@@ -525,15 +525,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
 
             with transaction.atomic():
+                #creating payroll approval signatory layers
+                signatory_layers = PayrollSignatoryLayer.objects.filter(company=payroll_run.company).order_by('signatory_layer')
+                if not signatory_layers.exists():
+                    return Response({'error':"No payroll signatory records found."},status=status.HTTP_400_BAD_REQUEST)
                 # Update payroll run status
                 payroll_run.status = 'FINALIZED'
                 payroll_run.finalized_at = timezone.now()
                 payroll_run.save()
-
-                #logic for creating signatory layer requests
-
-                #creating payroll approval signatory layers
-                signatory_layers = PayrollSignatoryLayer.objects.filter(company=payroll_run.company).order_by('signatory_layer')
                 for layer in signatory_layers:
                     payroll, created = PayrollSignatoryApprovalLayer.objects.get_or_create(
                         payroll_run=payroll_run,
