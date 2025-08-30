@@ -390,7 +390,7 @@ class PayrollUtils:
                     skip_recalculate=True
                 )
 
-                payroll_record.save(skip_recalculate=True)
+                PayrollRecord.objects.bulk_create([payroll_record])
 
                 PayrollLineItem.objects.bulk_create([
                     PayrollLineItem(
