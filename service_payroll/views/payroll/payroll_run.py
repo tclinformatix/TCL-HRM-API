@@ -384,6 +384,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 calculation_data_list = []
 
+                i = 0
                 # Calculate payroll for each employee
                 for employee in employees:
                     payroll_settings = PayrollSettings.objects.get(company=employee.employee_company)
@@ -412,6 +413,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                                 f"Failed to calculate payroll for employee {employee.employee_id}: No active salary structure"
                             )
                             errors.append(f"No salary Structure for employee : {employee.employee_id}")
+                        i += 1
+
+                        if i == 20:
+                            break
                     except Exception as e:
                         calculation_summary['calculation_errors'].append(
                             f"Error calculating payroll for employee {employee.employee_id}: {str(e)}"
@@ -1102,33 +1107,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             total_overtime_amount = sum(row['Total Overtime Amount'] for row in export_data)
             total_net_salary = sum(row['Net Salary'] for row in export_data)
 
-            # deduction_totals = {}
-            # location_wise_deductions = {}
-
-            # for record in payroll_records:
-            #     location_name = record.employee.employee_working_location.name if record.employee.employee_working_location else 'Unknown'
-                
-            #     if location_name not in location_wise_deductions:
-            #         location_wise_deductions[location_name] = {}
-                
-            #     deduction_line_items = record.line_items.filter(Q(line_item_type=f'MONTHLY-DEDUCTION-{record.payroll_run.pay_period.start_date.strftime("%B")}-{record.payroll_run.pay_period.end_date.year}')|
-            #                                                     Q(line_item_type=f'MONTHLY-LOAN-{record.payroll_run.pay_period.start_date.strftime("%B")}-{record.payroll_run.pay_period.end_date.year}')|
-            #                                                     Q(line_item_type=f'MONTHLY-ADVANCE-{record.payroll_run.pay_period.start_date.strftime("%B")}-{record.payroll_run.pay_period.end_date.year}')|
-            #                                                     Q(line_item_type=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{record.payroll_run.pay_period.start_date.strftime("%B")}-{record.payroll_run.pay_period.end_date.year}')|
-            #                                                     Q(line_item_type=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{record.payroll_run.pay_period.start_date.strftime("%B")}-{record.payroll_run.pay_period.end_date.year}'))
-            #     for item in deduction_line_items:
-            #         deduction_type = item.deduction_type.deduction_name if item.deduction_type else item.description
-                    
-            #         # Overall totals
-            #         if deduction_type not in deduction_totals:
-            #             deduction_totals[deduction_type] = Decimal('0')
-            #         deduction_totals[deduction_type] += Decimal(item.amount)
-                    
-            #         # Location-wise totals
-            #         if deduction_type not in location_wise_deductions[location_name]:
-            #             location_wise_deductions[location_name][deduction_type] = Decimal('0')
-            #         location_wise_deductions[location_name][deduction_type] += Decimal(item.amount)
-
             deduction_totals = {}
             location_wise_deductions = {}
 
@@ -1138,30 +1116,23 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 if location_name not in location_wise_deductions:
                     location_wise_deductions[location_name] = {}
                 
-                # Use the stored deduction_categories from PayrollRecord
-                if record.deduction_categories:
-                    for category_name, amount in record.deduction_categories.items():
-                        # Overall totals
-                        if category_name not in deduction_totals:
-                            deduction_totals[category_name] = Decimal('0')
-                        deduction_totals[category_name] += Decimal(str(amount))
-                        
-                        # Location-wise totals
-                        if category_name not in location_wise_deductions[location_name]:
-                            location_wise_deductions[location_name][category_name] = Decimal('0')
-                        location_wise_deductions[location_name][category_name] += Decimal(str(amount))
-                
-                # Add tax deductions if not already in categories
-                # if record.tax_deductions > 0:
-                #     tax_category = "Income Tax"
-                #     if tax_category not in record.deduction_categories:
-                #         if tax_category not in deduction_totals:
-                #             deduction_totals[tax_category] = Decimal('0')
-                #         deduction_totals[tax_category] += Decimal(record.tax_deductions)
-                        
-                #         if tax_category not in location_wise_deductions[location_name]:
-                #             location_wise_deductions[location_name][tax_category] = Decimal('0')
-                #         location_wise_deductions[location_name][tax_category] += Decimal(record.tax_deductions)
+                deduction_line_items = record.line_items.filter(Q(line_item_type=f'MONTHLY-DEDUCTION-{record.payroll_run.pay_period.start_date.strftime("%B")}-{record.payroll_run.pay_period.end_date.year}')|
+                                                                Q(line_item_type=f'MONTHLY-LOAN-{record.payroll_run.pay_period.start_date.strftime("%B")}-{record.payroll_run.pay_period.end_date.year}')|
+                                                                Q(line_item_type=f'MONTHLY-ADVANCE-{record.payroll_run.pay_period.start_date.strftime("%B")}-{record.payroll_run.pay_period.end_date.year}')|
+                                                                Q(line_item_type=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{record.payroll_run.pay_period.start_date.strftime("%B")}-{record.payroll_run.pay_period.end_date.year}')|
+                                                                Q(line_item_type=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{record.payroll_run.pay_period.start_date.strftime("%B")}-{record.payroll_run.pay_period.end_date.year}'))
+                for item in deduction_line_items:
+                    deduction_type = item.deduction_type.deduction_name if item.deduction_type else item.description
+                    
+                    # Overall totals
+                    if deduction_type not in deduction_totals:
+                        deduction_totals[deduction_type] = Decimal('0')
+                    deduction_totals[deduction_type] += Decimal(item.amount)
+                    
+                    # Location-wise totals
+                    if deduction_type not in location_wise_deductions[location_name]:
+                        location_wise_deductions[location_name][deduction_type] = Decimal('0')
+                    location_wise_deductions[location_name][deduction_type] += Decimal(item.amount)
 
             totals_data = {
                 'total_employees': total_employees,

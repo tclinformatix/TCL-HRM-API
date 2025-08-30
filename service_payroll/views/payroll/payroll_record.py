@@ -541,7 +541,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             # Create new line items for attendance deductions
             new_line_items = monthly_salary_data['line_items']['line_items']
             total_new_deductions = monthly_salary_data['line_items']['total_salary_deduction_due_to_late_and_absent']
-            
             # Create new PayrollLineItem records (exclude calculation_type)
             for item_data in new_line_items:
                 # Remove calculation_type from item_data before creating

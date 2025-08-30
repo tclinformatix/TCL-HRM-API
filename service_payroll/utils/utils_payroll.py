@@ -359,13 +359,6 @@ class PayrollUtils:
                                 tax_data['line_items'] + loan_data['line_items'] + 
                                 advance_data['line_items'])
                 
-                deduction_categories = {}
-                for item in all_line_items:
-                    if item.get('category_name') and item.get('category_amount'):
-                        category = item['category_name']
-                        amount = float(item['category_amount'])
-                        deduction_categories[category] = deduction_categories.get(category, 0) + amount
-                
                 # Create payroll record
                 payroll_record = PayrollRecord.objects.create(
                     payroll_run=payroll_run,
@@ -379,7 +372,6 @@ class PayrollUtils:
                     total_deductions=total_deductions,
                     tax_deductions=Decimal(tax_data['monthly_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     remaining_amount_after_company_tax_policy = Decimal(tax_data['monthly_remaining_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                    deduction_categories=deduction_categories,
                     loan_deductions=Decimal(loan_data['loan_deductions']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     advance_deductions=Decimal(advance_data['advance_deductions']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     net_salary=max(0,net_salary.quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
@@ -395,7 +387,7 @@ class PayrollUtils:
                 PayrollLineItem.objects.bulk_create([
                     PayrollLineItem(
                         payroll_record=payroll_record,
-                        **{k: v for k, v in item_data.items() if k not in ['calculation_type', 'overtime_paid', 'category_name', 'category_amount']}
+                        **{k: v for k, v in item_data.items() if k not in ['calculation_type', 'overtime_paid']}
                     )
                     for item_data in all_line_items
                 ])
@@ -622,8 +614,6 @@ class PayrollUtils:
                     'line_item_type': f'MONTHLY-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                     'description': deduction.deduction_type.deduction_name,
                     'amount': amount,
-                    'category_name': deduction.deduction_type.deduction_name,
-                    'category_amount': amount,
                     'deduction_type': deduction.deduction_type,
                     'calculation_type':deduction.deduction_type.calculation_type
                 })
@@ -635,8 +625,6 @@ class PayrollUtils:
                     'line_item_type': f'MONTHLY-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                     'description': deduction.deduction_name,
                     'amount': amount,
-                    'category_name': deduction.deduction_name,
-                    'category_amount': amount,
                     'calculation_type':deduction.calculation_type
                 })
 
@@ -1019,8 +1007,6 @@ class PayrollUtils:
                     line_items.append({
                         'line_item_type': f'MONTHLY-LOAN-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                         'description': f"Loan Repayment",
-                        'category_name': 'Loan Repayments',
-                        'category_amount': deduction_amount,
                         'amount': deduction_amount,
                         'loan': loan
                     })
@@ -1193,8 +1179,6 @@ class PayrollUtils:
                         'line_item_type': f'MONTHLY-ADVANCE-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                         'description': f"Advance Recovery",
                         'amount': deduction_amount,
-                        'category_name': 'Advance Recoveries',
-                        'category_amount': deduction_amount,
                         'advance': advance
                     })
                     
