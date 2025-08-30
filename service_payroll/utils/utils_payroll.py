@@ -156,6 +156,7 @@ class PayrollUtils:
                     ground_truth_salary = Decimal(salary_structure.salary_amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
                     print(f"monthly salary: {monthly_salary}, ground truth salary (expected salary in every month for the hour rate based on standard working hours): {ground_truth_salary}")
                     print()
+                    total_salary_deduction_due_to_late_and_absent = ground_truth_salary - monthly_salary 
                 else:
                     #base salary equals monthly salary here otherwise
                     ground_truth_salary = Decimal(base_salary).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
@@ -183,6 +184,8 @@ class PayrollUtils:
                 print(f"fiscal year: {fiscal_start_year}-{fiscal_end_year}")
                 print(f"fiscal months: {months_in_fiscal_year}")
                 print()
+
+                monthly_salary = base_salary
 
                 print("monthly_salary")
                 print(monthly_salary)
@@ -308,7 +311,7 @@ class PayrollUtils:
                 employee_calc_data['advance_details'] = advance_data['line_items']
 
                 # Calculate total deductions
-                total_deductions = Decimal(deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions']).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                total_deductions = Decimal(deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions'] + total_salary_deduction_due_to_late_and_absent).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
                 print("total deductions")
                 print(total_deductions)
@@ -329,7 +332,7 @@ class PayrollUtils:
                     print(annual_salary)
                     print()
                     tax_data = PayrollUtils._calculate_tax(annual_salary=annual_salary,company=payroll_run.company,employee=employee,
-                                                        monthly_salary=net_salary,payroll_run=payroll_run,taxable=True,fiscal_start_year=fiscal_start_year,
+                                                        monthly_salary=monthly_salary,payroll_run=payroll_run,taxable=True,fiscal_start_year=fiscal_start_year,
                                                         fiscal_end_year=fiscal_end_year,months_in_fiscal_year=months_in_fiscal_year,annual=True)
                     print("tax_data")
                     print(tax_data)
