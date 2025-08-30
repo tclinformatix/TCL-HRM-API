@@ -990,8 +990,8 @@ class PayrollRecord(models.Model):
         self.calculate_net_salary()
     
     def save(self, *args, **kwargs):
-        """Override save to recalculate totals"""
-        self.recalculate_totals()
+        if not kwargs.pop('skip_recalculate', False):
+            self.recalculate_totals()
         super().save(*args, **kwargs)
     
     def __str__(self):
