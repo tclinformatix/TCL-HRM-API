@@ -940,8 +940,7 @@ class PayrollRecord(models.Model):
     tax_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
     loan_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
     advance_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
-    deduction_categories = models.JSONField(default=dict,null=True)
-
+    
     net_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
     remaining_amount_after_company_tax_policy = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     
@@ -982,7 +981,7 @@ class PayrollRecord(models.Model):
     
     def calculate_net_salary(self):
         """Calculate net salary after deductions"""
-        self.net_salary = max(0,Decimal(self.gross_salary - self.total_deductions - self.tax_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+        self.net_salary = max(0,Decimal(self.gross_salary - self.total_deductions - self.tax_deductions + self.remaining_amount_after_company_tax_policy ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
     
     def recalculate_totals(self):
         """Recalculate gross and net salary"""

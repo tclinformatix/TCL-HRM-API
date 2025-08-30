@@ -61,8 +61,6 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
             'line_item_type': f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
             'description': 'Salary Deduction for Absent Days',
             'amount': salary_deducted_for_absent_days,
-            'category_name': 'Monthly Absent',
-            'category_amount': salary_deducted_for_absent_days,
             'calculation_type': 'ABSENT_DAYS',
             'explanation': f'Employee was absent for {absent_days} days out of {total_working_days_in_the_current_month} working days',
             'formula': f'{salary_per_day_this_month:.2f} (daily salary) × {absent_days} (absent days) = {salary_deducted_for_absent_days:.2f}'
@@ -87,8 +85,6 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
                     'description': f'Salary Deduction for Late Days',
                     'amount': total_late_penalty,
                     'calculation_type': 'LATE_PENALTY',
-                    'category_name': 'Monthly Late',
-                    'category_amount': total_late_penalty,
                     'explanation': f'Late Days: {late_days} | Threshold: {payroll_settings.late_days_threshold} | Penalty Days: {penalty_days} | Rate: {payroll_settings.late_penalty_percentage}% | Amount: {payroll_settings.late_days_amount}x daily salary',
                     'formula': f'{salary_per_day_this_month:.2f} × {payroll_settings.late_days_amount} × {payroll_settings.late_penalty_percentage}% × {penalty_days} = {total_late_penalty:.2f}'
                 })
