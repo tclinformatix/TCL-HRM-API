@@ -389,6 +389,8 @@ class PayrollUtils:
                     overtime_hours=overtime_data['overtime_hours']
                 )
 
+                payroll_record.save(skip_recalculate=True)
+
                 PayrollRecord.objects.bulk_create([payroll_record])
 
                 PayrollLineItem.objects.bulk_create([
