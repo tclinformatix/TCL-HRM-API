@@ -308,7 +308,7 @@ class PayrollUtils:
                 employee_calc_data['advance_details'] = advance_data['line_items']
 
                 # Calculate total deductions
-                total_deductions = Decimal(deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions']  + total_salary_deduction_due_to_late_and_absent ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                total_deductions = Decimal(deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions']).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
                 print("total deductions")
                 print(total_deductions)
