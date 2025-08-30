@@ -940,6 +940,7 @@ class PayrollRecord(models.Model):
     tax_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
     loan_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
     advance_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
+    attendance_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     
     net_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
     remaining_amount_after_company_tax_policy = models.DecimalField(max_digits=15, decimal_places=2, default=0)

@@ -191,8 +191,6 @@ class PayrollUtils:
                 print(annual_salary)
                 print()
 
-                #DELETE THIS LATER
-                monthly_salary = base_salary
 
                 employee_calc_data.update({
                 'annual_salary': annual_salary,
@@ -310,8 +308,7 @@ class PayrollUtils:
                 employee_calc_data['advance_details'] = advance_data['line_items']
 
                 # Calculate total deductions
-                #ADJUST THISSS
-                total_deductions = Decimal(deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions']  ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #+ total_salary_deduction_due_to_late_and_absent
+                total_deductions = Decimal(deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions']  + total_salary_deduction_due_to_late_and_absent ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
                 print("total deductions")
                 print(total_deductions)
@@ -377,6 +374,7 @@ class PayrollUtils:
                     tax_deductions=Decimal(tax_data['monthly_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     remaining_amount_after_company_tax_policy = Decimal(tax_data['monthly_remaining_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     loan_deductions=Decimal(loan_data['loan_deductions']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
+                    attendance_deductions = Decimal(total_salary_deduction_due_to_late_and_absent).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     advance_deductions=Decimal(advance_data['advance_deductions']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     net_salary=max(0,net_salary.quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
                     total_days_in_the_month = working_data['total_days_in_the_month'],
