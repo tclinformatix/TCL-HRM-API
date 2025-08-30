@@ -3124,7 +3124,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         # Formula: Gross - Sum of all deductions - Tax
                         deduction_start_row = gross_row_num + 1
                         deduction_end_row = start_row - 1
-                        formula = f'={col_letter}{gross_row_num}-SUM({col_letter}{deduction_start_row}:{col_letter}{deduction_end_row})'
+                        formula = f'=MAX(0,{col_letter}{gross_row_num}-SUM({col_letter}{deduction_start_row}:{col_letter}{deduction_end_row}))'
                         worksheet[f'{col_letter}{start_row}'] = formula
                         worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
                         worksheet[f'{col_letter}{start_row}'].font = Font(bold=True)
@@ -3172,9 +3172,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         col_letter = get_column_letter(col_start + i)
                         # Formula: Sum of all payment methods for this location
                         if i < len(locations) - 1:  # Not the total column
-                            formula = f'=SUM({col_letter}{payment_start_row}:{col_letter}{start_row-1})'
+                            formula = f'=MAX(0,SUM({col_letter}{payment_start_row}:{col_letter}{start_row-1}))'
                         else:  # Total column
-                            formula = f'=SUM({col_letter}{payment_start_row}:{col_letter}{start_row-1})'
+                            formula = f'=MAX(0,SUM({col_letter}{payment_start_row}:{col_letter}{start_row-1}))'
                         worksheet[f'{col_letter}{start_row}'] = formula
                         worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
                         worksheet[f'{col_letter}{start_row}'].font = Font(bold=True)
