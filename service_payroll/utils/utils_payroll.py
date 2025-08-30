@@ -349,7 +349,6 @@ class PayrollUtils:
                     employee_calc_data['tax_details'] = []
 
                     print("Tax calculation is disabled from payroll settings, so no tax data")
-                    print(overtime_data)
                     print()
 
                 print("net_salary after tax deduction for the month")
