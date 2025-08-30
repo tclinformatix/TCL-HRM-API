@@ -365,7 +365,7 @@ class PayrollUtils:
                                 advance_data['line_items'])
                 
                 # Create payroll record
-                payroll_record = PayrollRecord.objects.create(
+                payroll_record = PayrollRecord(
                     payroll_run=payroll_run,
                     employee=employee,
                     base_salary=Decimal(max(0,monthly_salary)).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
@@ -389,6 +389,8 @@ class PayrollUtils:
                     overtime_hours=overtime_data['overtime_hours'],
                     skip_recalculate=True
                 )
+
+                payroll_record.save(skip_recalculate=True)
 
                 PayrollLineItem.objects.bulk_create([
                     PayrollLineItem(
