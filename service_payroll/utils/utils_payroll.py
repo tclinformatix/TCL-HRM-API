@@ -191,6 +191,9 @@ class PayrollUtils:
                 print(annual_salary)
                 print()
 
+                #DELETE THIS LATER
+                monthly_salary = base_salary
+
                 employee_calc_data.update({
                 'annual_salary': annual_salary,
                 'fiscal_start_year': fiscal_start_year,
@@ -307,7 +310,8 @@ class PayrollUtils:
                 employee_calc_data['advance_details'] = advance_data['line_items']
 
                 # Calculate total deductions
-                total_deductions = Decimal(deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions'] + total_salary_deduction_due_to_late_and_absent ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                #ADJUST THISSS
+                total_deductions = Decimal(deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions']  ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #+ total_salary_deduction_due_to_late_and_absent
 
                 print("total deductions")
                 print(total_deductions)
