@@ -185,7 +185,7 @@ class PayrollUtils:
                 print(f"fiscal months: {months_in_fiscal_year}")
                 print()
 
-                monthly_salary = base_salary
+                monthly_salary = ground_truth_salary
 
                 print("monthly_salary")
                 print(monthly_salary)
@@ -262,7 +262,7 @@ class PayrollUtils:
                 employee_calc_data['bonus_details'] = bonus_data['line_items']
 
                 # Calculate gross salary
-                monthly_gross_salary = (monthly_salary + allowance_data['total_allowances'] + bonus_data['total_bonuses'])
+                monthly_gross_salary += (monthly_salary + allowance_data['total_allowances'] + bonus_data['total_bonuses'])
                 
                 print("monthly_gross_salary")
                 print(monthly_gross_salary)
@@ -271,7 +271,7 @@ class PayrollUtils:
                 employee_calc_data['gross_salary'] = monthly_gross_salary
 
                 # Calculate deductions
-                deduction_data = PayrollUtils._calculate_deductions(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_gross_salary,
+                deduction_data = PayrollUtils._calculate_deductions(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_salary,
                                                             company=payroll_run.company,pay_period=payroll_run.pay_period,
                                                             fiscal_year_start=fiscal_start_year,fiscal_year_end=fiscal_end_year,
                                                             months_in_fiscal_year=months_in_fiscal_year,annual=False)
@@ -368,7 +368,7 @@ class PayrollUtils:
                     payroll_run=payroll_run,
                     employee=employee,
                     base_salary=max(0,base_salary),
-                    salary_for_this_month = max(0,monthly_salary),
+                    salary_for_this_month = max(0,net_salary),
                     total_allowances=Decimal(allowance_data['total_allowances']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     total_overtime=Decimal(overtime_data['total_overtime']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     total_bonuses=Decimal(bonus_data['total_bonuses']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
