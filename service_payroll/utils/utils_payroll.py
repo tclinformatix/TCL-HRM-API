@@ -368,7 +368,7 @@ class PayrollUtils:
                 payroll_record = PayrollRecord.objects.create(
                     payroll_run=payroll_run,
                     employee=employee,
-                    base_salary=Decimal(max(0,base_salary)).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
+                    base_salary=Decimal(max(0,monthly_salary)).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     salary_for_this_month = Decimal(max(0,net_salary)).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     total_allowances=Decimal(allowance_data['total_allowances']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     total_overtime=Decimal(overtime_data['total_overtime']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
