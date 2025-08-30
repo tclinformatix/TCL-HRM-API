@@ -139,8 +139,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee_company=company,
                 employee_status='Active'
             ).filter(
-                models.Q(salary_assignments__is_active=True) |
-                models.Q(salary_assignments__effective_to__lt=timezone.now().date())
+                Q(salary_assignments__is_active=True) |
+                Q(salary_assignments__effective_to__lt=timezone.now().date())
             ).distinct().select_related('employee_department', 'employee_designation','employee_working_location') 
             
             company_employees_without_salary_structure = all_company_employees.exclude(
