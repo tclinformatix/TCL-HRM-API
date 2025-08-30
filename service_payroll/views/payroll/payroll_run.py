@@ -3023,7 +3023,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             bank_name = row.get('Bank Name', 'Unknown Bank')
                             
                             # Determine payment method key
-                            if payment_method == 'CASH' or bank_name == 'Cash':
+                            if payment_method == 'CASH' or bank_name in ['Not Available', '-', '', 'Cash']:
                                 key = 'Cash'
                             else:
                                 key = bank_name
@@ -3235,7 +3235,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         bank_name = row.get('Bank Name', 'Unknown Bank')
                         
                         # Determine payment method key
-                        if payment_method == 'CASH' or bank_name == 'Cash':
+                        if payment_method == 'CASH' or bank_name in ['Not Available', '-', '', 'Cash']:
                             key = 'Cash'
                         else:
                             key = bank_name
@@ -3572,7 +3572,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     bank_name = row.get('Bank Name', 'Unknown Bank')
                     
                     # Determine payment method key
-                    if payment_method == 'CASH' or bank_name == 'Cash':
+                    if payment_method == 'CASH' or bank_name in ['Not Available', '-', '', 'Cash']:
                         key = 'Cash'
                     else:
                         key = bank_name
