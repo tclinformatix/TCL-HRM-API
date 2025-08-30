@@ -339,8 +339,8 @@ class PayrollUtils:
                     print()
                     
                     net_salary = net_salary - tax_data['monthly_tax']
-                    # net_salary = net_salary + tax_data['monthly_remaining_tax']
-                    # monthly_gross_salary = monthly_gross_salary + tax_data['monthly_remaining_tax']
+                    net_salary = net_salary + tax_data['monthly_remaining_tax']
+                    monthly_gross_salary = monthly_gross_salary + tax_data['monthly_remaining_tax']
                     employee_calc_data['tax_deductions'] = tax_data['monthly_tax']
                     employee_calc_data['tax_details'] = tax_data['line_items']
                 else:
