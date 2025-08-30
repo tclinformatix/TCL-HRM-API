@@ -3032,7 +3032,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             gross = Decimal(str(row.get('Gross Salary', 0)))
                             deductions = Decimal(str(row.get('Total Deductions (without Tax)', 0)))
                             tax = Decimal(str(row.get('Tax Deductions', 0)))
-                            net_calculated = gross - deductions - tax
+                            net_calculated = max(0,gross - deductions - tax)
                             
                             payment_breakdown[key] = payment_breakdown.get(key, Decimal('0')) + net_calculated
                         
@@ -3159,7 +3159,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
                         
                         # Total formula for this payment method
-                        total_formula = f'=SUM({get_column_letter(col_start)}{start_row}:{get_column_letter(col_start + len(locations) - 2)}{start_row})'
+                        total_formula = f'=MAX(0,SUM({get_column_letter(col_start)}{start_row}:{get_column_letter(col_start + len(locations) - 2)}{start_row}))'
                         worksheet[f'{total_col_letter}{start_row}'] = total_formula
                         worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
                         start_row += 1
@@ -3244,7 +3244,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         gross = row.get('Gross Salary', 0)
                         deductions = row.get('Total Deductions (without Tax)', 0)
                         tax = row.get('Tax Deductions', 0)
-                        net = gross - deductions - tax
+                        net = max(0,gross - deductions - tax)
                         
                         payment_method_totals[key] = payment_method_totals.get(key, 0) + net
                     
