@@ -3032,7 +3032,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             gross = Decimal(str(row.get('Gross Salary', 0)))
                             deductions = Decimal(str(row.get('Total Deductions (without Tax)', 0)))
                             tax = Decimal(str(row.get('Tax Deductions', 0)))
-                            net_calculated = max(Decimal('0'), gross - deductions - tax)
+                            net_calculated = gross - deductions - tax
                             
                             payment_breakdown[key] = payment_breakdown.get(key, Decimal('0')) + net_calculated
                         
@@ -3226,7 +3226,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     }
                     
                     # Calculate net salary using formula approach
-                    calculated_net_total = max(0, location_totals['total_gross_salary'] - location_totals['total_deductions_without_tax'] - location_totals['total_tax_deductions']) 
+                    calculated_net_total = location_totals['total_gross_salary'] - location_totals['total_deductions_without_tax'] - location_totals['total_tax_deductions']
+                    
                     # Payment method totals calculated from net salary
                     payment_method_totals = {}
                     for row in location_data:
@@ -3243,7 +3244,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         gross = row.get('Gross Salary', 0)
                         deductions = row.get('Total Deductions (without Tax)', 0)
                         tax = row.get('Tax Deductions', 0)
-                        net = max(0, gross - deductions - tax)
+                        net = gross - deductions - tax
                         
                         payment_method_totals[key] = payment_method_totals.get(key, 0) + net
                     
@@ -3645,7 +3646,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 gross = location_breakdown[location]['gross_salary']
                 deductions = sum(location_deduction_breakdown[location].get(dt, Decimal('0')) for dt in all_deduction_types)
                 tax = location_breakdown[location]['tax_deduction']
-                payable = max(Decimal('0'), gross - deductions - tax)
+                payable = gross - deductions - tax
                 payable_row.append(f"{payable:,.0f}")
                 total_payable += payable
             payable_row.append(f"{total_payable:,.0f}")
