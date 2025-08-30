@@ -595,7 +595,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         # Calculate overtime
                         overtime_hours = max(0, work_hours - standard_hours)
 
-                    attendance_status = emp_data.get('status')
+                    attendance_status = emp_data.get('status','present')
                     if attendance_status == 'absent':
                         check_in_time = None
                         check_out_time = None
@@ -633,7 +633,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         date=target_date,
                         check_in_time=check_in_time,
                         check_out_time=check_out_time,
-                        status=emp_data.get('status', 'present'),
+                        status=attendance_status,
                         check_in_method='manual',
                         check_out_method='manual',
                         check_in_location=emp_data.get('check_in_location', 'Manual Entry'),
