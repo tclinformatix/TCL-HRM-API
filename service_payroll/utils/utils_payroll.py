@@ -339,8 +339,8 @@ class PayrollUtils:
                     print()
                     
                     net_salary = net_salary - tax_data['monthly_tax']
-                    net_salary = net_salary + tax_data['monthly_remaining_tax']
-                    monthly_gross_salary = monthly_gross_salary + tax_data['monthly_remaining_tax']
+                    # net_salary = net_salary + tax_data['monthly_remaining_tax']
+                    # monthly_gross_salary = monthly_gross_salary + tax_data['monthly_remaining_tax']
                     employee_calc_data['tax_deductions'] = tax_data['monthly_tax']
                     employee_calc_data['tax_details'] = tax_data['line_items']
                 else:
@@ -349,7 +349,6 @@ class PayrollUtils:
                     employee_calc_data['tax_details'] = []
 
                     print("Tax calculation is disabled from payroll settings, so no tax data")
-                    print(overtime_data)
                     print()
 
                 print("net_salary after tax deduction for the month")
@@ -389,7 +388,7 @@ class PayrollUtils:
                     overtime_hours=overtime_data['overtime_hours']
                 )
 
-                PayrollRecord.objects.bulk_create([payroll_record])
+                payroll_record.save(skip_recalculate=True)
 
                 PayrollLineItem.objects.bulk_create([
                     PayrollLineItem(
