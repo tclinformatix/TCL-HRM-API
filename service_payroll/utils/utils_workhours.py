@@ -93,14 +93,15 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
 
     total_penalty = Decimal(salary_deducted_for_absent_days + total_late_penalty).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
     
-    line_items.append({
-            'line_item_type': f'MONTHLY-ATTENDANCE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-            'description': f'Attendance Deduction',
-            'amount': total_penalty,
-            'calculation_type': 'ATTENDANCE PENALTY',
-            'explanation': f'Penalty due to Absent days + Penalty due to late days',
-            'formula': f'{salary_deducted_for_absent_days:.2f} + {total_late_penalty:.2f} = {total_penalty:.2f}'
-        })
+    if total_penalty > Decimal('0.00'):
+        line_items.append({
+                'line_item_type': f'MONTHLY-ATTENDANCE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                'description': f'Attendance Deduction',
+                'amount': total_penalty,
+                'calculation_type': 'ATTENDANCE PENALTY',
+                'explanation': f'Penalty due to Absent days + Penalty due to late days',
+                'formula': f'{salary_deducted_for_absent_days:.2f} + {total_late_penalty:.2f} = {total_penalty:.2f}'
+            })
 
     return {
         'salary_for_the_month': salary_for_the_month,
