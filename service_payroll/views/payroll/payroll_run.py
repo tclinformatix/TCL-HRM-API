@@ -1080,7 +1080,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Tax Deductions': float(record.tax_deductions or 0),
                     'Loan Deductions': float(record.loan_deductions or 0),
                     'Advance Deductions': float(record.advance_deductions or 0),
-                    'Net Salary': float(record.net_salary or 0),
+                    'Net Salary': max(0,float(record.net_salary or 0)),
                     'Total Days in Month': total_days_in_month,
                     'Total Working Days': total_working_days,
                     'Days Worked': days_worked,
