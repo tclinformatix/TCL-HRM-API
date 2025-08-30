@@ -134,12 +134,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee_status='Active'
             ).select_related('employee_department', 'employee_designation','employee_working_location')  
             
-            # Include employees with active OR expired salary structures
+            # Include employees with active
             company_employees_with_salary_structure = EmployeeBasicInformation.objects.filter(
                 employee_company=company,
                 employee_status='Active'
             ).filter(
                 Q(salary_assignments__is_active=True) |
+                Q(salary_assignments__effective_from__lt=timezone.now().date()) |
                 Q(salary_assignments__effective_to__lt=timezone.now().date())
             ).distinct().select_related('employee_department', 'employee_designation','employee_working_location') 
             
