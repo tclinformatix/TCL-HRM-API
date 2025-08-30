@@ -89,7 +89,7 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
                     'formula': f'{salary_per_day_this_month:.2f} × {payroll_settings.late_days_amount} × {payroll_settings.late_penalty_percentage}% × {penalty_days} = {total_late_penalty:.2f}'
                 })
 
-    salary_for_the_month = Decimal(employee_salary - salary_deducted_for_absent_days - total_late_penalty).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+    salary_for_the_month = max(0,Decimal(employee_salary - salary_deducted_for_absent_days - total_late_penalty).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
     total_penalty = Decimal(salary_deducted_for_absent_days + total_late_penalty).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
     
