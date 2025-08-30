@@ -386,8 +386,7 @@ class PayrollUtils:
                     days_worked=working_data['days_worked'],
                     days_absent=working_data['days_absent'],
                     days_on_leave=working_data['days_on_leave'],
-                    overtime_hours=overtime_data['overtime_hours'],
-                    skip_recalculate=True
+                    overtime_hours=overtime_data['overtime_hours']
                 )
 
                 PayrollRecord.objects.bulk_create([payroll_record])
