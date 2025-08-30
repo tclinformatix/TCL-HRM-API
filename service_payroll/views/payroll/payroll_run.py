@@ -134,10 +134,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee_status='Active'
             ).select_related('employee_department', 'employee_designation','employee_working_location')  
             
+            # Include employees with active OR expired salary structures
             company_employees_with_salary_structure = EmployeeBasicInformation.objects.filter(
                 employee_company=company,
-                employee_status='Active',
-                salary_assignments__is_active=True 
+                employee_status='Active'
+            ).filter(
+                models.Q(salary_assignments__is_active=True) |
+                models.Q(salary_assignments__effective_to__lt=timezone.now().date())
             ).distinct().select_related('employee_department', 'employee_designation','employee_working_location') 
             
             company_employees_without_salary_structure = all_company_employees.exclude(
@@ -384,7 +387,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 calculation_data_list = []
 
-                i = 0
                 # Calculate payroll for each employee
                 for employee in employees:
                     payroll_settings = PayrollSettings.objects.get(company=employee.employee_company)
@@ -413,10 +415,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                                 f"Failed to calculate payroll for employee {employee.employee_id}: No active salary structure"
                             )
                             errors.append(f"No salary Structure for employee : {employee.employee_id}")
-                        i += 1
-
-                        if i == 20:
-                            break
                     except Exception as e:
                         calculation_summary['calculation_errors'].append(
                             f"Error calculating payroll for employee {employee.employee_id}: {str(e)}"
