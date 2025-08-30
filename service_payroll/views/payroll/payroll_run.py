@@ -3023,7 +3023,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             bank_name = row.get('Bank Name', 'Unknown Bank')
                             
                             # Determine payment method key
-                            if payment_method == 'CASH' or bank_name in ['Not Available', '-', '', 'Cash']:
+                            if payment_method == 'CASH':
                                 key = 'Cash'
                             else:
                                 key = bank_name
@@ -3226,7 +3226,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     }
                     
                     # Calculate net salary using formula approach
-                    calculated_net_total = location_totals['total_gross_salary'] - location_totals['total_deductions_without_tax'] - location_totals['total_tax_deductions']
+                    calculated_net_total = max(0,location_totals['total_gross_salary'] - location_totals['total_deductions_without_tax'] - location_totals['total_tax_deductions'])
                     
                     # Payment method totals calculated from net salary
                     payment_method_totals = {}
@@ -3235,7 +3235,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         bank_name = row.get('Bank Name', 'Unknown Bank')
                         
                         # Determine payment method key
-                        if payment_method == 'CASH' or bank_name in ['Not Available', '-', '', 'Cash']:
+                        if payment_method == 'CASH':
                             key = 'Cash'
                         else:
                             key = bank_name
@@ -3572,7 +3572,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     bank_name = row.get('Bank Name', 'Unknown Bank')
                     
                     # Determine payment method key
-                    if payment_method == 'CASH' or bank_name in ['Not Available', '-', '', 'Cash']:
+                    if payment_method == 'CASH':
                         key = 'Cash'
                     else:
                         key = bank_name
