@@ -374,7 +374,7 @@ class PayrollUtils:
                     total_overtime=Decimal(overtime_data['total_overtime']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     total_bonuses=Decimal(bonus_data['total_bonuses']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     gross_salary=max(0,monthly_gross_salary.quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
-                    total_deductions=total_deductions,
+                    total_deductions=Decimal(total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     tax_deductions=Decimal(tax_data['monthly_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     remaining_amount_after_company_tax_policy = Decimal(tax_data['monthly_remaining_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     loan_deductions=Decimal(loan_data['loan_deductions']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
