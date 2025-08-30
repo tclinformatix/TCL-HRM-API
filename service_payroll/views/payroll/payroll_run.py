@@ -1058,8 +1058,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         account_number = bank_info.account_number or "Not Available"
                         payment_method_type = 'BANK'
                 except:
-                    bank_name = "Not Available"
-                    account_number = "Not Available"
+                    bank_name = "Cash"
+                    account_number = "-"
                     payment_method_type = 'CASH'
                 
                 row_data = {
@@ -3023,7 +3023,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             bank_name = row.get('Bank Name', 'Unknown Bank')
                             
                             # Determine payment method key
-                            if payment_method == 'CASH' or bank_name in ['Not Available', '-', '', 'Cash']:
+                            if payment_method == 'CASH' or bank_name == 'Cash':
                                 key = 'Cash'
                             else:
                                 key = bank_name
@@ -3235,7 +3235,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         bank_name = row.get('Bank Name', 'Unknown Bank')
                         
                         # Determine payment method key
-                        if payment_method == 'CASH' or bank_name in ['Not Available', '-', '', 'Cash']:
+                        if payment_method == 'CASH' or bank_name == 'Cash':
                             key = 'Cash'
                         else:
                             key = bank_name
@@ -3572,7 +3572,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     bank_name = row.get('Bank Name', 'Unknown Bank')
                     
                     # Determine payment method key
-                    if payment_method == 'CASH' or bank_name in ['Not Available', '-', '', 'Cash']:
+                    if payment_method == 'CASH' or bank_name == 'Cash':
                         key = 'Cash'
                     else:
                         key = bank_name
