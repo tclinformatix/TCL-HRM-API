@@ -75,6 +75,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
             "requested_check_in_time": "YYYY-MM-DD HH:MM:SS", (optional for status-only requests)
             "requested_check_out_time": "YYYY-MM-DD HH:MM:SS", (optional for status-only requests)
             "requested_status": "present|absent|late|half day|on leave|exchanged leave", (case insensitive, optional)
+            "leave_type": "leave_policy_id", (required when requested_status is "on leave")
             "reason": "string"
         }
         """
@@ -88,7 +89,8 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 requested_check_out_str = request.data.get('requested_check_out_time')
                 reason = request.data.get('reason', '')
                 requested_status = request.data.get('requested_status')
-                
+                leave_type_id = request.data.get('leave_type')  # NEW: Added leave_type parameter
+
                 # Validate requested status if provided
                 if requested_status:
                     valid_statuses = [choice[0] for choice in AttendanceRegularizationRequest.ATTENDANCE_STATUS]
@@ -97,6 +99,14 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                             {"detail": f"Invalid status. Must be one of: {', '.join(valid_statuses)}"},
                             status=status.HTTP_400_BAD_REQUEST
                         )
+
+                    # NEW: Validate leave_type when requested_status is "on leave"
+                    if requested_status == 'on leave':
+                        if not leave_type_id:
+                            return Response(
+                                {"detail": "leave_type is required when requested_status is 'on leave'"},
+                                status=status.HTTP_400_BAD_REQUEST
+                            )
 
                 # Basic required field validations
                 if not attendance_record_id:
@@ -180,6 +190,51 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         status=status.HTTP_404_NOT_FOUND
                     )
                 
+                # NEW: Validate leave policy if requested_status is "on leave"
+                leave_policy = None
+                if requested_status == 'on leave' and leave_type_id:
+                    try:
+                        from service_leave_management.models import CompanyLeavePolicy, EmployeeLeaveBalance
+                        leave_policy = CompanyLeavePolicy.objects.get(
+                            id=leave_type_id,
+                            company=employee.employee_company
+                        )
+                    except CompanyLeavePolicy.DoesNotExist:
+                        return Response(
+                            {"detail": "Invalid leave type or leave type not available for this employee's company"},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+                    
+                    # NEW: Check employee's leave balance
+                    current_year = timezone.now().year
+                    try:
+                        leave_balance = EmployeeLeaveBalance.objects.get(
+                            employee=employee,
+                            leave_policy=leave_policy,
+                            year=current_year
+                        )
+                        
+                        if leave_balance.get_available_balance() < 1:
+                            return Response(
+                                {"detail": f"Insufficient {leave_policy.leave_type} balance. Available: {leave_balance.get_available_balance()} days"},
+                                status=status.HTTP_400_BAD_REQUEST
+                            )
+                    except EmployeeLeaveBalance.DoesNotExist:
+                        # Create balance record if it doesn't exist
+                        if leave_policy.leave_days_per_year < 1:
+                            return Response(
+                                {"detail": f"No {leave_policy.leave_type} balance available for this employee"},
+                                status=status.HTTP_400_BAD_REQUEST
+                            )
+                        
+                        leave_balance = EmployeeLeaveBalance.objects.create(
+                            employee=employee,
+                            leave_policy=leave_policy,
+                            year=current_year,
+                            total_used_days=0,
+                            leave_balance=leave_policy.leave_days_per_year
+                        )
+                
                 # Get and validate attendance record
                 try:
                     attendance_record = AttendanceRecord.objects.get(
@@ -213,7 +268,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         status=status.HTTP_400_BAD_REQUEST
                     )
 
-                # Create regularization request with all fields
+                # Create regularization request with all fields including leave_type
                 regularization_request = AttendanceRegularizationRequest.objects.create(
                     attendance_record=attendance_record,
                     employee=employee,
@@ -221,6 +276,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     requested_check_in_time=requested_check_in,
                     requested_check_out_time=requested_check_out,
                     requested_status=requested_status,
+                    requested_leave_type=leave_policy,  # NEW: Store the selected leave policy
                     reason=reason,
                     reviewer_comments="",  # Empty initially
                     status='pending',
@@ -241,6 +297,11 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     changes['requested_check_out_time'] = requested_check_out_str
                 if requested_status:
                     changes['requested_status'] = requested_status
+                if leave_policy:
+                    changes['requested_leave_type'] = {
+                        'id': leave_policy.id,
+                        'leave_type': leave_policy.leave_type
+                    }
                 
                 # Log the creation
                 self.create_log(
@@ -263,9 +324,14 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 else:
                     link = 'https://hrm.tclinformatix.com/attendance/attendance-regularization-request'
 
+                # NEW: Enhanced notification message for leave requests
+                notification_description = f"A New Attendance Regularization Request Has Been Made by {employee}"
+                if requested_status == 'on leave' and leave_policy:
+                    notification_description += f" for {leave_policy.leave_type} leave"
+
                 notification = notification_service.create_notification(
                     title=f"Attendance Regularization Request",
-                    description=f"A New Attendance Regularization Request Has Been Made by {employee}",
+                    description=notification_description,
                     link=link,
                     company=employee.employee_company
                 )
@@ -273,7 +339,9 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 
                 # Serialize and return response
                 serializer = AttendanceRegularizationRequestSerializer(regularization_request)
-                return Response({
+                
+                # NEW: Enhanced response data including leave information
+                response_data = {
                     "message": "Regularization request created successfully.",
                     "regularization_request": serializer.data,
                     "current_attendance_status": attendance_record.status,
@@ -282,8 +350,34 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         "check_out_time": requested_check_out_str,
                         "status": requested_status
                     }
-                }, status=status.HTTP_201_CREATED)
+                }
+                
+                # NEW: Add leave information to response if applicable
+                if requested_status == 'on leave' and leave_policy:
+                    response_data["requested_changes"]["leave_type"] = {
+                        "id": leave_policy.id,
+                        "leave_type": leave_policy.leave_type,
+                        "description": leave_policy.description
+                    }
                     
+                    # Add current balance information
+                    try:
+                        current_balance = EmployeeLeaveBalance.objects.get(
+                            employee=employee,
+                            leave_policy=leave_policy,
+                            year=timezone.now().year
+                        )
+                        response_data["leave_balance_info"] = {
+                            "current_balance": current_balance.get_available_balance(),
+                            "total_balance": current_balance.leave_balance,
+                            "used_balance": current_balance.total_used_days,
+                            "pending_deduction": 1  # This will be deducted if approved
+                        }
+                    except EmployeeLeaveBalance.DoesNotExist:
+                        pass
+                
+                return Response(response_data, status=status.HTTP_201_CREATED)
+                        
         except Exception as e:
             return Response(
                 {"detail": f"An error occurred: {str(e)}"},
