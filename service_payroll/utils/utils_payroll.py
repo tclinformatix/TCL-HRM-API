@@ -336,7 +336,7 @@ class PayrollUtils:
                     # net_salary = max(0,net_salary - tax_data['monthly_tax'])
                     # net_salary = net_salary + tax_data['monthly_remaining_tax']
                     monthly_gross_salary = monthly_gross_salary + tax_data['monthly_remaining_tax']
-                    total_deductions += tax_data['monthly_tax']
+                    #total_deductions += tax_data['monthly_tax']
                     employee_calc_data['tax_deductions'] = tax_data['monthly_tax']
                     employee_calc_data['tax_details'] = tax_data['line_items']
                 else:
@@ -348,7 +348,7 @@ class PayrollUtils:
                     print()
 
                 # Calculate net salary
-                net_salary = max(0,Decimal(monthly_gross_salary - total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+                net_salary = max(0,Decimal(monthly_gross_salary - total_deductions - tax_data['monthly_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
                 print("net salary for the month")
                 print(net_salary)
