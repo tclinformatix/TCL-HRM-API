@@ -42,8 +42,15 @@ class LeaveRequestApprovalAdmin(admin.ModelAdmin):
 
 @admin.register(EmployeeLeaveBalance)
 class EmployeeLeaveBalanceAdmin(admin.ModelAdmin):
-    list_display = ('employee','year','leave_policy', 'leave_balance', 'carry_forward_balance')
+    list_display = (
+        'employee', 'year', 'leave_policy',
+        'leave_balance', 'carry_forward_balance'
+    )
     search_fields = ('employee__employee_id', 'year', 'leave_policy__leave_type')
     list_filter = ('employee', 'year', 'leave_policy')
     ordering = ('employee', 'year', 'leave_policy')
     list_editable = ('leave_balance', 'carry_forward_balance')
+
+    def get_readonly_fields(self, request, obj=None):
+        # ensure nothing is marked readonly unintentionally
+        return []

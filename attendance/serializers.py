@@ -7,6 +7,7 @@ from decimal import Decimal
 from rest_framework import serializers
 from .models import AttendanceSettings, Company
 import pytz
+from service_leave_management.models import LeaveRequest
 
 class AttendanceSettingsSerializer(serializers.ModelSerializer):
     """
@@ -134,6 +135,7 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
     """
 
     employee_name = serializers.SerializerMethodField(read_only=True)
+    leave_id = serializers.SerializerMethodField(read_only=True)
     
     class Meta:
         model = AttendanceRecord
@@ -153,6 +155,7 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'overtime_hours',
             'is_regularized',
             'notes',
+            'leave_id',
             'is_locked',
             'locked_at',
             'locked_by',
@@ -176,7 +179,13 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             return full_name if full_name else "Employee Name Not Available"
         except:
             return "Employee Name Not Available"
-    
+        
+    def get_leave_id(self,obj):
+        if LeaveRequest.objects.filter(employee=obj.employee,leave_start_date__lte = obj.date,leave_end_date__gte=obj.date,status='Approved').exists():
+            return LeaveRequest.objects.filter(employee=obj.employee,leave_start_date__lte = obj.date,leave_end_date__gte=obj.date,status='Approved').first().leave_policy.pk
+        else:
+            return None
+        
     def validate(self, data):
         """Validate data and calculate work hours with proper break handling."""
         

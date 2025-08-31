@@ -159,37 +159,39 @@ class LeaveRequest(models.Model):
 
     # In your LeaveRequest model's save method:
     def save(self, *args, **kwargs):
-        # Check if this is a new object being created
-        is_new = self.pk is None
-        
-        # Ensure dates are valid before calculating
-        self.clean()
-        
-        self.leave_days = self._calculate_working_days()
-        
-        # Detect status change from non-approved to approved
-        if not is_new:
-            old_request = LeaveRequest.objects.get(pk=self.pk)
-            old_status = old_request.status
-            
-            # Deduct balance: non-approved → approved
-            if old_status != 'Approved' and self.status == 'Approved':
-                self._update_leave_balance_with_action('Approved')
-            
-            # Restore balance: approved → cancelled
-            elif old_status == 'Approved' and self.status == 'Cancelled':
-                self._update_leave_balance_with_action('Cancelled')
-        
-        elif self.status == 'Approved':
-            # New request that's already approved
-            self._update_leave_balance_with_action('Approved')
 
+        skip_custom_logic = kwargs.pop('skip_custom_logic', False)
+
+        if not skip_custom_logic:
+            # Check if this is a new object being created
+            is_new = self.pk is None
+            
+            # Ensure dates are valid before calculating
+            self.clean()
+            
+            self.leave_days = self._calculate_working_days()
+            
+            # Detect status change from non-approved to approved
+            if not is_new:
+                old_request = LeaveRequest.objects.get(pk=self.pk)
+                old_status = old_request.status
+                
+                # Deduct balance: non-approved → approved
+                if old_status != 'Approved' and self.status == 'Approved':
+                    self._update_leave_balance_with_action('Approved')
+                
+                # Restore balance: approved → cancelled
+                elif old_status == 'Approved' and self.status == 'Cancelled':
+                    self._update_leave_balance_with_action('Cancelled')
+            
+            elif self.status == 'Approved':
+                # New request that's already approved
+                self._update_leave_balance_with_action('Approved')
+
+            if is_new:
+                self._create_approval_records()
         # Save the object
         super().save(*args, **kwargs)
-        
-        # Create approval records for all signatory layers if this is a new request
-        if is_new:
-            self._create_approval_records()
 
     def _update_leave_balance(self):
         """Update the employee's leave balance when a leave is approved"""
