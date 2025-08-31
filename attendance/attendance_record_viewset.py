@@ -875,7 +875,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         except:
                             pass
                         employee_leave_balance,created = EmployeeLeaveBalance.objects.get_or_create(employee=employee,leave_policy=leave_type,year=current_year)
-                        employee_leave_balance.total_used_days -= 1
+                        if not created:
+                            employee_leave_balance.total_used_days -= 1
                         employee_leave_balance.save()
 
                     if new_status == 'on leave':
