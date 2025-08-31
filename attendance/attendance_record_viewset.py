@@ -876,7 +876,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             pass
                         employee_leave_balance,created = EmployeeLeaveBalance.objects.get_or_create(employee=employee,leave_policy=leave_type,year=current_year)
                         if not created:
-                            employee_leave_balance.total_used_days -= 1
+                            employee_leave_balance.total_used_days =  max(0, employee_leave_balance.total_used_days - 1)
                         employee_leave_balance.save()
 
                     if new_status == 'on leave':
@@ -898,7 +898,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                                 balance_already_updated = True
                             )
                             leave_request.save(skip_custom_logic=True)
-                            employee_leave_balance.total_used_days += 1
+                            employee_leave_balance.total_used_days += leave_request.leave_days
                             employee_leave_balance.save()
                         else:
                             return Response({'error':f'No more leave days available for this type -{leave_type.leave_type} for the employee - {employee.employee_id}'},status=status.HTTP_400_BAD_REQUEST)
