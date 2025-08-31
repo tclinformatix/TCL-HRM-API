@@ -131,14 +131,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
             all_company_employees = EmployeeBasicInformation.objects.filter(
                 employee_company=company, 
-                employee_working_location__in=[locations],
+                employee_working_location__in=locations,
                 employee_status='Active'
             ).select_related('employee_department', 'employee_designation','employee_working_location')  
             
             # Include employees with active
             company_employees_with_salary_structure = EmployeeBasicInformation.objects.filter(
                 employee_company=company,
-                employee_working_location__in=[locations],
+                employee_working_location__in=locations,
                 employee_status='Active'
             ).filter(
                 Q(salary_assignments__is_active=True) |
