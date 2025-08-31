@@ -23,6 +23,7 @@ import io,os
 from notification.service import notification_service
 from datetime import timedelta
 from system_manager.utils import PrivateUserData
+from service_leave_management.models import LeaveRequest
 
 class AttendanceRecordViewSet(viewsets.ModelViewSet):
     """
@@ -342,6 +343,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'title': employee.employee_designation.title if employee.employee_designation else 'N/A'
                     },
                     'status': employee.employee_status,
+                    'leave_id':LeaveRequest.objects.filter(employee=employee,leave_start_date__lte = target_date,leave_end_date__gte=target_date,status='Approved').first().leave_policy.pk,
                     'joining_date': employee.employee_joining_date.strftime('%Y-%m-%d') if employee.employee_joining_date else None,
                     'attendance_record':employee_attendance_data
                 }
@@ -618,6 +620,24 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         current_year = timezone.now().year
                         employee_leave_balance,created = EmployeeLeaveBalance.objects.get_or_create(employee=employee,leave_policy=leave_type,year=current_year)
                         if employee_leave_balance.get_available_balance() > 0:
+
+                            if LeaveRequest.objects.filter(employee=employee,leave_start_date__lte = target_date,leave_end_date__gte = target_date,status='Approved').exists():
+                                errors.append({
+                                    "employee_id": employee_id,
+                                    "error": f"Employee Already has a leave request approved on this date. Cannot add new leave request."
+                                })
+                                continue
+                            leave_request = LeaveRequest.objects.create(
+                                employee=employee,
+                                leave_policy=leave_type,
+                                leave_start_date = target_date,
+                                leave_end_date = target_date,
+                                leave_days = 1,
+                                status = 'Approved',
+                                balance_already_updated = True
+
+                            )
+                            leave_request.save(skip_custom_logic=True)
                             employee_leave_balance.total_used_days += 1
                             employee_leave_balance.save()
                         else:
@@ -858,6 +878,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         old_leave_id = request.data.get('old_leave_id')
                         leave_type = CompanyLeavePolicy.objects.get(pk=old_leave_id)
                         current_year = timezone.now().year
+                        try:
+                            leave_request = LeaveRequest.objects.get(employee=employee,leave_policy=leave_type,leave_start_date=target_date,
+                                                                    leave_end_date=target_date,status='Approved',balance_already_updated=True)
+                            leave_request.delete()
+                        except:
+                            pass
                         employee_leave_balance,created = EmployeeLeaveBalance.objects.get_or_create(employee=employee,leave_policy=leave_type,year=current_year)
                         employee_leave_balance.total_used_days -= 1
                         employee_leave_balance.save()
@@ -868,10 +894,23 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         current_year = timezone.now().year
                         employee_leave_balance,created = EmployeeLeaveBalance.objects.get_or_create(employee=employee,leave_policy=leave_type,year=current_year)
                         if employee_leave_balance.get_available_balance() > 0:
+                            if LeaveRequest.objects.filter(employee=employee,leave_start_date__lte = target_date,leave_end_date__gte = target_date,status='Approved').exists():
+                                return Response({'error':f"Employee {employee.employee_id} already has a leave request on this date"},status=status.HTTP_400_BAD_REQUEST)
+
+                            leave_request = LeaveRequest.objects.create(
+                                employee=employee,
+                                leave_policy=leave_type,
+                                leave_start_date = target_date,
+                                leave_end_date = target_date,
+                                leave_days = 1,
+                                status = 'Approved',
+                                balance_already_updated = True
+                            )
+                            leave_request.save(skip_custom_logic=True)
                             employee_leave_balance.total_used_days += 1
                             employee_leave_balance.save()
                         else:
-                            return Response({'error':f'No more leave days available for this type -{leave_type.leave_type}'},status=status.HTTP_400_BAD_REQUEST)
+                            return Response({'error':f'No more leave days available for this type -{leave_type.leave_type} for the employee - {employee.employee_id}'},status=status.HTTP_400_BAD_REQUEST)
 
                     if new_status == 'absent':
                         attendance_record.check_in_time = None
