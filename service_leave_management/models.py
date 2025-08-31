@@ -188,11 +188,10 @@ class LeaveRequest(models.Model):
                 # New request that's already approved
                 self._update_leave_balance_with_action('Approved')
 
+            if is_new:
+                self._create_approval_records()
         # Save the object
         super().save(*args, **kwargs)
-        # Create approval records for all signatory layers if this is a new request
-        if not skip_custom_logic and is_new:
-            self._create_approval_records()
 
     def _update_leave_balance(self):
         """Update the employee's leave balance when a leave is approved"""
