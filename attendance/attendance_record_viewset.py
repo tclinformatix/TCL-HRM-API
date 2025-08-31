@@ -343,7 +343,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'title': employee.employee_designation.title if employee.employee_designation else 'N/A'
                     },
                     'status': employee.employee_status,
-                    'leave_id':LeaveRequest.objects.filter(employee=employee,leave_start_date__lte = target_date,leave_end_date__gte=target_date,status='Approved').first().leave_policy.pk,
+                    'leave_id':LeaveRequest.objects.filter(employee=employee,leave_start_date__lte = target_date,leave_end_date__gte=target_date,status='Approved').first().leave_policy.pk if LeaveRequest.objects.filter(employee=employee,leave_start_date__lte = target_date,leave_end_date__gte=target_date,status='Approved').exists() else None,
                     'joining_date': employee.employee_joining_date.strftime('%Y-%m-%d') if employee.employee_joining_date else None,
                     'attendance_record':employee_attendance_data
                 }
