@@ -378,7 +378,7 @@ class PayrollUtils:
                     loan_deductions=Decimal(loan_data['loan_deductions']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     attendance_deductions = Decimal(total_salary_deduction_due_to_late_and_absent).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     advance_deductions=Decimal(advance_data['advance_deductions']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                    net_salary=max(0,net_salary.quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
+                    net_salary=max(0,Decimal(net_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
                     total_days_in_the_month = working_data['total_days_in_the_month'],
                     total_working_days=working_data['total_working_days'],
                     days_worked=working_data['days_worked'],
