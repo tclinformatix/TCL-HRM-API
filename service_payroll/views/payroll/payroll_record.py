@@ -136,7 +136,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                             # Recalculate gross and net salary with updated line items
                             # updated_record.calculate_gross_salary()
                             # updated_record.calculate_net_salary()
-                            updated_record.save()
+                            # updated_record.save()
                             
                             # Log salary recalculation details
                             print(f"Salary recalculated for employee {updated_record.employee.employee_id}: "
@@ -388,13 +388,13 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                         continue
                                 
                                 # Validate the record before saving
-                                payroll_record.full_clean()
+                                #payroll_record.full_clean()
                                 
                                 # Recalculate gross and net salary (this will use the updated line items)
                                 # payroll_record.calculate_gross_salary()
                                 # payroll_record.calculate_net_salary()
                                 
-                                payroll_record.save()
+                                #payroll_record.save()
                                 
                                 updated_records.append({
                                     'employee_id': employee_id,
@@ -522,9 +522,10 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             removed_deductions = PayrollLineItem.objects.filter(
                 payroll_record=payroll_record
             ).filter(
-                Q(line_item_type=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}') |
-                Q(line_item_type=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}')
+                Q(line_item_type=f'MONTHLY-ATTENDANCE-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}')
             )
+            # Q(line_item_type=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}') |
+            # Q(line_item_type=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}')
             
             # Calculate total removed deductions
             total_removed_deductions = sum(item.amount for item in removed_deductions)
@@ -534,9 +535,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             monthly_salary_data = get_employee_salary_for_the_month(
                 employee, working_data, payroll_settings.allow_late_penalty,payroll_record.payroll_run
             )
-            
-            # Update both salary fields
-            payroll_record.salary_for_this_month = monthly_salary_data['salary_for_the_month']
             
             # Create new line items for attendance deductions
             new_line_items = monthly_salary_data['line_items']['line_items']
@@ -554,6 +552,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             payroll_record.total_deductions = Decimal(
                 old_total_deductions - total_removed_deductions + total_new_deductions
             ).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+
+            payroll_record.save()
             
             return {
                 'success': True,
