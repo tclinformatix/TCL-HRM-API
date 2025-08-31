@@ -599,7 +599,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     attendance_status = emp_data.get('status','present')
                     if attendance_status == 'on leave':
 
-                        leave_type_id = emp_data.get('leave_id')
+                        leave_type_id = emp_data.get('new_leave_id')
                         if not leave_type_id:
                             errors.append({
                                 "employee_id": employee_id,
