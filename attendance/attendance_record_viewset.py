@@ -617,7 +617,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                                     "error": f"Employee Already has a leave request approved on this date. Cannot add new leave request."
                                 })
                                 continue
-                            leave_request = LeaveRequest.objects.create(
+                            leave_request = LeaveRequest(
                                 employee=employee,
                                 leave_policy=leave_type,
                                 leave_start_date = target_date,
@@ -888,7 +888,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             if LeaveRequest.objects.filter(employee=employee,leave_start_date__lte = target_date,leave_end_date__gte = target_date,status='Approved').exists():
                                 return Response({'error':f"Employee {employee.employee_id} already has a leave request on this date"},status=status.HTTP_400_BAD_REQUEST)
 
-                            leave_request = LeaveRequest.objects.create(
+                            leave_request = LeaveRequest(
                                 employee=employee,
                                 leave_policy=leave_type,
                                 leave_start_date = target_date,
