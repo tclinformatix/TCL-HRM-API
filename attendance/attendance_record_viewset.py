@@ -597,16 +597,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         overtime_hours = max(0, work_hours - standard_hours)
 
                     attendance_status = emp_data.get('status','present')
-                    if attendance_status == 'absent':
-                        check_in_time = None
-                        check_out_time = None
-                        work_hours = 0
-                        overtime_hours = 0 
-                    elif attendance_status == 'on leave':
-                        check_in_time = None
-                        check_out_time = None
-                        work_hours = 0
-                        overtime_hours = 0
+                    if attendance_status == 'on leave':
 
                         leave_type_id = emp_data.get('leave_id')
                         if not leave_type_id:
@@ -910,11 +901,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             employee_leave_balance.save()
                         else:
                             return Response({'error':f'No more leave days available for this type -{leave_type.leave_type} for the employee - {employee.employee_id}'},status=status.HTTP_400_BAD_REQUEST)
-
-                    if new_status == 'absent':
-                        attendance_record.check_in_time = None
-                        attendance_record.check_out_time = None
-                        attendance_record.save()
 
                     attendance_record.status = new_status
                     updated_fields.append('status')
