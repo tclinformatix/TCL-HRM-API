@@ -18,34 +18,15 @@ class CompanyLeaveSignatoryLayerAdmin(admin.ModelAdmin):
 
 @admin.register(LeaveRequest)
 class LeaveRequestAdmin(admin.ModelAdmin):
-    list_display = ('employee', 'leave_policy', 'leave_start_date', 'leave_end_date', 'leave_days', 'status', 'created_by_hr')
-    search_fields = ('employee__employee_id', 'employee__employee_first_name', 'leave_policy__leave_type', 'status')
-    list_filter = ('leave_policy', 'status', 'created_by_hr', 'created_at')
+    list_display = ('employee', 'leave_policy', 'leave_start_date', 'leave_end_date','status')
+    search_fields = ('employee__employee_id', 'leave_policy__leave_type', 'status')
+    list_filter = ('employee', 'leave_policy', 'status')
     ordering = ('employee', 'leave_policy', 'leave_start_date')
-    list_editable = ('status')
-
-    def save_model(self, request, obj, form, change):
-        """Override save_model to use skip_custom_logic for admin saves."""
-        try:
-            # Calculate leave_days manually since we're skipping custom logic
-            if not obj.leave_days:
-                if obj.employee and obj.employee.employee_company:
-                    # Use the model's method but handle any errors
-                    try:
-                        obj.leave_days = obj._calculate_working_days()
-                    except:
-                        # Fallback calculation
-                        obj.leave_days = (obj.leave_end_date - obj.leave_start_date).days + 1
-                else:
-                    obj.leave_days = (obj.leave_end_date - obj.leave_start_date).days + 1
-            
-            # Save with skip_custom_logic=True to bypass validation and approval workflows
-            obj.save(skip_custom_logic=True)
-            
-        except Exception as e:
-            from django.contrib import messages
-            messages.error(request, f"Error saving leave request: {str(e)}")
-            raise
+    list_editable = ('status',)
+    actions = ['approve_leave', 'reject_leave']
+    def approve_leave(self, request, queryset):
+        queryset.update(status='Approved')
+        self.message_user(request, "Selected leave requests have been approved.")
     
 @admin.register(LeaveRequestApproval)
 class LeaveRequestApprovalAdmin(admin.ModelAdmin):
