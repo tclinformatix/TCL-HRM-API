@@ -864,20 +864,106 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     
                     old_status = attendance_record.status
                     if old_status == 'on leave':
-
                         old_leave_id = request.data.get('old_leave_id')
                         leave_type = CompanyLeavePolicy.objects.get(pk=old_leave_id)
-                        current_year = timezone.now().year
-                        try:
-                            leave_request = LeaveRequest.objects.get(employee=employee,leave_policy=leave_type,leave_start_date=target_date,
-                                                                    leave_end_date=target_date,status='Approved',balance_already_updated=True)
-                            leave_request.delete()
-                        except:
-                            pass
-                        employee_leave_balance,created = EmployeeLeaveBalance.objects.get_or_create(employee=employee,leave_policy=leave_type,year=current_year)
-                        if not created:
-                            employee_leave_balance.total_used_days =  max(0, employee_leave_balance.total_used_days - 1)
-                        employee_leave_balance.save()
+                        # Find any leave request that covers this date (could be multi-day)
+                        overlapping_leave_request = LeaveRequest.objects.filter(
+                            employee=employee,
+                            leave_policy=leave_type,
+                            leave_start_date__lte=target_date,
+                            leave_end_date__gte=target_date,
+                            status='Approved'
+                        ).first()
+                        
+                        if overlapping_leave_request:
+                            leave_type = overlapping_leave_request.leave_policy
+                            current_year = timezone.now().year
+                            
+                            # Get employee leave balance
+                            employee_leave_balance, created = EmployeeLeaveBalance.objects.get_or_create(
+                                employee=employee, 
+                                leave_policy=leave_type, 
+                                year=current_year
+                            )
+                            
+                            # Store original leave request details
+                            original_start = overlapping_leave_request.leave_start_date
+                            original_end = overlapping_leave_request.leave_end_date
+                            original_reason = overlapping_leave_request.leave_reason
+                            
+                            # Delete the original leave request
+                            overlapping_leave_request.delete()
+                            
+                            # Restore one day to the balance (for the work day)
+                            if not created:
+                                employee_leave_balance.total_used_days = max(0, employee_leave_balance.total_used_days - 1)
+                                employee_leave_balance.save()
+                            
+                            # Create new leave requests for periods before and after the work day
+                            split_message = ""
+                            
+                            # Create leave request for period BEFORE work day (if any)
+                            if original_start < target_date:
+                                # Calculate working days for before period
+                                before_working_days = 0
+                                current_date = original_start
+                                before_end = target_date - timedelta(days=1)
+                                
+                                while current_date <= before_end:
+                                    if not Holiday.is_date_off(company, current_date):
+                                        before_working_days += 1
+                                    current_date += timedelta(days=1)
+                                
+                                if before_working_days > 0:
+                                    leave_request_before = LeaveRequest(
+                                        employee=employee,
+                                        leave_policy=leave_type,
+                                        leave_start_date=original_start,
+                                        leave_end_date=target_date - timedelta(days=1),
+                                        leave_days=before_working_days,
+                                        status='Approved',
+                                        balance_already_updated=True,
+                                        leave_reason=f"Split from original leave ({original_start} to {original_end}) - employee worked on {target_date}. Original reason: {original_reason or 'N/A'}"
+                                    )
+                                    leave_request_before.save(skip_custom_logic=True)
+                                    employee_leave_balance.total_used_days += before_working_days
+                                    split_message += f"Leave period {original_start} to {target_date - timedelta(days=1)} maintained. "
+                            
+                            # Create leave request for period AFTER work day (if any)
+                            if original_end > target_date:
+                                # Calculate working days for after period
+                                after_working_days = 0
+                                current_date = target_date + timedelta(days=1)
+                                after_end = original_end
+                                
+                                while current_date <= after_end:
+                                    if not Holiday.is_date_off(company, current_date):
+                                        after_working_days += 1
+                                    current_date += timedelta(days=1)
+                                
+                                if after_working_days > 0:
+                                    leave_request_after = LeaveRequest(
+                                        employee=employee,
+                                        leave_policy=leave_type,
+                                        leave_start_date=target_date + timedelta(days=1),
+                                        leave_end_date=original_end,
+                                        leave_days=after_working_days,
+                                        status='Approved',
+                                        balance_already_updated=True,
+                                        leave_reason=f"Split from original leave ({original_start} to {original_end}) - employee worked on {target_date}. Original reason: {original_reason or 'N/A'}"
+                                    )
+                                    leave_request_after.save(skip_custom_logic=True)
+                                    employee_leave_balance.total_used_days += after_working_days
+                                    split_message += f"Leave period {target_date + timedelta(days=1)} to {original_end} maintained."
+                            
+                            # Save the updated balance
+                            employee_leave_balance.save()
+                            
+                            # Add split information to attendance notes
+                            split_info = f"Original leave request ({original_start} to {original_end}) was split due to attendance on {target_date}. {split_message}"
+                            existing_notes = attendance_record.notes or ''
+                            timestamp = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
+                            attendance_record.notes = f"{existing_notes}\n[{timestamp}] Leave Split: {split_info}".strip()
 
                     if new_status == 'on leave':
                         new_leave_id = request.data.get('new_leave_id')
