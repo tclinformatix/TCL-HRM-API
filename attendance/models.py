@@ -12,6 +12,7 @@ from django.contrib.auth import get_user_model
 from datetime import datetime, timedelta
 from django.core.exceptions import ValidationError
 
+
 User = get_user_model()
 
 class AttendanceSettings(models.Model):
@@ -207,6 +208,7 @@ class AttendanceRegularizationRequest(models.Model):
     requested_check_in_time=models.DateTimeField(auto_now=False,auto_now_add=False)
     requested_check_out_time=models.DateTimeField(auto_now=False,auto_now_add=False)
     status=models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    requested_leave_type=models.ForeignKey('service_leave_management.CompanyLeavePolicy',null=True,blank=True,on_delete=models.CASCADE, related_name='attendance_regularization_requests')
 
     # HR Approvaal
     approved_check_in_time=models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)

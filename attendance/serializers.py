@@ -316,6 +316,8 @@ class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
             'requested_check_in_time',
             'requested_check_out_time',
 
+            'requested_leave_type',
+
             'approved_check_in_time',
             'approved_check_out_time',
             'approved_requested_status',
