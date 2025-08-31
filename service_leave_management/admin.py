@@ -22,11 +22,11 @@ class LeaveRequestAdmin(admin.ModelAdmin):
     search_fields = ('employee__employee_id', 'leave_policy__leave_type', 'status')
     list_filter = ('employee', 'leave_policy', 'status')
     ordering = ('employee', 'leave_policy', 'leave_start_date')
-    list_editable = ('status',)
-    actions = ['approve_leave', 'reject_leave']
-    def approve_leave(self, request, queryset):
-        queryset.update(status='Approved')
-        self.message_user(request, "Selected leave requests have been approved.")
+    list_editable = ('status')
+    # actions = ['approve_leave', 'reject_leave']
+    # def approve_leave(self, request, queryset):
+    #     queryset.update(status='Approved')
+    #     self.message_user(request, "Selected leave requests have been approved.")
     
 @admin.register(LeaveRequestApproval)
 class LeaveRequestApprovalAdmin(admin.ModelAdmin):
