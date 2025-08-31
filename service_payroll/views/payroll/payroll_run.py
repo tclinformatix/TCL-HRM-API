@@ -141,9 +141,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee_working_location__in=locations,
                 employee_status='Active'
             ).filter(
+                Q(salary_assignments__isnull=False) & (
                 Q(salary_assignments__is_active=True) |
                 Q(salary_assignments__effective_from__lt=timezone.now().date()) |
-                Q(salary_assignments__effective_to__lt=timezone.now().date())
+                Q(salary_assignments__effective_to__lt=timezone.now().date()))
             ).distinct().select_related('employee_department', 'employee_designation','employee_working_location') 
             
             company_employees_without_salary_structure = all_company_employees.exclude(
