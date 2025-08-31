@@ -599,14 +599,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     attendance_status = emp_data.get('status','present')
                     if attendance_status == 'on leave':
 
-                        leave_type_id = emp_data.get('new_leave_id')
+                        leave_type_id = int(emp_data.get('new_leave_id'))
                         if not leave_type_id:
                             errors.append({
                                 "employee_id": employee_id,
                                 "error": f"No leave type provided"
                             })
                             continue
-                        leave_type = CompanyLeavePolicy.objects.get(pk=leave_type_id)
+                        leave_type = CompanyLeavePolicy.objects.get(id=leave_type_id)
                         current_year = timezone.now().year
                         employee_leave_balance,created = EmployeeLeaveBalance.objects.get_or_create(employee=employee,leave_policy=leave_type,year=current_year)
                         if employee_leave_balance.get_available_balance() > 0:
