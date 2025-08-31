@@ -599,7 +599,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     attendance_status = emp_data.get('status','present')
                     if attendance_status == 'on leave':
 
-                        leave_type_id = int(emp_data.get('new_leave_id'))
+                        leave_type_id = emp_data.get('new_leave_id')
                         if not leave_type_id:
                             errors.append({
                                 "employee_id": employee_id,
@@ -879,7 +879,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         employee_leave_balance.save()
 
                     if new_status == 'on leave':
-                        new_leave_id = request.data.get('old_leave_id')
+                        new_leave_id = request.data.get('new_leave_id')
                         leave_type = CompanyLeavePolicy.objects.get(pk=new_leave_id)
                         current_year = timezone.now().year
                         employee_leave_balance,created = EmployeeLeaveBalance.objects.get_or_create(employee=employee,leave_policy=leave_type,year=current_year)
