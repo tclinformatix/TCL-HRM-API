@@ -152,14 +152,14 @@ class PayrollUtils:
                     #base salary = an hour rate here
                     print()
                     print("for salary type = hourly rate, the monthly salary is based on hour_rate * total_working hours in this month")
-                    monthly_salary = Decimal(base_salary * working_data['total_workhours']).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-                    ground_truth_salary = Decimal(salary_structure.salary_amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
+                    monthly_salary = Decimal(base_salary * working_data['total_workhours']).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+                    ground_truth_salary = Decimal(salary_structure.salary_amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP) #monthly
                     print(f"monthly salary: {monthly_salary}, ground truth salary (expected salary in every month for the hour rate based on standard working hours): {ground_truth_salary}")
                     print()
-                    total_salary_deduction_due_to_late_and_absent = ground_truth_salary - monthly_salary 
+                    total_salary_deduction_due_to_late_and_absent = max(0,ground_truth_salary - monthly_salary)
                 else:
                     #base salary equals monthly salary here otherwise
-                    ground_truth_salary = Decimal(base_salary).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) #monthly
+                    ground_truth_salary = Decimal(base_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP) #monthly
                     monthly_salary_data = get_employee_salary_for_the_month(employee,working_data,payroll_settings.allow_late_penalty,payroll_run)
                     monthly_salary = monthly_salary_data['salary_for_the_month']
                     monthly_salary_line_items = monthly_salary_data['line_items']['line_items']
@@ -185,7 +185,7 @@ class PayrollUtils:
                 print(f"fiscal months: {months_in_fiscal_year}")
                 print()
 
-                monthly_salary = base_salary
+                monthly_salary = ground_truth_salary
 
                 print("monthly_salary")
                 print(monthly_salary)
@@ -262,7 +262,7 @@ class PayrollUtils:
                 employee_calc_data['bonus_details'] = bonus_data['line_items']
 
                 # Calculate gross salary
-                monthly_gross_salary = (monthly_salary + allowance_data['total_allowances'] + bonus_data['total_bonuses'])
+                monthly_gross_salary += (monthly_salary + allowance_data['total_allowances'] + bonus_data['total_bonuses'])
                 
                 print("monthly_gross_salary")
                 print(monthly_gross_salary)
@@ -271,7 +271,7 @@ class PayrollUtils:
                 employee_calc_data['gross_salary'] = monthly_gross_salary
 
                 # Calculate deductions
-                deduction_data = PayrollUtils._calculate_deductions(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_gross_salary,
+                deduction_data = PayrollUtils._calculate_deductions(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_salary,
                                                             company=payroll_run.company,pay_period=payroll_run.pay_period,
                                                             fiscal_year_start=fiscal_start_year,fiscal_year_end=fiscal_end_year,
                                                             months_in_fiscal_year=months_in_fiscal_year,annual=False)
@@ -311,7 +311,7 @@ class PayrollUtils:
                 employee_calc_data['advance_details'] = advance_data['line_items']
 
                 # Calculate total deductions
-                total_deductions = Decimal(deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions'] + total_salary_deduction_due_to_late_and_absent).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                total_deductions = Decimal(deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions'] + total_salary_deduction_due_to_late_and_absent).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 
                 print("total deductions")
                 print(total_deductions)
@@ -320,7 +320,7 @@ class PayrollUtils:
                 employee_calc_data['total_deductions'] = total_deductions
                 
                 # Calculate net salary
-                net_salary = Decimal(monthly_gross_salary - total_deductions).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                net_salary = max(0,Decimal(monthly_gross_salary - total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
                 print("net salary for the month")
                 print(net_salary)
@@ -338,8 +338,9 @@ class PayrollUtils:
                     print(tax_data)
                     print()
                     
-                    net_salary = net_salary - tax_data['monthly_tax']
+                    net_salary = max(0,net_salary - tax_data['monthly_tax'])
                     net_salary = net_salary + tax_data['monthly_remaining_tax']
+                    monthly_gross_salary = monthly_gross_salary + tax_data['monthly_remaining_tax']
                     employee_calc_data['tax_deductions'] = tax_data['monthly_tax']
                     employee_calc_data['tax_details'] = tax_data['line_items']
                 else:
@@ -348,7 +349,6 @@ class PayrollUtils:
                     employee_calc_data['tax_details'] = []
 
                     print("Tax calculation is disabled from payroll settings, so no tax data")
-                    print(overtime_data)
                     print()
 
                 print("net_salary after tax deduction for the month")
@@ -364,16 +364,16 @@ class PayrollUtils:
                                 advance_data['line_items'])
                 
                 # Create payroll record
-                payroll_record = PayrollRecord.objects.create(
+                payroll_record = PayrollRecord(
                     payroll_run=payroll_run,
                     employee=employee,
-                    base_salary=max(0,base_salary),
-                    salary_for_this_month = max(0,monthly_salary),
+                    base_salary=Decimal(max(0,monthly_salary)).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
+                    salary_for_this_month = Decimal(max(0,net_salary)).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     total_allowances=Decimal(allowance_data['total_allowances']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     total_overtime=Decimal(overtime_data['total_overtime']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     total_bonuses=Decimal(bonus_data['total_bonuses']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     gross_salary=max(0,monthly_gross_salary.quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
-                    total_deductions=total_deductions,
+                    total_deductions=Decimal(total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     tax_deductions=Decimal(tax_data['monthly_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     remaining_amount_after_company_tax_policy = Decimal(tax_data['monthly_remaining_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     loan_deductions=Decimal(loan_data['loan_deductions']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
@@ -388,6 +388,7 @@ class PayrollUtils:
                     overtime_hours=overtime_data['overtime_hours']
                 )
 
+                payroll_record.save(skip_recalculate=True)
 
                 PayrollLineItem.objects.bulk_create([
                     PayrollLineItem(
@@ -558,7 +559,7 @@ class PayrollUtils:
                 })
 
         return {
-            'total_allowances': total_allowances,
+            'total_allowances': Decimal(total_allowances).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
             'line_items': line_items
         }
 
@@ -634,7 +635,7 @@ class PayrollUtils:
                 })
 
         return {
-            'total_deductions': total_deduction,
+            'total_deductions': Decimal(total_deduction).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
             'line_items': line_items
         }
 
@@ -775,7 +776,7 @@ class PayrollUtils:
         
         rebate_amount = Decimal('0.00')
         if investments:
-            rebate_amount = Decimal((payroll_settings.rebate_percentage * annual_net_salary)/100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            rebate_amount = Decimal((payroll_settings.rebate_percentage * annual_net_salary)/100).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
             line_items.append({
                 'line_item_type': 'INVESTMENT REBATE',
                 'description': 'Investment Rebate Applied',
@@ -808,7 +809,7 @@ class PayrollUtils:
         company_tax_percentage = payroll_settings.company_tax_percentage
 
         full_tax_amount = minimum_tax_payable
-        company_tax_amount = (company_tax_percentage * minimum_tax_payable / 100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        company_tax_amount = Decimal(company_tax_percentage * minimum_tax_payable / 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         line_items.append({
             'line_item_type': 'COMPANY TAX CONTRIBUTION',
             'description': 'Company Tax Contribution (Annual)',
@@ -816,7 +817,7 @@ class PayrollUtils:
             'explanation': f'{company_tax_percentage}% of the employee\'s tax liability as per company policy',
             'formula': f'({company_tax_percentage} × {minimum_tax_payable:,.2f}) ÷ 100 = {company_tax_amount:,.2f}'
         })
-        remaining_tax_amount = (full_tax_amount - company_tax_amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        remaining_tax_amount = (full_tax_amount - company_tax_amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         line_items.append({
             'line_item_type': 'EMPLOYEE REMAINING TAX',
             'description': 'Employee Remaining Tax (Annual)',
@@ -825,8 +826,8 @@ class PayrollUtils:
             'formula': f'{full_tax_amount:,.2f} - {company_tax_amount:,.2f} = {remaining_tax_amount:,.2f}'
         })
 
-        monthly_remaining_tax = Decimal(remaining_tax_amount / 12).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-        monthly_payable_tax = Decimal(company_tax_amount / 12).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        monthly_remaining_tax = Decimal(remaining_tax_amount / 12).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        monthly_payable_tax = Decimal(company_tax_amount / 12).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         
         line_items.append({
             'line_item_type': 'MONTHLY TAX DEDUCTION',
@@ -902,7 +903,7 @@ class PayrollUtils:
                 })
 
         return {
-            'total_overtime': total_overtime,
+            'total_overtime': Decimal(total_overtime).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
             'overtime_hours': overtime_hours,
             'line_items': line_items
         }
@@ -957,7 +958,7 @@ class PayrollUtils:
         
 
         return {
-            'total_bonuses': total_bonuses,
+            'total_bonuses': Decimal(total_bonuses).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
             'line_items': line_items
         }
 
@@ -1020,7 +1021,7 @@ class PayrollUtils:
                     PayrollUtils._create_loan_repayment_record(loan, pay_period, deduction_amount)
 
         return {
-            'loan_deductions': loan_deductions,
+            'loan_deductions': Decimal(loan_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
             'line_items': line_items
         }
     
@@ -1094,7 +1095,7 @@ class PayrollUtils:
             # Default to regular installment
             installment = min(loan.installment_amount, loan.remaining_balance)
         
-        return installment.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        return installment.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 
     @staticmethod
     def _calculate_annual_loan_deduction(loan, fiscal_year_start, fiscal_year_end, months_in_fiscal_year):
@@ -1130,7 +1131,7 @@ class PayrollUtils:
         total_installments = loan.installment_amount * payment_periods
         annual_deduction = min(total_installments, loan.remaining_balance)
         
-        return annual_deduction.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        return annual_deduction.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 
     @staticmethod
     def _calculate_advance_deductions(employee, pay_period, fiscal_year_start=None, 
@@ -1191,7 +1192,7 @@ class PayrollUtils:
                     PayrollUtils._update_advance_recovery(advance, pay_period, deduction_amount)
 
         return {
-            'advance_deductions': advance_deductions,
+            'advance_deductions': Decimal(advance_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
             'line_items': line_items
         }
     
@@ -1264,7 +1265,7 @@ class PayrollUtils:
             # Default to regular installment for other frequencies
             installment = min(advance.installment_amount, advance.remaining_balance)
         
-        return installment.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        return installment.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
     
     @staticmethod
     def _get_pay_period_number_in_month(pay_period):
@@ -1317,7 +1318,7 @@ class PayrollUtils:
         total_recovery = advance.installment_amount * recovery_periods
         annual_deduction = min(total_recovery, advance.remaining_balance)
         
-        return annual_deduction.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        return annual_deduction.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 
 
     @staticmethod
@@ -1548,7 +1549,7 @@ class AdvancedPayrollCalculationUtils:
             # Convert annual tax to monthly
             monthly_tax = total_tax / 12
 
-            return monthly_tax.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP), tax_breakdown
+            return monthly_tax.quantize(Decimal('1'), rounding=ROUND_HALF_UP), tax_breakdown
 
         except Exception as e:
             print(f"Error calculating tax deduction: {str(e)}")
@@ -1587,7 +1588,7 @@ class AdvancedPayrollCalculationUtils:
             # Calculate prorated salary
             prorated_salary = (base_salary * working_days) / total_days
 
-            return prorated_salary.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            return prorated_salary.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 
         except Exception as e:
             print(f"Error calculating prorated salary: {str(e)}")
@@ -1627,7 +1628,7 @@ class AdvancedPayrollCalculationUtils:
             # Calculate overtime amount
             overtime_amount = overtime_hours * hourly_rate * overtime_rate
 
-            return overtime_amount.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            return overtime_amount.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 
         except Exception as e:
             print(f"Error calculating overtime amount: {str(e)}")

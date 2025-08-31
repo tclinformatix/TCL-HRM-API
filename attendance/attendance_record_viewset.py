@@ -13,6 +13,7 @@ from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
 from .biotime_service import BiotimeService
 from business_company.models import Company, Holiday,CompanyDepartment,CompanyLocation
+from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBalance
 import pytz
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -20,6 +21,7 @@ from openpyxl.utils import get_column_letter
 from django.http import HttpResponse
 import io,os
 from notification.service import notification_service
+from datetime import timedelta
 from system_manager.utils import PrivateUserData
 
 class AttendanceRecordViewSet(viewsets.ModelViewSet):
@@ -592,14 +594,46 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         
                         # Calculate overtime
                         overtime_hours = max(0, work_hours - standard_hours)
-                    
+
+                    attendance_status = emp_data.get('status','present')
+                    if attendance_status == 'absent':
+                        check_in_time = None
+                        check_out_time = None
+                        work_hours = 0
+                        overtime_hours = 0 
+                    elif attendance_status == 'on leave':
+                        check_in_time = None
+                        check_out_time = None
+                        work_hours = 0
+                        overtime_hours = 0
+
+                        leave_type_id = emp_data.get('leave_id')
+                        if not leave_type_id:
+                            errors.append({
+                                "employee_id": employee_id,
+                                "error": f"No leave type provided"
+                            })
+                            continue
+                        leave_type = CompanyLeavePolicy.objects.get(pk=leave_type_id)
+                        current_year = timezone.now().year
+                        employee_leave_balance,created = EmployeeLeaveBalance.objects.get_or_create(employee=employee,leave_policy=leave_type,year=current_year)
+                        if employee_leave_balance.get_available_balance() > 0:
+                            employee_leave_balance.total_used_days += 1
+                            employee_leave_balance.save()
+                        else:
+                            errors.append({
+                                "employee_id": employee_id,
+                                "error": f"No more leave days available for this type - {leave_type.leave_type}."
+                            })
+                            continue
+  
                     # Create attendance record
                     attendance_record, created = AttendanceRecord.objects.update_or_create(
                         employee=employee,
                         date=target_date,
                         check_in_time=check_in_time,
                         check_out_time=check_out_time,
-                        status=emp_data.get('status', 'present'),
+                        status=attendance_status,
                         check_in_method='manual',
                         check_out_method='manual',
                         check_in_location=emp_data.get('check_in_location', 'Manual Entry'),
@@ -817,6 +851,33 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 new_status = request.data.get('status')
                 valid_statuses = [choice[0] for choice in AttendanceRecord.ATTENDANCE_STATUS]
                 if new_status in valid_statuses:
+                    
+                    old_status = attendance_record.status
+                    if old_status == 'on leave':
+
+                        old_leave_id = request.data.get('old_leave_id')
+                        leave_type = CompanyLeavePolicy.objects.get(pk=old_leave_id)
+                        current_year = timezone.now().year
+                        employee_leave_balance,created = EmployeeLeaveBalance.objects.get_or_create(employee=employee,leave_policy=leave_type,year=current_year)
+                        employee_leave_balance.total_used_days -= 1
+                        employee_leave_balance.save()
+
+                    if new_status == 'on leave':
+                        new_leave_id = request.data.get('old_leave_id')
+                        leave_type = CompanyLeavePolicy.objects.get(pk=new_leave_id)
+                        current_year = timezone.now().year
+                        employee_leave_balance,created = EmployeeLeaveBalance.objects.get_or_create(employee=employee,leave_policy=leave_type,year=current_year)
+                        if employee_leave_balance.get_available_balance() > 0:
+                            employee_leave_balance.total_used_days += 1
+                            employee_leave_balance.save()
+                        else:
+                            return Response({'error':f'No more leave days available for this type -{leave_type.leave_type}'},status=status.HTTP_400_BAD_REQUEST)
+
+                    if new_status == 'absent':
+                        attendance_record.check_in_time = None
+                        attendance_record.check_out_time = None
+                        attendance_record.save()
+
                     attendance_record.status = new_status
                     updated_fields.append('status')
                 else:

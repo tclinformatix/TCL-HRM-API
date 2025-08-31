@@ -186,7 +186,7 @@ class TaxCalculationService:
 
         return {
             'months_in_fiscal_year': months_in_fiscal,
-            'fiscal_year_amount': Decimal(fiscal_year_amount),
+            'fiscal_year_amount': Decimal(fiscal_year_amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
             'fiscal_year_start': period_start,
             'fiscal_year_end': period_end,
             'joining_date': joining_date,

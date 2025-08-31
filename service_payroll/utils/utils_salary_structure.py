@@ -1,6 +1,6 @@
 from django.db import transaction
 from django.core.exceptions import ValidationError
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Dict, List, Optional
 from service_payroll.models import (
     SalaryStructure, 
@@ -149,7 +149,7 @@ class PayrollCalculationUtils:
             " logic used is to find the allowance of that type for a month * percentage rate. Then multiplying the result" \
             " with fiscal months in the year for the employee")
             print()
-            one_month_allowance = Decimal((monthly_salary * (allowance.get_amount())) / 100)
+            one_month_allowance = Decimal((monthly_salary * (allowance.get_amount())) / 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
             return one_month_allowance * months_in_fiscal_year
     
     @staticmethod

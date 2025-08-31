@@ -972,7 +972,7 @@ class PayrollRecord(models.Model):
 
     def calculate_gross_salary(self):
         """Calculate gross salary from components"""
-        base_amount = self.salary_for_this_month or self.base_salary
+        base_amount = self.base_salary
         self.gross_salary = max(0,Decimal(
             base_amount + 
             self.total_allowances + 
@@ -990,8 +990,8 @@ class PayrollRecord(models.Model):
         self.calculate_net_salary()
     
     def save(self, *args, **kwargs):
-        """Override save to recalculate totals"""
-        self.recalculate_totals()
+        if not kwargs.pop('skip_recalculate', False):
+            self.recalculate_totals()
         super().save(*args, **kwargs)
     
     def __str__(self):

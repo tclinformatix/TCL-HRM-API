@@ -51,11 +51,11 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
 
     total_working_days_in_the_current_month = working_data['total_working_days']
 
-    salary_per_day_this_month = Decimal(employee_salary / total_working_days_in_the_current_month).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) if total_working_days_in_the_current_month > 0 else 0
+    salary_per_day_this_month = Decimal(employee_salary / total_working_days_in_the_current_month).quantize(Decimal('1'), rounding=ROUND_HALF_UP) if total_working_days_in_the_current_month > 0 else 0
 
     #calculation for absent dats
     absent_days = working_data['days_absent']
-    salary_deducted_for_absent_days = Decimal(salary_per_day_this_month * absent_days).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) if absent_days > 0 else 0
+    salary_deducted_for_absent_days = Decimal(salary_per_day_this_month * absent_days).quantize(Decimal('1'), rounding=ROUND_HALF_UP) if absent_days > 0 else 0
     if salary_deducted_for_absent_days > 0:
         line_items.append({
             'line_item_type': f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
@@ -78,7 +78,7 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
                 penalty_per_day = salary_per_day_this_month * payroll_settings.late_days_amount * (payroll_settings.late_penalty_percentage / 100)
 
                 # Total late penalty
-                total_late_penalty = Decimal(penalty_per_day * penalty_days).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                total_late_penalty = Decimal(penalty_per_day * penalty_days).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 
                 line_items.append({
                     'line_item_type': f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
@@ -89,18 +89,19 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
                     'formula': f'{salary_per_day_this_month:.2f} × {payroll_settings.late_days_amount} × {payroll_settings.late_penalty_percentage}% × {penalty_days} = {total_late_penalty:.2f}'
                 })
 
-    salary_for_the_month = Decimal(employee_salary - salary_deducted_for_absent_days - total_late_penalty).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    salary_for_the_month = max(0,Decimal(employee_salary - salary_deducted_for_absent_days - total_late_penalty).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
-    total_penalty = Decimal(salary_deducted_for_absent_days + total_late_penalty).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    total_penalty = Decimal(salary_deducted_for_absent_days + total_late_penalty).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
     
-    line_items.append({
-            'line_item_type': f'MONTHLY-ATTENDANCE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-            'description': f'Attendance Deduction',
-            'amount': total_penalty,
-            'calculation_type': 'ATTENDANCE PENALTY',
-            'explanation': f'Penalty due to Absent days + Penalty due to late days',
-            'formula': f'{salary_deducted_for_absent_days:.2f} + {total_late_penalty:.2f} = {total_penalty:.2f}'
-        })
+    if total_penalty > Decimal('0.00'):
+        line_items.append({
+                'line_item_type': f'MONTHLY-ATTENDANCE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                'description': f'Attendance Deduction',
+                'amount': total_penalty,
+                'calculation_type': 'ATTENDANCE PENALTY',
+                'explanation': f'Penalty due to Absent days + Penalty due to late days',
+                'formula': f'{salary_deducted_for_absent_days:.2f} + {total_late_penalty:.2f} = {total_penalty:.2f}'
+            })
 
     return {
         'salary_for_the_month': salary_for_the_month,
