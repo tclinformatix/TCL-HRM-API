@@ -211,8 +211,8 @@ class PayrollUtils:
                 if total_deductions > monthly_salary:
                     print()
                     print("Total deductions has exceed more than monthly true salary")
-                    print("making total deduction  = monthly true salary")
-                    total_deductions = monthly_salary
+                    print("making total deduction  = monthly true salary - monthly_tax")
+                    total_deductions = monthly_salary - tax_data['monthly_tax']
                 # Calculate net salary
                 net_salary = max(0,Decimal(monthly_gross_salary - total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
