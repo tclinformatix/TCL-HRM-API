@@ -22,7 +22,8 @@ from ..serializers import (
     JobSpecificQuestionnaireSectionsCreateSerializer,
     JobSpecificQuestionnaireSectionsSerializer,
     QuestionSerializer,
-    QuestionnaireListSerializer
+    QuestionnaireListSerializer,
+    JobQuestionnaireSectionPublishSerializer
 )
 
 
@@ -50,6 +51,7 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
             'publish_job_posting': JobPostingPublishSerializer,
             'unpublish_job_posting': JobPostingPublishSerializer,
             'delete_job_posting': JobPostingBulkDeleteSerializer,
+            'publish_question': JobQuestionnaireSectionPublishSerializer,
         }
         
         return action_serializers.get(self.action, JobPostingSerializer)
@@ -276,6 +278,16 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
                         results['error_count'] += 1
                         continue
                     try:
+                        # check if the jobs have questionnaire sections which are still unpublished
+                        if(JobSpecificQuestionnaireSections.objects.filter(job_posting=job,status="DRAFT").exists()):
+                            results['failed'].append({
+                                'id':job.id,
+                                'title':job.title,
+                                'error':"Cannot publish job as it has Unpublished questionnaires in it."
+                            })
+                            results['error_count']+=1
+                            continue
+                        
                         # Use the serializer validation for individual jobs
                         job_serializer = JobPostingSerializer(
                             job, 
@@ -459,7 +471,7 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
             if serializer.is_valid():
                 with transaction.atomic():
                     job_posting.last_updated_by=request.user
-                    job.save()
+                    job_posting.save()
                     serializer.save()
                     
                     # Get new data and calculate changes
@@ -849,12 +861,6 @@ class JobSpecificQuestionnaireSectionViewset(AuditLogMixin,viewsets.ViewSet):
     - Job Poster: Can create, update, and manage questionnaires for their jobs
     """
     
-    def get_queryset(self):
-        return JobSpecificQuestionnaireSections.objects.select_related(
-            'job_posting','created_by'
-        ).prefetch_related('questions')
-    
-    
     @action(detail=False,methods=['get'])
     def fetch_questionnaire_section_by_job(self,request):
         try:
@@ -866,8 +872,9 @@ class JobSpecificQuestionnaireSectionViewset(AuditLogMixin,viewsets.ViewSet):
                 )
             companies, locations = PrivateUserData._get_user_company_and_location(request)
             try:
-                queryset=self.get_queryset().filter(job_posting_id=job_posting_id,job_posting__company__in=companies)
+                queryset=JobSpecificQuestionnaireSections.objects.filter(job_posting_id=job_posting_id,job_posting__company__in=companies)
             except Exception as e:
+                print(f"Error: {e}")
                 return Response(
                     {'error':"Error retrieving comapny for the user."},
                     status=status.HTTP_400_BAD_REQUEST
@@ -977,7 +984,7 @@ class JobSpecificQuestionnaireSectionViewset(AuditLogMixin,viewsets.ViewSet):
                 questionnaire = JobSpecificQuestionnaireSections.objects.select_related(
                     'job_posting', 'job_posting__company'
                 ).get(id=pk)
-            except JobSpecificQuestionnaireSections.DoesNotExist:  # <- fixed model here
+            except JobSpecificQuestionnaireSections.DoesNotExist:
                 return Response(
                     {'error': f"No questionnaire section was found with this id: {pk}"},
                     status=status.HTTP_404_NOT_FOUND
@@ -1031,6 +1038,96 @@ class JobSpecificQuestionnaireSectionViewset(AuditLogMixin,viewsets.ViewSet):
             return Response(
                 {"error": "Error updating questionnaire response!"}, 
                 status=status.HTTP_404_NOT_FOUND
+            )
+    
+    @action(detail=True,methods=['put'])
+    def publish_questionnaire_section(self,request):
+        '''Publish question. Bulk selection or single selection'''
+        try:
+            serializer=JobQuestionnaireSectionPublishSerializer(data=request.data)
+            
+            if not serializer.is_valid():
+                return Response(serializer.errors,status=status.HTTP_400_BAD_REQUEST)
+            
+            questionnaire_ids=serializer.validated_data['ids']
+            
+            questionnaires=JobSpecificQuestionnaireSections.objects.filter(
+                id__in=questionnaire_ids
+            )
+            if not questionnaires.exists():
+                return Response(
+                    {'error':"No valid questionnaire section to publish found."}
+                )
+            
+            results={
+                'successful':[],
+                'failed':[],
+                'success_count':0,
+                'error_count': 0
+            }
+            with transaction.atomic():
+                for questionnaire in questionnaires:
+                    if questionnaire.status=="PUBLISHED":
+                        results['failed'].append({
+                            'id':questionnaire.id,
+                            'title':questionnaire.title,
+                            'error': "The questionnaire is already published!"
+                        })
+                        results['error_count']+=1
+                        continue
+                    # Use the serializer validation for individual questionnaires
+                    questionnaire_serializer=JobSpecificQuestionnaireSectionsSerializer(
+                        questionnaire,
+                        data={'status':'PUBLISHED'},
+                        partial=True,
+                    )
+                    if questionnaire_serializer.is_valid():
+                        old_data=JobSpecificQuestionnaireSectionsSerializer(questionnaire).data
+                        questionnaire_serializer.save()
+                        questionnaire.save()
+                        new_data=JobSpecificQuestionnaireSectionsSerializer(questionnaire).data
+                        
+                        changes=self._get_changes(old_data=old_data,new_data=new_data)
+                        
+                        self.log_action(
+                            request=request,
+                            action="UPDATE",
+                            model_name="JobSpecificQuestionnaireSections",
+                            record_id=questionnaire.id,
+                            changes={
+                                'action':"PUBLISH",
+                                **changes
+                            }
+                        )
+                        results['successful'].append({
+                            'id':questionnaire.id,
+                            'title':questionnaire.title,
+                            'message':"Published successfully"
+                        })
+                        results['success_count']+=1
+                    else:
+                        error_msg = '; '.join([
+                            f"{field}: {', '.join(errors)}" 
+                            for field, errors in questionnaire_serializer.errors.items()
+                        ])
+                        results['failed'].append({
+                            'id': questionnaire.id,
+                            'title': questionnaire.title,
+                            'error': error_msg
+                        })
+                        results['error_count'] += 1           
+            response_status = status.HTTP_200_OK if results['success_count'] > 0 else status.HTTP_400_BAD_REQUEST
+            return Response({
+                'message': f"{results['success_count']} job posting(s) published successfully.",
+                **results
+            }, status=response_status)
+            
+            
+        except Exception as e:
+            print(f"Error: {e}")
+            return Response(
+                {'error':"Cannot publish questionnaire. Something went wrong."},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     
     @action(detail=False,methods=['delete'])
@@ -1116,6 +1213,7 @@ class QuestionViewset(AuditLogMixin,viewsets.ViewSet):
             )
             return Response(serializer.data,status=status.HTTP_200_OK)
         except Exception as e:
+            print(f"{e}")
             return Response(
                 {'error':"Error fetching questions for this questionnaire"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
@@ -1143,6 +1241,7 @@ class QuestionViewset(AuditLogMixin,viewsets.ViewSet):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         except Exception as e:
+            print(f"error:{e}")
             return Response(
                 {'error':"Something went wrong. Please try again later!"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
@@ -1152,7 +1251,7 @@ class QuestionViewset(AuditLogMixin,viewsets.ViewSet):
     def update_question(self,request,pk=None):
         """Update a question"""
         try:
-            question_id=request.data.get('question_id')
+            question_id=pk
             if question_id:
                 try:
                     question=Question.objects.get(id=question_id)
@@ -1193,15 +1292,18 @@ class QuestionViewset(AuditLogMixin,viewsets.ViewSet):
                     status=status.HTTP_500_INTERNAL_SERVER_ERROR
                 )
         except Exception as e:
+            print(f"Error: {e}")
             return Response(
-                {'error':"Something went wrong. Please try again later."}
+                {'error':"Something went wrong. Please try again later."},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+    
     
     @action(detail=True,methods=['delete'])
     def delete_question(self,request,pk=None):
         '''Delete question'''
         try:
-            question_id=request.data.gt('question_id')
+            question_id=pk
             if question_id:
                 try:
                     question=Question.objects.get(id=question_id)
@@ -1233,6 +1335,7 @@ class QuestionViewset(AuditLogMixin,viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         except Exception as e:
+            print(f"Error: {e}")
             return Response(
                 {'error':'Something went wrong! Please try again later.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR

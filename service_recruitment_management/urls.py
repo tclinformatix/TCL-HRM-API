@@ -7,9 +7,8 @@ app_name='service_recruitment_management'
 applicant_routes=[
     path('fetch_all_published_jobs/',ApplicantJobViewSets.as_view({'get':'fetch_all_published_jobs'}),name='fetch_all_published_jobs'),
     path('fetch_job_details/',ApplicantJobViewSets.as_view({'get':'get_job_posting_details'}),name='get_job_posting_details'),
-    path('submit_default_questionnaire',ApplicantJobViewSets.as_view({'post':'submit_default_questionnaire'}),name='submit_default_questionnaire'),
-    
-    
+    path('submit_default_questionnaire/',ApplicantJobViewSets.as_view({'post':'submit_default_questionnaire'}),name='submit_default_questionnaire'),
+    path('submit_questionnaire_response/',ApplicantJobViewSets.as_view({'post':'submit_questionnaire_response'}),name='submit_questionnaire_response'),   
 ]
 
 job_posting_routes = [
@@ -24,7 +23,7 @@ job_posting_routes = [
     path('create_job_posting/', JobPostingViewSet.as_view({'post': 'create_job_posting'}), name='create_job_posting'),
     path('update_job_posting/<int:pk>/', JobPostingViewSet.as_view({'put': 'update_job_posting'}), name='update_job_posting'),
     
-    # Publishing operations (bulk)
+    # Publishing operations (bulk operations can be done with this as well)
     path('publish_job_posting/', JobPostingViewSet.as_view({'put': 'publish_job_posting'}), name='publish_job_posting'),
     path('unpublish_job_posting/', JobPostingViewSet.as_view({'put': 'unpublish_job_posting'}), name='unpublish_job_posting'),
     
@@ -45,15 +44,16 @@ job_posting_routes = [
     path('fetch_questionnaire_section_by_job/',JobSpecificQuestionnaireSectionViewset.as_view({'get':'fetch_questionnaire_section_by_job'}),name='fetch_questionnaire_section_by_job'),
     path('create_questionnaire_section/',JobSpecificQuestionnaireSectionViewset.as_view({'post':'create_questionnaire_section'}),name='create_questionnaire_section'),
     path('update_questionnaire_section/<int:pk>/',JobSpecificQuestionnaireSectionViewset.as_view({'put':'update_questionnaire_section'}),name='update_questionnaire_section'),
+    path('publish_questionnaire_section/',JobSpecificQuestionnaireSectionViewset.as_view({'put':'publish_questionnaire_section'}),name='publish_questionnaire_section'),
     path('update_status_questionnaire_section/<int:pk>/',JobSpecificQuestionnaireSectionViewset.as_view({'patch':'update_status_questionnaire_section'}),name='update_status_questionnaire_section'),
     path('delete_questionnaire_section/<int:pk>/',JobSpecificQuestionnaireSectionViewset.as_view({'delete':'delete_questionnaire_section'}),name='delete_questionnaire_section'),
     
     # ######################################### Question Section #######################################################
     
-    path('fetch_by_questionnaire/',QuestionViewset.as_view({'get':'fetch_by_questionnaire'}),name='fetch_by_questionnaire'),
+    path('fetch_question_by_questionnaire/',QuestionViewset.as_view({'get':'fetch_by_questionnaire'}),name='fetch_by_questionnaire'),
     path('create_question/',QuestionViewset.as_view({'post':'create_question'}),name='create_question'),
-    path('update_question/<int:pk>/',QuestionViewset.as_view({'post':'update_question'}),name='update_question'),
-    path('delete_question/<int:pk>/',QuestionViewset.as_view({'post':'delete_question'}),name='delete_question'),
+    path('update_question/<uuid:pk>/',QuestionViewset.as_view({'post':'update_question'}),name='update_question'),
+    path('delete_question/<uuid:pk>/',QuestionViewset.as_view({'post':'delete_question'}),name='delete_question'),
     
 ]
 

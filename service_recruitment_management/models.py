@@ -425,7 +425,7 @@ class Question(models.Model):
 
     # Question settings
     is_required = models.BooleanField(default=True, verbose_name="Required Question")
-    order = models.PositiveIntegerField(verbose_name="Question Order")
+    order = models.PositiveIntegerField(verbose_name="Question Order",default=1)
     help_text = models.TextField(blank=True, null=True, verbose_name="Help text shown to the user as a hint")
 
     # Text validation

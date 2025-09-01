@@ -446,6 +446,23 @@ class JobPostingPublishSerializer(serializers.Serializer):
         
         return value
 
+class JobQuestionnaireSectionPublishSerializer(serializers.Serializer):
+    '''Serializers for bluk publish/unpublish operations'''
+    
+    ids=serializers.ListField(
+        child=serializers.UUIDField(),
+        min_length=1,
+        max_length=50,
+        help_text="List of job posting IDs to publish/unpublish"
+    )
+    
+    def validate_ids(self,value):
+        """Validate that all IDs are unique and valid"""
+        if len(value) != len(set(value)):
+            raise serializers.ValidationError("Duplicate job posting IDs found.")
+        
+        return value
+
 
 class JobPostingBulkDeleteSerializer(serializers.Serializer):
     """Serializer for bulk delete operations"""
@@ -571,7 +588,7 @@ class QuestionSerializer(serializers.ModelSerializer):
     class Meta:
         model = Question
         fields = [
-            'id', 'question_text', 'question_type', 'is_required', 'order',
+            'id', 'questionnaire', 'question_text', 'question_type', 'is_required', 'order',
             'help_text', 'min_length', 'max_length', 'min_value', 'max_value',
             'scale_min', 'scale_max', 'scale_min_label', 'scale_max_label',
             'max_file_size_mb', 'allowed_file_types', 'grid_rows', 'shuffle_options',

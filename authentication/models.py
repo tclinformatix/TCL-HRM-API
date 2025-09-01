@@ -86,7 +86,7 @@ class HRMUser(AbstractBaseUser, PermissionsMixin):
         verbose_name_plural = _('users')
 
     def __str__(self):
-        return f"{self.username} - {self.employee_profile.employee_full_name()}"
+        return f"{self.username} - {self.employee_profile.employee_full_name() if self.employee_profile else ''}"
     
     @property
     def is_employee(self):
