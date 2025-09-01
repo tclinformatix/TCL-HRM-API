@@ -992,12 +992,13 @@ class PayrollRecord(models.Model):
             self.loan_deductions + 
             self.advance_deductions + 
             self.attendance_deductions + 
-            self.normal_deductions
+            self.normal_deductions +
+            self.tax_deductions
         ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
     
     def calculate_net_salary(self):
         """Calculate net salary after deductions"""
-        self.net_salary = max(0,Decimal(self.gross_salary - self.total_deductions - self.tax_deductions ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+        self.net_salary = max(0,Decimal(self.gross_salary - self.total_deductions ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
         self.salary_for_this_month = self.net_salary
     
     def recalculate_totals(self):
