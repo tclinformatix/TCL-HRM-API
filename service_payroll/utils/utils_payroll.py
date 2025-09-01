@@ -179,6 +179,7 @@ class PayrollUtils:
                 fiscal_end_year = fiscal_year_details['fiscal_year_end']
                 months_in_fiscal_year = fiscal_year_details['months_in_fiscal_year']
                 monthly_gross_salary = Decimal('0.00')
+                net_salary = Decimal('0.00')
 
                 print("NOTES")
                 print(f"fiscal year: {fiscal_start_year}-{fiscal_end_year}")
@@ -319,12 +320,6 @@ class PayrollUtils:
 
                 employee_calc_data['total_deductions'] = total_deductions
                 
-                # Calculate net salary
-                net_salary = max(0,Decimal(monthly_gross_salary - total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
-
-                print("net salary for the month")
-                print(net_salary)
-                print()
 
                 if payroll_settings.tax_calculation_enabled:
                     # Calculate tax
@@ -338,9 +333,10 @@ class PayrollUtils:
                     print(tax_data)
                     print()
                     
-                    net_salary = max(0,net_salary - tax_data['monthly_tax'])
-                    net_salary = net_salary + tax_data['monthly_remaining_tax']
+                    # net_salary = max(0,net_salary - tax_data['monthly_tax'])
+                    # net_salary = net_salary + tax_data['monthly_remaining_tax']
                     monthly_gross_salary = monthly_gross_salary + tax_data['monthly_remaining_tax']
+                    #total_deductions += tax_data['monthly_tax']
                     employee_calc_data['tax_deductions'] = tax_data['monthly_tax']
                     employee_calc_data['tax_details'] = tax_data['line_items']
                 else:
@@ -351,7 +347,10 @@ class PayrollUtils:
                     print("Tax calculation is disabled from payroll settings, so no tax data")
                     print()
 
-                print("net_salary after tax deduction for the month")
+                # Calculate net salary
+                net_salary = max(0,Decimal(monthly_gross_salary - total_deductions - tax_data['monthly_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+
+                print("net salary for the month")
                 print(net_salary)
                 print()
 
@@ -372,14 +371,14 @@ class PayrollUtils:
                     total_allowances=Decimal(allowance_data['total_allowances']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     total_overtime=Decimal(overtime_data['total_overtime']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     total_bonuses=Decimal(bonus_data['total_bonuses']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                    gross_salary=max(0,monthly_gross_salary.quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
+                    gross_salary=max(0,Decimal(monthly_gross_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
                     total_deductions=Decimal(total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     tax_deductions=Decimal(tax_data['monthly_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     remaining_amount_after_company_tax_policy = Decimal(tax_data['monthly_remaining_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     loan_deductions=Decimal(loan_data['loan_deductions']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     attendance_deductions = Decimal(total_salary_deduction_due_to_late_and_absent).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     advance_deductions=Decimal(advance_data['advance_deductions']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                    net_salary=max(0,net_salary.quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
+                    net_salary=max(0,Decimal(net_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
                     total_days_in_the_month = working_data['total_days_in_the_month'],
                     total_working_days=working_data['total_working_days'],
                     days_worked=working_data['days_worked'],

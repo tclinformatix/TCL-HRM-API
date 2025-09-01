@@ -1134,6 +1134,183 @@ class DocumentUploadSerializer(serializers.Serializer):
         
     #     return attrs
 
+from rest_framework import serializers
+from django.utils import timezone
+from datetime import datetime
+from .models import EmployeeInvestments, EmployeeBasicInformation
+
+
+class EmployeeInvestmentsSerializer(serializers.ModelSerializer):
+    employee_name = serializers.SerializerMethodField()
+    employee_id_display = serializers.SerializerMethodField()
+    company_name = serializers.SerializerMethodField()
+    investment_type_display = serializers.CharField(source='get_investment_type_display', read_only=True)
+    declaration_status_display = serializers.CharField(source='get_declaration_status_display', read_only=True)
+    investment_document_url = serializers.SerializerMethodField()
+    days_to_maturity = serializers.SerializerMethodField()
+    is_matured = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = EmployeeInvestments
+        fields = '__all__'
+        read_only_fields = ('declaration_date',)
+    
+    def get_employee_name(self, obj):
+        """Get the full name of the employee"""
+        if obj.employee:
+            return obj.employee.employee_full_name()
+        return None
+    
+    def get_employee_id_display(self, obj):
+        """Get the employee ID"""
+        if obj.employee:
+            return obj.employee.employee_id
+        return None
+    
+    def get_company_name(self, obj):
+        """Get the company name of the employee"""
+        if obj.employee and obj.employee.employee_company:
+            return obj.employee.employee_company.name
+        return None
+    
+    def get_investment_document_url(self, obj):
+        """Get the full URL of the investment document"""
+        if obj.investment_document:
+            request = self.context.get('request')
+            if request:
+                return request.build_absolute_uri(obj.investment_document.url)
+            return obj.investment_document.url
+        return None
+    
+    def get_days_to_maturity(self, obj):
+        """Calculate days remaining to maturity"""
+        if obj.maturity_date:
+            today = timezone.now().date()
+            delta = obj.maturity_date - today
+            return delta.days
+        return None
+    
+    def get_is_matured(self, obj):
+        """Check if the investment has matured"""
+        if obj.maturity_date:
+            today = timezone.now().date()
+            return obj.maturity_date <= today
+        return None
+    
+    def validate_investment_amount(self, value):
+        """Validate investment amount"""
+        if value <= 0:
+            raise serializers.ValidationError("Investment amount must be greater than 0.")
+        if value > 99999999.99:  # Based on max_digits=10, decimal_places=2
+            raise serializers.ValidationError("Investment amount is too large.")
+        return value
+    
+    def validate_investment_date(self, value):
+        """Validate investment date"""
+        today = timezone.now().date()
+        
+        # Investment date should not be in the future
+        if value > today:
+            raise serializers.ValidationError("Investment date cannot be in the future.")
+        
+        return value
+    
+    def validate_fiscal_year(self, value):
+        """Validate fiscal year format"""
+        if not value:
+            raise serializers.ValidationError("Fiscal year is required.")
+        
+        if '-' not in value:
+            raise serializers.ValidationError("Fiscal year must be in format 'YYYY-YYYY'.")
+        
+        # Validate against available fiscal year choices
+        from .models import get_fiscal_year_choices 
+        valid_fiscal_years = [choice[0] for choice in get_fiscal_year_choices()]
+        
+        if value not in valid_fiscal_years:
+            raise serializers.ValidationError("Invalid fiscal year. Please select from available options.")
+        
+        return value
+    
+    
+    def validate(self, data):
+        """Cross-field validation"""
+        investment_date = data.get('investment_date')
+        maturity_date = data.get('maturity_date')
+        employee = data.get('employee')
+        fiscal_year = data.get('fiscal_year')
+        investment_type = data.get('investment_type')
+        investment_amount = data.get('investment_amount')
+        
+        # Maturity date should be after investment date
+        if investment_date and maturity_date:
+            if maturity_date <= investment_date:
+                raise serializers.ValidationError({
+                    'maturity_date': 'Maturity date must be after investment date.'
+                })
+        
+        # Check if employee belongs to a company
+        if employee and not employee.employee_company:
+            raise serializers.ValidationError({
+                'employee': 'Employee must be associated with a company.'
+            })
+        
+        # Validate fiscal year against investment date
+        if investment_date and fiscal_year:
+            try:
+                # Extract start year from fiscal year (assuming format like "2023-24")
+                start_year = int(fiscal_year.split('-')[0])
+                investment_year = investment_date.year
+                
+                # Investment year should be within the fiscal year range
+                if not (start_year <= investment_year <= start_year + 1):
+                    raise serializers.ValidationError({
+                        'fiscal_year': 'Fiscal year should match the investment date year.'
+                    })
+            except (ValueError, IndexError):
+                pass  # Let fiscal year validation handle format errors
+        
+        # Check for duplicate investments (same employee, type, amount, date)
+        if employee and investment_type and investment_amount and investment_date:
+            existing_query = EmployeeInvestments.objects.filter(
+                employee=employee,
+                investment_type=investment_type,
+                investment_amount=investment_amount,
+                investment_date=investment_date
+            )
+            
+            # Exclude current instance if updating
+            if self.instance:
+                existing_query = existing_query.exclude(pk=self.instance.pk)
+            
+            if existing_query.exists():
+                raise serializers.ValidationError({
+                    'non_field_errors': 'An investment with the same details already exists for this employee.'
+                })
+        
+        return data
+    
+    def create(self, validated_data):
+        """Override create to handle any custom logic"""
+        # Set declaration_status to 'Pending' by default if not provided
+        if 'declaration_status' not in validated_data:
+            validated_data['declaration_status'] = 'Pending'
+        
+        return super().create(validated_data)
+    
+    def update(self, instance, validated_data):
+        """Override update to handle status change logic"""
+        # If changing from 'Pending' to 'Approved' or 'Rejected', might want to log this
+        old_status = instance.declaration_status
+        new_status = validated_data.get('declaration_status', old_status)
+        
+        # Prevent changing status back to pending once approved/rejected (business rule)
+        if old_status in ['Approved', 'Rejected'] and new_status == 'Pending':
+            raise serializers.ValidationError({
+                'declaration_status': 'Cannot change status back to pending once approved or rejected.'
+            })
+        
+        return super().update(instance, validated_data)
 
 class InvestmentSignatoryLayerSerializer(serializers.ModelSerializer):
     signatory_name = serializers.SerializerMethodField()
@@ -1252,7 +1429,7 @@ class InvestmentSignatoryApprovalSerializer(serializers.ModelSerializer):
     
     def validate_approval_status(self, value):
         """Validate approval status"""
-        valid_statuses = ['pending', 'approved', 'rejected']
+        valid_statuses = ['Pending', 'Approved', 'Rejected']
         if value not in valid_statuses:
             raise serializers.ValidationError(f"Approval status must be one of: {', '.join(valid_statuses)}")
         return value
