@@ -36,7 +36,7 @@ class CompanyLeaveSignatoryLayer(models.Model):
     # The signatory fields are must. From frontend, this must be ensured
     signatory_department = models.ForeignKey(CompanyDepartment, on_delete=models.SET_NULL, null=True, blank=True, 
                                             help_text="Department of the signatory")
-    signatory = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, 
+    signatory = models.ForeignKey('employee.EmployeeBasicInformation', on_delete=models.SET_NULL, null=True, blank=True, 
                                  help_text="Employee who is the signatory for this layer")
     
     created_at = models.DateTimeField(auto_now_add=True)
