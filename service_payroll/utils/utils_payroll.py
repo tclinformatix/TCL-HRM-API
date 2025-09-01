@@ -181,12 +181,6 @@ class PayrollUtils:
 
                 # Calculate total deductions
                 total_deductions = Decimal(deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions'] + total_salary_deduction_due_to_late_and_absent).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
-
-                if total_deductions > monthly_salary:
-                    print()
-                    print("Total deductions has exceed more than monthly true salary")
-                    print("making total deduction  = monthly true salary")
-                    total_deductions = monthly_salary
                 
                 print("total deductions")
                 print(total_deductions)
@@ -213,8 +207,14 @@ class PayrollUtils:
                     print("Tax calculation is disabled from payroll settings, so no tax data")
                     print()
 
+                total_deductions += tax_data['monthly_tax']
+                if total_deductions > monthly_salary:
+                    print()
+                    print("Total deductions has exceed more than monthly true salary")
+                    print("making total deduction  = monthly true salary")
+                    total_deductions = monthly_salary
                 # Calculate net salary
-                net_salary = max(0,Decimal(monthly_gross_salary - total_deductions - tax_data['monthly_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+                net_salary = max(0,Decimal(monthly_gross_salary - total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
                 print("net salary for the month")
                 print(net_salary)
