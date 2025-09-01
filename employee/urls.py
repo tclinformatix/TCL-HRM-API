@@ -22,6 +22,8 @@ from .employee_document_file_upload_viewset import EmployeeDocumentFileViewset
 from .views.employee_attendance_records import EmployeeAttendanceRecordViewset
 from .views.employee_newcomer_termination_count import EmployeeNewComerTerminationCountViewset
 from .views.investment_signatory_layer import InvestmentSignatoryLayerViewSet
+from .views.investment_signatory_approvals import InvestmentSignatoryApprovalViewSet
+from .views.employee_investments_viewset import EmployeeInvestmentsViewSet
 # Create the URL patterns for each viewset
 
 # Employee Basic Information routes
@@ -184,17 +186,36 @@ employee_hierarchy_routes = [
     path('filter-hierarchy/',EmployeeReportingHierarchyViewSet.as_view({'get':'filtered_hierarchy_tree'}), name='employee-hierarchy-filter')
 ]
 
-employee_investments = [
+investments = [
 
     #creating signatory layers
     path('fetch-signatory-layers/',InvestmentSignatoryLayerViewSet.as_view({'get': 'fetch_all'}), name='fetch-all'),
-    path('<int:pk>/fetch-signatory-layer/', InvestmentSignatoryLayerViewSet.as_view({'get': 'fetch_layer'}), name='fetch-layer'),
-    path('create-layer/',InvestmentSignatoryLayerViewSet.as_view({'post': 'create_layer'}), name='create-layer'),
-    path('<int:pk>/update-layer/',InvestmentSignatoryLayerViewSet.as_view({'put': 'update_layer'}), name='update-layer'),
-    path('<int:pk>/delete-layer/',InvestmentSignatoryLayerViewSet.as_view({'delete': 'delete_layer'}), name='delete-layer')
+    path('<int:pk>/fetch-signatory-layer/', InvestmentSignatoryLayerViewSet.as_view({'get': 'fetch_signatory_layer'}), name='fetch-signatory-layer'),
+    path('create-layer/',InvestmentSignatoryLayerViewSet.as_view({'post': 'create_investment_signatory_layer'}), name='create--investment-signatory-layer'),
+    path('<int:pk>/update-layer/',InvestmentSignatoryLayerViewSet.as_view({'put': 'update_investment_signatory_layer'}), name='update-investment-signatory-layer'),
+    path('<int:pk>/delete-layer/',InvestmentSignatoryLayerViewSet.as_view({'delete': 'delete_investment_signatory_layer'}), name='delete-investment-signatory-layer'),
+
+    #approval layers
+    path('fetch-all-approval-layer-status/',InvestmentSignatoryApprovalViewSet.as_view({'get': 'fetch_all_investment_approval_status'}), name='fetch-all-investment-approval-status'),
+    path('fetch-all-approval-layer/',InvestmentSignatoryApprovalViewSet.as_view({'get': 'fetch_all'}), name='fetch-all'),
+    path('<int:pk>/fetch-approval/',InvestmentSignatoryApprovalViewSet.as_view({'get': 'fetch_approval'}), name='fetch-approval'),
+    path('<int:pk>/approve/',InvestmentSignatoryApprovalViewSet.as_view({'post': 'approve'}), name='approve'),
+    path('<int:pk>/reject/',InvestmentSignatoryApprovalViewSet.as_view({'post': 'reject'}), name='reject'),
+
+]
+
+employee_investments = [
+
+    path('my-investments/',EmployeeInvestmentsViewSet.as_view({'get': 'get_my_investments'}), name='get-my-investments'),
+    path('fetch-all/',EmployeeInvestmentsViewSet.as_view({'get': 'fetch_all'}), name='fetch-all'),
+    path('<int:pk>/fetch-investment/',EmployeeInvestmentsViewSet.as_view({'get': 'fetch_investment'}), name='fetch_investment'),
+    path('create-request/',EmployeeInvestmentsViewSet.as_view({'post': 'create_employee_investment'}), name='create-employee-investment'),
+    path('<int:pk>/update-request/',EmployeeInvestmentsViewSet.as_view({'put': 'update_employee_investment'}), name='update-employee-investment'),
+    path('<int:pk>/delete-request/',EmployeeInvestmentsViewSet.as_view({'put': 'delete_employee_investment'}), name='delete-employee-investment'),
 
 
 ]
+
 
 external_scripts_routes = [
     path('write-basic-info-in-employee-info/', ExternalOperationsViewSet.as_view({'post': 'write_basic_info_in_Employee_info'}), name='write-basic-info-in-employee-info'),
@@ -248,6 +269,7 @@ urlpatterns = [
     path('employee-information-download/', include(employee_information_download_routes)),
     path('employee-document-uploads/',include(employee_document_routes)),
     path('employee-newcomer/',include(employee_newcomer_routes)),
-    path('employee-investments/',include(employee_investments))
+    path('investments/',include(investments)),
+    path('employee-investments/',include(employee_investments)),
     
 ]

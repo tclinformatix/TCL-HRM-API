@@ -1,98 +1,145 @@
-from django.forms import ValidationError
 from django.shortcuts import get_object_or_404
-from django.db import transaction
-from django.utils import timezone
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from django.db.models import Q, Max
-from employee.models import EmployeeBasicInformation
+from service_leave_management.audit_utils import AuditLogMixin
+from employee.models import (EmployeeBasicInformation,InvestmentSignatoryLayer)
+from system_manager.utils import PrivateUserData
+from employee.serializers import InvestmentSignatoryLayerSerializer
 from business_company.models import Company
 
-from ..models import (
-    InvestmentSignatoryLayer, 
-)
-from ..serializers import (
-    InvestmentSignatoryLayerSerializer,
-)
-from system_manager.utils import PrivateUserData
-from notification.service import notification_service
-
-
-
-class InvestmentSignatoryLayerViewSet(viewsets.ViewSet):
+class InvestmentSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self, request):
-        companies, locations = PrivateUserData._get_user_company_and_location(request)
-        return InvestmentSignatoryLayer.objects.filter(company__in=companies)
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return InvestmentSignatoryLayer.objects.filter(company__in=companies).order_by('-signatory_layer')
     
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
-        """Fetch all signatory layers"""
+        """Fetch all investment signatory layers"""
         queryset = self.get_queryset(request)
-        
-        # Filter by company if provided
-        company_id = request.query_params.get('company_id', None)
-        if company_id:
-            queryset = queryset.filter(company_id=company_id)
-            
-        serializer = InvestmentSignatoryLayerSerializer(queryset, many=True)
-        return Response(serializer.data)
+
+        serializer = InvestmentSignatoryLayerSerializer(queryset,many=True)
+
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='InvestmentSignatoryLayer',
+            record_id='all'
+        )
+
+        return Response(serializer.data,status=status.HTTP_200_OK)
     
-    @action(detail=True, methods=['get'])
-    def fetch_layer(self, request, pk=None):
-        """Fetch a single signatory layer"""
+    @action(detail=True,methods=['get'])
+    def fetch_signatory_layer(self,request,pk=None):
+
         try:
-            layer = get_object_or_404(InvestmentSignatoryLayer, pk=pk)
-            serializer = InvestmentSignatoryLayerSerializer(layer)
-            return Response(serializer.data)
+            signatory_layer = get_object_or_404(InvestmentSignatoryLayer,pk=pk)
+            serializer = InvestmentSignatoryLayerSerializer(signatory_layer,many=False)
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='InvestmentSignatoryLayer',
+                record_id=pk
+            )
+            return Response(serializer.data,status=status.HTTP_200_OK)
+
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-    
-    @action(detail=False, methods=['post'])
-    def create_layer(self, request):
-        """Create a new signatory layer"""
-        serializer = InvestmentSignatoryLayerSerializer(data=request.data)
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
-        if serializer.is_valid():
-            try:
-                with transaction.atomic():
-                    layer = serializer.save()
-                    return Response(serializer.data, status=status.HTTP_201_CREATED)
-            except ValidationError as e:
-                return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-    
-    @action(detail=True, methods=['put'])
-    def update_layer(self, request, pk=None):
-        """Update an existing signatory layer"""
+    @action(detail=False,methods=['post'])
+    def create_investment_signatory_layer(self,request):
+
         try:
-            layer = get_object_or_404(InvestmentSignatoryLayer, pk=pk)
-            
-            serializer = InvestmentSignatoryLayerSerializer(layer, data=request.data)
-            if serializer.is_valid():
-                try:
-                    with transaction.atomic():
-                        serializer.save()
-                        return Response(serializer.data)
-                except ValidationError as e:
-                    return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-    
-    @action(detail=True, methods=['delete'])
-    def delete_layer(self, request, pk=None):
-        """Delete a signatory layer"""
-        try:
-            layer = get_object_or_404(InvestmentSignatoryLayer, pk=pk)
-            
-            with transaction.atomic():
-                layer.delete()
-                return Response(status=status.HTTP_204_NO_CONTENT)
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+            company_id = request.data.get('company_id')
+            signatory_layer = int(request.data.get('signatory_layer'))
+            employee_ids = request.data.get('employee_ids',[])
+
+            if not company_id:
+                return Response({'error':'Company id is required'},status=status.HTTP_400_BAD_REQUEST)
+            if not signatory_layer:
+                return Response({'error':'Signatory layer number is required'},status=status.HTTP_400_BAD_REQUEST)
+            if not employee_ids:
+                return Response({'error':'Employee list for signatory layer is required'},status=status.HTTP_400_BAD_REQUEST)
+
+
+            employee_list = EmployeeBasicInformation.objects.filter(employee_id__in=employee_ids)
+            company = Company.objects.get(id=company_id)
+            created_signatory_layer = InvestmentSignatoryLayer.objects.create(
+                company = company,
+                signatory_layer = signatory_layer
+            )
+
+            created_signatory_layer.set_signatories(employee_list)
+            created_signatory_layer.save()
+
+            serializer = InvestmentSignatoryLayerSerializer(created_signatory_layer)
+
+            self.log_action(
+                request=request,
+                action='CREATE',
+                model_name='InvestmentSignatoryLayer',
+                record_id=created_signatory_layer.pk
+            )
+            return Response(serializer.data,status=status.HTTP_201_CREATED)
         
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+
+    @action(detail=True,methods=['put'])
+    def update_investment_signatory_layer(self,request,pk=None):
+        try:
+            signatory_layer_obj = get_object_or_404(InvestmentSignatoryLayer,pk=pk)
+            employee_ids = request.data.get('employee_ids',[])
+            signatory_layer = request.data.get('signatory_layer')
+            company_id = request.data.get('company_id')
+
+            if company_id:
+                company = Company.objects.get(id=company_id)
+                signatory_layer_obj.company = company
+            if signatory_layer:
+                signatory_layer_obj.signatory_layer = int(signatory_layer)
+            if employee_ids:
+                employee_list = EmployeeBasicInformation.objects.filter(employee_id__in=employee_ids)
+                signatory_layer_obj.set_signatories(employee_list)
+            
+            signatory_layer_obj.save()
+
+            serializer = InvestmentSignatoryLayerSerializer(signatory_layer_obj)
+
+            self.log_action(
+                request=request,
+                action='UPDATE',
+                model_name='InvestmentSignatoryLayer',
+                record_id=signatory_layer_obj.pk
+            )
+
+            return Response(serializer.data,status=status.HTTP_200_OK)
+        
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    @action(detail=True,methods=['delete'])
+    def delete_investment_signatory_layer(self,request,pk=None):
+
+        try:
+            signatory_layer_obj = get_object_or_404(InvestmentSignatoryLayer,pk=pk)
+            
+            self.log_action(
+                request=request,
+                action='DELETE',
+                model_name='InvestmentSignatoryLayer',
+                record_id=signatory_layer_obj.pk
+            )
+            signatory_layer_obj.delete()
+            return Response({"message":"Investment signatory Layer deleted"},status=status.HTTP_200_OK)
+        
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    
