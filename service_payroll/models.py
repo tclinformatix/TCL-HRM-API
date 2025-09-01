@@ -946,6 +946,7 @@ class PayrollRecord(models.Model):
     loan_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
     advance_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
     attendance_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    normal_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     
     net_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
     remaining_amount_after_company_tax_policy = models.DecimalField(max_digits=15, decimal_places=2, default=0)
@@ -985,15 +986,24 @@ class PayrollRecord(models.Model):
             self.total_bonuses + 
             self.remaining_amount_after_company_tax_policy
         ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+
+    def calculate_total_deduction(self):
+        self.total_deductions = max(0,Decimal(
+            self.loan_deductions + 
+            self.advance_deductions + 
+            self.attendance_deductions + 
+            self.normal_deductions
+        ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
     
     def calculate_net_salary(self):
         """Calculate net salary after deductions"""
-        self.net_salary = max(0,Decimal(self.gross_salary - self.total_deductions - self.tax_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+        self.net_salary = max(0,Decimal(self.gross_salary - self.total_deductions - self.tax_deductions ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
         self.salary_for_this_month = self.net_salary
     
     def recalculate_totals(self):
         """Recalculate gross and net salary"""
         self.calculate_gross_salary()
+        self.calculate_total_deduction()
         self.calculate_net_salary()
     
     def save(self, *args, **kwargs):

@@ -29,8 +29,7 @@ class PayrollUtils:
     @staticmethod
     def _calculate_employee_payroll(payroll_settings,payroll_run, employee, include_overtime=True,
                                    include_bonuses=True, include_loans=True, include_advances=True,
-                                   allowance_taxable=True,overtime_taxable=True,bonus_taxable=True,
-                                   employee_calc_data=None):
+                                   allowance_taxable=True,overtime_taxable=True,bonus_taxable=True):
         """Calculate payroll for a single employee"""
         try:
             # Get employee's active salary structure
@@ -56,7 +55,6 @@ class PayrollUtils:
                 print(working_data)
                 print()
 
-                employee_calc_data['working_data'] = working_data
                 monthly_salary_line_items = None
                 total_salary_deduction_due_to_late_and_absent = Decimal('0.00')
                 # Calculate actual base salary based on working hours/days. Less chances to use this
@@ -73,16 +71,9 @@ class PayrollUtils:
                     #base salary equals monthly salary here otherwise
                     ground_truth_salary = Decimal(base_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP) #monthly
                     monthly_salary_data = get_employee_salary_for_the_month(employee,working_data,payroll_settings.allow_late_penalty,payroll_run)
-                    monthly_salary = monthly_salary_data['salary_for_the_month']
                     monthly_salary_line_items = monthly_salary_data['line_items']['line_items']
                     total_salary_deduction_due_to_late_and_absent = monthly_salary_data['line_items']['total_salary_deduction_due_to_late_and_absent']
 
-                employee_calc_data.update({
-                    'salary_type': salary_type,
-                    'base_salary': base_salary,
-                    'monthly_salary': monthly_salary,
-                    'ground_truth_salary': ground_truth_salary
-                })
 
                 #fiscal year details
                 fiscal_year_details = TaxCalculationService.calculate_fiscal_year_amount(payroll_run.company,ground_truth_salary,employee,payroll_run.pay_period)
@@ -92,6 +83,7 @@ class PayrollUtils:
                 months_in_fiscal_year = fiscal_year_details['months_in_fiscal_year']
                 monthly_gross_salary = Decimal('0.00')
                 net_salary = Decimal('0.00')
+
 
                 print("NOTES")
                 print(f"fiscal year: {fiscal_start_year}-{fiscal_end_year}")
@@ -107,14 +99,6 @@ class PayrollUtils:
                 print(annual_salary)
                 print()
 
-
-                employee_calc_data.update({
-                'annual_salary': annual_salary,
-                'fiscal_start_year': fiscal_start_year,
-                'fiscal_end_year': fiscal_end_year,
-                'months_in_fiscal_year': months_in_fiscal_year
-                })
-
                 # Calculate allowances
                 allowance_data = PayrollUtils._calculate_allowances(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_salary,
                                                             company=payroll_run.company,pay_period=payroll_run.pay_period,allowance_taxable=allowance_taxable,
@@ -124,9 +108,6 @@ class PayrollUtils:
                 print("allowance_data for the month")
                 print(allowance_data)
                 print()
-
-                employee_calc_data['total_allowances'] = allowance_data['total_allowances']
-                employee_calc_data['allowance_details'] = allowance_data['line_items']
                 
 
                 # Calculate overtime
@@ -140,11 +121,6 @@ class PayrollUtils:
                 print("overtime_data")
                 print(overtime_data)
                 print()
-
-                monthly_gross_salary = monthly_gross_salary + overtime_data['total_overtime']
-                employee_calc_data['total_overtime'] = overtime_data['total_overtime']
-                employee_calc_data['overtime_details'] = overtime_data['line_items']
-
                 
                 # Calculate bonuses
                 bonus_data = PayrollUtils._calculate_bonuses(employee, payroll_run.pay_period,fiscal_start_year,fiscal_end_year,
@@ -157,17 +133,12 @@ class PayrollUtils:
                 print(bonus_data)
                 print()
 
-                employee_calc_data['total_bonuses'] = bonus_data['total_bonuses']
-                employee_calc_data['bonus_details'] = bonus_data['line_items']
-
                 # Calculate gross salary
-                monthly_gross_salary += (monthly_salary + allowance_data['total_allowances'] + bonus_data['total_bonuses'])
+                monthly_gross_salary = (monthly_salary + allowance_data['total_allowances'] + bonus_data['total_bonuses'] + overtime_data['total_overtime'])
                 
                 print("monthly_gross_salary")
                 print(monthly_gross_salary)
                 print()
-
-                employee_calc_data['gross_salary'] = monthly_gross_salary
 
                 # Calculate deductions
                 deduction_data = PayrollUtils._calculate_deductions(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_salary,
@@ -179,7 +150,6 @@ class PayrollUtils:
                 print(deduction_data)
                 print()
                 
-                employee_calc_data['deduction_details'] = deduction_data['line_items']
                 
                 # Calculate loan deductions
                 loan_data = PayrollUtils._calculate_loan_deductions(employee=employee,pay_period=payroll_run.pay_period,
@@ -193,7 +163,6 @@ class PayrollUtils:
                 print(loan_data)
                 print()
                 
-                employee_calc_data['loan_details'] = loan_data['line_items']
 
                 # Calculate advance deductions
                 advance_data = PayrollUtils._calculate_advance_deductions(employee=employee,pay_period=payroll_run.pay_period,
@@ -207,7 +176,6 @@ class PayrollUtils:
                 print(advance_data)
                 print()
 
-                employee_calc_data['advance_details'] = advance_data['line_items']
 
                 # Calculate total deductions
                 total_deductions = Decimal(deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions'] + total_salary_deduction_due_to_late_and_absent).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
@@ -215,8 +183,6 @@ class PayrollUtils:
                 print("total deductions")
                 print(total_deductions)
                 print()
-
-                employee_calc_data['total_deductions'] = total_deductions
                 
 
                 if payroll_settings.tax_calculation_enabled:
@@ -231,16 +197,10 @@ class PayrollUtils:
                     print(tax_data)
                     print()
                     
-                    # net_salary = max(0,net_salary - tax_data['monthly_tax'])
-                    # net_salary = net_salary + tax_data['monthly_remaining_tax']
                     monthly_gross_salary = monthly_gross_salary + tax_data['monthly_remaining_tax']
-                    #total_deductions += tax_data['monthly_tax']
-                    employee_calc_data['tax_deductions'] = tax_data['monthly_tax']
-                    employee_calc_data['tax_details'] = tax_data['line_items']
+
                 else:
                     tax_data = {'monthly_tax': Decimal('0.00'), 'line_items': []}
-                    employee_calc_data['tax_deductions'] = Decimal('0.00')
-                    employee_calc_data['tax_details'] = []
 
                     print("Tax calculation is disabled from payroll settings, so no tax data")
                     print()
@@ -252,7 +212,6 @@ class PayrollUtils:
                 print(net_salary)
                 print()
 
-                employee_calc_data['net_salary'] = net_salary
 
                 # Create all line items
                 all_line_items = (monthly_salary_line_items + allowance_data['line_items'] + overtime_data['line_items'] + 
@@ -272,6 +231,7 @@ class PayrollUtils:
                     gross_salary=max(0,Decimal(monthly_gross_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
                     total_deductions=Decimal(total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     tax_deductions=Decimal(tax_data['monthly_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
+                    normal_deductions = Decimal(deduction_data['total_deductions']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     remaining_amount_after_company_tax_policy = Decimal(tax_data['monthly_remaining_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     loan_deductions=Decimal(loan_data['loan_deductions']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     attendance_deductions = Decimal(total_salary_deduction_due_to_late_and_absent).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
@@ -353,8 +313,6 @@ class PayrollUtils:
             total_workhours=Sum('workhours'),
             total_overtime=Sum('overtime_hours')
         )
-        # total_working_days_in_the_month = absent_days + on_leave_days + worked_days
-        # total_days_in_the_month = (pay_period.end_date - pay_period.start_date).days + 1
 
         return {
             'total_working_days': actual_working_days,

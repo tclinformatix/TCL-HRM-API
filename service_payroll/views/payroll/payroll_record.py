@@ -131,21 +131,14 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
                     # If attendance fields were updated, recalculate salary
                     if attendance_fields_updated:
-                        salary_recalc_result = self._recalculate_salary_based_on_attendance(updated_record)
-                        if salary_recalc_result['success']:
-                            # Recalculate gross and net salary with updated line items
-                            # updated_record.calculate_gross_salary()
-                            # updated_record.calculate_net_salary()
-                            # updated_record.save()
-                            
+                        attendance_deductions_recal = self._recalculate_attendance_deduction(updated_record)
+                        if attendance_deductions_recal['success']:              
                             # Log salary recalculation details
-                            print(f"Salary recalculated for employee {updated_record.employee.employee_id}: "
-                                f"Salary: {salary_recalc_result['old_salary']} -> {salary_recalc_result['new_salary']}, "
-                                f"Deductions changed by: {salary_recalc_result['net_deduction_change']}")
+                            print(f"Attendance deductions recalculated for employee {updated_record.employee.employee_id}: "
+                                f"Deductions changed by: {attendance_deductions_recal['net_deduction_change']}")
                         else:
-                            # Log the error but don't fail the entire operation
-                            print(f"Warning: Could not recalculate salary for employee {updated_record.employee.employee_id}: "
-                                f"{salary_recalc_result.get('error', 'Unknown error')}")
+                            print(f"Warning: Could not recalculate attendance deduction for employee {updated_record.employee.employee_id}: "
+                                f"{attendance_deductions_recal.get('error', 'Unknown error')}")
 
                     # Recalculate payroll run totals
                     self._recalculate_payroll_run_totals(updated_record.payroll_run)
@@ -154,13 +147,11 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     changes = self._get_changes(old_data, new_data) or {}
 
                     # Add salary recalculation info to changes if applicable
-                    if attendance_fields_updated and salary_recalc_result.get('success'):
+                    if attendance_fields_updated and attendance_deductions_recal.get('success'):
                         changes['salary_recalculation'] = {
-                            'old_salary_for_month': float(salary_recalc_result['old_salary']) if salary_recalc_result['old_salary'] else 0,
-                            'new_salary_for_month': float(salary_recalc_result['new_salary']),
-                            'attendance_deductions': float(salary_recalc_result['deductions']),
-                            'removed_deductions': float(salary_recalc_result['removed_deductions']),
-                            'net_deduction_change': float(salary_recalc_result['net_deduction_change']),
+                            'attendance_deductions': float(attendance_deductions_recal['deductions']),
+                            'removed_deductions': float(attendance_deductions_recal['removed_deductions']),
+                            'net_deduction_change': float(attendance_deductions_recal['net_deduction_change']),
                             'line_items_recreated': True,
                             'attendance_changes': {
                                 field: {
@@ -223,6 +214,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'Total Bonuses': 'total_bonuses',
                 'Total Deductions (without Tax)': 'total_deductions',
                 'Tax Deductions': 'tax_deductions',
+                'Deductions':'normal_deductions',
                 'Loan Deductions': 'loan_deductions',
                 'Advance Deductions': 'advance_deductions',
                 'Overtime Hours': 'overtime_hours',
@@ -356,26 +348,20 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                             try:
                                 # If attendance was updated, recalculate salary first
                                 if attendance_fields_updated:
-                                    salary_recalc_result = self._recalculate_salary_based_on_attendance(payroll_record)
-                                    if salary_recalc_result['success']:
-                                        # Add salary recalculation info to updated fields for logging
-                                        updated_fields.append({
-                                            'field': 'Salary for This Month (Recalculated)',
-                                            'old_value': float(salary_recalc_result['old_salary']) if salary_recalc_result['old_salary'] else 0,
-                                            'new_value': float(salary_recalc_result['new_salary'])
-                                        })
+                                    attendance_deductions = self._recalculate_attendance_deduction(payroll_record)
+                                    if attendance_deductions['success']:
                                         updated_fields.append({
                                             'field': 'Attendance Deductions (New)',
-                                            'old_value': float(salary_recalc_result['removed_deductions']),
-                                            'new_value': float(salary_recalc_result['deductions'])
+                                            'old_value': float(attendance_deductions['removed_deductions']),
+                                            'new_value': float(attendance_deductions['deductions'])
                                         })
                                         updated_fields.append({
                                             'field': 'Net Deduction Change',
                                             'old_value': 0,
-                                            'new_value': float(salary_recalc_result['net_deduction_change'])
+                                            'new_value': float(attendance_deductions['net_deduction_change'])
                                         })
                                     else:
-                                        results['errors'].append(f"Row {index + 2}: Error recalculating salary for employee {employee_id}: {salary_recalc_result.get('error', 'Unknown error')}")
+                                        results['errors'].append(f"Row {index + 2}: Error recalculating attendance deduction for employee {employee_id}: {attendance_deductions.get('error', 'Unknown error')}")
                                         continue
 
                                     if ((payroll_record.days_worked or 0)+ (payroll_record.days_absent or 0) + (payroll_record.days_on_leave or 0) != (payroll_record.total_working_days or 0)):
@@ -490,7 +476,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         payroll_run.total_net_pay = Decimal(sum(record.net_salary for record in records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         payroll_run.save()
 
-    def _recalculate_salary_based_on_attendance(self, payroll_record):
+    def _recalculate_attendance_deduction(self, payroll_record):
         try:
             from service_payroll.utils.utils_workhours import get_employee_salary_for_the_month
             from service_payroll.models import PayrollSettings, PayrollLineItem
@@ -515,8 +501,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             }
             
             # Store old values for comparison
-            old_salary = payroll_record.salary_for_this_month
-            old_total_deductions = payroll_record.total_deductions
+            old_total_attendance_deductions = payroll_record.attendance_deductions
             
             # Remove existing attendance-based deduction line items using description
             removed_deductions = PayrollLineItem.objects.filter(
@@ -524,11 +509,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             ).filter(
                 Q(line_item_type=f'MONTHLY-ATTENDANCE-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}')
             )
-            # Q(line_item_type=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}') |
-            # Q(line_item_type=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}')
             
-            # Calculate total removed deductions
-            total_removed_deductions = sum(item.amount for item in removed_deductions)
+            # Calculate total removed attendance deductions
+            total_removed_attendance_deductions = sum(item.amount for item in removed_deductions)
             removed_deductions.delete()
             
             # Recalculate monthly salary based on updated attendance
@@ -538,7 +521,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Create new line items for attendance deductions
             new_line_items = monthly_salary_data['line_items']['line_items']
-            total_new_deductions = monthly_salary_data['line_items']['total_salary_deduction_due_to_late_and_absent']
+            total_new_attendance_deductions = monthly_salary_data['line_items']['total_salary_deduction_due_to_late_and_absent']
             # Create new PayrollLineItem records (exclude calculation_type)
             for item_data in new_line_items:
                 # Remove calculation_type from item_data before creating
@@ -549,23 +532,21 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
             
             # Update total deductions
-            payroll_record.total_deductions = Decimal(
-                old_total_deductions - total_removed_deductions + total_new_deductions
+            payroll_record.attendance_deductions = Decimal(
+                old_total_attendance_deductions - total_removed_attendance_deductions + total_new_attendance_deductions
             ).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 
             payroll_record.save()
             
             return {
                 'success': True,
-                'old_salary': old_salary,
-                'new_salary': payroll_record.salary_for_this_month,
-                'deductions': total_new_deductions,
-                'removed_deductions': total_removed_deductions,
-                'net_deduction_change': total_new_deductions - total_removed_deductions
+                'deductions': total_new_attendance_deductions,
+                'removed_deductions': total_removed_attendance_deductions,
+                'net_deduction_change': total_new_attendance_deductions - total_removed_attendance_deductions
             }
             
         except Exception as e:
-            print(f"Error recalculating salary based on attendance: {str(e)}")
+            print(f"Error recalculating attendance deductions: {str(e)}")
             return {'success': False, 'error': str(e)}
 
     @action(detail=False,methods=['get'])
