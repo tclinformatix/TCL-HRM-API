@@ -431,6 +431,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 payroll_run.total_net_pay = calculation_summary['total_net_pay']
                 payroll_run.status = 'CALCULATED'
                 payroll_run.calculation_completed_at = timezone.now()
+                payroll_run.include_overtime = include_overtime
+                payroll_run.include_bonuses = include_bonuses
+                payroll_run.include_loans = include_loans
+                payroll_run.include_advances = include_advances
                 payroll_run.save()
 
                 # Log the action

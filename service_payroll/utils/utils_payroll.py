@@ -25,95 +25,7 @@ from datetime import date
 from utils.services.email.automated_email_service import AutomatedEmailService
 
 class PayrollUtils:
-
-    @staticmethod
-    def export_payroll_calculations_to_excel(calculation_data_list, payroll_run):
-        """Export payroll calculation data to Excel file"""
-        try:
-            # Create Excel writer
-            output = BytesIO()
-            
-            with pd.ExcelWriter(output, engine='openpyxl') as writer:
-                # Summary sheet
-                summary_data = []
-                for emp_data in calculation_data_list:
-                    summary_data.append({
-                        'Employee ID': emp_data.get('employee_id'),
-                        'Employee Name': emp_data.get('employee_name'),
-                        'Base Salary': int(emp_data.get('base_salary')),
-                        'Monthly Salary': int(emp_data.get('monthly_salary')),
-                        'Annual Salary': int(emp_data.get('annual_salary')),
-                        'Total Allowances': int(emp_data.get('total_allowances')),
-                        'Total Overtime': int(emp_data.get('total_overtime')),
-                        'Total Bonuses': int(emp_data.get('total_bonuses')),
-                        'Gross Salary': int(emp_data.get('gross_salary')),
-                        'Total Deductions': int(emp_data.get('total_deductions')),
-                        'Tax Deductions': int(emp_data.get('tax_deductions')),
-                        f'Net Salary ({payroll_run.pay_period.period_name})': int(emp_data.get('net_salary'))
-                    })
-                
-                pd.DataFrame(summary_data).to_excel(writer, sheet_name='Summary', index=False)
-                
-                # Detailed calculations for each employee
-                for emp_data in calculation_data_list:
-                    emp_id = emp_data.get('employee_id')
-                    
-                    # Working data sheet
-                    working_df = pd.DataFrame([emp_data.get('working_data', {})]).T
-                    working_df.columns = ['Value']
-                    working_df.to_excel(writer, sheet_name=f'{emp_id}_Working_Data')
-                    
-                    # Allowances detail
-                    if emp_data.get('allowance_details'):
-                        pd.DataFrame(emp_data['allowance_details']).to_excel(
-                            writer, sheet_name=f'{emp_id}_Allowances', index=False)
-                    
-                    # Overtime detail
-                    if emp_data.get('overtime_details'):
-                        pd.DataFrame(emp_data['overtime_details']).to_excel(
-                            writer, sheet_name=f'{emp_id}_Overtime', index=False)
-                    
-                    # Bonus detail
-                    if emp_data.get('bonus_details'):
-                        pd.DataFrame(emp_data['bonus_details']).to_excel(
-                            writer, sheet_name=f'{emp_id}_Bonuses', index=False)
-                    
-                    # Deductions detail
-                    if emp_data.get('deduction_details'):
-                        pd.DataFrame(emp_data['deduction_details']).to_excel(
-                            writer, sheet_name=f'{emp_id}_Deductions', index=False)
-                    
-                    # Tax calculations detail
-                    if emp_data.get('tax_details'):
-                        pd.DataFrame(emp_data['tax_details']).to_excel(
-                            writer, sheet_name=f'{emp_id}_Tax_Calc', index=False)
-                    
-                    # Loan details
-                    if emp_data.get('loan_details'):
-                        pd.DataFrame(emp_data['loan_details']).to_excel(
-                            writer, sheet_name=f'{emp_id}_Loans', index=False)
-                    
-                    # Advance details
-                    if emp_data.get('advance_details'):
-                        pd.DataFrame(emp_data['advance_details']).to_excel(
-                            writer, sheet_name=f'{emp_id}_Advances', index=False)
-            
-            # Save file
-            filename = f"payroll_calculations_{payroll_run.run_name}_{payroll_run.pay_period.period_name}.xlsx"
-            file_path = os.path.join(settings.MEDIA_ROOT, 'payroll_exports', filename)
-            
-            # Create directory if it doesn't exist
-            os.makedirs(os.path.dirname(file_path), exist_ok=True)
-            
-            with open(file_path, 'wb') as f:
-                f.write(output.getvalue())
-            
-            return file_path
-            
-        except Exception as e:
-            print(f"Error exporting to Excel: {str(e)}")
-            return None
-        
+ 
     @staticmethod
     def _calculate_employee_payroll(payroll_settings,payroll_run, employee, include_overtime=True,
                                    include_bonuses=True, include_loans=True, include_advances=True,
@@ -216,36 +128,22 @@ class PayrollUtils:
                 employee_calc_data['total_allowances'] = allowance_data['total_allowances']
                 employee_calc_data['allowance_details'] = allowance_data['line_items']
                 
-                if payroll_settings.overtime_calculation_enabled:
-                    # Calculate overtime
-                    overtime_data = PayrollUtils._calculate_overtime(employee, payroll_run.pay_period,fiscal_start_year,fiscal_end_year,
-                                                                    annual=False,overtime_taxable=overtime_taxable) if include_overtime else {
-                        'total_overtime': Decimal('0.00'),
-                        'overtime_hours': Decimal('0.00'),
-                        'line_items': []
-                    }
 
-                    print("overtime_data")
-                    print(overtime_data)
-                    print()
+                # Calculate overtime
+                overtime_data = PayrollUtils._calculate_overtime(employee, payroll_run.pay_period,fiscal_start_year,fiscal_end_year,
+                                                                annual=False,overtime_taxable=overtime_taxable) if include_overtime else {
+                    'total_overtime': Decimal('0.00'),
+                    'overtime_hours': Decimal('0.00'),
+                    'line_items': []
+                }
 
-                    monthly_gross_salary = monthly_gross_salary + overtime_data['total_overtime']
-                    employee_calc_data['total_overtime'] = overtime_data['total_overtime']
-                    employee_calc_data['overtime_details'] = overtime_data['line_items']
-                else:
+                print("overtime_data")
+                print(overtime_data)
+                print()
 
-                    overtime_data = {
-                        'total_overtime': Decimal('0.00'),
-                        'overtime_hours': Decimal('0.00'),
-                        'line_items': []
-                    }
-                    employee_calc_data['total_overtime'] = Decimal('0.00')
-                    employee_calc_data['overtime_details'] = []
-
-                    print("Overtime calculation is disabled from payroll settings, so no overtime data")
-                    print(overtime_data)
-                    print()
-
+                monthly_gross_salary = monthly_gross_salary + overtime_data['total_overtime']
+                employee_calc_data['total_overtime'] = overtime_data['total_overtime']
+                employee_calc_data['overtime_details'] = overtime_data['line_items']
 
                 
                 # Calculate bonuses
@@ -430,7 +328,7 @@ class PayrollUtils:
         on_leave_records = AttendanceRecord.objects.filter(
             employee=employee,
             date__range=[pay_period.start_date, pay_period.end_date],
-            status__in=['on_leave']
+            status__in=['on leave']
         )
 
         absent_records = AttendanceRecord.objects.filter(

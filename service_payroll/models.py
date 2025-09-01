@@ -895,7 +895,12 @@ class PayrollRun(models.Model):
     total_gross_pay = models.DecimalField(max_digits=18, decimal_places=2, default=0) # type: ignore
     total_deductions = models.DecimalField(max_digits=18, decimal_places=2, default=0) # type: ignore
     total_net_pay = models.DecimalField(max_digits=18, decimal_places=2, default=0) # type: ignore
-    
+
+    include_overtime = models.BooleanField(default=False)
+    include_bonuses = models.BooleanField(default=False)
+    include_loans = models.BooleanField(default=False)
+    include_advances = models.BooleanField(default=False)
+
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='DRAFT')
     
     # Processing timestamps

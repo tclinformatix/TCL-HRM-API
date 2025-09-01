@@ -2491,6 +2491,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             'pay_period', 'pay_period_name', 'run_name', 'total_employees', 
             'total_gross_pay', 'total_deductions', 'total_net_pay', 'status', 
             'calculation_started_at', 'calculation_completed_at', 'approved_at', 
+            'include_overtime','include_bonuses','include_loans','include_advances',
             'finalized_at', 'approved_by', 'approved_by_name', 'notes', 
             'created_at', 'updated_at'
         ]
@@ -2697,11 +2698,6 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         days_absent = data.get('days_absent', getattr(self.instance, 'days_absent', 0))
         days_on_leave = data.get('days_on_leave', getattr(self.instance, 'days_on_leave', 0))
 
-        print(days_worked)
-        print(days_absent)
-        print(days_on_leave)
-        print(total_working_days)
-
         if days_worked + days_absent + days_on_leave > total_working_days:
             raise serializers.ValidationError(
                 "Sum of days worked, absent, and on leave cannot exceed total working days."
@@ -2806,6 +2802,7 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
             'id', 'company', 'company_name', 'location', 'location_names', 
             'location_count', 'pay_period', 'pay_period_name', 'run_name', 
             'status', 'status_display', 'total_employees', 'total_net_pay', 
+            'include_overtime','include_bonuses','include_loans','include_advances',
             'created_at'
         ]
 
