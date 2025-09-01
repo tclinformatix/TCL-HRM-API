@@ -44,6 +44,8 @@ class PayrollUtils:
                 if not salary_structure:
                     print(f"skipping employee {employee.employee_id} - no active salary structure found")
                     return None
+                
+                print(f"EMPLOYEE --- {employee.employee_id}")
 
                 # Get salary details
                 salary_type, base_salary = salary_structure.salary_type
@@ -180,6 +182,12 @@ class PayrollUtils:
                 # Calculate total deductions
                 total_deductions = Decimal(deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions'] + total_salary_deduction_due_to_late_and_absent).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 
+                if total_deductions > monthly_salary:
+                    print()
+                    print("Total deductions has exceed more than monthly true salary")
+                    print("making total deduction  = monthly true salary")
+                    total_deductions = monthly_salary
+                
                 print("total deductions")
                 print(total_deductions)
                 print()
@@ -196,7 +204,7 @@ class PayrollUtils:
                     print("tax_data")
                     print(tax_data)
                     print()
-                    
+
                     monthly_gross_salary = monthly_gross_salary + tax_data['monthly_remaining_tax']
 
                 else:
@@ -211,7 +219,6 @@ class PayrollUtils:
                 print("net salary for the month")
                 print(net_salary)
                 print()
-
 
                 # Create all line items
                 all_line_items = (monthly_salary_line_items + allowance_data['line_items'] + overtime_data['line_items'] + 
