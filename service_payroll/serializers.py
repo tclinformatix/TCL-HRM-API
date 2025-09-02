@@ -2648,6 +2648,7 @@ class OutstandingDeductionsSerializer(serializers.ModelSerializer):
 
     employee_name = serializers.SerializerMethodField()
     employee_working_location = serializers.CharField(source='employee.employee_working_location', read_only=True)
+    payroll_run = serializers.SerializerMethodField()
 
     class Meta:
         model = OutstandingDeductions
@@ -2665,6 +2666,13 @@ class OutstandingDeductionsSerializer(serializers.ModelSerializer):
     
     def get_employee_working_location(self, obj):
         return f"{obj.employee.employee_working_location}"
+    
+    def get_payroll_run(self,obj):
+        if obj.payroll_run:
+            return obj.payroll_run.pay_period.period_name
+        else:
+            return None
+
     
 class PayrollRecordSerializer(serializers.ModelSerializer):
     """Serializer for PayrollRecord model"""
