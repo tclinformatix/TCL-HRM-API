@@ -1648,10 +1648,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            # Parse week start date
+            # Parse selected date and calculate previous 6 days
             try:
-                start_date = datetime.strptime(week_start, '%Y-%m-%d').date()
-                end_date = start_date + timedelta(days=6)
+                end_date = datetime.strptime(week_start, '%Y-%m-%d').date()
+                start_date = end_date - timedelta(days=6)
             except ValueError:
                 return Response(
                     {"detail": "Invalid week_start format. Use YYYY-MM-DD."},
