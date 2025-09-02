@@ -1316,5 +1316,8 @@ class OutstandingDeductions(models.Model):
     outstanding = models.JSONField(default=dict,null=True,blank=True)
     payment_history = models.JSONField(default=list,null=True,blank=True)
 
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
     class Meta:
         verbose_name = 'Outstanding Deduction'

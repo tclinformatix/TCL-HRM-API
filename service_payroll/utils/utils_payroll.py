@@ -396,36 +396,9 @@ class PayrollUtils:
                     else:
                         continue
 
-                # Create payroll record
-                payroll_record = PayrollRecord(
-                    payroll_run=payroll_run,
-                    employee=employee,
-                    base_salary=Decimal(max(0,monthly_salary)).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                    allowances = allowance_dict,
-                    overtime=overtime_dict,
-                    bonuses=bonus_dict,
-                    remaining_amount_after_company_tax_policy = remaining_tax_amount_dict,
-                    total_allowances=Decimal(total_allowances).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                    gross_salary=max(0,Decimal(monthly_gross_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
-                    regular_deductions = regular_deduction_dict,
-                    tax_deductions=tax_dict,
-                    loan_deductions = loan_dict,
-                    advance_deductions = advance_dict,
-                    attendance_deductions = attendance_dict,
-                    total_deductions=Decimal(total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                    net_salary=max(0,Decimal(net_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
-                    total_days_in_the_month = working_data['total_days_in_the_month'],
-                    total_working_days=working_data['total_working_days'],
-                    days_worked=working_data['days_worked'],
-                    days_absent=working_data['days_absent'],
-                    days_on_leave=working_data['days_on_leave'],
-                    overtime_hours=overtime_data['overtime_hours']
-                )
-
-                payroll_record.save(skip_recalculate=True)
-
                 line_items = []
-                previously_outstanding_deductions = OutstandingDeductions.objects.filter(employee=employee,total_deduction__gt = 0)
+                records_to_delete = []
+                previously_outstanding_deductions = OutstandingDeductions.objects.filter(employee=employee,total_outstanding__gt = 0)
                 if previously_outstanding_deductions and net_salary > Decimal('0.00'):
                     flag = False
                     for _ in previously_outstanding_deductions:
@@ -439,8 +412,9 @@ class PayrollUtils:
                                         outstanding_d[key] = float(value - float(net_salary))
                                         net_salary = max(0,net_salary - net_salary)
                                         total_deductions += net_salary
+                                        _.total_outstanding -= net_salary
                                         line_items.append({
-                                            'line_item_type': f'OUTSTANDING-DEDUCTION-FROM-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                                            'line_item_type': f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
                                             'description': key,
                                             'amount': net_salary,
                                             'explanation':f'Paid: {net_salary} for the outstanding deduction: {key}. Remaining: {Decimal(value - float(net_salary))}'
@@ -455,8 +429,9 @@ class PayrollUtils:
                                     else:
                                         net_salary -= Decimal(value)
                                         total_deductions += Decimal(value)
+                                        _.total_outstanding -= Decimal(value)
                                         line_items.append({
-                                            'line_item_type': f'OUTSTANDING-DEDUCTION-FROM-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                                            'line_item_type': f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
                                             'description': key,
                                             'amount': Decimal(value),
                                             'explanation':f'Paid: {value} for the outstanding deduction: {key}. Remaining: {Decimal(float(value - value))}'
@@ -472,6 +447,11 @@ class PayrollUtils:
                         for k in key_to_delete:
                             del outstanding_d[k]
                         _.save()
+                        if _.total_outstanding <= Decimal('0.00'):
+                            records_to_delete.append(_)
+
+                for d in records_to_delete:
+                    d.delete()
                 
                 outstanding_deduction_dict={}
                 for item in line_items:
@@ -486,15 +466,37 @@ class PayrollUtils:
                 print("net salary for the month")
                 print(net_salary)
                 print()
-
-                payroll_record.net_salary = Decimal(net_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
-                payroll_record.total_deductions = Decimal(total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
-                payroll_record.outstanding_deductions = outstanding_deduction_dict
+                
+                # Create payroll record
+                payroll_record = PayrollRecord(
+                    payroll_run=payroll_run,
+                    employee=employee,
+                    base_salary=Decimal(max(0,monthly_salary)).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
+                    allowances = allowance_dict,
+                    overtime=overtime_dict,
+                    bonuses=bonus_dict,
+                    remaining_amount_after_company_tax_policy = remaining_tax_amount_dict,
+                    total_allowances=Decimal(total_allowances).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
+                    gross_salary=max(0,Decimal(monthly_gross_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
+                    regular_deductions = regular_deduction_dict,
+                    tax_deductions=tax_dict,
+                    loan_deductions = loan_dict,
+                    advance_deductions = advance_dict,
+                    outstanding_deductions = outstanding_deduction_dict,
+                    attendance_deductions = attendance_dict,
+                    total_deductions=Decimal(total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
+                    net_salary=max(0,Decimal(net_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
+                    total_days_in_the_month = working_data['total_days_in_the_month'],
+                    total_working_days=working_data['total_working_days'],
+                    days_worked=working_data['days_worked'],
+                    days_absent=working_data['days_absent'],
+                    days_on_leave=working_data['days_on_leave'],
+                    overtime_hours=overtime_data['overtime_hours']
+                )
 
                 payroll_record.save(skip_recalculate=True)
 
                 if total_outstanding > Decimal('0.00'):
-
                     out_instance = OutstandingDeductions.objects.create(
                         employee = employee,
                         payroll_run = payroll_run,

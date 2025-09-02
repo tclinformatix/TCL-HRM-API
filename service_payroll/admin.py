@@ -2106,3 +2106,7 @@ class PayrollSignatoryLayerAdmin(admin.ModelAdmin):
 @admin.register(PayrollSignatoryApprovalLayer)
 class PayrollSignatoryApprovalLayerAdmin(admin.ModelAdmin):
     pass
+
+@admin.register(OutstandingDeductions)
+class OutstandingDeductionsAdmin(admin.ModelAdmin):
+    pass
