@@ -8,6 +8,7 @@ from employee.models import EmployeeBasicInformation
 from .utils.utils_workhours import get_working_hours_per_month
 from datetime import datetime
 from business_company.models import CompanyLocation
+from django.db.models import Q
 # Create your models here.
 
 class PayrollSettings(models.Model):
@@ -932,24 +933,27 @@ class PayrollRecord(models.Model):
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='payroll_records')
     
     # Salary components
-    base_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
-    salary_for_this_month = models.DecimalField(max_digits=15, decimal_places=2, default=0)
-    total_allowances = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
-    total_overtime = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
-    total_bonuses = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
+    base_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+
+    allowances = models.JSONField(default=dict,null=True,blank=True)
+    overtime = models.JSONField(default=dict,null=True,blank=True)
+    bonuses = models.JSONField(default=dict,null=True,blank=True)
+    remaining_amount_after_company_tax_policy = models.JSONField(default=dict,null=True,blank=True)
+    total_allowances = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     
-    gross_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
+    gross_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
     
     # Deductions
-    total_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
-    tax_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
-    loan_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
-    advance_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
-    attendance_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0)
-    normal_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0)
-    
-    net_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) # type: ignore
-    remaining_amount_after_company_tax_policy = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    regular_deductions = models.JSONField(default=dict,null=True,blank=True)
+    tax_deductions = models.JSONField(default=dict,null=True,blank=True)
+    loan_deductions = models.JSONField(default=dict,null=True,blank=True)
+    advance_deductions = models.JSONField(default=dict,null=True,blank=True)
+    outstanding_deductions = models.JSONField(default=dict,null=True,blank=True)
+    attendance_deductions =models.JSONField(default=dict,null=True,blank=True)
+
+    total_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
+
+    net_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
     
     # Working days information
     total_working_days = models.IntegerField(default=0)
@@ -959,7 +963,7 @@ class PayrollRecord(models.Model):
     days_on_leave = models.IntegerField(default=0)
     
     # Overtime information
-    overtime_hours = models.DecimalField(max_digits=6, decimal_places=2, default=0) # type: ignore
+    overtime_hours = models.DecimalField(max_digits=6, decimal_places=2, default=0) 
     
     # Status and notes
     is_paid = models.BooleanField(default=False)
@@ -976,35 +980,57 @@ class PayrollRecord(models.Model):
         unique_together = ('payroll_run', 'employee')
         ordering = ['employee']
 
-    def calculate_gross_salary(self):
-        """Calculate gross salary from components"""
-        base_amount = self.base_salary
-        self.gross_salary = max(0,Decimal(
-            base_amount + 
-            self.total_allowances + 
-            self.total_overtime + 
-            self.total_bonuses + 
-            self.remaining_amount_after_company_tax_policy
-        ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+    def calculate_total_allowances(self):
 
-    def calculate_total_deduction(self):
-        self.total_deductions = max(0,Decimal(
-            self.loan_deductions + 
-            self.advance_deductions + 
-            self.attendance_deductions + 
-            self.normal_deductions +
-            self.tax_deductions
-        ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+        total_allowance = Decimal('0.00')
+
+        for field in [
+            self.allowances,
+            self.overtime,
+            self.bonuses,
+            self.remaining_amount_after_company_tax_policy
+        ]:
+            for key, value in (field or {}).items():
+                try:
+                    total_allowance += Decimal(str(value))
+                except (ValueError, TypeError):
+                    continue  # skip invalid values
+
+        self.total_allowances = total_allowance
+
+    def calculate_total_deductions(self):
+
+        total_deductions = Decimal('0.00')
+
+        for field in [
+            self.tax_deductions,
+            self.loan_deductions,
+            self.advance_deductions,
+            self.attendance_deductions,
+            self.regular_deductions,
+            self.outstanding_deductions
+        ]:
+            for key, value in (field or {}).items():
+                try:
+                    total_deductions += Decimal(str(value))
+                except (ValueError, TypeError):
+                    continue  # skip invalid values
+
+        self.total_deductions = total_deductions
+
+
+    def calculate_gross_salary(self):
+        self.gross_salary = max(0,Decimal(self.total_allowances + self.base_salary ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
     
     def calculate_net_salary(self):
         """Calculate net salary after deductions"""
         self.net_salary = max(0,Decimal(self.gross_salary - self.total_deductions ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
-        self.salary_for_this_month = self.net_salary
     
     def recalculate_totals(self):
         """Recalculate gross and net salary"""
+        self.calculate_total_allowances()
+        self.calculate_total_deductions()
         self.calculate_gross_salary()
-        self.calculate_total_deduction()
         self.calculate_net_salary()
     
     def save(self, *args, **kwargs):
@@ -1278,29 +1304,17 @@ class PayrollSignatoryApprovalLayer(models.Model):
             return previous_approval_layer.status == 'Approved'
         except PayrollSignatoryApprovalLayer.DoesNotExist:
             return True
+        
 
 class OutstandingDeductions(models.Model):
 
-    payroll_run = models.ForeignKey(PayrollRun,on_delete=models.CASCADE,related_name='pending_deduction')
-    payroll_record = models.ForeignKey(PayrollRecord,on_delete=models.CASCADE,related_name='pending_deductions')
+    employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
+    payroll_run = models.ForeignKey(PayrollRun,on_delete=models.CASCADE)
+    payroll_record = models.ForeignKey(PayrollRecord,on_delete=models.CASCADE)
 
-    actual_deduction_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
-    deduction_type = models.CharField(max_length=1000,null=True,blank=True)
+    total_outstanding =  models.DecimalField(max_digits=15, decimal_places=2, default=0) 
+    outstanding = models.JSONField(default=dict,null=True,blank=True)
+    payment_history = models.JSONField(default=list,null=True,blank=True)
 
-    current_payment = models.DecimalField(max_digits=15, decimal_places=2, default=0)
-    remaining_payment = models.DecimalField(max_digits=15, decimal_places=2, default=0)
-    details = models.JSONField(default=dict,null=True,blank=True)
-
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    def __str__(self):
-        return f"Payroll Run - {self.payroll_run.pay_period.period_name}. Actual Amount: {self.actual_deduction_amount}, Paid in this Run: {self.current_payment}, Remaining Payment: {self.remaining_payment}"
-    
     class Meta:
-        verbose_name = 'Pending Deduction'
-
-class OutstandDeductionLineItems(models.Model):
-
-    outstanding_deduction = models.ForeignKey(OutstandingDeductions,on_delete=models.CASCADE)
-    
+        verbose_name = 'Outstanding Deduction'
