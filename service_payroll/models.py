@@ -1278,3 +1278,29 @@ class PayrollSignatoryApprovalLayer(models.Model):
             return previous_approval_layer.status == 'Approved'
         except PayrollSignatoryApprovalLayer.DoesNotExist:
             return True
+
+class OutstandingDeductions(models.Model):
+
+    payroll_run = models.ForeignKey(PayrollRun,on_delete=models.CASCADE,related_name='pending_deduction')
+    payroll_record = models.ForeignKey(PayrollRecord,on_delete=models.CASCADE,related_name='pending_deductions')
+
+    actual_deduction_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    deduction_type = models.CharField(max_length=1000,null=True,blank=True)
+
+    current_payment = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    remaining_payment = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    details = models.JSONField(default=dict,null=True,blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Payroll Run - {self.payroll_run.pay_period.period_name}. Actual Amount: {self.actual_deduction_amount}, Paid in this Run: {self.current_payment}, Remaining Payment: {self.remaining_payment}"
+    
+    class Meta:
+        verbose_name = 'Pending Deduction'
+
+class OutstandDeductionLineItems(models.Model):
+
+    outstanding_deduction = models.ForeignKey(OutstandingDeductions,on_delete=models.CASCADE)
+    

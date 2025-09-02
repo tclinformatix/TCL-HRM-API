@@ -459,61 +459,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Failed to calculate payroll: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-        
-    # @action(detail=True, methods=['post'])
-    # def approve_payroll(self, request, pk=None):
-    #     """Approve a calculated payroll run"""
-    #     try:
-    #         payroll_run = get_object_or_404(PayrollRun, pk=pk)
-
-    #         if payroll_run.status != 'CALCULATED':
-    #             return Response(
-    #                 {"error": "Payroll run must be calculated before approval"},
-    #                 status=status.HTTP_400_BAD_REQUEST
-    #             )
-
-    #         serializer = PayrollApprovalSerializer(data=request.data)
-    #         if serializer.is_valid():
-    #             # approved_by_id = serializer.validated_data['approved_by']
-    #             # approval_notes = serializer.validated_data.get('approval_notes', '')
-
-    #             # approved_by = get_object_or_404(EmployeeBasicInformation, employee_id=approved_by_id)
-
-    #             with transaction.atomic():
-    #                 payroll_run.status = 'APPROVED'
-    #                 # payroll_run.approved_by = approved_by
-    #                 payroll_run.approved_at = timezone.now()
-    #                 # payroll_run.notes = approval_notes
-    #                 payroll_run.save()
-
-    #                 # Log the action
-    #                 self.log_action(
-    #                     request=request,
-    #                     action='UPDATE',
-    #                     model_name='PayrollRun',
-    #                     record_id=str(pk),
-    #                     changes={
-    #                         'action': 'APPROVE_PAYROLL',
-    #                         # 'approved_by': approved_by_id,
-    #                         # 'approval_notes': approval_notes,
-    #                         'approved_at': str(payroll_run.approved_at)
-    #                     }
-    #                 )
-
-    #                 return Response({
-    #                     'message': 'Payroll run approved successfully',
-    #                     'status': payroll_run.status,
-    #                     # 'approved_by': approved_by_id,
-    #                     'approved_at': payroll_run.approved_at
-    #                 }, status=status.HTTP_200_OK)
-
-    #         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-    #     except Exception as e:
-    #         return Response(
-    #             {"error": f"Failed to approve payroll: {str(e)}"},
-    #             status=status.HTTP_500_INTERNAL_SERVER_ERROR
-    #         )
 
     @action(detail=True, methods=['post'])
     def finalize_payroll(self, request, pk=None):
@@ -571,9 +516,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     record_id=str(pk),
                     changes={
                         'action': 'FINALIZE_PAYROLL',
-                        'finalized_at': str(payroll_run.finalized_at),
-                        #'loans_updated': len(loan_updates),
-                        #'advances_updated': len(advance_updates)
+                        'finalized_at': str(payroll_run.finalized_at)
                     }
                 )
 
@@ -1076,8 +1019,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Total Overtime Amount': float(record.total_overtime or 0),
                     'Total Bonuses': float(record.total_bonuses or 0),
                     'Gross Salary': float(record.gross_salary or 0),
-                    'Total Deductions (without Tax)': float(record.total_deductions or 0),
+                    'Total Deductions': float(record.total_deductions or 0),
                     'Tax Deductions': float(record.tax_deductions or 0),
+                    'Regular Deductions': float(record.normal_deductions or 0),
                     'Loan Deductions': float(record.loan_deductions or 0),
                     'Advance Deductions': float(record.advance_deductions or 0),
                     'Net Salary': max(0,float(record.net_salary or 0)),
@@ -1100,7 +1044,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             total_gross_salary = sum(row['Gross Salary'] for row in export_data)
             total_bonuses = sum(row['Total Bonuses'] for row in export_data)
             total_tax_deductions = sum(row['Tax Deductions'] for row in export_data)
-            total_deductions_without_tax = sum(row['Total Deductions (without Tax)'] for row in export_data)
+            total_deductions = sum(row['Total Deductions'] for row in export_data)
+            total_regular_deductions = sum(row['Regular Deductions'] for row in export_data)
             total_overtime_hours = sum(row['Overtime Hours'] for row in export_data)
             total_overtime_amount = sum(row['Total Overtime Amount'] for row in export_data)
             total_net_salary = sum(row['Net Salary'] for row in export_data)

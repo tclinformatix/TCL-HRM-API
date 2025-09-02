@@ -62,13 +62,21 @@ class PayrollUtils:
                 # Calculate actual base salary based on working hours/days. Less chances to use this
                 if salary_type == "HOURLY_RATE":
                     #base salary = an hour rate here
-                    print()
-                    print("for salary type = hourly rate, the monthly salary is based on hour_rate * total_working hours in this month")
                     monthly_salary = Decimal(base_salary * working_data['total_workhours']).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
                     ground_truth_salary = Decimal(salary_structure.salary_amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP) #monthly
-                    print(f"monthly salary: {monthly_salary}, ground truth salary (expected salary in every month for the hour rate based on standard working hours): {ground_truth_salary}")
-                    print()
                     total_salary_deduction_due_to_late_and_absent = max(0,ground_truth_salary - monthly_salary)
+                    monthly_salary_line_items = {}
+                    line_items = []
+                    if total_salary_deduction_due_to_late_and_absent > 0:
+                        line_items.append({
+                            'line_item_type': f'MONTHLY-ATTENDANCE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                            'description': f'Attendance Deduction',
+                            'amount': total_salary_deduction_due_to_late_and_absent,
+                            'calculation_type': 'ATTENDANCE PENALTY',
+                            'explanation': f'Actual monthly salary - monthly salary calculated based on working hours',
+                            'formula': f'{ground_truth_salary:.2f} - {monthly_salary:.2f} = {total_salary_deduction_due_to_late_and_absent:.2f}'
+                        })
+                    monthly_salary_line_items['line_items']['line_items'] = line_items
                 else:
                     #base salary equals monthly salary here otherwise
                     ground_truth_salary = Decimal(base_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP) #monthly
@@ -85,6 +93,7 @@ class PayrollUtils:
                 months_in_fiscal_year = fiscal_year_details['months_in_fiscal_year']
                 monthly_gross_salary = Decimal('0.00')
                 net_salary = Decimal('0.00')
+                total_deductions = Decimal('0.00')
 
 
                 print("NOTES")
@@ -177,14 +186,6 @@ class PayrollUtils:
                 print("advance_data")
                 print(advance_data)
                 print()
-
-
-                # Calculate total deductions
-                total_deductions = Decimal(deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions'] + total_salary_deduction_due_to_late_and_absent).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
-                
-                print("total deductions")
-                print(total_deductions)
-                print()
                 
 
                 if payroll_settings.tax_calculation_enabled:
@@ -199,20 +200,106 @@ class PayrollUtils:
                     print(tax_data)
                     print()
 
-                    monthly_gross_salary = monthly_gross_salary + tax_data['monthly_remaining_tax']
-
                 else:
-                    tax_data = {'monthly_tax': Decimal('0.00'), 'line_items': []}
+                    tax_data = {'monthly_tax': Decimal('0.00'),'monthly_remaining_tax':Decimal('0.00'), 'line_items': []}
 
                     print("Tax calculation is disabled from payroll settings, so no tax data")
                     print()
 
+
+                # Calculate total deductions
+                #total_deductions = Decimal(deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions'] + total_salary_deduction_due_to_late_and_absent).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+                monthly_gross_salary = monthly_gross_salary + tax_data['monthly_remaining_tax']
                 total_deductions += tax_data['monthly_tax']
-                if total_deductions > monthly_salary:
-                    print()
-                    print("Total deductions has exceed more than monthly true salary")
-                    print("making total deduction  = monthly true salary - monthly_tax")
-                    total_deductions = monthly_salary - tax_data['monthly_tax']
+
+                #subtracting tax first
+                net_salary = monthly_gross_salary - tax_data['monthly_tax']
+
+                carry_forward = False
+                #regular deductions
+                deduction_line_items =  deduction_data['line_items']
+                for item in deduction_line_items:
+                    if not carry_forward:
+                        if net_salary - item['amount'] < Decimal('0.00'):
+                            actual_amount = item['amount']
+                            item['amount'] = net_salary
+                            item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item['amount'] - net_salary} for this deduction is carried forward for next month'
+                            carry_forward = True
+                            #TODO: populate in outstandpayroll records
+                        else:
+                            net_salary = net_salary - item['amount']
+                            total_deductions = total_deductions + item['amount']
+                    else:
+                        #TODO: populate in outstandpayroll records
+                        actual_amount = item['amount']
+                        item['amount'] = net_salary
+                        item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item['amount'] - net_salary} for this deduction is carried forward for next month'
+
+                loan_line_items = loan_data['line_items']
+                for item in loan_line_items:
+                    if not carry_forward:
+                        if net_salary - item['amount'] < Decimal('0.00'):
+                            actual_amount = item['amount']
+                            item['amount'] = net_salary
+                            item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item['amount'] - net_salary} for this deduction is carried forward for next month'
+                            carry_forward = True
+                            #TODO: populate in outstandpayroll records
+                        else:
+                            net_salary = net_salary - item['amount']
+                            total_deductions = total_deductions + item['amount']
+                    else:
+                        #TODO: populate in outstandpayroll records
+                        actual_amount = item['amount']
+                        item['amount'] = net_salary
+                        item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item['amount'] - net_salary} for this deduction is carried forward for next month'
+
+                
+                advance_line_items = advance_data['line_items']
+                for item in advance_line_items:
+                    if not carry_forward:
+                        if net_salary - item['amount'] < Decimal('0.00'):
+                            actual_amount = item['amount']
+                            item['amount'] = net_salary
+                            item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item['amount'] - net_salary} for this deduction is carried forward for next month'
+                            carry_forward = True
+                            #TODO: populate in outstandpayroll records
+                        else:
+                            net_salary = net_salary - item['amount']
+                            total_deductions = total_deductions + item['amount']
+                    else:
+                        #TODO: populate in outstandpayroll records
+                        actual_amount = item['amount']
+                        item['amount'] = net_salary
+                        item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item['amount'] - net_salary} for this deduction is carried forward for next month'
+
+                attendance_line_items = monthly_salary_line_items
+                for item in attendance_line_items:
+                    if not carry_forward:
+                        if item['description'] == 'Attendance Deduction':
+                            if net_salary - item['amount'] < Decimal('0.00'):
+                                actual_amount = item['amount']
+                                item['amount'] = net_salary
+                                item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item['amount'] - net_salary} for this deduction is carried forward for next month'
+                                carry_forward = True
+                                #TODO: populate in outstandpayroll records
+                            else:
+                                net_salary = net_salary - item['amount']
+                                total_deductions = total_deductions + item['amount']
+                        else:
+                            continue
+                    else:
+                        #TODO: populate in outstandpayroll records
+                        actual_amount = item['amount']
+                        item['amount'] = net_salary
+                        item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item['amount'] - net_salary} for this deduction is carried forward for next month'
+
+
+
+                print("total deductions")
+                print(total_deductions)
+                print()
+
+                total_deductions += tax_data['monthly_tax']
                 # Calculate net salary
                 net_salary = max(0,Decimal(monthly_gross_salary - total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
@@ -221,10 +308,10 @@ class PayrollUtils:
                 print()
 
                 # Create all line items
-                all_line_items = (monthly_salary_line_items + allowance_data['line_items'] + overtime_data['line_items'] + 
-                                bonus_data['line_items'] + deduction_data['line_items'] + 
-                                tax_data['line_items'] + loan_data['line_items'] + 
-                                advance_data['line_items'])
+                all_line_items = (attendance_line_items + allowance_data['line_items'] + overtime_data['line_items'] + 
+                                bonus_data['line_items'] + deduction_line_items + 
+                                tax_data['line_items'] + loan_line_items + 
+                                advance_line_items)
                 
                 # Create payroll record
                 payroll_record = PayrollRecord(
@@ -692,7 +779,7 @@ class PayrollUtils:
         monthly_payable_tax = Decimal(company_tax_amount / 12).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         
         line_items.append({
-            'line_item_type': 'MONTHLY TAX DEDUCTION',
+            'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
             'description': 'Monthly Tax Deduction from Salary',
             'amount': monthly_payable_tax,
             'explanation': 'Net monthly tax to be paid',
@@ -700,7 +787,7 @@ class PayrollUtils:
         })
 
         line_items.append({
-            'line_item_type': 'REMAINING TAX ADDITION',
+            'line_item_type': f'MONTHLY-REMAINING-TAX-ADDITION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
             'description': 'Monthly Remaining Tax Addition to Net Salary',
             'amount': monthly_remaining_tax,
             'explanation': 'Net monthly remaining tax to be added to employee\'s salary',
