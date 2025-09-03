@@ -250,14 +250,14 @@ class PayrollUtils:
 
 
                 tax_dict = {}
-                tax_dict['monthly_tax'] = float(tax_data['monthly_tax'])
+                tax_dict['Monthly Tax'] = float(tax_data['monthly_tax'])
 
                 # Calculate total deductions
                 monthly_gross_salary = monthly_gross_salary + tax_data['monthly_remaining_tax']
                 total_deductions += tax_data['monthly_tax']
 
                 remaining_tax_amount_dict = {}
-                remaining_tax_amount_dict['monthly_remaining_tax'] = float(tax_data['monthly_remaining_tax'])
+                remaining_tax_amount_dict['Remaining Tax After Company Policy'] = float(tax_data['monthly_remaining_tax'])
                 total_allowances += tax_data['monthly_remaining_tax']
                 remaining_tax += tax_data['monthly_remaining_tax']
 
