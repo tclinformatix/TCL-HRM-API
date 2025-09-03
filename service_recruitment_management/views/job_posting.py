@@ -538,7 +538,7 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
                             results['failed'].append({
                                 'id': job.id,
                                 'title': job.title,
-                                'error': 'Cannot delete published job posting'
+                                'error': 'Cannot delete published job posting. To delete it, unpublish the job posting first and then delete it.'
                             })
                             results['error_count'] += 1
                             continue
@@ -729,7 +729,12 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
         try:
             job_ids = request.data.get('ids', [])
             new_status = request.data.get('status')
-            
+            valid_statuses = [choice[0] for choice in JobPosting.JOB_POSTING_STATUS_CHOICES]
+            if new_status not in valid_statuses:
+                return Response(
+                    {'error':f"Invalid status: {new_status}"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             if not job_ids:
                 return Response(
                     {"error": "Job IDs are required"}, 
@@ -926,14 +931,14 @@ class JobSpecificQuestionnaireSectionViewset(AuditLogMixin,viewsets.ViewSet):
                 questionnaire = JobSpecificQuestionnaireSections.objects.select_related(
                     'job_posting', 'job_posting__company'
                 ).get(id=pk)
-            except JobSpecificQuestionnaireSections.DoesNotExist:  # <- fixed model here
+            except JobSpecificQuestionnaireSections.DoesNotExist:  
                 return Response(
                     {'error': f"No questionnaire section was found with this id: {pk}"},
                     status=status.HTTP_404_NOT_FOUND
                 )
             companies, locations = PrivateUserData._get_user_company_and_location(request)
 
-            is_allowed = self.get_queryset().filter(
+            is_allowed = JobSpecificQuestionnaireSections.objects.filter(
                 id=questionnaire.id,
                 job_posting__company__in=companies
             ).exists()
@@ -943,12 +948,40 @@ class JobSpecificQuestionnaireSectionViewset(AuditLogMixin,viewsets.ViewSet):
                     {'error': "You don't have permission to update this questionnaire section."},
                     status=status.HTTP_403_FORBIDDEN
                 )
-            # Check if questionnaire is published - must unpublish first
-            if questionnaire.status=='PUBLISHED':
+                               
+            q_status_cur = (questionnaire.status or "").strip().upper()
+            job_status_cur = (getattr(questionnaire.job_posting, "status", "") or "").strip().upper()
+            
+            # Normalize incoming status (if provided); otherwise assume it stays the same
+            incoming_status = request.data.get("status")
+            incoming_status = (str(incoming_status).strip().lower()
+                            if incoming_status is not None
+                            else q_status_cur)
+            
+            if job_status_cur == "PUBLISHED":
                 return Response(
-                        {"error": "Cannot update published questionnaire. Unpublish first."}, 
-                        status=status.HTTP_400_BAD_REQUEST
+                    {
+                        "error": (
+                            "Cannot update questionnaire because the Job Posting is already published. "
+                            "Unpublish the job first."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            # 1) If the questionnaire is currently published…
+            if q_status_cur == "PUBLISHED":
+                # 2) …allow ONLY if the payload changes status to something other than 'published'
+                if incoming_status == "PUBLISHED":
+                    return Response(
+                        {
+                            "error": (
+                                "Cannot update a published questionnaire. "
+                                "To edit, first change its status to a non-published state."
+                            )
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
                     )
+            
             # Get old data for change tracking
             old_data = JobSpecificQuestionnaireSectionsSerializer(questionnaire).data
             serializer = JobSpecificQuestionnaireSectionsCreateSerializer(
@@ -972,6 +1005,7 @@ class JobSpecificQuestionnaireSectionViewset(AuditLogMixin,viewsets.ViewSet):
                     return Response(new_data, status=status.HTTP_200_OK)
             return Response(serializer.errors,status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
+            print(e)
             return Response(
                 {"error": "Error updating questionnaire"}, 
                 status=status.HTTP_404_NOT_FOUND
@@ -991,7 +1025,7 @@ class JobSpecificQuestionnaireSectionViewset(AuditLogMixin,viewsets.ViewSet):
                 )
             companies, locations = PrivateUserData._get_user_company_and_location(request)
 
-            is_allowed = self.get_queryset().filter(
+            is_allowed = JobSpecificQuestionnaireSections.objects.filter(
                 id=questionnaire.id,
                 job_posting__company__in=companies
             ).exists()
@@ -1013,6 +1047,7 @@ class JobSpecificQuestionnaireSectionViewset(AuditLogMixin,viewsets.ViewSet):
                     {'error':"Status is required."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
+                
             old_status=questionnaire.status
             questionnaire.status=new_status
             questionnaire.save()
@@ -1132,7 +1167,11 @@ class JobSpecificQuestionnaireSectionViewset(AuditLogMixin,viewsets.ViewSet):
     
     @action(detail=False,methods=['delete'])
     def delete_questionnaire_section(self,request,pk=None):
-        """Delete a questionnaire (if not published)"""
+        """Delete a questionnaire (if not published)
+            -In frontend part, the application must raise user caution that, if a questionnaire is deleted,
+            related questionnaire will also be deleted as well. The related questionnaires must be shown before deletion.
+        """
+
         try:
             try:
                 questionnaire = JobSpecificQuestionnaireSections.objects.select_related(
@@ -1145,7 +1184,7 @@ class JobSpecificQuestionnaireSectionViewset(AuditLogMixin,viewsets.ViewSet):
                 )
             companies, locations = PrivateUserData._get_user_company_and_location(request)
 
-            is_allowed = self.get_queryset().filter(
+            is_allowed = JobSpecificQuestionnaireSections.objects.filter(
                 id=questionnaire.id,
                 job_posting__company__in=companies
             ).exists()
@@ -1163,8 +1202,14 @@ class JobSpecificQuestionnaireSectionViewset(AuditLogMixin,viewsets.ViewSet):
             questionnaire_data = JobSpecificQuestionnaireSectionsSerializer(questionnaire).data
             
             with transaction.atomic():
+                try:
+                    questions_related_to_questionnaire=Question.objects.filter(questionnaire=questionnaire)
+                    if questions_related_to_questionnaire.exists():
+                        questions_related_to_questionnaire.delete()
+                except Exception as e:
+                    print(f"Error occured while deleting questions for questionnaire: {e}")
+                    pass
                 questionnaire.delete()
-                # TODO: Implement delete of Questions with questionnaire section
                 # Log the action
                 self.log_action(
                     request=request,

@@ -186,26 +186,26 @@ class JobDefaultQuestionAnswer(models.Model):
     """
 
     HIGHEST_EDUCATION_CHOICES = (
-        ("high_school", "High School"),
-        ("diploma", "Diploma"),
-        ("associate_degree", "Associate Degree"),
-        ("bachelor_degree", "Bachelor's Degree"),
-        ("master_degree", "Master's Degree"),
-        ("phd", "PhD"),
+        ("HIGH_SCHOOL", "High School"),
+        ("DIPLOMA", "Diploma"),
+        ("ASSOCIATE_DEGREE", "Associate Degree"),
+        ("BACHELORS_DEGREE", "Bachelor's Degree"),
+        ("MASTERS_DEGREE", "Master's Degree"),
+        ("PHD", "PhD"),
     )
 
     APPLICATION_STATUS_CHOICES = (
-        ('in_progress', 'In Progress'),
-        ('shortlisted', 'Shortlisted'),
-        ('rejected', 'Rejected'),
-        ('interviewed', 'Interviewed'),
-        ('final_selected', 'Final Selected'),
-        ('hired', 'Hired'),
+        ('IN_PROGRESS', 'In Progress'),
+        ('SHORTLISTED', 'Shortlisted'),
+        ('REJECTED', 'Rejected'),
+        ('INTERVIEWED', 'Interviewed'),
+        ('FINAL_SELECTED', 'Final Selected'),
+        ('HIRED', 'Hired'),
     )
     
     GENDER_OPTIONS = (
-        ("male", "Male"),
-        ("female", "Female"),
+        ("MALE", "Male"),
+        ("FEMALE", "Female"),
     )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

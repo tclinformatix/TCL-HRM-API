@@ -43,17 +43,17 @@ job_posting_routes = [
     
     path('fetch_questionnaire_section_by_job/',JobSpecificQuestionnaireSectionViewset.as_view({'get':'fetch_questionnaire_section_by_job'}),name='fetch_questionnaire_section_by_job'),
     path('create_questionnaire_section/',JobSpecificQuestionnaireSectionViewset.as_view({'post':'create_questionnaire_section'}),name='create_questionnaire_section'),
-    path('update_questionnaire_section/<int:pk>/',JobSpecificQuestionnaireSectionViewset.as_view({'put':'update_questionnaire_section'}),name='update_questionnaire_section'),
+    path('update_questionnaire_section/<uuid:pk>/',JobSpecificQuestionnaireSectionViewset.as_view({'put':'update_questionnaire_section'}),name='update_questionnaire_section'),
     path('publish_questionnaire_section/',JobSpecificQuestionnaireSectionViewset.as_view({'put':'publish_questionnaire_section'}),name='publish_questionnaire_section'),
-    path('update_status_questionnaire_section/<int:pk>/',JobSpecificQuestionnaireSectionViewset.as_view({'patch':'update_status_questionnaire_section'}),name='update_status_questionnaire_section'),
-    path('delete_questionnaire_section/<int:pk>/',JobSpecificQuestionnaireSectionViewset.as_view({'delete':'delete_questionnaire_section'}),name='delete_questionnaire_section'),
+    path('update_status_questionnaire_section/<uuid:pk>/',JobSpecificQuestionnaireSectionViewset.as_view({'patch':'update_status_questionnaire_section'}),name='update_status_questionnaire_section'),
+    path('delete_questionnaire_section/<uuid:pk>/',JobSpecificQuestionnaireSectionViewset.as_view({'delete':'delete_questionnaire_section'}),name='delete_questionnaire_section'),
     
     # ######################################### Question Section #######################################################
     
     path('fetch_question_by_questionnaire/',QuestionViewset.as_view({'get':'fetch_by_questionnaire'}),name='fetch_by_questionnaire'),
     path('create_question/',QuestionViewset.as_view({'post':'create_question'}),name='create_question'),
     path('update_question/<uuid:pk>/',QuestionViewset.as_view({'post':'update_question'}),name='update_question'),
-    path('delete_question/<uuid:pk>/',QuestionViewset.as_view({'post':'delete_question'}),name='delete_question'),
+    path('delete_question/<uuid:pk>/',QuestionViewset.as_view({'delete':'delete_question'}),name='delete_question'),
     
 ]
 
