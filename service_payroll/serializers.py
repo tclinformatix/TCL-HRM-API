@@ -2644,7 +2644,36 @@ class PayrollLineItemSerializer(serializers.ModelSerializer):
 
         return data
 
+class OutstandingDeductionsSerializer(serializers.ModelSerializer):
 
+    employee_name = serializers.SerializerMethodField()
+    employee_working_location = serializers.CharField(source='employee.employee_working_location', read_only=True)
+    payroll_run = serializers.SerializerMethodField()
+
+    class Meta:
+        model = OutstandingDeductions
+        fields = [
+            'employee_name','employee_working_location',
+            'payroll_run','payroll_record','total_outstanding',
+            'outstanding','payment_history'
+        ]
+        read_only_fields = [
+            'id','created_at','updated_at'
+        ]
+
+    def get_employee_name(self, obj):
+        return f"{obj.employee.employee_full_name()}"
+    
+    def get_employee_working_location(self, obj):
+        return f"{obj.employee.employee_working_location}"
+    
+    def get_payroll_run(self,obj):
+        if obj.payroll_run:
+            return obj.payroll_run.pay_period.period_name
+        else:
+            return None
+
+    
 class PayrollRecordSerializer(serializers.ModelSerializer):
     """Serializer for PayrollRecord model"""
 
@@ -2652,22 +2681,32 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_working_location = serializers.CharField(source='employee.employee_working_location', read_only=True)
     line_items = PayrollLineItemSerializer(many=True, read_only=True)
+    outstanding_items = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRecord
         fields = [
             'id', 'payroll_run', 'employee', 'employee_name', 'employee_id_display',
-            'employee_working_location','total_days_in_the_month',
-            'base_salary', 'salary_for_this_month','total_allowances', 'total_overtime', 'total_bonuses',
+            'employee_working_location', 'total_days_in_the_month',
+            'base_salary', 'total_allowances',
             'gross_salary', 'total_deductions', 'tax_deductions', 'loan_deductions',
-            'advance_deductions', 'net_salary', 'total_working_days', 'days_worked','remaining_amount_after_company_tax_policy',
-            'attendance_deductions','normal_deductions',
+            'advance_deductions', 'net_salary', 'total_working_days', 'days_worked',
+            'remaining_amount_after_company_tax_policy','allowances','overtime','bonuses',
+            'attendance_deductions','regular_deductions','outstanding_items',
             'days_absent', 'days_on_leave', 'overtime_hours', 'is_paid',
             'payment_date', 'remarks', 'line_items', 'created_at', 'updated_at'
         ]
         read_only_fields = [
             'id', 'created_at', 'updated_at'
         ]
+
+    def get_outstanding_items(self,obj):
+        employee = obj.employee
+        payroll_run = obj.payroll_run
+
+        records = OutstandingDeductions.objects.filter(employee=employee)
+        serializer = OutstandingDeductionsSerializer(records,many=True)
+        return serializer.data
 
     def get_employee_name(self, obj):
         return f"{obj.employee.employee_full_name()}"
@@ -2712,7 +2751,6 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
 
         instance.save()
         return instance
-
 
 class PayrollRecordDetailSerializer(PayrollRecordSerializer):
     """Detailed serializer for PayrollRecord with all related data"""

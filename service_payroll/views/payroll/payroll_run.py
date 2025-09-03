@@ -32,6 +32,7 @@ from business_company.models import Designation
 from employee.models import EmployeeBankInformation
 from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
+import json
 
 class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -459,61 +460,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Failed to calculate payroll: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-        
-    # @action(detail=True, methods=['post'])
-    # def approve_payroll(self, request, pk=None):
-    #     """Approve a calculated payroll run"""
-    #     try:
-    #         payroll_run = get_object_or_404(PayrollRun, pk=pk)
-
-    #         if payroll_run.status != 'CALCULATED':
-    #             return Response(
-    #                 {"error": "Payroll run must be calculated before approval"},
-    #                 status=status.HTTP_400_BAD_REQUEST
-    #             )
-
-    #         serializer = PayrollApprovalSerializer(data=request.data)
-    #         if serializer.is_valid():
-    #             # approved_by_id = serializer.validated_data['approved_by']
-    #             # approval_notes = serializer.validated_data.get('approval_notes', '')
-
-    #             # approved_by = get_object_or_404(EmployeeBasicInformation, employee_id=approved_by_id)
-
-    #             with transaction.atomic():
-    #                 payroll_run.status = 'APPROVED'
-    #                 # payroll_run.approved_by = approved_by
-    #                 payroll_run.approved_at = timezone.now()
-    #                 # payroll_run.notes = approval_notes
-    #                 payroll_run.save()
-
-    #                 # Log the action
-    #                 self.log_action(
-    #                     request=request,
-    #                     action='UPDATE',
-    #                     model_name='PayrollRun',
-    #                     record_id=str(pk),
-    #                     changes={
-    #                         'action': 'APPROVE_PAYROLL',
-    #                         # 'approved_by': approved_by_id,
-    #                         # 'approval_notes': approval_notes,
-    #                         'approved_at': str(payroll_run.approved_at)
-    #                     }
-    #                 )
-
-    #                 return Response({
-    #                     'message': 'Payroll run approved successfully',
-    #                     'status': payroll_run.status,
-    #                     # 'approved_by': approved_by_id,
-    #                     'approved_at': payroll_run.approved_at
-    #                 }, status=status.HTTP_200_OK)
-
-    #         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-    #     except Exception as e:
-    #         return Response(
-    #             {"error": f"Failed to approve payroll: {str(e)}"},
-    #             status=status.HTTP_500_INTERNAL_SERVER_ERROR
-    #         )
 
     @action(detail=True, methods=['post'])
     def finalize_payroll(self, request, pk=None):
@@ -571,9 +517,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     record_id=str(pk),
                     changes={
                         'action': 'FINALIZE_PAYROLL',
-                        'finalized_at': str(payroll_run.finalized_at),
-                        #'loans_updated': len(loan_updates),
-                        #'advances_updated': len(advance_updates)
+                        'finalized_at': str(payroll_run.finalized_at)
                     }
                 )
 
@@ -1061,7 +1005,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     bank_name = "Cash"
                     account_number = "-"
                     payment_method_type = 'CASH'
-                
+        
                 row_data = {
                     'Employee ID': record.employee.employee_id,
                     'Employee Name': record.employee.employee_full_name(),
@@ -1071,15 +1015,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
                     'Pay Period': record.payroll_run.pay_period.period_name if record.payroll_run.pay_period else '',
                     'Payroll Run': record.payroll_run.run_name,
-                    'Base Salary': float(record.base_salary or 0),
-                    'Total Allowances': float(record.total_allowances or 0),
-                    'Total Overtime Amount': float(record.total_overtime or 0),
-                    'Total Bonuses': float(record.total_bonuses or 0),
-                    'Gross Salary': float(record.gross_salary or 0),
-                    'Total Deductions (without Tax)': float(record.total_deductions or 0),
-                    'Tax Deductions': float(record.tax_deductions or 0),
-                    'Loan Deductions': float(record.loan_deductions or 0),
-                    'Advance Deductions': float(record.advance_deductions or 0),
+                    'Base Salary': float(record.base_salary or 0)
+                    } | record.allowances | record.overtime | record.bonuses | record.remaining_amount_after_company_tax_policy | {'Total Allowances': float(record.total_allowances or 0)} | {
+                    'Gross Salary': float(record.gross_salary or 0)} | record.regular_deductions | record.tax_deductions | record.loan_deductions | record.advance_deductions | record.outstanding_deductions | record.attendance_deductions | {
+                    'Total Deductions': float(record.total_deductions or 0) } | {
                     'Net Salary': max(0,float(record.net_salary or 0)),
                     'Total Days in Month': total_days_in_month,
                     'Total Working Days': total_working_days,
@@ -1093,33 +1032,53 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Payment Method': payment_method_type,
                     'Bank Name': bank_name,
                     'Account Number': account_number,
+                    'Overtime Amount Dictionary': record.overtime or {},
+                    'Tax Deduction Dictionary':record.tax_deductions or {}
                 }
                 export_data.append(row_data)
-
+            
             total_employees = len(export_data)
             total_gross_salary = sum(row['Gross Salary'] for row in export_data)
-            total_bonuses = sum(row['Total Bonuses'] for row in export_data)
-            total_tax_deductions = sum(row['Tax Deductions'] for row in export_data)
-            total_deductions_without_tax = sum(row['Total Deductions (without Tax)'] for row in export_data)
+            total_deductions = sum (row['Total Deductions'] for row in export_data)
             total_overtime_hours = sum(row['Overtime Hours'] for row in export_data)
-            total_overtime_amount = sum(row['Total Overtime Amount'] for row in export_data)
+            total_allowances = sum(row['Total Allowances'] for row in export_data)
+            total_overtime_amount = 0
+            total_tax_deductions = 0
+            for record in payroll_records:
+                temp_tax_dict = record.tax_deductions
+                temp_overtime_dict = record.overtime
+                for key,value in temp_tax_dict.items():
+                    total_tax_deductions += Decimal(value)
+                for key,value in temp_overtime_dict.items():
+                    total_overtime_amount += Decimal(value)
             total_net_salary = sum(row['Net Salary'] for row in export_data)
 
             deduction_totals = {}
             location_wise_deductions = {}
-
+            
             for record in payroll_records:
                 location_name = record.employee.employee_working_location.name if record.employee.employee_working_location else 'Unknown'
                 
                 if location_name not in location_wise_deductions:
                     location_wise_deductions[location_name] = {}
+
+                month = record.payroll_run.pay_period.start_date.strftime("%B")
+                year = record.payroll_run.pay_period.end_date.year
+                line_item_types = [
+                    f"MONTHLY-DEDUCTION-{month}-{year}",
+                    f"MONTHLY-LOAN-{month}-{year}",
+                    f"MONTHLY-ADVANCE-{month}-{year}",
+                    f"MONTHLY-ATTENDANCE-DEDUCTION-{month}-{year}",
+                    f"MONTHLY-TAX-{month}-{year}",
+                    f"MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{month}-{year}",
+                ]
+                deduction_line_items = record.line_items.filter(
+                    line_item_type__in=line_item_types,
+                    payroll_record__employee__employee_working_location__name=location_name,
+                )
                 
-                deduction_line_items = record.line_items.filter(Q(line_item_type=f'MONTHLY-DEDUCTION-{record.payroll_run.pay_period.start_date.strftime("%B")}-{record.payroll_run.pay_period.end_date.year}')|
-                                                                Q(line_item_type=f'MONTHLY-LOAN-{record.payroll_run.pay_period.start_date.strftime("%B")}-{record.payroll_run.pay_period.end_date.year}')|
-                                                                Q(line_item_type=f'MONTHLY-ADVANCE-{record.payroll_run.pay_period.start_date.strftime("%B")}-{record.payroll_run.pay_period.end_date.year}')|
-                                                                Q(line_item_type=f'MONTHLY-ATTENDANCE-DEDUCTION-{record.payroll_run.pay_period.start_date.strftime("%B")}-{record.payroll_run.pay_period.end_date.year}'))
                 for item in deduction_line_items:
-                    deduction_type = item.deduction_type.deduction_name if item.deduction_type else item.description
+                    deduction_type = item.description
                     
                     # Overall totals
                     if deduction_type not in deduction_totals:
@@ -1130,20 +1089,19 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     if deduction_type not in location_wise_deductions[location_name]:
                         location_wise_deductions[location_name][deduction_type] = Decimal('0')
                     location_wise_deductions[location_name][deduction_type] += Decimal(item.amount)
-
             totals_data = {
                 'total_employees': total_employees,
+                'total_allowances':total_allowances,
                 'total_gross_salary': total_gross_salary,
-                'total_bonuses': total_bonuses,
                 'total_tax_deductions': total_tax_deductions,
-                'total_deductions_without_tax': total_deductions_without_tax,
+                'total_deductions': total_deductions,
                 'total_overtime_hours': total_overtime_hours,
                 'total_overtime_amount': total_overtime_amount,
                 'total_net_salary': total_net_salary,
                 'deduction_totals': deduction_totals,
                 'location_wise_deductions': location_wise_deductions
             }
-            
+
             # Generate filename
             timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
             filename_base = f"Payroll_{payroll_run.run_name}_export_{timestamp}"
@@ -1200,6 +1158,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Export failed: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+        
+    @staticmethod
+    def generate_dictionary(record):
+
+        temp = {}
+        for k,v in record.items():
+            temp += Decimal(v)
+        return float(temp)
         
     @action(detail=False, methods=['get'])
     def export_main_report(self, request):
@@ -2456,7 +2422,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     }
                 
                 # Get detailed tax breakdown from line items
-                tax_line_items = record.line_items.filter(line_item_type='TAX')
+                month = record.payroll_run.pay_period.start_date.strftime("%B")
+                year = record.payroll_run.pay_period.end_date.year
+                tax_line_items = record.line_items.filter(line_item_type=f'MONTHLY-TAX-{month}-{year}')
                 tax_breakdown = []
                 income_tax_total = Decimal('0.00')
                 other_tax_total = Decimal('0.00')
@@ -2705,8 +2673,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             if export_format == 'excel':
                 return self._export_tax_report_excel(data, filename_base)
-            elif export_format == 'csv':
-                return self._export_comparison_csv(data, filename_base)  # Keep existing CSV logic
+            # elif export_format == 'csv':
+            #     return self._export_comparison_csv(data, filename_base)  # Keep existing CSV logic
             elif export_format == 'pdf':
                 return self._export_tax_report_pdf(data, filename_base)
                 
@@ -2760,21 +2728,19 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 summary_data.append({
                     'Location': location['location_info']['name'],
                     'Total Employees': location_employee_count,
-                    'Total Net Salary': location_total_net,
-                    'Total Tax Deducted': location_total_tax,
-                    'Tax Rate %': (location_total_tax / location_total_net * 100) if location_total_net > 0 else 0,
-                    'Average Tax per Employee': location_total_tax / location_employee_count if location_employee_count > 0 else 0
+                    'Total Tax Deducted': location_total_tax
                 })
             
-            df_summary = pd.DataFrame(summary_data)
+            df_summary = pd.DataFrame(summary_data, columns=['Location', 'Total Employees', 'Total Tax Deducted'])
             df_summary.to_excel(writer, sheet_name='Tax Summary', index=False)
             
             # Formatting the Tax Summary sheet
             workbook = writer.book
             worksheet = writer.sheets['Tax Summary']
-            
+    
             # Styles
             header_font = Font(bold=True)
+            header_fill = PatternFill(start_color='366092', end_color='366092', fill_type='solid')
             center_align = Alignment(horizontal='center', vertical='center', wrap_text=True)
             thin_border = Border(
                 left=Side(style="thin"), right=Side(style="thin"),
@@ -2784,6 +2750,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Format header row
             for cell in worksheet[1]:
                 cell.font = header_font
+                cell.fill = header_fill
                 cell.alignment = center_align
                 cell.border = thin_border
 
@@ -2816,10 +2783,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Build matrix data
                 matrix_data = {}
-                matrix_data['Tax Details'] = list(tax_types) + ['Total Tax', 'Gross Salary', 'Net Salary']
+                matrix_data['Tax Details'] = list(tax_types) + ['Total Tax']
                 
                 for emp in all_employees:
-                    emp_column = f"{emp['employee_id']}\n{emp['employee_name']}"
+                    emp_column = f"{emp['employee_id']}\n{emp['employee_name']}\n{emp['department']['name']}"
                     emp_data = []
                     emp_tax_dict = {tax['description']: tax['amount'] for tax in emp['tax_details']['tax_breakdown']}
                     
@@ -2827,9 +2794,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         emp_data.append(emp_tax_dict.get(tax_type, 0))
                     
                     emp_data.append(emp['tax_details']['total_tax_deducted'])
-                    emp_data.append(emp['salary_info']['gross_salary'])
-                    emp_data.append(emp['salary_info']['net_salary'])
-                    
                     matrix_data[emp_column] = emp_data
                 
                 df_location = pd.DataFrame(matrix_data)
@@ -2857,20 +2821,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Add LOCATION TOTALS section
                 last_row = len(tax_types) + 5
-                worksheet.cell(row=last_row, column=1, value='LOCATION TOTALS').font = Font(bold=True)
-                
                 total_tax = sum(emp['tax_details']['total_tax_deducted'] for emp in all_employees)
-                total_gross = sum(emp['salary_info']['gross_salary'] for emp in all_employees)
-                total_net = sum(emp['salary_info']['net_salary'] for emp in all_employees)
-                
+                worksheet.cell(row=last_row, column=1, value='LOCATION TOTALS').font = Font(bold=True)
                 worksheet.cell(row=last_row + 1, column=1, value='Total Tax').font = Font(bold=True)
                 worksheet.cell(row=last_row + 1, column=2, value=total_tax)
-                
-                worksheet.cell(row=last_row + 2, column=1, value='Total Gross').font = Font(bold=True)
-                worksheet.cell(row=last_row + 2, column=2, value=total_gross)
-                
-                worksheet.cell(row=last_row + 3, column=1, value='Total Net').font = Font(bold=True)
-                worksheet.cell(row=last_row + 3, column=2, value=total_net)
+            
                 
                 # Apply borders to the totals section
                 for row in worksheet.iter_rows(min_row=last_row, max_row=last_row+3, max_col=2):
@@ -2922,13 +2877,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
     @staticmethod
     def _export_excel(data, filename_base, totals_data=None, location_wise_summary=False):
+            
+        exclude_fields = ['Overtime Amount Dictionary', 'Tax Deduction Dictionary', 'SomeOtherField']
         df = pd.DataFrame(data)
+        df = df.drop(columns=[c for c in exclude_fields if c in df.columns])
         
         response = HttpResponse(
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
         )
         response['Content-Disposition'] = f'attachment; filename="{filename_base}.xlsx"'
-        
         with pd.ExcelWriter(response, engine='openpyxl') as writer:
             from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
             from openpyxl.utils import get_column_letter
@@ -2936,7 +2893,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             if location_wise_summary:
                 # ===== SUMMARY SHEET =====
                 df.to_excel(writer, sheet_name='Summary', index=False)
-                workbook = writer.book
                 worksheet = writer.sheets['Summary']
                 
                 header_fill = PatternFill(start_color='366092', end_color='366092', fill_type='solid')
@@ -2955,19 +2911,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     totals_data_rows = [
                         ('Total Employees:', totals_data['total_employees']),
+                        ('Total Allowances',totals_data['total_allowances']),
                         ('Total Gross Salary:', totals_data['total_gross_salary']),
-                        ('Total Bonuses:', totals_data['total_bonuses']),
+                        ('Total Deductions:', totals_data['total_deductions']),
+                        ('Total Net Payable Salary:', totals_data['total_net_salary']),
                         ('Total Tax Deductions:', totals_data['total_tax_deductions']),
-                        ('Total Deductions (without Tax):', totals_data['total_deductions_without_tax']),
                         ('Total Overtime Hours:', totals_data['total_overtime_hours']),
                         ('Total Overtime Amount:', totals_data['total_overtime_amount']),
-                        ('Total Net Payable Salary:', totals_data['total_net_salary']),
                     ]
                     
                     for label, value in totals_data_rows:
                         worksheet[f'A{start_row}'] = label
                         worksheet[f'B{start_row}'] = value
                         worksheet[f'A{start_row}'].font = Font(bold=True)
+                        worksheet[f'B{start_row}'].number_format = '#,##0'
                         start_row += 1
                     
                     if totals_data.get('deduction_totals'):
@@ -2997,16 +2954,19 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             location_breakdown[location] = {
                                 'gross_salary': Decimal('0'),
                                 'tax_deduction': Decimal('0'),
-                                'total_deductions_without_tax': Decimal('0'),
+                                'total_deductions': Decimal('0'),
                             }
                             location_deduction_breakdown[location] = {}
                             location_payment_breakdown[location] = {}
                         
                         # Accumulate actual values from data
                         location_breakdown[location]['gross_salary'] += Decimal(str(row.get('Gross Salary', 0)))
-                        location_breakdown[location]['tax_deduction'] += Decimal(str(row.get('Tax Deductions', 0)))
-                        location_breakdown[location]['total_deductions_without_tax'] += Decimal(str(row.get('Total Deductions (without Tax)', 0)))
-                    
+                        tax_dict = row.get('Tax Deductions Dictionary',{})
+                        tax_sum = Decimal('0.00')
+                        for key,value in tax_dict.items():
+                            tax_sum+=Decimal(value)
+                        location_breakdown[location]['tax_deduction'] += tax_sum
+                        location_breakdown[location]['total_deductions'] += Decimal(str(row.get('Total Deductions', 0)))
                     # Add detailed deductions from totals_data
                     if totals_data.get('location_wise_deductions'):
                         for location, deductions in totals_data['location_wise_deductions'].items():
@@ -3028,16 +2988,19 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             else:
                                 key = bank_name
                             
-                            # Calculate net salary for this employee: Gross - Total Deductions - Tax
+                            # Calculate net salary for this employee: Gross - Total Deductions
                             gross = Decimal(str(row.get('Gross Salary', 0)))
-                            deductions = Decimal(str(row.get('Total Deductions (without Tax)', 0)))
-                            tax = Decimal(str(row.get('Tax Deductions', 0)))
-                            net_calculated = max(0,gross - deductions - tax)
+                            deductions = Decimal(str(row.get('Total Deductions', 0)))
+                            # tax_dict = row.get('Tax Deductions',{})
+                            # tax_sum = Decimal('0.00')
+                            # for key,value in tax_dict.items():
+                            #     tax_sum+=Decimal(value)
+                            # tax = tax_sum
+                            net_calculated = max(0,gross - deductions)
                             
                             payment_breakdown[key] = payment_breakdown.get(key, Decimal('0')) + net_calculated
-                        
                         location_payment_breakdown[location] = payment_breakdown
-                    
+
                     # Get all unique deduction types
                     all_deduction_types = set()
                     for location_data in location_deduction_breakdown.values():
@@ -3080,7 +3043,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     worksheet[f'{total_col_letter}{start_row}'] = total_formula
                     worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
                     worksheet[f'{total_col_letter}{start_row}'].font = Font(bold=True)
-                    start_row += 1
+                    start_row += 2
                     
                     # Dynamic deduction rows
                     for deduction_type in all_deduction_types:
@@ -3097,32 +3060,17 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         worksheet[f'{total_col_letter}{start_row}'] = total_formula
                         worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
                         start_row += 1
-                    
-                    # Tax Deduction row
-                    worksheet[f'A{start_row}'] = 'Tax Deduction'
-                    
-                    for i, location in enumerate(locations[:-1]):
-                        col_letter = get_column_letter(col_start + i)
-                        worksheet[f'{col_letter}{start_row}'] = float(location_breakdown[location]['tax_deduction'])
-                        worksheet[f'{col_letter}{start_row}'].number_format = '#,##0'
-                    
-                    # Total formula for tax
-                    total_formula = f'=SUM({get_column_letter(col_start)}{start_row}:{get_column_letter(col_start + len(locations) - 2)}{start_row})'
-                    worksheet[f'{total_col_letter}{start_row}'] = total_formula
-                    worksheet[f'{total_col_letter}{start_row}'].number_format = '#,##0'
-                    start_row += 1
-                    
+                        
                     # Total Salary Payable - Calculate using Excel formulas
                     worksheet[f'A{start_row}'] = 'Total Salary Payable'
-                    worksheet[f'A{start_row}'].font = Font(bold=True)
+                    worksheet[f'A{start_row}'].font = Font(bold=True)                
                     
                     # Find the gross salary row
                     gross_row_num = start_row - len(all_deduction_types) - 2
-                    
                     for i, location in enumerate(locations[:-1]):
                         col_letter = get_column_letter(col_start + i)
-                        # Formula: Gross - Sum of all deductions - Tax
-                        deduction_start_row = gross_row_num + 1
+                        # Formula: Gross - Sum of all deductions 
+                        deduction_start_row = gross_row_num + 2
                         deduction_end_row = start_row - 1
                         formula = f'=MAX(0,{col_letter}{gross_row_num}-SUM({col_letter}{deduction_start_row}:{col_letter}{deduction_end_row}))'
                         worksheet[f'{col_letter}{start_row}'] = formula
@@ -3206,6 +3154,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         
                     safe_sheet_name = location_name.replace('/', '_').replace('\\', '_')[:31]
                     location_df = pd.DataFrame(location_data)
+                    location_df = location_df.drop(columns=[c for c in exclude_fields if c in df.columns])
                     location_df.to_excel(writer, sheet_name=safe_sheet_name, index=False)
                     
                     location_worksheet = writer.sheets[safe_sheet_name]
@@ -3214,19 +3163,28 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         cell.fill = header_fill
                         cell.font = header_font
                     
+                    tax_dict = row.get('Tax Deductions Dictionary', {})
+                    tax_sum = Decimal('0.00')
+                    for key,value in tax_dict.items():
+                        tax_sum+=Decimal(value)
+                    tax = tax_sum
+                    overtime_dict = row.get('Overtime Amount Dictionary', {})
+                    overtime_sum = Decimal('0.00')
+                    for key,value in overtime_dict.items():
+                        overtime_sum += Decimal(value)
                     # Calculate location totals using actual values
                     location_totals = {
                         'total_employees': len(location_data),
+                        'total_allowances': sum(row.get('Total Allowances', 0) for row in location_data),
                         'total_gross_salary': sum(row.get('Gross Salary', 0) for row in location_data),
-                        'total_bonuses': sum(row.get('Total Bonuses', 0) for row in location_data),
-                        'total_tax_deductions': sum(row.get('Tax Deductions', 0) for row in location_data),
-                        'total_deductions_without_tax': sum(row.get('Total Deductions (without Tax)', 0) for row in location_data),
+                        'total_deductions': sum(row.get('Total Deductions', 0) for row in location_data),
+                        'total_tax_deductions': tax,
                         'total_overtime_hours': sum(row.get('Overtime Hours', 0) for row in location_data),
-                        'total_overtime_amount': sum(row.get('Total Overtime Amount', 0) for row in location_data),
+                        'total_overtime_amount': overtime_sum,
                     }
                     
                     # Calculate net salary using formula approach
-                    calculated_net_total = max(0,location_totals['total_gross_salary'] - location_totals['total_deductions_without_tax'] - location_totals['total_tax_deductions'])
+                    calculated_net_total = max(0,location_totals['total_gross_salary'] - location_totals['total_deductions'])
                     
                     # Payment method totals calculated from net salary
                     payment_method_totals = {}
@@ -3242,9 +3200,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         
                         # Calculate net for this employee
                         gross = row.get('Gross Salary', 0)
-                        deductions = row.get('Total Deductions (without Tax)', 0)
-                        tax = row.get('Tax Deductions', 0)
-                        net = max(0,gross - deductions - tax)
+                        deductions = row.get('Total Deductions', 0)
+                        net = max(0,gross - deductions)
                         
                         payment_method_totals[key] = payment_method_totals.get(key, 0) + net
                     
@@ -3267,7 +3224,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             summary_data.append((f'Less: {deduction_type}', amount_float))
                     
                     summary_data.extend([
-                        ('Tax Deduction', location_totals['total_tax_deductions']),
                         ('Total Salary Payable', calculated_net_total),  # Use calculated net
                         ('', ''),
                         ('Salary Payment Breakdown:', ''),
@@ -3332,13 +3288,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     totals_data_rows = [
                         ('Total Employees:', totals_data['total_employees']),
+                        ('Total Allowances',totals_data['total_allowances']),
                         ('Total Gross Salary:', totals_data['total_gross_salary']),
-                        ('Total Bonuses:', totals_data['total_bonuses']),
+                        # ('Total Deductions:', totals_data['total_deductions']),
+                        ('Total Net Payable Salary:', totals_data['total_net_salary']),
                         ('Total Tax Deductions:', totals_data['total_tax_deductions']),
-                        ('Total Deductions (without Tax):', totals_data['total_deductions_without_tax']),
                         ('Total Overtime Hours:', totals_data['total_overtime_hours']),
                         ('Total Overtime Amount:', totals_data['total_overtime_amount']),
-                        ('Total Net Payable Salary:', totals_data['total_net_salary']),
                     ]
                     
                     for label, value in totals_data_rows:
@@ -3408,7 +3364,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=20,
             spaceAfter=20,
             alignment=TA_CENTER,
-            textColor=colors.Color(0.2, 0.4, 0.8),
+            textColor=colors.Color(0.212, 0.376, 0.573),
             fontName='Helvetica-Bold'
         )
         
@@ -3472,9 +3428,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ['Particulars', 'Amount'],
                 ['Total Employees', str(totals_data['total_employees'])],
                 ['Total Gross Salary', f"{totals_data['total_gross_salary']:,.0f}"],
-                ['Total Bonuses', f"{totals_data['total_bonuses']:,.0f}"],
                 ['Total Tax Deductions', f"{totals_data['total_tax_deductions']:,.0f}"],
-                ['Total Deductions (without Tax)', f"{totals_data['total_deductions_without_tax']:,.0f}"],
+                ['Total Deductions', f"{totals_data['total_deductions']:,.0f}"],
                 ['Total Overtime Hours', f"{totals_data['total_overtime_hours']:,.1f}"],
                 ['Total Overtime Amount', f"{totals_data['total_overtime_amount']:,.0f}"],
                 ['Total Net Payable Salary', f"{totals_data['total_net_salary']:,.0f}"],
@@ -3482,7 +3437,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             summary_table = Table(summary_totals_data, colWidths=[available_width * 0.7, available_width * 0.3])
             summary_table.setStyle(TableStyle([
-                ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.2, 0.4, 0.8)),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, 0), (-1, 0), 12),
@@ -3511,7 +3466,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 deduction_table = Table(deduction_totals_data, colWidths=[available_width * 0.6, available_width * 0.4])
                 deduction_table.setStyle(TableStyle([
-                    ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.3, 0.5, 0.8)),
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
                     ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                     ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                     ('FONTSIZE', (0, 0), (-1, 0), 11),
@@ -3546,15 +3501,19 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     location_breakdown[location] = {
                         'gross_salary': Decimal('0'),
                         'tax_deduction': Decimal('0'),
-                        'total_deductions_without_tax': Decimal('0'),
+                        'total_deductions': Decimal('0'),
                     }
                     location_deduction_breakdown[location] = {}
                     location_payment_breakdown[location] = {}
                 
                 # Accumulate actual values from data
                 location_breakdown[location]['gross_salary'] += Decimal(str(row.get('Gross Salary', 0)))
-                location_breakdown[location]['tax_deduction'] += Decimal(str(row.get('Tax Deductions', 0)))
-                location_breakdown[location]['total_deductions_without_tax'] += Decimal(str(row.get('Total Deductions (without Tax)', 0)))
+                tax_dict = row.get('Tax Deductions Dictionary', {})
+                tax_sum = Decimal('0.00')
+                for key, value in tax_dict.items():
+                    tax_sum += Decimal(str(value))
+                location_breakdown[location]['tax_deduction'] += tax_sum
+                location_breakdown[location]['total_deductions'] += Decimal(str(row.get('Total Deductions', 0)))
             
             # Add detailed deductions from totals_data
             if totals_data.get('location_wise_deductions'):
@@ -3579,9 +3538,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     # Calculate net salary for this employee: Gross - Total Deductions - Tax
                     gross = Decimal(str(row.get('Gross Salary', 0)))
-                    deductions = Decimal(str(row.get('Total Deductions (without Tax)', 0)))
+                    deductions = Decimal(str(row.get('Total Deductions', 0)))
                     tax = Decimal(str(row.get('Tax Deductions', 0)))
-                    net_calculated = max(Decimal('0'), gross - deductions - tax)
+                    net_calculated = max(Decimal('0'), gross - deductions)
                     
                     payment_breakdown[key] = payment_breakdown.get(key, Decimal('0')) + net_calculated
                 
@@ -3628,15 +3587,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 deduction_row.append(f"{total_deduction:,.0f}")
                 breakdown_data.append(deduction_row)
             
-            # Tax Deduction row
-            tax_row = ['Tax Deduction']
-            total_tax = Decimal('0')
-            for location in locations[:-1]:
-                value = location_breakdown[location]['tax_deduction']
-                tax_row.append(f"{value:,.0f}")
-                total_tax += value
-            tax_row.append(f"{total_tax:,.0f}")
-            breakdown_data.append(tax_row)
             
             # Total Salary Payable - Calculate using formula: Gross - Total Deductions - Tax
             payable_row = ['Total Salary Payable']
@@ -3645,8 +3595,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Calculate: Gross - Sum of deductions - Tax
                 gross = location_breakdown[location]['gross_salary']
                 deductions = sum(location_deduction_breakdown[location].get(dt, Decimal('0')) for dt in all_deduction_types)
-                tax = location_breakdown[location]['tax_deduction']
-                payable = gross - deductions - tax
+                payable = gross - deductions
                 payable_row.append(f"{payable:,.0f}")
                 total_payable += payable
             payable_row.append(f"{total_payable:,.0f}")
@@ -3690,7 +3639,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             breakdown_table = Table(breakdown_data, colWidths=col_widths, repeatRows=1)
             breakdown_table.setStyle(TableStyle([
                 # Header row
-                ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.2, 0.4, 0.8)),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, 0), (-1, 0), 10),
@@ -3765,7 +3714,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             detail_table = Table(table_data, colWidths=col_widths, repeatRows=1)
             detail_table.setStyle(TableStyle([
                 # Header row styling
-                ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.2, 0.4, 0.8)),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, 0), (-1, 0), 9),
@@ -4519,7 +4468,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=18,
             spaceAfter=15,
             alignment=TA_CENTER,
-            textColor=colors.Color(0.2, 0.4, 0.8),
+            textColor=colors.Color(0.212, 0.376, 0.573),
             fontName='Helvetica-Bold'
         )
         
@@ -4596,7 +4545,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         overview_table = Table(overview_data, colWidths=overview_col_widths, repeatRows=1)
         overview_table.setStyle(TableStyle([
             # Header
-            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.2, 0.4, 0.8)),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 10),
@@ -5479,7 +5428,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 header_table.setStyle(TableStyle([
                     ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
                     ('FONTSIZE', (0, 0), (-1, -1), 16),
-                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.2, 0.4, 0.8)),  # Blue like image
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.212, 0.376, 0.573)),  # Blue like image
                     ('TEXTCOLOR', (0, 0), (-1, -1), colors.white),
                     ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
@@ -6263,7 +6212,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=20,
             spaceAfter=20,
             alignment=TA_CENTER,
-            textColor=colors.Color(0.2, 0.4, 0.8),
+            textColor=colors.Color(0.212, 0.376, 0.573),
             fontName='Helvetica-Bold'
         )
         
@@ -6301,7 +6250,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         elements.append(Spacer(1, 10))
         
         # Calculate summary data for each location
-        summary_data = [['Location', 'Total Employees', 'Total Net Salary', 'Total Tax Deducted', 'Tax Rate %', 'Avg Tax per Employee']]
+        summary_data = [['Location', 'Total Employees', 'Total Tax Deducted']]
         print("HERER1")
         for location in data['locations']:
             location_total_net = sum(
@@ -6325,10 +6274,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             summary_data.append([
                 location['location_info']['name'],
                 str(location_employee_count),
-                f"{location_total_net:,.0f}",
-                f"{location_total_tax:,.0f}",
-                f"{tax_rate:.2f}%",
-                f"{avg_tax:,.0f}"
+                f"{location_total_tax:,.0f}"
             ])
         
         # Add company totals row
@@ -6341,14 +6287,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         )
         company_tax_rate = (company_totals['total_tax_deducted'] / total_net * 100) if total_net > 0 else 0
         company_avg_tax = company_totals['total_tax_deducted'] / company_totals['total_employees_with_tax'] if company_totals['total_employees_with_tax'] > 0 else 0
-        print("HERER2")
         summary_data.append([
-            'COMPANY TOTAL',
-            str(company_totals['total_employees_with_tax']),
-            f"{total_net:,.0f}",
-            f"{company_totals['total_tax_deducted']:,.0f}",
-            f"{company_tax_rate:.2f}%",
-            f"{company_avg_tax:,.0f}"
+            location['location_info']['name'],
+            str(location_employee_count),
+            f"{location_total_tax:,.0f}"
         ])
         
         # Create summary table
@@ -6359,7 +6301,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         summary_table = Table(summary_data, colWidths=col_widths, repeatRows=1)
         summary_table.setStyle(TableStyle([
             # Header row
-            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.2, 0.4, 0.8)),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 10),
@@ -6419,28 +6361,24 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 continue
             
             # Employee details table
-            emp_data = [['Employee ID', 'Employee Name', 'Department', 'Bank Name', 'Account No', 'Total Tax', 'Net Salary']]
+            emp_data = [['Employee ID', 'Employee Name', 'Department', 'Location', 'Total Tax']]
             
             for emp in all_employees:
                 emp_data.append([
                     str(emp['employee_id']),
                     emp['employee_name'][:25] + "..." if len(emp['employee_name']) > 25 else emp['employee_name'],
                     emp['department']['name'][:20] + "..." if emp['department']['name'] and len(emp['department']['name']) > 20 else (emp['department']['name'] or ''),
-                    emp['bank_name'][:15] + "..." if len(emp['bank_name']) > 15 else emp['bank_name'],
-                    str(emp['account_number'])[:15] + "..." if len(str(emp['account_number'])) > 15 else str(emp['account_number']),
-                    f"{emp['tax_details']['total_tax_deducted']:,.0f}",
-                    f"{emp['salary_info']['net_salary']:,.0f}"
+                    location_name[:15],
+                    f"{emp['tax_details']['total_tax_deducted']:,.0f}"
                 ])
             
             # Column widths for employee table
             emp_col_widths = [
-                available_width * 0.10,  # Employee ID
-                available_width * 0.20,  # Name
-                available_width * 0.15,  # Department
-                available_width * 0.12,  # Bank Name
-                available_width * 0.13,  # Account No
-                available_width * 0.15,  # Tax
-                available_width * 0.15   # Net Salary
+                available_width * 0.15,  # Employee ID
+                available_width * 0.30,  # Name  
+                available_width * 0.25,  # Department
+                available_width * 0.15,  # Location
+                available_width * 0.15   # Tax
             ]
             
             emp_table = Table(emp_data, colWidths=emp_col_widths, repeatRows=1)
@@ -6503,7 +6441,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         company_summary_table = Table(company_summary_data, colWidths=[available_width * 0.7, available_width * 0.3])
         company_summary_table.setStyle(TableStyle([
             # Header
-            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.2, 0.4, 0.8)),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 14),
@@ -7228,7 +7166,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=18,
             spaceAfter=15,
             alignment=TA_CENTER,
-            textColor=colors.Color(0.2, 0.4, 0.8),
+            textColor=colors.Color(0.212, 0.376, 0.573),
             fontName='Helvetica-Bold'
         )
         
@@ -7256,7 +7194,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         summary_table = Table(summary_data, colWidths=[available_width * 0.5, available_width * 0.5])
         summary_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.2, 0.4, 0.8)),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 12),
@@ -7300,7 +7238,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         location_table = Table(location_data, colWidths=location_col_widths, repeatRows=2)
         location_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.2, 0.4, 0.8)),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 12),
@@ -7356,7 +7294,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         employee_table = Table(employee_data, colWidths=employee_col_widths, repeatRows=2)
         employee_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.2, 0.4, 0.8)),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 12),

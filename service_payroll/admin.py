@@ -568,8 +568,9 @@ class PayrollLineItemInline(admin.TabularInline):
 @admin.register(PayrollRecord)
 class PayrollRecordAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
-        'employee', 'payroll_run', 'base_salary', 'total_allowances',
-        'total_deductions', 'net_salary', 'is_paid', 'payment_date'
+        'employee', 'payroll_run', 'base_salary', 'allowances','overtime','bonuses','remaining_amount_after_company_tax_policy',
+        'net_salary', 'is_paid', 'payment_date','regular_deductions','tax_deductions','loan_deductions',
+        'advance_deductions','outstanding_deductions','attendance_deductions'
     ]
     list_filter = [
         'is_paid', 'payroll_run__company', 'payroll_run__status',
@@ -579,46 +580,10 @@ class PayrollRecordAdmin(AuditLogAdminMixin, admin.ModelAdmin):
         'employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name',
         'payroll_run__run_name'
     ]
-    readonly_fields = ['gross_salary', 'net_salary', 'created_at', 'updated_at']
+    readonly_fields = ['gross_salary', 'net_salary','total_deductions','total_allowances', 'created_at', 'updated_at']
     date_hierarchy = 'payment_date'
     list_per_page = 50
     inlines = [PayrollLineItemInline]
-
-    fieldsets = (
-        ('Basic Information', {
-            'fields': ('payroll_run', 'employee')
-        }),
-        ('Salary Components', {
-            'fields': (
-                'base_salary', 'total_allowances', 'total_overtime',
-                'total_bonuses', 'gross_salary'
-            )
-        }),
-        ('Deductions', {
-            'fields': (
-                'total_deductions', 'tax_deductions', 'loan_deductions',
-                'advance_deductions', 'net_salary'
-            )
-        }),
-        ('Working Days', {
-            'fields': (
-                'total_working_days', 'days_worked', 'days_absent',
-                'days_on_leave', 'overtime_hours'
-            ),
-            'classes': ('collapse',)
-        }),
-        ('Payment Information', {
-            'fields': ('is_paid', 'payment_date')
-        }),
-        ('Notes', {
-            'fields': ('remarks',),
-            'classes': ('collapse',)
-        }),
-        ('Timestamps', {
-            'fields': ('created_at', 'updated_at'),
-            'classes': ('collapse',)
-        })
-    )
 
 @admin.register(PayrollLineItem)
 class PayrollLineItemAdmin(AuditLogAdminMixin, admin.ModelAdmin):
@@ -2105,4 +2070,8 @@ class PayrollSignatoryLayerAdmin(admin.ModelAdmin):
 
 @admin.register(PayrollSignatoryApprovalLayer)
 class PayrollSignatoryApprovalLayerAdmin(admin.ModelAdmin):
+    pass
+
+@admin.register(OutstandingDeductions)
+class OutstandingDeductionsAdmin(admin.ModelAdmin):
     pass
