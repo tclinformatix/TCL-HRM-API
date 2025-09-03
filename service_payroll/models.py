@@ -959,7 +959,10 @@ class PayrollRecord(models.Model):
     total_working_days = models.IntegerField(default=0)
     total_days_in_the_month = models.IntegerField(default=0)
     days_worked = models.IntegerField(default=0)
+    days_present = models.IntegerField(default=0)
     days_absent = models.IntegerField(default=0)
+    days_late = models.IntegerField(default=0)
+    days_half_day = models.IntegerField(default=0)
     days_on_leave = models.IntegerField(default=0)
     
     # Overtime information
