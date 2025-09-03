@@ -2719,6 +2719,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Styles
             header_font = Font(bold=True)
             header_fill = PatternFill(start_color='366092', end_color='366092', fill_type='solid')
+            total_fill = PatternFill(start_color='FFE6CC', end_color='FFE6CC', fill_type='solid')
             center_align = Alignment(horizontal='center', vertical='center', wrap_text=True)
             thin_border = Border(
                 left=Side(style="thin"), right=Side(style="thin"),
@@ -2741,6 +2742,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Format total row (last row)
             for cell in worksheet[worksheet.max_row]:
                 cell.font = Font(bold=True)
+                cell.fill = total_fill
                 cell.alignment = center_align
                 cell.border = thin_border
 
@@ -2821,6 +2823,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     for cell in row:
                         cell.border = thin_border
                         cell.alignment = center_align
+                        cell.fill = total_fill
         
         return response
     
