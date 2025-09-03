@@ -2719,7 +2719,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Styles
             header_font = Font(bold=True)
             header_fill = PatternFill(start_color='366092', end_color='366092', fill_type='solid')
-            total_fill = PatternFill(start_color='FFE6CC', end_color='FFE6CC', fill_type='solid')
             center_align = Alignment(horizontal='center', vertical='center', wrap_text=True)
             thin_border = Border(
                 left=Side(style="thin"), right=Side(style="thin"),
@@ -2742,7 +2741,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Format total row (last row)
             for cell in worksheet[worksheet.max_row]:
                 cell.font = Font(bold=True)
-                cell.fill = total_fill
                 cell.alignment = center_align
                 cell.border = thin_border
 
@@ -2776,7 +2774,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Employee columns
                 for emp in all_employees:
-                    emp_column = f"{emp['employee_id']}\n{emp['employee_name']}"
+                    emp_column = f"{emp['employee_id']}\n{emp['employee_name']}\nDept: {emp['department']['name']}\nDesig: {emp['designation']['title']}"
                     emp_data = []
                     emp_tax_dict = {tax['description']: tax['amount'] for tax in emp['tax_details']['tax_breakdown']}
                     
@@ -2787,23 +2785,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     # Add total
                     emp_data.append(emp['tax_details']['total_tax_deducted'])
                     matrix_data[emp_column] = emp_data
-
-                dept_column = "Department"
-                desig_column = "Designation"
-                dept_data = []
-                desig_data = []
-
-                for tax_type in tax_types:
-                    dept_data.append("")
-                    desig_data.append("")
-
-                # Add employee departments and designations in same order
-                for emp in all_employees:
-                    dept_data.append(emp['department']['name'] or '')
-                    desig_data.append(emp['designation']['title'] or '')
-
-                matrix_data[dept_column] = dept_data + ['']  # Add empty for total row
-                matrix_data[desig_column] = desig_data + ['']
                 
                 df_location = pd.DataFrame(matrix_data)
                 df_location.to_excel(writer, sheet_name=location_name, index=False)
@@ -2840,7 +2821,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     for cell in row:
                         cell.border = thin_border
                         cell.alignment = center_align
-                        cell.fill = total_fill
         
         return response
     
