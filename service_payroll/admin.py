@@ -2074,4 +2074,7 @@ class PayrollSignatoryApprovalLayerAdmin(admin.ModelAdmin):
 
 @admin.register(OutstandingDeductions)
 class OutstandingDeductionsAdmin(admin.ModelAdmin):
-    pass
+    list_display = ('employee', 'payroll_run', 'total_outstanding', 'created_at', 'updated_at')
+    list_filter = ('payroll_run', 'employee')
+    search_fields = ('employee__employee_full_name', 'payroll_run__id')
+    readonly_fields = ('created_at', 'updated_at')

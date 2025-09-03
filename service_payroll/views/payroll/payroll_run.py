@@ -392,30 +392,31 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 # Calculate payroll for each employee
                 for employee in employees:
-                    payroll_settings = PayrollSettings.objects.get(company=employee.employee_company)
-                    try:
+                    if employee.employee_id == "TCL60122":
+                        payroll_settings = PayrollSettings.objects.get(company=employee.employee_company)
+                        try:
 
-                        payroll_record= PayrollUtils._calculate_employee_payroll(
-                            payroll_settings,payroll_run, employee, include_overtime, include_bonuses,
-                            include_loans, include_advances,allowance_taxable,overtime_taxable,
-                            bonus_taxable
-                        )
-
-                        if payroll_record:
-                            calculation_summary['total_employees'] += 1
-                            calculation_summary['total_gross_pay'] += payroll_record.gross_salary
-                            calculation_summary['total_deductions'] += payroll_record.total_deductions
-                            calculation_summary['total_net_pay'] += payroll_record.net_salary
-
-                        else:
-                            calculation_summary['calculation_errors'].append(
-                                f"Failed to calculate payroll for employee {employee.employee_id}: No active salary structure"
+                            payroll_record= PayrollUtils._calculate_employee_payroll(
+                                payroll_settings,payroll_run, employee, include_overtime, include_bonuses,
+                                include_loans, include_advances,allowance_taxable,overtime_taxable,
+                                bonus_taxable
                             )
-                            errors.append(f"No salary Structure for employee : {employee.employee_id}")
-                    except Exception as e:
-                        calculation_summary['calculation_errors'].append(
-                            f"Error calculating payroll for employee {employee.employee_id}: {str(e)}"
-                        )
+
+                            if payroll_record:
+                                calculation_summary['total_employees'] += 1
+                                calculation_summary['total_gross_pay'] += payroll_record.gross_salary
+                                calculation_summary['total_deductions'] += payroll_record.total_deductions
+                                calculation_summary['total_net_pay'] += payroll_record.net_salary
+
+                            else:
+                                calculation_summary['calculation_errors'].append(
+                                    f"Failed to calculate payroll for employee {employee.employee_id}: No active salary structure"
+                                )
+                                errors.append(f"No salary Structure for employee : {employee.employee_id}")
+                        except Exception as e:
+                            calculation_summary['calculation_errors'].append(
+                                f"Error calculating payroll for employee {employee.employee_id}: {str(e)}"
+                            )
 
                 # Update payroll run totals
                 payroll_run.total_employees = calculation_summary['total_employees']
