@@ -444,7 +444,6 @@ class PayrollUtils:
                                         })
                                         _.payment_history.append({
                                             'payroll_run_id':payroll_run.pk,
-                                            'payroll_record':payroll_record.pk,
                                             f'{key}':f'old amount: {value}, new amount: {value - float(net_salary)}',
                                             'amount_paid':net_salary,
                                             'remaining_amount':Decimal(value - float(net_salary))
@@ -461,7 +460,6 @@ class PayrollUtils:
                                         })
                                         _.payment_history.append({
                                             'payroll_run_id':payroll_run.pk,
-                                            'payroll_record':payroll_record.pk,
                                             f'{key}':f'old amount: {value}, new amount: {value-value}',
                                             'amount_paid':Decimal(value),
                                             'remaining_amount':Decimal(float(value - value))
