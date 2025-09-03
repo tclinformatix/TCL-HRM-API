@@ -250,14 +250,14 @@ class PayrollUtils:
 
 
                 tax_dict = {}
-                tax_dict['monthly_tax'] = float(tax_data['monthly_tax'])
+                tax_dict['Monthly Tax'] = float(tax_data['monthly_tax'])
 
                 # Calculate total deductions
                 monthly_gross_salary = monthly_gross_salary + tax_data['monthly_remaining_tax']
                 total_deductions += tax_data['monthly_tax']
 
                 remaining_tax_amount_dict = {}
-                remaining_tax_amount_dict['monthly_remaining_tax'] = float(tax_data['monthly_remaining_tax'])
+                remaining_tax_amount_dict['Remaining Tax After Company Policy'] = float(tax_data['monthly_remaining_tax'])
                 total_allowances += tax_data['monthly_remaining_tax']
                 remaining_tax += tax_data['monthly_remaining_tax']
 
@@ -973,7 +973,7 @@ class PayrollUtils:
         
         line_items.append({
             'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-            'description': 'Monthly Tax',
+            'description': 'Monthly Tax Deduction From Salary',
             'amount': monthly_payable_tax,
             'explanation': 'Net monthly tax to be paid',
             'formula': f'({company_tax_amount:,.2f} ÷ 12)  = {monthly_payable_tax:,.2f}'
