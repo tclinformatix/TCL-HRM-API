@@ -444,9 +444,9 @@ class PayrollUtils:
                                         })
                                         _.payment_history.append({
                                             'payroll_run_id':payroll_run.pk,
-                                            f'{key}':f'old amount: {value}, new amount: {value - float(net_salary)}',
-                                            'amount_paid':net_salary,
-                                            'remaining_amount':Decimal(value - float(net_salary))
+                                            f'{key}':f'old amount: {float(value)}, new amount: {float(value - float(net_salary))}',
+                                            'amount_paid':float(net_salary),
+                                            'remaining_amount':float(value - float(net_salary))
                                         })
                                     else:
                                         net_salary -= Decimal(value)
@@ -460,9 +460,9 @@ class PayrollUtils:
                                         })
                                         _.payment_history.append({
                                             'payroll_run_id':payroll_run.pk,
-                                            f'{key}':f'old amount: {value}, new amount: {value-value}',
-                                            'amount_paid':Decimal(value),
-                                            'remaining_amount':Decimal(float(value - value))
+                                            f'{key}':f'old amount: {float(value)}, new amount: {float(value-value)}',
+                                            'amount_paid':float(value),
+                                            'remaining_amount':float(value - value)
                                         })
                                         key_to_delete.append(key)
                         for k in key_to_delete:
