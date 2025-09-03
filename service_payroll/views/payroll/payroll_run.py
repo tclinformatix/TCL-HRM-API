@@ -1097,7 +1097,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     if deduction_type not in location_wise_deductions[location_name]:
                         location_wise_deductions[location_name][deduction_type] = Decimal('0')
                     location_wise_deductions[location_name][deduction_type] += Decimal(item.amount)
-
             totals_data = {
                 'total_employees': total_employees,
                 'total_allowances':total_allowances,
@@ -1110,7 +1109,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'deduction_totals': deduction_totals,
                 'location_wise_deductions': location_wise_deductions
             }
-            
+
             # Generate filename
             timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
             filename_base = f"Payroll_{payroll_run.run_name}_export_{timestamp}"
@@ -3008,7 +3007,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             net_calculated = max(0,gross - deductions)
                             
                             payment_breakdown[key] = payment_breakdown.get(key, Decimal('0')) + net_calculated
-                            print("HERE1")
                         location_payment_breakdown[location] = payment_breakdown
                     
                     # Get all unique deduction types
@@ -3092,11 +3090,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     # Find the gross salary row
                     gross_row_num = start_row - len(all_deduction_types) - 2
-                    
                     for i, location in enumerate(locations[:-1]):
                         col_letter = get_column_letter(col_start + i)
                         # Formula: Gross - Sum of all deductions 
-                        deduction_start_row = gross_row_num + 1
+                        deduction_start_row = gross_row_num + 2
                         deduction_end_row = start_row - 1
                         formula = f'=MAX(0,{col_letter}{gross_row_num}-SUM({col_letter}{deduction_start_row}:{col_letter}{deduction_end_row}))'
                         worksheet[f'{col_letter}{start_row}'] = formula
