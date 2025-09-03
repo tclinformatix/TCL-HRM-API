@@ -472,8 +472,8 @@ class PayrollUtils:
                         for k in key_to_delete:
                             del outstanding_d[k]
                         _.save()
-                        if _.total_outstanding <= Decimal('0.00'):
-                            records_to_delete.append(_)
+                        # if _.total_outstanding <= Decimal('0.00'):
+                        #     records_to_delete.append(_)
 
                 for d in records_to_delete:
                     d.delete()
