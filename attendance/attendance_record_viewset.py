@@ -32,6 +32,7 @@ from reportlab.pdfgen import canvas
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from io import BytesIO
 from reportlab.lib import colors
+from django.db import models
 
 class AttendanceRecordViewSet(viewsets.ModelViewSet):
     """
@@ -92,6 +93,51 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         holidays = holidays.non_working_days.split(',') if "," in holidays.non_working_days else [holidays.non_working_days]
         
         return holidays
+    def calculate_late_minutes(self, employee, check_in_time, attendance_date, company):
+        """Calculate how many minutes late an employee is beyond workshift grace period."""
+        if not check_in_time:
+            return 0
+        
+        try:
+            # Get attendance settings for timezone
+            attendance_settings = AttendanceSettings.objects.filter(company=company).first()
+            if not attendance_settings:
+                return 0
+            
+            # Get employee's work schedule for this date
+            work_schedule = EmployeeWorkSchedule.objects.filter(
+                employee=employee,
+                is_current=True,
+                effective_from__lte=attendance_date,
+                effective_to__gte=attendance_date
+            ).first()
+            
+            if not work_schedule or not work_schedule.workshift:
+                return 0
+            
+            workshift = work_schedule.workshift
+            
+            # Get expected start time
+            expected_start_time = datetime.combine(attendance_date, workshift.start_time)
+            expected_start_time = timezone.make_aware(
+                expected_start_time, 
+                pytz.timezone(attendance_settings.time_zone)
+            )
+            
+            # Add grace period from workshift
+            grace_end_time = expected_start_time + timedelta(minutes=workshift.grace_period_minutes)
+            
+            # If check-in is after grace period, calculate late minutes
+            if check_in_time > grace_end_time:
+                late_duration = check_in_time - grace_end_time
+                late_minutes = int(late_duration.total_seconds() / 60)
+                return max(0, late_minutes)  # Ensure non-negative
+            
+            return 0
+            
+        except Exception as e:
+            print(f"Error calculating late minutes: {str(e)}")
+            return 0
     
     @action(detail=False, methods=['GET'], url_path='list-by-date',url_name='list-by-date')
     def list_by_date(self, request):
@@ -566,6 +612,13 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     # Calculate work hours if both times provided
                     work_hours = 0.0
                     overtime_hours = 0.0
+                    if check_in_time:
+                        # Calculate late minutes using workshift grace period
+                        late_minutes = self.calculate_late_minutes(
+                            employee, check_in_time, target_date, company
+                        )
+                    else:
+                        late_minutes = 0
                     
                     if check_in_time and check_out_time:
                         # Calculate total minutes worked
@@ -658,6 +711,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         check_out_location=emp_data.get('check_out_location', 'Manual Entry'),
                         workhours=work_hours,
                         overtime_hours=overtime_hours,
+                        late_minutes=late_minutes,
                         notes=emp_data.get('notes', 'Manual attendance entry')
                     )
                     
@@ -1277,6 +1331,13 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 employee=employee,
                 date__range=[start_date, end_date]
             ).order_by('date')
+            
+            total_late_minutes = attendance_records.aggregate(
+                total_late=models.Sum('late_minutes')
+            )['total_late'] or 0
+            total_late_hours = round(total_late_minutes / 60, 2)
+
+            late_days_count = attendance_records.filter(late_minutes__gt=0).count()
             # Initialize BiotimeService if strict_attendance is enabled
             biotime_service = BiotimeService(company.pk)
             if strict_attendance:
@@ -1453,6 +1514,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                                 'total_worked_hours': f"{worked_hours:.2f}",
                                 'regular_hours': f"{regular_hours:.2f}",
                                 'overtime_hours': f"{overtime_hours:.2f}",
+                                'late_minutes': attendance_record.late_minutes or 0, 
                                 'status': attendance_record.status,
                                 'is_weekend': is_weekend,
                                 'is_holiday': is_holiday,
@@ -1479,6 +1541,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                                 'total_worked_hours': f"{worked_hours:.2f}",
                                 'regular_hours': f"{regular_hours:.2f}",
                                 'overtime_hours': f"{overtime_hours:.2f}",
+                                'late_minutes': attendance_record.late_minutes or 0, 
                                 'status': attendance_record.status,
                                 'is_weekend': is_weekend,
                                 'is_holiday': is_holiday,
@@ -1502,6 +1565,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             'total_worked_hours': f"{worked_hours:.2f}",
                             'regular_hours': f"{regular_hours:.2f}",
                             'overtime_hours': f"{overtime_hours:.2f}",
+                            'late_minutes': attendance_record.late_minutes or 0, 
                             'status': attendance_record.status,
                             'is_weekend': is_weekend,
                             'is_holiday': is_holiday,
@@ -1525,6 +1589,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'total_worked_hours': '0.00',
                         'regular_hours': '0.00',
                         'overtime_hours': '0.00',
+                        'late_minutes': 0,  # ADD THIS LINE
+                        'late_hours': 0.00,  # ADD THIS LINE
+                        'late_display': 'No record',  # ADD THIS LINE
                         'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
@@ -1624,6 +1691,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'total_worked_hours': f"{total_worked_hours:.2f}",
                     'total_regular_hours': f"{total_regular_hours:.2f}",
                     'total_overtime_hours': f"{total_overtime_hours:.2f}",
+                    'total_late_hours': f"{total_late_hours:.2f}",
+                    'late_days_count': late_days_count,
                     'average_daily_hours': f"{total_worked_hours / working_days_count:.2f}" if working_days_count > 0 else "0.00"
                 },
                 'holiday_details': {

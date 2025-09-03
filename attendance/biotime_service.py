@@ -124,6 +124,48 @@ class BiotimeService:
         
         return [], False
     
+    
+    def calculate_late_minutes(self, employee, check_in_time, attendance_date):
+        """Calculate how many minutes late an employee is beyond workshift grace period."""
+        if not check_in_time:
+            return 0
+        
+        try:
+            # Get employee's work schedule for this date
+            work_schedule = EmployeeWorkSchedule.objects.filter(
+                employee=employee,
+                is_current=True,
+                effective_from__lte=attendance_date,
+                effective_to__gte=attendance_date
+            ).first()
+            
+            if not work_schedule or not work_schedule.workshift:
+                return 0
+            
+            workshift = work_schedule.workshift
+            
+            # Get expected start time
+            expected_start_time = datetime.datetime.combine(attendance_date, workshift.start_time)
+            expected_start_time = timezone.make_aware(
+                expected_start_time, 
+                pytz.timezone(self.attendance_settings.time_zone)
+            )
+            
+            # Add grace period from workshift
+            grace_end_time = expected_start_time + datetime.timedelta(minutes=workshift.grace_period_minutes)
+            
+            # If check-in is after grace period, calculate late minutes
+            if check_in_time > grace_end_time:
+                late_duration = check_in_time - grace_end_time
+                late_minutes = int(late_duration.total_seconds() / 60)
+                return max(0, late_minutes)  # Ensure non-negative
+            
+            return 0
+            
+        except Exception as e:
+            self.logger.error(f"Error calculating late minutes: {str(e)}")
+            return 0
+    
     def fetch_all_records(self, date: str,page_size=100) -> List[Dict]:
         """Fetch all attendance records for a specific date."""
         try:
@@ -355,7 +397,11 @@ class BiotimeService:
                         print(check_outs)
                         
                         check_in_time = check_ins[0] if check_ins else None
-                        
+                        if check_in_time:
+                            late_minutes = self.calculate_late_minutes(employee, check_in_time, attendance_date)
+                        else:
+                            late_minutes = 0
+                                                
                         # Determine attendance status based on work shift
                         status = self.determine_attendance_status_with_shift(
                             employee, attendance_date, check_in_time, shift_start_datetime, 
@@ -480,6 +526,12 @@ class BiotimeService:
                             punches_datetime.append(punch_time)
 
                         check_in_time = punches_datetime[0] if len(punches_datetime) > 0 else None
+
+                        if check_in_time:
+                            late_minutes = self.calculate_late_minutes(employee, check_in_time, attendance_date)
+                        else:
+                                late_minutes = 0
+
                         # Determine attendance status based on work shift
                         status = self.determine_attendance_status_with_shift(
                             employee, attendance_date, check_in_time, shift_start_datetime, 
@@ -565,6 +617,7 @@ class BiotimeService:
                                 attendance_record.is_regularized = False
                                 attendance_record.workhours = working_hours
                                 attendance_record.overtime_hours = overtime_hours
+                                attendance_record.late_minutes = late_minutes
                                 attendance_record.notes = notes
                                 attendance_record.save()
                                 created = False
@@ -582,6 +635,7 @@ class BiotimeService:
                                     is_regularized=False,
                                     workhours=working_hours,
                                     overtime_hours=overtime_hours,
+                                    late_minutes=late_minutes, 
                                     notes=notes
                                 )
                                 created = True
@@ -654,6 +708,7 @@ class BiotimeService:
                             check_out_location='N/A',
                             workhours=0,
                             overtime_hours=0,
+                            late_minutes=0,
                             is_regularized=False,
                             notes=notes
                         )
@@ -670,6 +725,7 @@ class BiotimeService:
                             check_out_location='N/A',
                             workhours=0,
                             overtime_hours=0,
+                            late_minutes=0,
                             is_regularized=False,
                             notes=notes
                         )

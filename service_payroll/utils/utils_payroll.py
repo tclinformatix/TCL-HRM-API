@@ -223,7 +223,7 @@ class PayrollUtils:
                         if net_salary - item['amount'] < Decimal('0.00'):
                             actual_amount = item['amount']
                             item['amount'] = net_salary
-                            item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item['amount'] - net_salary} for this deduction is carried forward for next month'
+                            item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item["description"]} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item["amount"] - net_salary} for this deduction is carried forward for next month'
                             carry_forward = True
                             #TODO: populate in outstandpayroll records
                         else:
@@ -233,7 +233,7 @@ class PayrollUtils:
                         #TODO: populate in outstandpayroll records
                         actual_amount = item['amount']
                         item['amount'] = net_salary
-                        item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item['amount'] - net_salary} for this deduction is carried forward for next month'
+                        item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item["description"]} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item["amount"] - net_salary} for this deduction is carried forward for next month'
 
                 loan_line_items = loan_data['line_items']
                 for item in loan_line_items:
@@ -241,7 +241,7 @@ class PayrollUtils:
                         if net_salary - item['amount'] < Decimal('0.00'):
                             actual_amount = item['amount']
                             item['amount'] = net_salary
-                            item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item['amount'] - net_salary} for this deduction is carried forward for next month'
+                            item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item["description"]} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item["amount"] - net_salary} for this deduction is carried forward for next month'
                             carry_forward = True
                             #TODO: populate in outstandpayroll records
                         else:
@@ -251,7 +251,7 @@ class PayrollUtils:
                         #TODO: populate in outstandpayroll records
                         actual_amount = item['amount']
                         item['amount'] = net_salary
-                        item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item['amount'] - net_salary} for this deduction is carried forward for next month'
+                        item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item["description"]} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item["amount"] - net_salary} for this deduction is carried forward for next month'
 
                 
                 advance_line_items = advance_data['line_items']
@@ -260,7 +260,7 @@ class PayrollUtils:
                         if net_salary - item['amount'] < Decimal('0.00'):
                             actual_amount = item['amount']
                             item['amount'] = net_salary
-                            item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item['amount'] - net_salary} for this deduction is carried forward for next month'
+                            item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item["description"]} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item["amount"] - net_salary} for this deduction is carried forward for next month'
                             carry_forward = True
                             #TODO: populate in outstandpayroll records
                         else:
@@ -270,7 +270,7 @@ class PayrollUtils:
                         #TODO: populate in outstandpayroll records
                         actual_amount = item['amount']
                         item['amount'] = net_salary
-                        item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item['amount'] - net_salary} for this deduction is carried forward for next month'
+                        item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item["description"]} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item["amount"] - net_salary} for this deduction is carried forward for next month'
 
                 attendance_line_items = monthly_salary_line_items
                 for item in attendance_line_items:
@@ -279,7 +279,7 @@ class PayrollUtils:
                             if net_salary - item['amount'] < Decimal('0.00'):
                                 actual_amount = item['amount']
                                 item['amount'] = net_salary
-                                item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item['amount'] - net_salary} for this deduction is carried forward for next month'
+                                item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item["description"]} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item["amount"] - net_salary} for this deduction is carried forward for next month'
                                 carry_forward = True
                                 #TODO: populate in outstandpayroll records
                             else:
@@ -291,7 +291,7 @@ class PayrollUtils:
                         #TODO: populate in outstandpayroll records
                         actual_amount = item['amount']
                         item['amount'] = net_salary
-                        item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item['amount'] - net_salary} for this deduction is carried forward for next month'
+                        item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item["description"]} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item["amount"] - net_salary} for this deduction is carried forward for next month'
 
 
 

@@ -148,6 +148,9 @@ class AttendanceRecord(models.Model):
     check_out_method=models.CharField(max_length=255,choices=ATTENDANCE_METHOD_CHOICES)
     check_in_location=models.CharField(max_length=255,blank=False,null=False)
     check_out_location=models.CharField(max_length=255,blank=False,null=False)
+    # new fields
+    late_minutes = models.IntegerField(default=0, help_text="Minutes late beyond grace period")
+    
     workhours=models.DecimalField(max_digits=5, decimal_places=2,null=True,blank=True)  
     overtime_hours=models.DecimalField(max_digits=5, decimal_places=2,null=True,blank=True)  
     is_regularized=models.BooleanField(default=False)
