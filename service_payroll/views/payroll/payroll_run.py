@@ -2445,7 +2445,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     tax_breakdown.append(tax_detail)
                 
                 # If no line items found, treat all tax_deductions as income tax
-                if not tax_breakdown and record.tax_deductions > 0:
+                if not tax_breakdown and record.tax_deductions['Monthly Tax'] > 0:
                     tax_breakdown.append({
                         'description': 'Income Tax',
                         'amount': float(record.tax_deductions),
@@ -2477,7 +2477,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         'title': record.employee.employee_designation.title if record.employee.employee_designation else ''
                     },
                     'tax_details': {
-                        'total_tax_deducted': float(record.tax_deductions or 0),
+                        'total_tax_deducted': float(record.tax_deductions['Monthly Tax'] or 0),
                         'tax_breakdown': tax_breakdown
                     },
                     'payment_info': {
@@ -2496,18 +2496,18 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Update payroll run totals
                 run_totals = location_tax_data[location_id]['payroll_runs'][payroll_run_id]['payroll_run_totals']
                 run_totals['total_employees_with_tax'] += 1
-                run_totals['total_tax_deducted'] += Decimal(str(record.tax_deductions or 0))
+                run_totals['total_tax_deducted'] += Decimal(str(record.tax_deductions['Monthly Tax'] or 0))
                 run_totals['total_records'] += 1
                 
                 # Update location totals
                 loc_totals = location_tax_data[location_id]['location_totals']
                 loc_totals['total_employees_with_tax'].add(record.employee.employee_id)
-                loc_totals['total_tax_deducted'] += Decimal(str(record.tax_deductions or 0))
+                loc_totals['total_tax_deducted'] += Decimal(str(record.tax_deductions['Monthly Tax'] or 0))
                 loc_totals['total_payroll_runs'].add(payroll_run_id)
                 loc_totals['total_records'] += 1
                 
                 # Update company totals
-                company_totals['total_tax_deducted'] += Decimal(str(record.tax_deductions or 0))
+                company_totals['total_tax_deducted'] += Decimal(str(record.tax_deductions['Monthly Tax'] or 0))
                 company_totals['total_payroll_runs'].add(payroll_run_id)
                 company_totals['total_locations'].add(location_id)
                 company_totals['total_records'] += 1
