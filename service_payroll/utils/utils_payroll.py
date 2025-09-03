@@ -460,7 +460,7 @@ class PayrollUtils:
                                             'line_item_type': f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
                                             'description': key,
                                             'amount': amount_paid,
-                                            'explanation':f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(float(value - amount_paid))}'
+                                            'explanation':f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(float(value - float(amount_paid)))}'
                                         })
                                         _.payment_history.append({
                                             'payroll_run_id':payroll_run.pk,
