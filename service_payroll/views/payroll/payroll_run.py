@@ -32,6 +32,7 @@ from business_company.models import Designation
 from employee.models import EmployeeBankInformation
 from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
+from collections import OrderedDict
 import json
 
 class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -1005,8 +1006,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     bank_name = "Cash"
                     account_number = "-"
                     payment_method_type = 'CASH'
-        
-                row_data = {
+
+                row_data = OrderedDict()
+                row_data.update({
                     'Employee ID': record.employee.employee_id,
                     'Employee Name': record.employee.employee_full_name(),
                     'Company': record.employee.employee_company.name if record.employee.employee_company else '',
@@ -1016,9 +1018,21 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Pay Period': record.payroll_run.pay_period.period_name if record.payroll_run.pay_period else '',
                     'Payroll Run': record.payroll_run.run_name,
                     'Base Salary': float(record.base_salary or 0)
-                    } | record.allowances | record.overtime | record.bonuses | record.remaining_amount_after_company_tax_policy | {'Total Allowances': float(record.total_allowances or 0)} | {
-                    'Gross Salary': float(record.gross_salary or 0)} | record.regular_deductions | record.tax_deductions | record.loan_deductions | record.advance_deductions | record.outstanding_deductions | record.attendance_deductions | {
-                    'Total Deductions': float(record.total_deductions or 0) } | {
+                })
+                row_data.update(record.allowances)
+                row_data.update(record.overtime)
+                row_data.update(record.bonuses)
+                row_data.update(record.remaining_amount_after_company_tax_policy)
+                row_data.update({'Total Allowances': float(record.total_allowances or 0)})
+                row_data.update({'Gross Salary': float(record.gross_salary or 0)})
+                row_data.update(record.regular_deductions)
+                row_data.update(record.tax_deductions)
+                row_data.update(record.loan_deductions)
+                row_data.update(record.advance_deductions)
+                row_data.update(record.outstanding_deductions)
+                row_data.update(record.attendance_deductions)
+                row_data.update({'Total Deductions': float(record.total_deductions or 0) })
+                row_data.update({
                     'Net Salary': max(0,float(record.net_salary or 0)),
                     'Total Days in Month': total_days_in_month,
                     'Total Working Days': total_working_days,
@@ -1034,7 +1048,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Account Number': account_number,
                     'Overtime Amount Dictionary': record.overtime or {},
                     'Tax Deduction Dictionary':record.tax_deductions or {}
-                }
+                })
                 export_data.append(row_data)
             
             total_employees = len(export_data)
