@@ -282,7 +282,7 @@ class PayrollUtils:
                             total_deductions += amount_paid
                             net_salary -= amount_paid
                             
-                            outstanding_dict[item['description']] = float(actual_amount - amount_paid)
+                            outstanding_dict[f'Outstanding {item['description']}'] = float(actual_amount - amount_paid)
                             total_outstanding += Decimal(actual_amount - amount_paid)
                         else:
                             net_salary = net_salary - item['amount']
@@ -292,7 +292,7 @@ class PayrollUtils:
                         # actual_amount = item['amount']
                         # item['amount'] = net_salary
                         #item['explanation'] = f"Actual deduction amount: {item['amount']}. Deduction - {item['description']} could be not paid this payroll as net salary is {net_salary}. Carried forward for next month"
-                        outstanding_dict[item['description']] = item['amount']
+                        outstanding_dict[f'Outstanding {item['description']}'] = item['amount']
                         total_outstanding += item['amount']
                         items_to_remove.append(item)
                 
@@ -312,7 +312,7 @@ class PayrollUtils:
                             total_deductions += amount_paid
                             net_salary -= amount_paid
                             
-                            outstanding_dict[item['description']] = float(actual_amount - amount_paid)
+                            outstanding_dict[f'Outstanding {item['description']}'] = float(actual_amount - amount_paid)
                             total_outstanding += Decimal(actual_amount - amount_paid)
                         else:
                             net_salary = net_salary - item['amount']
@@ -322,7 +322,7 @@ class PayrollUtils:
                         # actual_amount = item['amount']
                         # item['amount'] = net_salary
                         #item['explanation'] = f"Actual deduction amount: {item['amount']}. Deduction - {item['description']} could be not paid this payroll as net salary is {net_salary}. Carried forward for next month"
-                        outstanding_dict[item['description']] = item['amount']
+                        outstanding_dict[f'Outstanding {item['description']}'] = item['amount']
                         total_outstanding += item['amount']
                         items_to_remove.append(item)
 
@@ -341,7 +341,7 @@ class PayrollUtils:
                             total_deductions += amount_paid
                             net_salary -= amount_paid
                             
-                            outstanding_dict[item['description']] = float(actual_amount - amount_paid)
+                            outstanding_dict[f'Outstanding {item['description']}'] = float(actual_amount - amount_paid)
                             total_outstanding += Decimal(actual_amount - amount_paid)
                         else:
                             net_salary = net_salary - item['amount']
@@ -351,7 +351,7 @@ class PayrollUtils:
                         # actual_amount = item['amount']
                         # item['amount'] = net_salary
                         #item['explanation'] = f"Actual deduction amount: {item['amount']}. Deduction - {item['description']} could be not paid this payroll as net salary is {net_salary}. Carried forward for next month"
-                        outstanding_dict[item['description']] = item['amount']
+                        outstanding_dict[f'Outstanding {item['description']}'] = item['amount']
                         total_outstanding += item['amount']
                         items_to_remove.append(item)
 
@@ -371,7 +371,7 @@ class PayrollUtils:
                                 total_deductions += amount_paid
                                 net_salary -= amount_paid
                                 
-                                outstanding_dict[item['description']] = float(actual_amount - amount_paid)
+                                outstanding_dict[f'Outstanding {item['description']}'] = float(actual_amount - amount_paid)
                                 total_outstanding += Decimal(actual_amount - amount_paid)
                             else:
                                 net_salary = net_salary - item['amount']
@@ -383,7 +383,7 @@ class PayrollUtils:
                             # actual_amount = item['amount']
                             # item['amount'] = net_salary
                             #item['explanation'] = f"Actual deduction amount: {item['amount']}. Deduction - {item['description']} could be not paid this payroll as net salary is {net_salary}. Carried forward for next month"
-                            outstanding_dict[item['description']] = item['amount']
+                            outstanding_dict[f'Outstanding {item['description']}'] = item['amount']
                             total_outstanding += item['amount']
                             items_to_remove.append(item)
 
@@ -480,8 +480,8 @@ class PayrollUtils:
                 outstanding_deduction_dict={}
                 for item in line_items:
                     if item['description'] not in outstanding_deduction_dict:
-                        outstanding_deduction_dict[item['description']] = float(0)
-                    outstanding_deduction_dict[item['description']] += float(item['amount'])
+                        outstanding_deduction_dict[f'Paid {item['description']}'] = float(0)
+                    outstanding_deduction_dict[f'Paid {item['description']}'] += float(item['amount'])
                     outstanding_deduction += item['amount']
 
                 print("total deductions")
