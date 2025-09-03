@@ -46,7 +46,6 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
     payroll_settings = PayrollSettings.objects.filter(company=employee.employee_company).first()
     employee_salary_structure = EmployeeSalaryStructure.objects.filter(employee=employee).first()
     employee_salary = employee_salary_structure.salary_amount
-    salary_for_the_month = Decimal('0.00')
     line_items = []
 
     total_working_days_in_the_current_month = working_data['total_working_days']
@@ -89,7 +88,6 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
                     'formula': f'{salary_per_day_this_month:.2f} × {payroll_settings.late_days_amount} × {payroll_settings.late_penalty_percentage}% × {penalty_days} = {total_late_penalty:.2f}'
                 })
 
-    salary_for_the_month = max(0,Decimal(employee_salary - salary_deducted_for_absent_days - total_late_penalty).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
     total_penalty = Decimal(salary_deducted_for_absent_days + total_late_penalty).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
     
@@ -104,7 +102,6 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
             })
 
     return {
-        'salary_for_the_month': salary_for_the_month,
         'line_items': {
             'line_items': line_items,
             'total_salary_deduction_due_to_late_and_absent': total_penalty
