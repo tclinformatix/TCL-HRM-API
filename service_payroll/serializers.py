@@ -2702,6 +2702,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
 
     def get_outstanding_items(self,obj):
         employee = obj.employee
+        payroll_run = obj.payroll_run
 
         records = OutstandingDeductions.objects.filter(employee=employee)
         serializer = OutstandingDeductionsSerializer(records,many=True)

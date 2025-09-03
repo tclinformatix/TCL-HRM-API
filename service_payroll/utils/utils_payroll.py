@@ -375,7 +375,7 @@ class PayrollUtils:
                 loan_dict = {}
                 all_loan_types = LoanType.objects.filter(company=payroll_settings.company)
                 for _ in all_loan_types:
-                    loan_dict[_.loan_name] = float(0)
+                    loan_dict[f'LOAN-{_.loan_name}'] = float(0)
                 for item in loan_line_items:
                     loan_dict[item['description']] += float(item['amount'])
                     loan_deduction += item['amount']
@@ -1117,7 +1117,7 @@ class PayrollUtils:
                     loan_deductions += deduction_amount
                     line_items.append({
                         'line_item_type': f'YEARLY-LOAN-{fiscal_year_start.year}-{fiscal_year_end.year}',
-                        'description': f"{loan.loan_type.loan_name}",
+                        'description': f"LOAN-{loan.loan_type.loan_name}",
                         'amount': deduction_amount,
                         'loan': loan
                     })
@@ -1131,7 +1131,7 @@ class PayrollUtils:
                     loan_deductions += deduction_amount
                     line_items.append({
                         'line_item_type': f'MONTHLY-LOAN-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
-                        'description': f"{loan.loan_type.loan_name}",
+                        'description': f"LOAN-{loan.loan_type.loan_name}",
                         'amount': deduction_amount,
                         'loan': loan
                     })
@@ -1288,7 +1288,7 @@ class PayrollUtils:
                     advance_deductions += deduction_amount
                     line_items.append({
                         'line_item_type': f'YEARLY-ADVANCE-{fiscal_year_start.year}-{fiscal_year_end.year}',
-                        'description': f"Annual Advance Recovery - {advance.advance_date}",
+                        'description': f"Advance Recovery",
                         'amount': deduction_amount,
                         'advance': advance
                     })
