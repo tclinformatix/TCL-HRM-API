@@ -398,23 +398,23 @@ class PayrollUtils:
                 loan_dict = {}
                 all_loan_types = LoanType.objects.filter(company=payroll_settings.company)
                 for _ in all_loan_types:
-                    loan_dict[f'LOAN-{_.loan_name}'] = float(0)
+                    loan_dict[f'{_.loan_name}'] = float(0)
                 for item in loan_line_items:
                     loan_dict[item['description']] += float(item['amount'])
                     loan_deduction += item['amount']
 
                 
                 advance_dict={}
-                advance_dict['salary_advance'] = float(0)
+                advance_dict['Advance Recovery'] = float(0)
                 for item in loan_line_items:
-                    advance_dict['salary_advance'] += float(item['amount'])
+                    advance_dict['Advance Recovery'] += float(item['amount'])
                     advance_deduction += item['amount']
 
                 attendance_dict = {}
-                attendance_dict['monthly_attendance'] = float(0)
+                attendance_dict['Attendance Deduction'] = float(0)
                 for item in attendance_line_items:
                     if item['description'] == 'Attendance Deduction':
-                        attendance_dict['monthly_attendance'] += float(item['amount'])
+                        attendance_dict['Attendance Deduction'] += float(item['amount'])
                         attendance_deduction += item['amount']
                     else:
                         continue
@@ -973,7 +973,7 @@ class PayrollUtils:
         
         line_items.append({
             'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-            'description': 'Monthly Tax Deduction from Salary',
+            'description': 'Monthly Tax',
             'amount': monthly_payable_tax,
             'explanation': 'Net monthly tax to be paid',
             'formula': f'({company_tax_amount:,.2f} ÷ 12)  = {monthly_payable_tax:,.2f}'
@@ -1140,7 +1140,7 @@ class PayrollUtils:
                     loan_deductions += deduction_amount
                     line_items.append({
                         'line_item_type': f'YEARLY-LOAN-{fiscal_year_start.year}-{fiscal_year_end.year}',
-                        'description': f"LOAN-{loan.loan_type.loan_name}",
+                        'description': f"{loan.loan_type.loan_name}",
                         'amount': deduction_amount,
                         'loan': loan
                     })
@@ -1154,7 +1154,7 @@ class PayrollUtils:
                     loan_deductions += deduction_amount
                     line_items.append({
                         'line_item_type': f'MONTHLY-LOAN-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
-                        'description': f"LOAN-{loan.loan_type.loan_name}",
+                        'description': f"{loan.loan_type.loan_name}",
                         'amount': deduction_amount,
                         'loan': loan
                     })

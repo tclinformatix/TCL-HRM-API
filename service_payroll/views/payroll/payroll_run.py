@@ -1015,22 +1015,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
                     'Pay Period': record.payroll_run.pay_period.period_name if record.payroll_run.pay_period else '',
                     'Payroll Run': record.payroll_run.run_name,
-                    'Base Salary': float(record.base_salary or 0),
-                    'Allowances': PayrollRunViewSet.calculate_sum(record.allowances) or 0,
-                    'Overtime Amount': PayrollRunViewSet.calculate_sum(record.overtime) or 0,
-                    'Overtime Amount Dictionary': record.overtime or {},
-                    'Bonuses':PayrollRunViewSet.calculate_sum(record.bonuses) or 0,
-                    'Remaining Amount After Company Tax Policy': PayrollRunViewSet.calculate_sum(record.remaining_amount_after_company_tax_policy) or 0,
-                    'Total Allowances': float(record.total_allowances or 0),
-                    'Gross Salary': float(record.gross_salary or 0),
-                    'Regular Deductions': PayrollRunViewSet.calculate_sum(record.regular_deductions) or 0,
-                    'Tax Deductions': PayrollRunViewSet.calculate_sum(record.tax_deductions) or 0,
-                    'Tax Deduction Dictionary':record.tax_deductions or {},
-                    'Loan Deductions': PayrollRunViewSet.calculate_sum(record.loan_deductions) or 0,
-                    'Advance Deductions': PayrollRunViewSet.calculate_sum(record.advance_deductions) or 0,
-                    'Outstanding Deductions':PayrollRunViewSet.calculate_sum(record.outstanding_deductions) or 0,
-                    'Attendance Deductions':PayrollRunViewSet.calculate_sum(record.attendance_deductions) or 0,
-                    'Total Deductions': float(record.total_deductions or 0),
+                    'Base Salary': float(record.base_salary or 0)
+                    } | record.allowances | record.overtime | record.bonuses | record.remaining_amount_after_company_tax_policy | {'Total Allowances': float(record.total_allowances or 0)} | {
+                    'Gross Salary': float(record.gross_salary or 0)} | record.regular_deductions | record.tax_deductions | record.loan_deductions | record.advance_deductions | record.outstanding_deductions | record.attendance_deductions | {
+                    'Total Deductions': float(record.total_deductions or 0) } | {
                     'Net Salary': max(0,float(record.net_salary or 0)),
                     'Total Days in Month': total_days_in_month,
                     'Total Working Days': total_working_days,
@@ -1044,6 +1032,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Payment Method': payment_method_type,
                     'Bank Name': bank_name,
                     'Account Number': account_number,
+                    'Overtime Amount Dictionary': record.overtime or {},
+                    'Tax Deduction Dictionary':record.tax_deductions or {}
                 }
                 export_data.append(row_data)
             
@@ -1170,9 +1160,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             )
         
     @staticmethod
-    def calculate_sum(record):
+    def generate_dictionary(record):
 
-        temp = Decimal('0.00')
+        temp = {}
         for k,v in record.items():
             temp += Decimal(v)
         return float(temp)
@@ -2888,21 +2878,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     @staticmethod
     def _export_excel(data, filename_base, totals_data=None, location_wise_summary=False):
             
-        EXPORTABLE_FIELDS = [
-            'Employee ID', 'Employee Name', 'Company', 'Location', 'Department',
-            'Designation', 'Pay Period', 'Payroll Run', 'Base Salary',
-            'Allowances', 'Overtime Amount', 'Bonuses', 
-            'Remaining Amount After Company Tax Policy',
-            'Total Allowances', 'Gross Salary', 'Regular Deductions',
-            'Tax Deductions', 'Loan Deductions', 'Advance Deductions',
-            'Outstanding Deductions', 'Attendance Deductions',
-            'Total Deductions', 'Net Salary', 'Total Days in Month',
-            'Total Working Days', 'Days Worked', 'Days Absent',
-            'Days on Leave', 'Overtime Hours', 'Is Paid',
-            'Payment Date', 'Created At', 'Payment Method',
-            'Bank Name', 'Account Number',
-        ]
-        df = pd.DataFrame(data)[EXPORTABLE_FIELDS]
+        exclude_fields = ['Overtime Amount Dictionary', 'Tax Deduction Dictionary', 'SomeOtherField']
+        df = pd.DataFrame(data)
+        df = df.drop(columns=[c for c in exclude_fields if c in df.columns])
         
         response = HttpResponse(
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -3022,7 +3000,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             
                             payment_breakdown[key] = payment_breakdown.get(key, Decimal('0')) + net_calculated
                         location_payment_breakdown[location] = payment_breakdown
-                    print("HERER4")
+
                     # Get all unique deduction types
                     all_deduction_types = set()
                     for location_data in location_deduction_breakdown.values():
@@ -3175,7 +3153,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         continue
                         
                     safe_sheet_name = location_name.replace('/', '_').replace('\\', '_')[:31]
-                    location_df = pd.DataFrame(location_data)[EXPORTABLE_FIELDS]
+                    location_df = pd.DataFrame(location_data)
+                    location_df = location_df.drop(columns=[c for c in exclude_fields if c in df.columns])
                     location_df.to_excel(writer, sheet_name=safe_sheet_name, index=False)
                     
                     location_worksheet = writer.sheets[safe_sheet_name]
