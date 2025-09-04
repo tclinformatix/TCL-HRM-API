@@ -138,6 +138,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             ).select_related('employee_department', 'employee_designation','employee_working_location')  
             
             # Include employees with active
+            today = timezone.now().date()
             company_employees_with_salary_structure = EmployeeBasicInformation.objects.filter(
                 employee_company=company,
                 employee_working_location__in=locations,
