@@ -395,7 +395,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 for employee in employees:
                     payroll_settings = PayrollSettings.objects.get(company=employee.employee_company)
                     try:
-
                         payroll_record= PayrollUtils._calculate_employee_payroll(
                             payroll_settings,payroll_run, employee, include_overtime, include_bonuses,
                             include_loans, include_advances,allowance_taxable,overtime_taxable,
@@ -980,6 +979,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 total_days_in_month = record.total_days_in_the_month or 0
                 total_working_days = record.total_working_days or 0
                 days_worked = record.days_worked or 0
+                days_present = record.days_present
+                days_late = record.days_late
+                days_half_day = record.days_half_day
                 days_absent = record.days_absent or 0
                 days_on_leave = record.days_on_leave or 0
                 
@@ -1037,6 +1039,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Total Days in Month': total_days_in_month,
                     'Total Working Days': total_working_days,
                     'Days Worked': days_worked,
+                    'Days Present':days_present,
+                    'Days Late':days_late,
+                    'Days Half Day':days_half_day,
                     'Days Absent': days_absent,
                     'Days on Leave': days_on_leave,
                     'Overtime Hours': float(record.overtime_hours or 0),
