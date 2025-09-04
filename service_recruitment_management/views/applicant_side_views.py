@@ -132,7 +132,7 @@ class ApplicantJobViewSets(AuditLogMixin,viewsets.ViewSet):
     def submit_default_questionnaire(self,request):
         """Submit a new job application"""
         try:
-            serializer=JobDefaultQuestionAnswerApplicantSerializer(request.data)
+            serializer=JobDefaultQuestionAnswerApplicantSerializer(data=request.data)
             
             if serializer.is_valid():
                 with transaction.atomic():
