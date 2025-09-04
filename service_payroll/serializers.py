@@ -2692,7 +2692,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'gross_salary', 'total_deductions', 'tax_deductions', 'loan_deductions',
             'advance_deductions', 'net_salary', 'total_working_days',
             'remaining_amount_after_company_tax_policy','allowances','overtime','bonuses',
-            'attendance_deductions','regular_deductions','outstanding_items',
+            'attendance_deductions','regular_deductions','outstanding_items','outstanding_deductions',
             'days_worked','days_present','days_late','days_half_day','days_absent','days_on_leave','overtime_hours','is_paid',
             'payment_date', 'remarks', 'line_items', 'created_at', 'updated_at'
         ]
@@ -2726,9 +2726,9 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
                 )
 
         # Validate payroll run status
-        if payroll_run and payroll_run.status in ['PAID', 'CANCELLED']:
+        if payroll_run and payroll_run.status in ['APPROVED','PAID', 'CANCELLED']:
             raise serializers.ValidationError(
-                "Cannot modify payroll records for finalized, paid, or cancelled payroll runs."
+                "Cannot modify payroll records for approved, paid, or cancelled payroll runs."
             )
 
         # Validate working days

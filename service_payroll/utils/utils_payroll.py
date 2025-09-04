@@ -292,7 +292,7 @@ class PayrollUtils:
                         # actual_amount = item['amount']
                         # item['amount'] = net_salary
                         #item['explanation'] = f"Actual deduction amount: {item['amount']}. Deduction - {item['description']} could be not paid this payroll as net salary is {net_salary}. Carried forward for next month"
-                        outstanding_dict[f"Outstanding {item['description']}"] = item['amount']
+                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
                         total_outstanding += item['amount']
                         items_to_remove.append(item)
                 
@@ -322,7 +322,7 @@ class PayrollUtils:
                         # actual_amount = item['amount']
                         # item['amount'] = net_salary
                         #item['explanation'] = f"Actual deduction amount: {item['amount']}. Deduction - {item['description']} could be not paid this payroll as net salary is {net_salary}. Carried forward for next month"
-                        outstanding_dict[f"Outstanding {item['description']}"] = item['amount']
+                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
                         total_outstanding += item['amount']
                         items_to_remove.append(item)
 
@@ -351,7 +351,7 @@ class PayrollUtils:
                         # actual_amount = item['amount']
                         # item['amount'] = net_salary
                         #item['explanation'] = f"Actual deduction amount: {item['amount']}. Deduction - {item['description']} could be not paid this payroll as net salary is {net_salary}. Carried forward for next month"
-                        outstanding_dict[f"Outstanding {item['description']}"] = item['amount']
+                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
                         total_outstanding += item['amount']
                         items_to_remove.append(item)
 
@@ -383,7 +383,7 @@ class PayrollUtils:
                             # actual_amount = item['amount']
                             # item['amount'] = net_salary
                             #item['explanation'] = f"Actual deduction amount: {item['amount']}. Deduction - {item['description']} could be not paid this payroll as net salary is {net_salary}. Carried forward for next month"
-                            outstanding_dict[f"Outstanding {item['description']}"] = item['amount']
+                            outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
                             total_outstanding += item['amount']
                             items_to_remove.append(item)
 
@@ -431,7 +431,7 @@ class PayrollUtils:
                         key_to_delete = []
                         if not flag:
                             for key,value in outstanding_d.items():
-                                if not flag:
+                                if not flag and value > float(0):
                                     if net_salary - Decimal(value) < 0:
                                         flag = True
                                         amount_paid = net_salary
@@ -453,6 +453,7 @@ class PayrollUtils:
                                         })
                                     else:
                                         amount_paid = Decimal(value)
+                                        outstanding_d[key] = float(value - float(amount_paid))
                                         net_salary -= amount_paid
                                         total_deductions += amount_paid
                                         _.total_outstanding -= amount_paid
@@ -469,14 +470,14 @@ class PayrollUtils:
                                             'remaining_amount':float(value - float(amount_paid))
                                         })
                                         key_to_delete.append(key)
-                        for k in key_to_delete:
-                            del outstanding_d[k]
+                        # for k in key_to_delete:
+                        #     del outstanding_d[k]
                         _.save()
                         # if _.total_outstanding <= Decimal('0.00'):
                         #     records_to_delete.append(_)
 
-                for d in records_to_delete:
-                    d.delete()
+                # for d in records_to_delete:
+                #     d.delete()
                 outstanding_deduction_dict={}
                 for item in line_items:
                     if item['description'] not in outstanding_deduction_dict:
