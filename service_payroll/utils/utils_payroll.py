@@ -272,7 +272,7 @@ class PayrollUtils:
                 deduction_line_items =  deduction_data['line_items']
                 items_to_remove = []
                 for item in deduction_line_items:
-                    if not carry_forward:
+                    if not carry_forward and net_salary > Decimal('0.00'):
                         if net_salary - item['amount'] < Decimal('0.00'):
                             actual_amount = item['amount']
                             item['amount'] = net_salary
@@ -302,7 +302,7 @@ class PayrollUtils:
                 loan_line_items = loan_data['line_items']
                 items_to_remove = []
                 for item in loan_line_items:
-                    if not carry_forward:
+                    if not carry_forward and net_salary > Decimal('0.00'):
                         if net_salary - item['amount'] < Decimal('0.00'):
                             actual_amount = item['amount']
                             item['amount'] = net_salary
@@ -331,7 +331,7 @@ class PayrollUtils:
                 advance_line_items = advance_data['line_items']
                 items_to_remove = []
                 for item in advance_line_items:
-                    if not carry_forward:
+                    if not carry_forward and net_salary > Decimal('0.00'):
                         if net_salary - item['amount'] < Decimal('0.00'):
                             actual_amount = item['amount']
                             item['amount'] = net_salary
@@ -360,7 +360,7 @@ class PayrollUtils:
                 attendance_line_items = monthly_salary_line_items
                 items_to_remove = []
                 for item in attendance_line_items:
-                    if not carry_forward:
+                    if not carry_forward and net_salary > Decimal('0.00'):
                         if item['description'] == 'Attendance Deduction':
                             if net_salary - item['amount'] < Decimal('0.00'):
                                 actual_amount = item['amount']
