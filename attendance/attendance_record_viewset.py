@@ -93,51 +93,51 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         holidays = holidays.non_working_days.split(',') if "," in holidays.non_working_days else [holidays.non_working_days]
         
         return holidays
-    def calculate_late_minutes(self, employee, check_in_time, attendance_date, company):
-        """Calculate how many minutes late an employee is beyond workshift grace period."""
-        if not check_in_time:
-            return 0
+    # def calculate_late_minutes(self, employee, check_in_time, attendance_date, company):
+    #     """Calculate how many minutes late an employee is beyond workshift grace period."""
+    #     if not check_in_time:
+    #         return 0
         
-        try:
-            # Get attendance settings for timezone
-            attendance_settings = AttendanceSettings.objects.filter(company=company).first()
-            if not attendance_settings:
-                return 0
+    #     try:
+    #         # Get attendance settings for timezone
+    #         attendance_settings = AttendanceSettings.objects.filter(company=company).first()
+    #         if not attendance_settings:
+    #             return 0
             
-            # Get employee's work schedule for this date
-            work_schedule = EmployeeWorkSchedule.objects.filter(
-                employee=employee,
-                is_current=True,
-                effective_from__lte=attendance_date,
-                effective_to__gte=attendance_date
-            ).first()
+    #         # Get employee's work schedule for this date
+    #         work_schedule = EmployeeWorkSchedule.objects.filter(
+    #             employee=employee,
+    #             is_current=True,
+    #             effective_from__lte=attendance_date,
+    #             effective_to__gte=attendance_date
+    #         ).first()
             
-            if not work_schedule or not work_schedule.workshift:
-                return 0
+    #         if not work_schedule or not work_schedule.workshift:
+    #             return 0
             
-            workshift = work_schedule.workshift
+    #         workshift = work_schedule.workshift
             
-            # Get expected start time
-            expected_start_time = datetime.combine(attendance_date, workshift.start_time)
-            expected_start_time = timezone.make_aware(
-                expected_start_time, 
-                pytz.timezone(attendance_settings.time_zone)
-            )
+    #         # Get expected start time
+    #         expected_start_time = datetime.combine(attendance_date, workshift.start_time)
+    #         expected_start_time = timezone.make_aware(
+    #             expected_start_time, 
+    #             pytz.timezone(attendance_settings.time_zone)
+    #         )
             
-            # Add grace period from workshift
-            grace_end_time = expected_start_time + timedelta(minutes=workshift.grace_period_minutes)
+    #         # Add grace period from workshift
+    #         grace_end_time = expected_start_time + timedelta(minutes=workshift.grace_period_minutes)
             
-            # If check-in is after grace period, calculate late minutes
-            if check_in_time > grace_end_time:
-                late_duration = check_in_time - grace_end_time
-                late_minutes = int(late_duration.total_seconds() / 60)
-                return max(0, late_minutes)  # Ensure non-negative
+    #         # If check-in is after grace period, calculate late minutes
+    #         if check_in_time > grace_end_time:
+    #             late_duration = check_in_time - grace_end_time
+    #             late_minutes = int(late_duration.total_seconds() / 60)
+    #             return max(0, late_minutes)  # Ensure non-negative
             
-            return 0
+    #         return 0
             
-        except Exception as e:
-            print(f"Error calculating late minutes: {str(e)}")
-            return 0
+    #     except Exception as e:
+    #         print(f"Error calculating late minutes: {str(e)}")
+    #         return 0
     
     @action(detail=False, methods=['GET'], url_path='list-by-date',url_name='list-by-date')
     def list_by_date(self, request):
@@ -1769,7 +1769,13 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 date__gte=start_date,
                 date__lte=end_date
             ).order_by('date')
-            
+
+            total_late_minutes = attendance_records.aggregate(
+                total_late=models.Sum('late_minutes')
+            )['total_late'] or 0
+            total_late_hours = round(total_late_minutes / 60, 2)
+
+            late_days_count = attendance_records.filter(late_minutes__gt=0).count()
             # Initialize BiotimeService if strict_attendance is enabled
             biotime_service = None
             if strict_attendance:
@@ -1955,6 +1961,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'total_worked_hours': f"{daily_hours:.2f}",
                         'regular_hours': f"{regular_hours:.2f}",
                         'overtime_hours': f"{overtime_hours:.2f}",
+                        'late_minutes':attendance_record.late_minutes or 0,
                         'status': attendance_record.status,
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
@@ -1984,6 +1991,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'total_worked_hours': '0.00',
                         'regular_hours': '0.00',
                         'overtime_hours': '0.00',
+                        'late_minutes':'0.00',
                         'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
@@ -2078,6 +2086,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'total_worked_hours': f"{total_weekly_hours:.2f}",
                     'total_regular_hours': f"{total_regular_hours:.2f}",
                     'total_overtime_hours': f"{total_overtime_hours:.2f}",
+                    'total_late_hours': f"{total_late_hours:.2f}",
+                    'late_days_count': late_days_count,
                     'average_daily_hours': f"{total_weekly_hours / working_days_count:.2f}" if working_days_count > 0 else "0.00"
                 },
                 'holiday_details': {
@@ -2153,7 +2163,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 employee=employee,
                 date=target_date
             ).first()
-            
+
+            total_late_minutes = attendance_record.late_minutes if attendance_record else 0
+
+            total_late_hours = round(total_late_minutes / 60, 2)
+
             # Initialize BiotimeService if strict_attendance is enabled
             biotime_service = None
             all_punches = []
@@ -2245,7 +2259,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'total_worked_hours': f"{worked_hours:.2f}",
                     'regular_hours': f"{regular_hours:.2f}",
                     'overtime_hours': f"{overtime_hours:.2f}",
-                    'status': attendance_record.status if attendance_record else 'no_record',
+                    'late_minutes':attendance_record.late_minutes or 0,
+                    'late_hours':total_late_hours,
+                    'status': attendance_record.status.upper() if attendance_record else 'ABSENT',
                     'notes': attendance_record.notes if attendance_record else '',
                     'check_in_location': attendance_record.check_in_location if attendance_record else 'N/A',
                     'check_out_location': attendance_record.check_out_location if attendance_record else 'N/A'
@@ -2317,11 +2333,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 employee=employee,
                 date=target_date
             ).first()
-            
+            total_late_minutes = attendance_record.late_minutes if attendance_record else 0
+            total_late_hours=round(total_late_minutes /60 ,2)
+
             # Initialize BiotimeService if strict_attendance is enabled
             biotime_service = None
             all_punches = []
-            punch_fetch_error = None
             
             if strict_attendance:
                 try:
@@ -2413,9 +2430,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ['Clock In:', attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record and attendance_record.check_in_time else '--:--:--'],
                 ['Clock Out:', attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record and attendance_record.check_out_time else '--:--:--'],
                 ['Total Hours:', f"{worked_hours:.2f}"],
-                ['Regular Hours:', f"{regular_hours:.2f}"],
                 ['Overtime Hours:', f"{overtime_hours:.2f}"],
-                ['Status:', attendance_record.status if attendance_record else 'no_record']
+                ['Late Hours :',f"{total_late_hours:.2f}"],
+                ['Status:', attendance_record.status.upper() if attendance_record else 'no_record']
             ]
             
             attendance_table = Table(attendance_data, colWidths=[2*inch, 3*inch])
@@ -2532,6 +2549,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 date__lte=end_date
             ).order_by('date')
             
+            total_late_minutes = attendance_records.aggregate(
+                total_late=models.Sum('late_minutes')
+            )['total_late'] or 0
+
+            total_late_hours = total_late_minutes / 60  # Convert minutes to hours
+
+            late_days_count = attendance_records.filter(late_minutes__gt=0).count()
+
             # Initialize BiotimeService if strict_attendance is enabled
             biotime_service = None
             if strict_attendance:
@@ -2578,6 +2603,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             while current_date <= end_date:
                 # Find attendance record for this date
                 attendance_record = attendance_records.filter(date=current_date).first()
+                late_hours = (attendance_record.late_minutes or 0) / 60 if attendance_record else 0
+
                 
                 # Check if it's a weekend using company's non-working days
                 is_weekend = False
@@ -2617,6 +2644,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record and attendance_record.check_in_time else '--:--:--',
                     'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record and attendance_record.check_out_time else '--:--:--',
                     'total_worked_hours': f"{daily_hours:.2f}",
+                    'late_hours':f"{late_hours:.2f}",
                     'status': attendance_record.status if attendance_record else ('holiday' if is_holiday else ('weekend' if is_weekend else 'no_record')),
                     'is_weekend': is_weekend,
                     'is_holiday': is_holiday,
@@ -2673,8 +2701,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ['Absent Days:', str(absent_days)],
                 ['Late Days:', str(late_days)],
                 ['Total Hours:', f"{total_weekly_hours:.2f}"],
-                ['Regular Hours:', f"{total_regular_hours:.2f}"],
                 ['Overtime Hours:', f"{total_overtime_hours:.2f}"],
+                ['Late Hours :',f"{total_late_hours:.2f}"],
                 ['Attendance %:', f"{attendance_percentage:.1f}%"]
             ]
             
@@ -2692,22 +2720,52 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Daily Attendance Details
             story.append(Paragraph("Daily Attendance Details", styles['Heading2']))
-            daily_headers = [['Date', 'Day', 'Clock In', 'Clock Out', 'Hours', 'Status']]
+            daily_headers = [['Date', 'Day', 'Clock In', 'Clock Out', 'Hours', 'Status','Total Late Hours']]
             daily_data = daily_headers + [
-                [record['date'], record['weekday'], record['clock_in'], record['clock_out'], 
-                record['total_worked_hours'], record['status']] for record in daily_records
+                [record['date'], record['weekday'], record['clock_in'], record['clock_out'],
+                record['total_worked_hours'], record['status'],record['late_hours']]for record in daily_records
             ]
+           
             
             daily_table = Table(daily_data, colWidths=[1.2*inch, 1*inch, 1*inch, 1*inch, 0.8*inch, 1*inch])
-            daily_table.setStyle(TableStyle([
+            table_style = [
                 ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
                 ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, -1), 8),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
-                ('GRID', (0, 0), (-1, -1), 1, colors.black),
-            ]))
+                ('FONTSIZE', (0, 0), (-1, -1), 6),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+                ('TOPPADDING', (0, 0), (-1, -1), 2),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ]
+            for row_idx, record in enumerate(daily_records, start=1):  # start=1 to skip header
+                status_type = record['status'].lower()
+                if status_type == 'absent':
+                    # Red background, white text for absent
+                   table_style.extend([
+                        ('BACKGROUND', (2, row_idx), (2, row_idx), colors.Color(red=240/255, green=129/255, blue=129/255)),   # Check In
+                        ('TEXTCOLOR',  (2, row_idx), (2, row_idx), colors.black),
+
+                        ('BACKGROUND', (3, row_idx), (3, row_idx), colors.Color(red=240/255, green=129/255, blue=129/255)),   # Check Out
+                        ('TEXTCOLOR',  (3, row_idx), (3, row_idx), colors.black),
+
+                        ('BACKGROUND', (5, row_idx), (5, row_idx), colors.Color(red=240/255, green=129/255, blue=129/255)), # Status
+                        ('TEXTCOLOR',  (5, row_idx), (5, row_idx), colors.black),
+                    ])
+                elif status_type == 'late':
+                    # Yellow background, black text for late
+                    table_style.extend([
+                        ('BACKGROUND', (2, row_idx), (3, row_idx), colors.Color(red=245/255, green=241/255, blue=78/255)),  # Check In
+                        ('TEXTCOLOR',  (2, row_idx), (2, row_idx), colors.black),
+
+                        ('BACKGROUND', (3, row_idx), (3, row_idx), colors.Color(red=245/255, green=241/255, blue=78/255)),  # Check Out
+                        ('TEXTCOLOR',  (3, row_idx), (3, row_idx), colors.black),
+
+                        ('BACKGROUND', (5, row_idx), (5, row_idx), colors.Color(red=245/255, green=241/255, blue=78/255)), # Status
+                        ('TEXTCOLOR',  (5, row_idx), (5, row_idx), colors.black),
+                    ])
+            daily_table.setStyle(TableStyle(table_style))
             story.append(daily_table)
             
             doc.build(story)
@@ -2737,7 +2795,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['GET'], url_path='employee-monthly-pdf')
     def employee_monthly_pdf(self, request):
-        """Generate PDF for monthly attendance report."""
+        """Generate PDF for monthly attendance report - Single Page Layout."""
         try:
             employee_id = request.query_params.get('employee_id')
             date_str = request.query_params.get('date')  # Format: YYYY-MM-DD
@@ -2794,6 +2852,13 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 employee=employee,
                 date__range=[start_date, end_date]
             ).order_by('date')
+
+            total_late_minutes = attendance_records.aggregate(
+                total_late=models.Sum('late_minutes')
+            )['total_late'] or 0
+            total_late_hours = round(total_late_minutes / 60, 2)
+
+            late_days_count = attendance_records.filter(late_minutes__gt=0).count()
             
             # Initialize BiotimeService if strict_attendance is enabled
             biotime_service = None
@@ -2843,6 +2908,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             while current_date <= end_date:
                 # Find attendance record for this date
                 attendance_record = attendance_records.filter(date=current_date).first()
+                late_hours = (attendance_record.late_minutes or 0) / 60 if attendance_record else 0
                 
                 # Check if it's a weekend using company's non-working days
                 is_weekend = False
@@ -2915,6 +2981,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M') if attendance_record.check_in_time else '--:--',
                         'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M') if attendance_record.check_out_time else '--:--',
                         'total_worked_hours': f"{worked_hours:.1f}",
+                        'late_hours': f"{late_hours:.2f}",
                         'status': attendance_record.status,
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
@@ -2926,6 +2993,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'clock_in': '--:--',
                         'clock_out': '--:--',
                         'total_worked_hours': '0.0',
+                        'late_hours': '0.0',
                         'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'absent'),
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
@@ -2941,107 +3009,161 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             late_days = attendance_records.filter(status='late').count()
             attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
             
-            # Create PDF
+            # Create PDF with single page layout
             buffer = io.BytesIO()
-            doc = SimpleDocTemplate(buffer, pagesize=A4)
+            doc = SimpleDocTemplate(
+                buffer, 
+                pagesize=A4,
+                topMargin=0.3*inch,
+                bottomMargin=0.3*inch,
+                leftMargin=0.4*inch,
+                rightMargin=0.4*inch
+            )
             styles = getSampleStyleSheet()
             story = []
             
-            # Title
+            # Title - Compact
             title_style = ParagraphStyle(
                 'CustomTitle',
                 parent=styles['Heading1'],
-                fontSize=18,
-                spaceAfter=30,
-                alignment=1  # Center alignment
+                fontSize=14,
+                spaceAfter=8,
+                alignment=1,  # Center alignment
+                textColor=colors.black
             )
             story.append(Paragraph(f"{company.name} - Monthly Attendance Report", title_style))
-            story.append(Spacer(1, 20))
+            story.append(Spacer(1, 6))
             
-            # Employee Information
-            employee_data = [
+            # Create a two-column layout for employee info and summary
+            left_column_data = [
                 ['Employee ID:', employee.employee_id],
                 ['Name:', employee.employee_full_name()],
                 ['Department:', employee.employee_department.name if employee.employee_department else 'N/A'],
                 ['Month:', f"{start_date.strftime('%B %Y')}"],
-                ['Period:', f"{start_date.strftime('%Y-%m-%d')} to {end_date.strftime('%Y-%m-%d')}"]
+                ['Period:', f"{start_date.strftime('%d/%m')} to {end_date.strftime('%d/%m')}"]
             ]
             
-            employee_table = Table(employee_data, colWidths=[2*inch, 4*inch])
-            employee_table.setStyle(TableStyle([
-                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-                ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, -1), 10),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
-            ]))
-            story.append(employee_table)
-            story.append(Spacer(1, 20))
-            
-            # Monthly Summary
-            summary_data = [
+            right_column_data = [
                 ['Total Days:', str(total_days)],
                 ['Working Days:', str(working_days_count)],
-                ['Weekends:', str(len(weekend_days))],
-                ['Holidays:', str(len(holiday_days))],
                 ['Present Days:', str(present_days)],
                 ['Absent Days:', str(absent_days)],
                 ['Late Days:', str(late_days)],
-                ['Total Hours:', f"{total_worked_hours:.2f}"],
-                ['Regular Hours:', f"{total_regular_hours:.2f}"],
-                ['Overtime Hours:', f"{total_overtime_hours:.2f}"],
+                ['Total Hours:', f"{total_worked_hours:.1f}"],
+                ['Late Hours:', f"{total_late_hours:.1f}"],
                 ['Attendance %:', f"{attendance_percentage:.1f}%"]
             ]
             
-            summary_table = Table(summary_data, colWidths=[2*inch, 2*inch])
+            # Create side-by-side tables
+            employee_table = Table(left_column_data, colWidths=[1.2*inch, 2.3*inch])
+            employee_table.setStyle(TableStyle([
+                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+                ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, -1), 8),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ]))
+            
+            summary_table = Table(right_column_data, colWidths=[1.2*inch, 1*inch])
             summary_table.setStyle(TableStyle([
                 ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
                 ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, -1), 10),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
-                ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ('FONTSIZE', (0, 0), (-1, -1), 8),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
             ]))
-            story.append(Paragraph("Monthly Summary", styles['Heading2']))
-            story.append(summary_table)
-            story.append(Spacer(1, 20))
             
-            # Daily Attendance Details
-            story.append(Paragraph("Daily Attendance Details", styles['Heading2']))
-            daily_headers = [['Date', 'Day', 'In', 'Out', 'Hours', 'Status']]
-            daily_data = daily_headers + [
-                [record['date'], record['weekday'], record['clock_in'], record['clock_out'], 
-                record['total_worked_hours'], record['status']] for record in detailed_records
-            ]
+            # Combine both tables side by side
+            combined_data = [[employee_table, summary_table]]
+            combined_table = Table(combined_data, colWidths=[3.5*inch, 2.2*inch])
+            combined_table.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ]))
             
-            daily_table = Table(daily_data, colWidths=[1.4*inch, 0.7*inch, 0.8*inch, 0.8*inch, 0.8*inch, 1.2*inch])
-            daily_table.setStyle(TableStyle([
+            story.append(combined_table)
+            story.append(Spacer(1, 8))
+            
+            # Daily Attendance Details - Compact
+            story.append(Paragraph("Daily Attendance Details", 
+                                ParagraphStyle('SubHeading', parent=styles['Heading2'], 
+                                            fontSize=10, spaceAfter=4)))
+            
+            # Prepare daily data with status-based styling
+            daily_headers = [['Date', 'Day', 'Check In', 'Check Out', 'Hours', 'Late Hrs', 'Status']]
+            daily_data = daily_headers.copy()
+            
+            for record in detailed_records:
+                daily_data.append([
+                    record['date'][-5:],  # Show only MM-DD format
+                    record['weekday'], 
+                    record['clock_in'], 
+                    record['clock_out'], 
+                    record['total_worked_hours'], 
+                    record['late_hours'],
+                    record['status'].title()
+                ])
+            
+            daily_table = Table(daily_data, colWidths=[0.7*inch, 0.5*inch, 0.6*inch, 0.6*inch, 0.6*inch, 0.7*inch, 0.8*inch])
+            
+            # Create table style with conditional formatting
+            table_style = [
                 ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
                 ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, -1), 8),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
-                ('GRID', (0, 0), (-1, -1), 1, colors.black),
-            ]))
+                ('FONTSIZE', (0, 0), (-1, -1), 6),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+                ('TOPPADDING', (0, 0), (-1, -1), 2),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ]
+            
+            # Add conditional styling for absent and late records
+            for row_idx, record in enumerate(detailed_records, start=1):  # start=1 to skip header
+                status_type = record['status'].lower()
+                if status_type == 'absent':
+                    # Red background, white text for absent
+                   table_style.extend([
+                        ('BACKGROUND', (2, row_idx), (2, row_idx), colors.Color(red=240/255, green=129/255, blue=129/255)),   # Check In
+                        ('TEXTCOLOR',  (2, row_idx), (2, row_idx), colors.black),
+
+                        ('BACKGROUND', (3, row_idx), (3, row_idx), colors.Color(red=240/255, green=129/255, blue=129/255)),   # Check Out
+                        ('TEXTCOLOR',  (3, row_idx), (3, row_idx), colors.black),
+
+                        ('BACKGROUND', (6, row_idx), (6, row_idx), colors.Color(red=240/255, green=129/255, blue=129/255)), # Status
+                        ('TEXTCOLOR',  (6, row_idx), (6, row_idx), colors.black),
+                    ])
+                elif status_type == 'late':
+                    # Yellow background, black text for late
+                    table_style.extend([
+                        ('BACKGROUND', (2, row_idx), (3, row_idx), colors.Color(red=245/255, green=241/255, blue=78/255)),  # Check In
+                        ('TEXTCOLOR',  (2, row_idx), (2, row_idx), colors.black),
+
+                        ('BACKGROUND', (3, row_idx), (3, row_idx), colors.Color(red=245/255, green=241/255, blue=78/255)),  # Check Out
+                        ('TEXTCOLOR',  (3, row_idx), (3, row_idx), colors.black),
+
+                        ('BACKGROUND', (6, row_idx), (6, row_idx), colors.Color(red=245/255, green=241/255, blue=78/255)), # Status
+                        ('TEXTCOLOR',  (6, row_idx), (6, row_idx), colors.black),
+                    ])
+            
+            daily_table.setStyle(TableStyle(table_style))
             story.append(daily_table)
             
-            # Holiday List (if any)
-            if holiday_days:
-                story.append(Spacer(1, 20))
-                story.append(Paragraph("Holidays in Month", styles['Heading2']))
-                holiday_headers = [['Date', 'Holiday Name']]
-                holiday_table_data = holiday_headers + [[h['date'], h['name']] for h in holiday_days]
-                
-                holiday_table = Table(holiday_table_data, colWidths=[2*inch, 3*inch])
-                holiday_table.setStyle(TableStyle([
-                    ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
-                    ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-                    ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 0), (-1, -1), 9),
-                    ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
-                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
-                ]))
-                story.append(holiday_table)
+            # Add holiday list at bottom if space permits and holidays exist
+            if holiday_days and len(holiday_days) <= 3:  # Only show if few holidays to save space
+                story.append(Spacer(1, 4))
+                holiday_text = "Holidays: " + ", ".join([f"{h['date'][-5:]} ({h['name']})" for h in holiday_days])
+                holiday_style = ParagraphStyle(
+                    'Holiday',
+                    parent=styles['Normal'],
+                    fontSize=7,
+                    alignment=0
+                )
+                story.append(Paragraph(holiday_text, holiday_style))
+            
             
             doc.build(story)
             
@@ -3051,7 +3173,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 action='PDF_REPORT',
                 model_name='AttendanceRecord',
                 changes={
-                    'report_type': 'monthly_pdf',
+                    'report_type': 'monthly_pdf_single_page',
                     'employee_id': employee_id,
                     'company_id': company_id
                 }
@@ -3059,7 +3181,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             buffer.seek(0)
             response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
-            response['Content-Disposition'] = f'attachment; filename="monthly_attendance_{employee.employee_id}.pdf"'
+            response['Content-Disposition'] = f'attachment; filename="monthly_attendance_{employee.employee_id}_{start_date.strftime("%Y_%m")}.pdf"'
             
             return response
             
@@ -3071,502 +3193,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         """Generate Excel report for all employees' daily attendance in a company with optional status filtering."""
         try:
             # Get parameters
-            date_str = request.query_params.get('date')  # Format: YYYY-MM-DD
-            company_id = request.query_params.get('company_id')
-            location_id = request.query_params.get('location_id')  # Optional
-            department_id = request.query_params.get('department_id')  # Optional
-            status_filter = request.query_params.get('status')  # Optional
-            
-            # Validate required parameters
-            if not all([date_str, company_id]):
-                return Response(
-                    {"detail": "date and company_id are required."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Validate status filter if provided
-            valid_statuses = ['present', 'absent', 'late', 'half day', 'on leave', 'exchanged leave']
-            if status_filter and status_filter not in valid_statuses:
-                return Response(
-                    {"detail": f"Invalid status. Valid options: {', '.join(valid_statuses)}"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Parse date
-            try:
-                target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
-            except ValueError:
-                return Response(
-                    {"detail": "Invalid date format. Use YYYY-MM-DD."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Verify company exists
-            try:
-                company = Company.objects.get(id=company_id)
-            except Company.DoesNotExist:
-                return Response(
-                    {"detail": f"Company with ID {company_id} not found."},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            
-            # Verify location if provided
-            location = None
-            if location_id:
-                try:
-                    location = CompanyLocation.objects.get(id=location_id, company=company)
-                except CompanyLocation.DoesNotExist:
-                    return Response(
-                        {"detail": f"Location with ID {location_id} not found for this company."},
-                        status=status.HTTP_404_NOT_FOUND
-                    )
-            
-            # Verify department if provided
-            department = None
-            if department_id:
-                try:
-                    department = CompanyDepartment.objects.get(id=department_id, company=company)
-                except CompanyDepartment.DoesNotExist:
-                    return Response(
-                        {"detail": f"Department with ID {department_id} not found for this company."},
-                        status=status.HTTP_404_NOT_FOUND
-                    )
-            
-            # Get attendance settings
-            attendance_settings = AttendanceSettings.objects.filter(company=company).first()
-            if not attendance_settings:
-                return Response(
-                    {"detail": "Attendance settings not found for this company."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            strict_attendance = attendance_settings.strict_attendance
-            
-            # Build employee query
-            employee_queryset = EmployeeBasicInformation.objects.filter(
-                employee_company=company,
-                employee_status='Active'
-            ).select_related(
-                'employee_department',
-                'employee_designation',
-                'employee_working_location'
-            )
-            
-            # Apply filters
-            if location:
-                employee_queryset = employee_queryset.filter(employee_working_location=location)
-            if department:
-                employee_queryset = employee_queryset.filter(employee_department=department)
-
-            companies,locations = PrivateUserData._get_user_company_and_location(request)
-            if not location:
-                employee_queryset = employee_queryset.filter(employee_working_location__in=locations)
-
-            # Order by employee_id
-            employee_queryset = employee_queryset.order_by(
-                'employee_id'
-            )
-            
-            if not employee_queryset.exists():
-                return Response(
-                    {"detail": "No active employees found with the specified company/location/department criteria."},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            
-            # Initialize BiotimeService if strict_attendance is enabled
-            biotime_service = None
-            if strict_attendance:
-                try:
-                    biotime_service = BiotimeService(company.id)
-                    # Authenticate with biotime service
-                    if not biotime_service.authenticate():
-                        strict_attendance = False
-                        biotime_service = None
-                except Exception as e:
-                    strict_attendance = False
-                    biotime_service = None
-            
-            # Check if target date is a holiday or weekend
-            is_weekend = False
-            company_weekend_days = list(self.get_company_non_working_days(company))
-            for days in company_weekend_days:
-                if target_date.weekday() == self.get_week_day_number(days):
-                    is_weekend = True
-                    break
-            
-            is_holiday = Holiday.is_date_off(company, target_date)
-            
-            # Get holiday details if it's a holiday
-            holiday_info = None
-            if is_holiday:
-                from django.db.models import Q
-                holiday_record = Holiday.objects.filter(
-                    company=company
-                ).filter(
-                    Q(date=target_date, end_date__isnull=True) | 
-                    Q(date__lte=target_date, end_date__gte=target_date) |
-                    Q(is_recurring_monthly=True, date__day=target_date.day) |
-                    Q(is_recurring_yearly=True, date__day=target_date.day, date__month=target_date.month)
-                ).first()
-                
-                if not holiday_record:
-                    day_name = target_date.strftime('%A').lower()
-                    holiday_record = Holiday.objects.filter(
-                        company=company,
-                        is_recurring_weekly=True,
-                        non_working_days__icontains=day_name
-                    ).first()
-                
-                if holiday_record:
-                    holiday_type = 'weekly' if holiday_record.is_recurring_weekly else \
-                                'monthly' if holiday_record.is_recurring_monthly else \
-                                'yearly' if holiday_record.is_recurring_yearly else 'one-time'
-                    
-                    holiday_info = {
-                        'name': holiday_record.name,
-                        'type': holiday_type,
-                        'description': holiday_record.description or ''
-                    }
-            
-            # Helper function to check if employee should be included based on status filter
-            def should_include_employee(attendance_record, status_filter, is_holiday, is_weekend):
-                if not status_filter:
-                    return True
-                    
-                if attendance_record:
-                    return attendance_record.status == status_filter
-                else:
-                    # Handle special cases for employees without attendance records
-                    if status_filter in ['present', 'absent', 'late', 'half day', 'on leave', 'exchanged leave']:
-                        return False  # Only include if they have actual attendance records
-                    return False
-            
-            # Filter employees based on status (do this before creating the Excel)
-            filtered_employees = []
-            for employee in employee_queryset:
-                attendance_record = AttendanceRecord.objects.filter(
-                    employee=employee,
-                    date=target_date
-                ).first()
-                
-                if should_include_employee(attendance_record, status_filter, is_holiday, is_weekend):
-                    filtered_employees.append((employee, attendance_record))
-            
-            if not filtered_employees:
-                filter_msg = f" with status '{status_filter}'" if status_filter else ""
-                return Response(
-                    {"detail": f"No employees found{filter_msg} for the specified criteria and date."},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            
-            # Create Excel workbook
-            wb = Workbook()
-            ws = wb.active
-            ws.title = "Daily Attendance Report"
-            
-            # Define styles
-            header_font = Font(bold=True, color="FFFFFF")
-            header_fill = PatternFill(start_color="366092", end_color="366092", fill_type="solid")
-            info_font = Font(bold=True)
-            center_alignment = Alignment(horizontal="center", vertical="center")
-            border = Border(
-                left=Side(style='thin'),
-                right=Side(style='thin'),
-                top=Side(style='thin'),
-                bottom=Side(style='thin')
-            )
-            
-            # Company Information Section
-            row = 1
-            columns_count = 12 if strict_attendance else 10
-            ws.merge_cells(f'A{row}:{get_column_letter(columns_count)}{row}')
-            cell = ws[f'A{row}']
-            cell.value = f"DAILY ATTENDANCE REPORT - {company.name.upper()}"
-            cell.font = Font(bold=True, size=16)
-            cell.alignment = center_alignment
-            
-            row += 2
-            # Report details
-            status_filter_display = f" (Filtered by: {status_filter.upper()})" if status_filter else ""
-            report_info = [
-                ['Company:', company.name, 'Date:', target_date.strftime('%Y-%m-%d (%A)')],
-                ['Location:', location.name if location else 'All Locations', 'Holiday:', holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'N/A')],
-                ['Department:', department.name if department else 'All Departments', 'Status Filter:', status_filter.upper() if status_filter else 'All Statuses'],
-                ['Total Employees:', len(employee_queryset), 'Filtered Results:', len(filtered_employees) if status_filter else 'N/A']
-            ]
-            
-            for info_row in report_info:
-                for col, value in enumerate(info_row, 1):
-                    cell = ws.cell(row=row, column=col, value=value)
-                    if col % 2 == 1:  # Labels
-                        cell.font = info_font
-                row += 1
-            
-            # Employee Daily Attendance Table
-            row += 2
-            headers = [
-                'SL no.','Employee ID', 'Employee Name', 'Department', 'Designation', 'Location',
-                'Check In', 'Check Out', 'Work Hours', 'Regular Hours', 'Overtime', 'Remarks','Status'
-            ]
-            
-            # Add punch details columns if strict attendance is enabled
-            if strict_attendance:
-                headers.extend(['Total Punches', 'All Punch Times'])
-            
-            for col, header in enumerate(headers, 1):
-                cell = ws.cell(row=row, column=col, value=header)
-                cell.font = header_font
-                cell.fill = header_fill
-                cell.alignment = center_alignment
-                cell.border = border
-            
-            row += 1
-            
-            # Process each employee
-            total_employees = 0
-            present_count = 0
-            absent_count = 0
-            late_count = 0
-            half_day_count = 0
-            on_leave_count = 0
-            exchanged_leave_count = 0
-            no_record_count = 0
-            holiday_count = 0
-            weekend_count = 0
-            
-            # Helper function to get status display and color
-            def get_status_info(attendance_record, is_holiday, is_weekend):
-                if attendance_record:
-                    status_map = {
-                        'present': ('PRESENT', '90EE90'),
-                        'absent': ('ABSENT', 'FFB6C1'),
-                        'late': ('LATE', 'FFF8DC'),
-                        'half day': ('HALF DAY', 'FFFFE0'),
-                        'on leave': ('ON LEAVE', 'E6E6FA'),
-                        'exchanged leave': ('EXCHANGED LEAVE', '90EE90')
-                    }
-                    return status_map.get(attendance_record.status, (attendance_record.status.upper(), 'FFFFFF'))
-                elif is_holiday:
-                    return ('HOLIDAY', 'FFE4E1')
-                elif is_weekend:
-                    return ('WEEKEND', 'E6E6FA')
-                else:
-                    return ('NO RECORD', 'F0F0F0')
-            
-            for index, (employee, attendance_record) in enumerate(filtered_employees, start=1):
-                total_employees += 1
-                
-                # Initialize data
-                employee_data = [
-                    index,
-                    employee.employee_id,
-                    employee.employee_full_name(),
-                    employee.employee_department.name if employee.employee_department else 'N/A',
-                    employee.employee_designation.title if employee.employee_designation else 'N/A',
-                    employee.employee_working_location.name if employee.employee_working_location else 'N/A'
-                ]
-                
-                # Get status info
-                status_display, status_color = get_status_info(attendance_record, is_holiday, is_weekend)
-                
-                if attendance_record:
-                    # Count attendance status
-                    if attendance_record.status in ['present', 'exchanged leave']:
-                        if attendance_record.status == 'present':
-                            present_count += 1
-                        else:
-                            exchanged_leave_count += 1
-                    elif attendance_record.status == 'absent':
-                        absent_count += 1
-                    elif attendance_record.status == 'late':
-                        late_count += 1
-                    elif attendance_record.status == 'half day':
-                        half_day_count += 1
-                    elif attendance_record.status == 'on leave':
-                        on_leave_count += 1
-
-                    # Add attendance data
-                    employee_data.extend([
-                        attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
-                        attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
-                        f"{attendance_record.workhours:.2f}" if attendance_record.workhours else "0.00",
-                        f"{max(0, (attendance_record.workhours or 0) - (attendance_record.overtime_hours or 0)):.2f}",
-                        f"{attendance_record.overtime_hours:.2f}" if attendance_record.overtime_hours else "0.00",
-                        attendance_record.notes or '',  # Remarks
-                        status_display  # Status
-                    ])
-                    
-                    # Add punch data if strict_attendance is enabled
-                    if strict_attendance and biotime_service:
-                        try:
-                            date_str = target_date.strftime('%Y-%m-%d')
-                            biotime_records = biotime_service.fetch_all_records(date_str)
-                            
-                            # Filter records for this specific employee
-                            emp_code = employee.employee_id
-                            if company.employee_id_prefix:
-                                prefix = company.employee_id_prefix
-                                if emp_code.startswith(prefix):
-                                    emp_code = emp_code[len(prefix):]
-                            
-                            employee_punches = [
-                                record for record in biotime_records 
-                                if record.get('emp_code') == emp_code
-                            ]
-                            
-                            # Sort punches by time
-                            sorted_punches = sorted(employee_punches, key=lambda x: x['punch_time'])
-                            
-                            # Format all punch times
-                            punch_times = []
-                            for punch in sorted_punches:
-                                punch_datetime = datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
-                                location_info = punch.get('area_alias', 'Unknown')
-                                punch_times.append(f"{punch_datetime.strftime('%H:%M:%S')} ({location_info})")
-                            
-                            employee_data.extend([
-                                len(punch_times),
-                                ' | '.join(punch_times) if punch_times else 'No punches'
-                            ])
-                            
-                        except Exception as e:
-                            employee_data.extend([0, f'Error: {str(e)}'])
-                    elif strict_attendance:
-                        employee_data.extend([0, 'No punch data'])
-                else:
-                    # No attendance record - count appropriately
-                    if is_holiday:
-                        holiday_count += 1
-                    elif is_weekend:
-                        weekend_count += 1
-                    else:
-                        no_record_count += 1
-                    
-                    # FIXED: Add all required columns including remarks
-                    employee_data.extend([
-                        '--:--:--',      # Check In
-                        '--:--:--',      # Check Out
-                        '0.00',          # Work Hours
-                        '0.00',          # Regular Hours
-                        '0.00',          # Overtime
-                        holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'No Record'),  # Remarks
-                        status_display   # Status
-                    ])
-                    
-                    if strict_attendance:
-                        employee_data.extend([0, 'No attendance record'])
-                
-                # Add employee data to sheet
-                for col, value in enumerate(employee_data, 1):
-                    cell = ws.cell(row=row, column=col, value=value)
-                    cell.border = border
-                    cell.alignment = center_alignment
-                    
-                    # Color coding for status column
-                    if col == 13:  # Status column
-                        cell.fill = PatternFill(start_color=status_color, end_color=status_color, fill_type="solid")
-                
-                row += 1
-            
-            # Add summary row
-            row += 1
-            summary_data = [
-                '', 'SUMMARY', 
-                f"Total: {total_employees}", 
-                f"Present: {present_count}", 
-                f"Absent: {absent_count}", 
-                f"Late: {late_count}", 
-                f"Half Day: {half_day_count}", 
-                f"On Leave: {on_leave_count}", 
-                f"Exchanged: {exchanged_leave_count}",
-                f"Holiday: {holiday_count}",
-                f"Weekend: {weekend_count}",
-                f"No Record: {no_record_count}"
-            ]
-            
-            if strict_attendance:
-                summary_data.extend(['', ''])
-            
-            for col, value in enumerate(summary_data, 1):
-                if col <= len(summary_data):
-                    cell = ws.cell(row=row, column=col, value=value)
-                    cell.font = Font(bold=True)
-                    cell.border = border
-                    cell.alignment = center_alignment
-                    cell.fill = PatternFill(start_color="D3D3D3", end_color="D3D3D3", fill_type="solid")
-            
-            # Add status legend
-           
-            
-            # Auto-adjust column widths
-            for column in ws.columns:
-                max_length = 0
-                column_letter = get_column_letter(column[0].column)
-                for cell in column:
-                    try:
-                        if len(str(cell.value)) > max_length:
-                            max_length = len(str(cell.value))
-                    except:
-                        pass
-                adjusted_width = min(max_length + 2, 50)
-                ws.column_dimensions[column_letter].width = adjusted_width
-            
-            # Create HTTP response with Excel file
-            response = HttpResponse(
-                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-            )
-            
-            filename_parts = [company.name.replace(' ', '_')]
-            if location:
-                filename_parts.append(location.name.replace(' ', '_'))
-            if department:
-                filename_parts.append(department.name.replace(' ', '_'))
-            if status_filter:
-                filename_parts.append(status_filter.replace(' ', '_'))
-            filename_parts.append(target_date.strftime('%Y_%m_%d'))
-            
-            filename = f"Daily_Attendance_{'_'.join(filename_parts)}.xlsx"
-            response['Content-Disposition'] = f'attachment; filename="{filename}"'
-            
-            # Save workbook to response
-            wb.save(response)
-            
-            # Log the report generation
-            self.create_log(
-                request=request,
-                action='EXCEL_REPORT',
-                model_name='AttendanceRecord',
-                changes={
-                    'report_type': 'company_daily_excel',
-                    'company_id': company_id,
-                    'location_id': location_id,
-                    'department_id': department_id,
-                    'status_filter': status_filter,
-                    'date': date_str,
-                    'total_employees_in_company': len(employee_queryset),
-                    'filtered_employees': total_employees,
-                    'present': present_count,
-                    'absent': absent_count,
-                    'late': late_count,
-                    'half_day': half_day_count,
-                    'on_leave': on_leave_count,
-                    'exchanged_leave': exchanged_leave_count,
-                    'holiday': holiday_count,
-                    'weekend': weekend_count,
-                    'no_record': no_record_count,
-                    'strict_attendance': strict_attendance,
-                    'file_name': filename
-                }
-            )
-            
-            return response
-            
-        except Exception as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-    
-    @action(detail=False, methods=['GET'], url_path='company-daily-pdf')
-    def company_daily_pdf_report(self, request):
-        try:
             date_str = request.query_params.get('date')  # Format: YYYY-MM-DD
             company_id = request.query_params.get('company_id')
             location_id = request.query_params.get('location_id')  # Optional
@@ -3672,10 +3298,522 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             if strict_attendance:
                 try:
                     biotime_service = BiotimeService(company.id)
+                    # Authenticate with biotime service
                     if not biotime_service.authenticate():
                         strict_attendance = False
                         biotime_service = None
                 except Exception as e:
+                    strict_attendance = False
+                    biotime_service = None
+            
+            # Check if target date is a holiday or weekend
+            is_weekend = False
+            company_weekend_days = list(self.get_company_non_working_days(company))
+            for days in company_weekend_days:
+                if target_date.weekday() == self.get_week_day_number(days):
+                    is_weekend = True
+                    break
+            
+            is_holiday = Holiday.is_date_off(company, target_date)
+            
+            # Get holiday details if it's a holiday
+            holiday_info = None
+            if is_holiday:
+                from django.db.models import Q
+                holiday_record = Holiday.objects.filter(
+                    company=company
+                ).filter(
+                    Q(date=target_date, end_date__isnull=True) | 
+                    Q(date__lte=target_date, end_date__gte=target_date) |
+                    Q(is_recurring_monthly=True, date__day=target_date.day) |
+                    Q(is_recurring_yearly=True, date__day=target_date.day, date__month=target_date.month)
+                ).first()
+                
+                if not holiday_record:
+                    day_name = target_date.strftime('%A').lower()
+                    holiday_record = Holiday.objects.filter(
+                        company=company,
+                        is_recurring_weekly=True,
+                        non_working_days__icontains=day_name
+                    ).first()
+                
+                if holiday_record:
+                    holiday_type = 'weekly' if holiday_record.is_recurring_weekly else \
+                                'monthly' if holiday_record.is_recurring_monthly else \
+                                'yearly' if holiday_record.is_recurring_yearly else 'one-time'
+                    
+                    holiday_info = {
+                        'name': holiday_record.name,
+                        'type': holiday_type,
+                        'description': holiday_record.description or ''
+                    }
+            
+            # Helper function to check if employee should be included based on status filter
+            def should_include_employee(attendance_record, status_filter, is_holiday, is_weekend):
+                if not status_filter:
+                    return True
+                    
+                if attendance_record:
+                    return attendance_record.status == status_filter
+                else:
+                    # Handle special cases for employees without attendance records
+                    if status_filter in ['present', 'absent', 'late', 'half day', 'on leave', 'exchanged leave']:
+                        return False  # Only include if they have actual attendance records
+                    return False
+            
+            # Filter employees based on status (do this before creating the Excel)
+            filtered_employees = []
+            for employee in employee_queryset:
+                attendance_record = AttendanceRecord.objects.filter(
+                    employee=employee,
+                    date=target_date
+                ).first()
+                
+                if should_include_employee(attendance_record, status_filter, is_holiday, is_weekend):
+                    filtered_employees.append((employee, attendance_record))
+            
+            # Calculate total late minutes and hours for the filtered employees
+            attendance_records_ids = [emp[1].id for emp in filtered_employees if emp[1] is not None]
+            attendance_records = AttendanceRecord.objects.filter(id__in=attendance_records_ids)
+            
+            total_late_minutes = attendance_records.aggregate(
+                total_late=models.Sum('late_minutes')
+            )['total_late'] or 0
+
+            total_late_hours = total_late_minutes / 60  # Convert minutes to hours
+            late_days_count = attendance_records.filter(late_minutes__gt=0).count()
+            
+            if not filtered_employees:
+                filter_msg = f" with status '{status_filter}'" if status_filter else ""
+                return Response(
+                    {"detail": f"No employees found{filter_msg} for the specified criteria and date."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Create Excel workbook
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "Daily Attendance Report"
+            
+            # Define styles
+            header_font = Font(bold=True, color="FFFFFF")
+            header_fill = PatternFill(start_color="366092", end_color="366092", fill_type="solid")
+            info_font = Font(bold=True)
+            center_alignment = Alignment(horizontal="center", vertical="center")
+            border = Border(
+                left=Side(style='thin'),
+                right=Side(style='thin'),
+                top=Side(style='thin'),
+                bottom=Side(style='thin')
+            )
+            
+            # Company Information Section
+            row = 1
+            columns_count = 14 if strict_attendance else 12  # 12 columns without strict attendance, 14 with
+            ws.merge_cells(f'A{row}:{get_column_letter(columns_count)}{row}')
+            cell = ws[f'A{row}']
+            cell.value = f"DAILY ATTENDANCE REPORT - {company.name.upper()}"
+            cell.font = Font(bold=True, size=16)
+            cell.alignment = center_alignment
+            
+            row += 2
+            # Report details
+            status_filter_display = f" (Filtered by: {status_filter.upper()})" if status_filter else ""
+            report_info = [
+                ['Company:', company.name, 'Date:', target_date.strftime('%Y-%m-%d (%A)')],
+                ['Location:', location.name if location else 'All Locations', 'Holiday:', holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'N/A')],
+                ['Department:', department.name if department else 'All Departments', 'Status Filter:', status_filter.upper() if status_filter else 'All Statuses'],
+                ['Total Employees:', len(employee_queryset), 'Filtered Results:', len(filtered_employees) if status_filter else 'N/A'],
+                ['Total Late Hours:', f"{total_late_hours:.2f}", 'Late Days Count:', late_days_count]
+            ]
+            
+            for info_row in report_info:
+                for col, value in enumerate(info_row, 1):
+                    cell = ws.cell(row=row, column=col, value=value)
+                    if col % 2 == 1:  # Labels
+                        cell.font = info_font
+                row += 1
+
+            row += 2
+            # Headers (removed Regular Hours and Remarks)
+            headers = [
+                'SL no.', 'Employee ID', 'Employee Name', 'Department', 'Designation', 'Location',
+                'Check In', 'Check Out', 'Work Hours', 'Overtime', 'Late Hours', 'Status'
+            ]
+            
+            # Add punch details columns if strict attendance is enabled
+            if strict_attendance:
+                headers.extend(['Total Punches', 'All Punch Times'])
+            
+            for col, header in enumerate(headers, 1):
+                cell = ws.cell(row=row, column=col, value=header)
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.alignment = center_alignment
+                cell.border = border
+            
+            row += 1
+            
+            # Process each employee
+            total_employees = 0
+            present_count = 0
+            absent_count = 0
+            late_count = 0
+            half_day_count = 0
+            on_leave_count = 0
+            exchanged_leave_count = 0
+            no_record_count = 0
+            holiday_count = 0
+            weekend_count = 0
+            total_late_hours_sum = 0.0
+            
+            # Helper function to get status display and color
+            def get_status_info(attendance_record, is_holiday, is_weekend):
+                if attendance_record:
+                    status_map = {
+                        'present': ('PRESENT', '90EE90'),
+                        'absent': ('ABSENT', 'FFB6C1'),
+                        'late': ('LATE', 'FFF8DC'),
+                        'half day': ('HALF DAY', 'FFFFE0'),
+                        'on leave': ('ON LEAVE', 'E6E6FA'),
+                        'exchanged leave': ('EXCHANGED LEAVE', '90EE90')
+                    }
+                    return status_map.get(attendance_record.status, (attendance_record.status.upper(), 'FFFFFF'))
+                elif is_holiday:
+                    return ('HOLIDAY', 'FFE4E1')
+                elif is_weekend:
+                    return ('WEEKEND', 'E6E6FA')
+                else:
+                    return ('NO RECORD', 'F0F0F0')
+            
+            for index, (employee, attendance_record) in enumerate(filtered_employees, start=1):
+                total_employees += 1
+                
+                # Initialize data
+                employee_data = [
+                    index,
+                    employee.employee_id,
+                    employee.employee_full_name(),
+                    employee.employee_department.name if employee.employee_department else 'N/A',
+                    employee.employee_designation.title if employee.employee_designation else 'N/A',
+                    employee.employee_working_location.name if employee.employee_working_location else 'N/A'
+                ]
+                
+                # Get status info
+                status_display, status_color = get_status_info(attendance_record, is_holiday, is_weekend)
+                
+                # Calculate late hours for this employee
+                employee_late_hours = 0.0
+                if attendance_record and hasattr(attendance_record, 'late_minutes') and attendance_record.late_minutes:
+                    employee_late_hours = attendance_record.late_minutes / 60
+                    total_late_hours_sum += employee_late_hours
+                
+                if attendance_record:
+                    # Count attendance status
+                    if attendance_record.status in ['present', 'exchanged leave']:
+                        if attendance_record.status == 'present':
+                            present_count += 1
+                        else:
+                            exchanged_leave_count += 1
+                    elif attendance_record.status == 'absent':
+                        absent_count += 1
+                    elif attendance_record.status == 'late':
+                        late_count += 1
+                    elif attendance_record.status == 'half day':
+                        half_day_count += 1
+                    elif attendance_record.status == 'on leave':
+                        on_leave_count += 1
+
+                    # Add attendance data (removed regular hours and remarks)
+                    employee_data.extend([
+                        attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                        attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                        f"{attendance_record.workhours:.2f}" if attendance_record.workhours else "0.00",
+                        f"{attendance_record.overtime_hours:.2f}" if attendance_record.overtime_hours else "0.00",
+                        f"{employee_late_hours:.2f}",  # Late Hours
+                        status_display  # Status
+                    ])
+                    
+                    # Add punch data if strict_attendance is enabled
+                    if strict_attendance and biotime_service:
+                        try:
+                            date_str = target_date.strftime('%Y-%m-%d')
+                            biotime_records = biotime_service.fetch_all_records(date_str)
+                            
+                            # Filter records for this specific employee
+                            emp_code = employee.employee_id
+                            if company.employee_id_prefix:
+                                prefix = company.employee_id_prefix
+                                if emp_code.startswith(prefix):
+                                    emp_code = emp_code[len(prefix):]
+                            
+                            employee_punches = [
+                                record for record in biotime_records 
+                                if record.get('emp_code') == emp_code
+                            ]
+                            
+                            # Sort punches by time
+                            sorted_punches = sorted(employee_punches, key=lambda x: x['punch_time'])
+                            
+                            # Format all punch times
+                            punch_times = []
+                            for punch in sorted_punches:
+                                punch_datetime = datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                                location_info = punch.get('area_alias', 'Unknown')
+                                punch_times.append(f"{punch_datetime.strftime('%H:%M:%S')} ({location_info})")
+                            
+                            employee_data.extend([
+                                len(punch_times),
+                                ' | '.join(punch_times) if punch_times else 'No punches'
+                            ])
+                            
+                        except Exception as e:
+                            employee_data.extend([0, f'Error: {str(e)}'])
+                    elif strict_attendance:
+                        employee_data.extend([0, 'No punch data'])
+                else:
+                    # No attendance record - count appropriately
+                    if is_holiday:
+                        holiday_count += 1
+                    elif is_weekend:
+                        weekend_count += 1
+                    else:
+                        no_record_count += 1
+                    
+                    # Add all required columns (removed regular hours and remarks)
+                    employee_data.extend([
+                        '--:--:--',      # Check In
+                        '--:--:--',      # Check Out
+                        '0.00',          # Work Hours
+                        '0.00',          # Overtime
+                        '0.00',          # Late Hours
+                        status_display   # Status
+                    ])
+                    
+                    if strict_attendance:
+                        employee_data.extend([0, 'No attendance record'])
+                
+                # Add employee data to sheet with row coloring for absent/late
+                for col, value in enumerate(employee_data, 1):
+                    cell = ws.cell(row=row, column=col, value=value)
+                    cell.border = border
+                    cell.alignment = center_alignment
+                    
+                    # Apply row coloring for absent and late statuses (entire row)
+                    if attendance_record and attendance_record.status == 'absent':
+                        cell.fill = PatternFill(start_color="F08181", end_color="F08181", fill_type="solid")
+                    elif attendance_record and attendance_record.status == 'late':
+                        cell.fill = PatternFill(start_color="F0F081", end_color="F0F081", fill_type="solid")
+                    # Keep status column special coloring for other statuses
+                    elif col == 12:  # Status column (12th column)
+                        if not (attendance_record and attendance_record.status in ['absent', 'late']):
+                            cell.fill = PatternFill(start_color=status_color, end_color=status_color, fill_type="solid")
+                
+                row += 1
+            
+            # Add summary row
+            row += 1
+            summary_data = [
+                '', 'SUMMARY', 
+                f"Total: {total_employees}", 
+                f"Present: {present_count}", 
+                f"Absent: {absent_count}", 
+                f"Late: {late_count}", 
+                f"Half Day: {half_day_count}", 
+                f"On Leave: {on_leave_count}", 
+                f"Exchanged: {exchanged_leave_count}",
+                f"Holiday: {holiday_count}",
+                f"Weekend: {weekend_count}",
+                f"No Record: {no_record_count}"
+            ]
+            
+            if strict_attendance:
+                summary_data.extend(['', ''])
+            
+            for col, value in enumerate(summary_data, 1):
+                if col <= len(summary_data):
+                    cell = ws.cell(row=row, column=col, value=value)
+                    cell.font = Font(bold=True)
+                    cell.border = border
+                    cell.alignment = center_alignment
+                    cell.fill = PatternFill(start_color="D3D3D3", end_color="D3D3D3", fill_type="solid")
+            
+            # Auto-adjust column widths
+            for column in ws.columns:
+                max_length = 0
+                column_letter = get_column_letter(column[0].column)
+                for cell in column:
+                    try:
+                        if len(str(cell.value)) > max_length:
+                            max_length = len(str(cell.value))
+                    except:
+                        pass
+                adjusted_width = min(max_length + 2, 50)
+                ws.column_dimensions[column_letter].width = adjusted_width
+            
+            # Create HTTP response with Excel file
+            response = HttpResponse(
+                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            )
+            
+            filename_parts = [company.name.replace(' ', '_')]
+            if location:
+                filename_parts.append(location.name.replace(' ', '_'))
+            if department:
+                filename_parts.append(department.name.replace(' ', '_'))
+            if status_filter:
+                filename_parts.append(status_filter.replace(' ', '_'))
+            filename_parts.append(target_date.strftime('%Y_%m_%d'))
+            
+            filename = f"Daily_Attendance_{'_'.join(filename_parts)}.xlsx"
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            
+            # Save workbook to response
+            wb.save(response)
+            
+            # Log the report generation
+            self.create_log(
+                request=request,
+                action='EXCEL_REPORT',
+                model_name='AttendanceRecord',
+                changes={
+                    'report_type': 'company_daily_excel',
+                    'company_id': company_id,
+                    'location_id': location_id,
+                    'department_id': department_id,
+                    'status_filter': status_filter,
+                    'date': date_str,
+                    'total_employees_in_company': len(employee_queryset),
+                    'filtered_employees': total_employees,
+                    'present': present_count,
+                    'absent': absent_count,
+                    'late': late_count,
+                    'half_day': half_day_count,
+                    'on_leave': on_leave_count,
+                    'exchanged_leave': exchanged_leave_count,
+                    'holiday': holiday_count,
+                    'weekend': weekend_count,
+                    'no_record': no_record_count,
+                    'total_late_hours': total_late_hours_sum,
+                    'late_days_count': late_days_count,
+                    'strict_attendance': strict_attendance,
+                    'file_name': filename
+                }
+            )
+            
+            return response
+            
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    @action(detail=False, methods=['GET'], url_path='company-daily-pdf')
+    def company_daily_pdf_report(self, request):
+        try:
+            date_str = request.query_params.get('date')  # Format: YYYY-MM-DD
+            company_id = request.query_params.get('company_id')
+            location_id = request.query_params.get('location_id')  # Optional
+            department_id = request.query_params.get('department_id')  # Optional
+            status_filter = request.query_params.get('status')  # Optional
+            
+            # Validate required parameters
+            if not all([date_str, company_id]):
+                return Response(
+                    {"detail": "date and company_id are required."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Validate status filter if provided
+            valid_statuses = ['present', 'absent', 'late', 'half day', 'on leave', 'exchanged leave']
+            if status_filter and status_filter not in valid_statuses:
+                return Response(
+                    {"detail": f"Invalid status. Valid options: {', '.join(valid_statuses)}"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Parse date
+            try:
+                target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
+            except ValueError:
+                return Response(
+                    {"detail": "Invalid date format. Use YYYY-MM-DD."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Verify company exists
+            try:
+                company = Company.objects.get(id=company_id)
+            except Company.DoesNotExist:
+                return Response(
+                    {"detail": f"Company with ID {company_id} not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Verify location if provided
+            location = None
+            if location_id:
+                try:
+                    location = CompanyLocation.objects.get(id=location_id, company=company)
+                except CompanyLocation.DoesNotExist:
+                    return Response(
+                        {"detail": f"Location with ID {location_id} not found for this company."},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+            
+            # Verify department if provided
+            department = None
+            if department_id:
+                try:
+                    department = CompanyDepartment.objects.get(id=department_id, company=company)
+                except CompanyDepartment.DoesNotExist:
+                    return Response(
+                        {"detail": f"Department with ID {department_id} not found for this company."},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+            
+            # Get attendance settings
+            attendance_settings = AttendanceSettings.objects.filter(company=company).first()
+            if not attendance_settings:
+                return Response(
+                    {"detail": "Attendance settings not found for this company."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            strict_attendance = attendance_settings.strict_attendance
+            
+            # Build employee query
+            employee_queryset = EmployeeBasicInformation.objects.filter(
+                employee_company=company,
+                employee_status='Active'
+            ).select_related(
+                'employee_designation',
+                'employee_working_location'
+            )
+            
+            # Apply filters
+            if location:
+                employee_queryset = employee_queryset.filter(employee_working_location=location)
+
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            if not location:
+                employee_queryset = employee_queryset.filter(employee_working_location__in=locations)
+
+            # Order by employee_id
+            employee_queryset = employee_queryset.order_by('employee_id')
+            
+            if not employee_queryset.exists():
+                return Response(
+                    {"detail": "No active employees found with the specified company/location criteria."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Initialize BiotimeService if strict_attendance is enabled
+            biotime_service = None
+            if strict_attendance:
+                try:
+                    biotime_service = BiotimeService(company.id)
+                    if not biotime_service.authenticate():
+                        strict_attendance = False
+                        biotime_service = None
+                except Exception:
                     strict_attendance = False
                     biotime_service = None
             
@@ -3715,7 +3853,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     }
             
             # Helper function to check if employee should be included based on status filter
-            def should_include_employee(attendance_record, status_filter, is_holiday, is_weekend):
+            def should_include_employee(attendance_record, status_filter):
                 if not status_filter:
                     return True
                 if attendance_record:
@@ -3731,7 +3869,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     date=target_date
                 ).first()
                 
-                if should_include_employee(attendance_record, status_filter, is_holiday, is_weekend):
+                if should_include_employee(attendance_record, status_filter):
                     filtered_employees.append((employee, attendance_record))
             
             if not filtered_employees:
@@ -3752,276 +3890,232 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 bottomMargin=0.5*inch
             )
             
-            # Container for the 'Flowable' objects
             elements = []
-            
-            # Get styles
             styles = getSampleStyleSheet()
             title_style = ParagraphStyle(
                 'CustomTitle',
                 parent=styles['Heading1'],
                 fontSize=16,
                 spaceAfter=30,
-                alignment=1,  # Center alignment
+                alignment=1,
                 textColor=colors.black
             )
-            
-            normal_style = styles['Normal']
             
             # Title
             title = Paragraph(f"DAILY ATTENDANCE REPORT - {company.name.upper()}", title_style)
             elements.append(title)
             
-            # Company information
+            # Company info
             info_data = [
                 ['Company:', company.name, 'Date:', target_date.strftime('%Y-%m-%d (%A)')],
-                ['Location:', location.name if location else 'All Locations', 
-                'Holiday:', holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'Working Day')],
-                ['Department:', department.name if department else 'All Departments', 
-                'Status Filter:', status_filter.upper() if status_filter else 'All Statuses'],
-                ['Total Employees:', len(employee_queryset), 
-                'Filtered Results:', len(filtered_employees)]
+                ['Location:', location.name if location else 'All Locations'],
+                ['Status Applied:', status_filter.upper() if status_filter else 'All Statuses', '', ''],
+                ['Total Employees:', len(employee_queryset)]
             ]
             
             info_table = Table(info_data, colWidths=[1.2*inch, 2*inch, 1.2*inch, 2*inch])
             info_table.setStyle(TableStyle([
                 ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
                 ('FONTSIZE', (0, 0), (-1, -1), 10),
-                ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),  # First column bold
-                ('FONTNAME', (2, 0), (2, -1), 'Helvetica-Bold'),  # Third column bold
+                ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
+                ('FONTNAME', (2, 0), (2, -1), 'Helvetica-Bold'),
                 ('VALIGN', (0, 0), (-1, -1), 'TOP'),
             ]))
-            
             elements.append(info_table)
             elements.append(Spacer(1, 20))
             
-            # Prepare table data
-            # Headers (removed 'Remarks' column)
-            headers = ['SL No.', 'Employee ID', 'Employee Name', 'Department', 'Designation', 
-                    'Location', 'Check In', 'Check Out', 'Work Hours', 'Regular Hours', 'Overtime', 'Status']
-            
-            # Add punch columns if strict attendance
+            # Headers
+            headers = ['SL No.', 'Employee ID', 'Employee Name', 'Designation', 'Location',
+                    'Check In', 'Check Out', 'Work Hours', 'Late Hours', 'Overtime', 'Status']
             if strict_attendance:
                 headers.extend(['Total Punches', 'Punch Times'])
             
-            table_data = [headers]
-            
-            # Process each employee
+            # Process employees and build table data with conditional formatting
             total_employees = 0
-            present_count = 0
-            absent_count = 0
-            late_count = 0
-            half_day_count = 0
-            on_leave_count = 0
-            exchanged_leave_count = 0
-            no_record_count = 0
-            holiday_count = 0
-            weekend_count = 0
+            status_counters = {s: 0 for s in ['present','absent','late','half day','on leave','exchanged leave','no record']}
+            table_data = []
             
-            # Helper function to get status display
             def get_status_display(attendance_record, is_holiday, is_weekend):
                 if attendance_record:
                     return attendance_record.status.upper()
-                elif is_holiday:
-                    return 'HOLIDAY'
-                elif is_weekend:
-                    return 'WEEKEND'
                 else:
                     return 'NO RECORD'
             
-            for index, (employee, attendance_record) in enumerate(filtered_employees, start=1):
+            for idx, (employee, attendance_record) in enumerate(filtered_employees, start=1):
+                late_hours = (attendance_record.late_minutes or 0)/60 if attendance_record else 0
                 total_employees += 1
-                
-                # Get status
                 status_display = get_status_display(attendance_record, is_holiday, is_weekend)
+                status_key = status_display.lower()
+                status_counters[status_key] = status_counters.get(status_key,0)+1
                 
-                # Prepare row data
                 row_data = [
-                    str(index),
+                    str(idx),
                     employee.employee_id,
                     employee.employee_full_name(),
-                    employee.employee_department.name if employee.employee_department else 'N/A',
                     employee.employee_designation.title if employee.employee_designation else 'N/A',
                     employee.employee_working_location.name if employee.employee_working_location else 'N/A'
                 ]
                 
                 if attendance_record:
-                    # Count attendance status
-                    if attendance_record.status == 'present':
-                        present_count += 1
-                    elif attendance_record.status == 'exchanged leave':
-                        exchanged_leave_count += 1
-                    elif attendance_record.status == 'absent':
-                        absent_count += 1
-                    elif attendance_record.status == 'late':
-                        late_count += 1
-                    elif attendance_record.status == 'half day':
-                        half_day_count += 1
-                    elif attendance_record.status == 'on leave':
-                        on_leave_count += 1
-
-                    # Add attendance data (no remarks column)
+                    check_in = attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--'
+                    check_out = attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--'
+                    
                     row_data.extend([
-                        attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
-                        attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                        check_in,
+                        check_out,
                         f"{attendance_record.workhours:.2f}" if attendance_record.workhours else "0.00",
-                        f"{max(0, (attendance_record.workhours or 0) - (attendance_record.overtime_hours or 0)):.2f}",
+                        f"{late_hours:.2f}",
                         f"{attendance_record.overtime_hours:.2f}" if attendance_record.overtime_hours else "0.00",
                         status_display
                     ])
                     
-                    # Add punch data if strict attendance
                     if strict_attendance and biotime_service:
                         try:
-                            date_str = target_date.strftime('%Y-%m-%d')
-                            biotime_records = biotime_service.fetch_all_records(date_str)
-                            
+                            date_str_fmt = target_date.strftime('%Y-%m-%d')
+                            biotime_records = biotime_service.fetch_all_records(date_str_fmt)
                             emp_code = employee.employee_id
-                            if company.employee_id_prefix:
-                                prefix = company.employee_id_prefix
-                                if emp_code.startswith(prefix):
-                                    emp_code = emp_code[len(prefix):]
-                            
-                            employee_punches = [record for record in biotime_records if record.get('emp_code') == emp_code]
-                            sorted_punches = sorted(employee_punches, key=lambda x: x['punch_time'])
-                            
-                            punch_times = []
-                            for punch in sorted_punches[:3]:  # Limit to first 3 punches for PDF space
-                                punch_datetime = datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
-                                punch_times.append(punch_datetime.strftime('%H:%M:%S'))
-                            
-                            row_data.extend([
-                                str(len(employee_punches)),
-                                ' | '.join(punch_times) if punch_times else 'No punches'
-                            ])
-                            
-                        except Exception as e:
-                            row_data.extend(['0', 'Error'])
+                            if company.employee_id_prefix and emp_code.startswith(company.employee_id_prefix):
+                                emp_code = emp_code[len(company.employee_id_prefix):]
+                            emp_punches = [r for r in biotime_records if r.get('emp_code')==emp_code]
+                            sorted_punches = sorted(emp_punches, key=lambda x: x['punch_time'])
+                            punch_times = [datetime.strptime(p['punch_time'],'%Y-%m-%d %H:%M:%S').strftime('%H:%M:%S') for p in sorted_punches[:3]]
+                            row_data.extend([str(len(emp_punches)), ' | '.join(punch_times) if punch_times else 'No punches'])
+                        except Exception:
+                            row_data.extend(['0','Error'])
                     elif strict_attendance:
-                        row_data.extend(['0', 'No data'])
+                        row_data.extend(['0','No data'])
                 else:
-                    # No attendance record
-                    if is_holiday:
-                        holiday_count += 1
-                    elif is_weekend:
-                        weekend_count += 1
-                    else:
-                        no_record_count += 1
-                    
-                    row_data.extend([
-                        '--:--:--', '--:--:--', '0.00', '0.00', '0.00', status_display
-                    ])
-                    
+                    row_data.extend(['--:--:--','--:--:--','0.00','0.00','0.00',status_display])
                     if strict_attendance:
-                        row_data.extend(['0', 'No record'])
+                        row_data.extend(['0','No record'])
                 
                 table_data.append(row_data)
             
             # Add summary row
-            summary_row = [
-                '', 'SUMMARY',
-                f"Total: {total_employees}",
-                f"Present: {present_count}",
-                f"Absent: {absent_count}",
-                f"Late: {late_count}",
-                f"Half Day: {half_day_count}",
-                f"On Leave: {on_leave_count}",
-                f"Exchanged: {exchanged_leave_count}",
-                f"Holiday: {holiday_count}",
-                f"Weekend: {weekend_count}",
-                f"No Record: {no_record_count}"
+            # summary_row = ['', 'SUMMARY'] + [f"{k.replace('_',' ').title()}: {v}" for k,v in status_counters.items()]
+            # if strict_attendance:
+            #     summary_row.extend(['',''])
+            # table_data.append(summary_row)
+
+            # Column widths
+            if strict_attendance:
+                col_widths = [0.4*inch,0.8*inch,1.6*inch,1.6*inch,1.9*inch,0.7*inch,0.7*inch,0.7*inch,0.7*inch,0.7*inch,0.8*inch,0.6*inch,1.2*inch]
+            else:
+                col_widths = [0.4*inch,0.8*inch,1.6*inch,1.6*inch,1.9*inch,0.7*inch,0.7*inch,0.7*inch,0.7*inch,0.7*inch,0.8*inch]
+            
+            # Create table with repeating headers
+            table = Table([headers] + table_data, colWidths=col_widths, repeatRows=1)
+            
+            # Base table style - clean white background with black text
+            table_style = [
+                # Header styling
+                ('BACKGROUND',(0,0),(-1,0),colors.darkblue),
+                ('TEXTCOLOR',(0,0),(-1,0),colors.whitesmoke),
+                ('ALIGN',(0,0),(-1,-1),'CENTER'),
+                ('FONTNAME',(0,0),(-1,0),'Helvetica-Bold'),
+                ('FONTSIZE',(0,0),(-1,0),8),
+                ('BOTTOMPADDING',(0,0),(-1,0),12),
+                
+                # Data rows styling - clean white background
+                ('FONTNAME',(0,1),(-1,-1),'Helvetica'),
+                ('FONTSIZE',(0,1),(-1,-1),7),
+                ('BACKGROUND',(0,1),(-1,-1),colors.white),
+                ('TEXTCOLOR',(0,1),(-1,-1),colors.black),
+                
+                # Grid
+                ('GRID',(0,0),(-1,-1),1,colors.black),
             ]
             
-            if strict_attendance:
-                summary_row.extend(['', ''])
+            # Apply red color for late status rows
+            for row_idx, row_data in enumerate(table_data, start=1):  # Start from 1 since headers are at 0
+                if len(row_data) > 10:  # Make sure status column exists
+                    attendance_status = row_data[10]  # Status is at index 10
+                    if attendance_status == 'LATE':
+                        # Make Check In (col 5), Check Out (col 6), and Status (col 10) yellow with white text
+                        table_style.extend([
+                            ('BACKGROUND', (5, row_idx), (5, row_idx), colors.Color(red=245/255, green=241/255, blue=78/255)),
+                            ('TEXTCOLOR',  (5, row_idx), (5, row_idx), colors.black),
+
+                            ('BACKGROUND', (6, row_idx), (6, row_idx), colors.Color(red=245/255, green=241/255, blue=78/255)),
+                            ('TEXTCOLOR',  (6, row_idx), (6, row_idx), colors.black),
+
+                            ('BACKGROUND', (10, row_idx), (10, row_idx), colors.Color(red=245/255, green=241/255, blue=78/255)),
+                            ('TEXTCOLOR',  (10, row_idx), (10, row_idx), colors.black),
+                        ])
+
+            for row_idx, row_data in enumerate(table_data, start=1):  # Start from 1 since headers are at 0
+                if len(row_data) > 10:  # Make sure status column exists
+                    attendance_status = row_data[10]  # Status is at index 10
+                    if attendance_status == 'ABSENT':
+                        # Make Check In (col 5), Check Out (col 6), and Status (col 10) red with white text
+                        table_style.extend([
+                            ('BACKGROUND', (5, row_idx), (5, row_idx), colors.Color(red=240/255, green=129/255, blue=129/255)),
+                            ('TEXTCOLOR',  (5, row_idx), (5, row_idx), colors.white),
+
+                            ('BACKGROUND', (6, row_idx), (6, row_idx), colors.Color(red=240/255, green=129/255, blue=129/255)),
+                            ('TEXTCOLOR',  (6, row_idx), (6, row_idx), colors.white),
+
+                            ('BACKGROUND', (10, row_idx), (10, row_idx), colors.Color(red=240/255, green=129/255, blue=129/255)),
+                            ('TEXTCOLOR',  (10, row_idx), (10, row_idx), colors.white),
+                        ])
+
             
-            table_data.append(summary_row)
+            table.setStyle(TableStyle(table_style))
+            elements.append(table)
             
-            # Create table
-            if strict_attendance:
-                col_widths = [0.4*inch, 0.8*inch, 1.6*inch, 1.6*inch, 1.8*inch, 1*inch, 
-                            0.6*inch, 0.6*inch, 0.6*inch, 0.6*inch, 0.6*inch, 0.7*inch, 0.6*inch, 1.2*inch]
-            else:
-                col_widths = [0.4*inch, 0.8*inch, 1.6*inch, 1.6*inch, 1.8*inch, 1.2*inch, 
-                            0.7*inch, 0.7*inch, 0.7*inch, 0.7*inch, 0.7*inch, 0.8*inch]
+            # Add spacing before summary
+            elements.append(Spacer(1, 20))
             
-            table = Table(table_data, colWidths=col_widths)
-                
-            # Apply table styling
-            table.setStyle(TableStyle([
+            # Create summary table
+            summary_data = [
+                ['ATTENDANCE SUMMARY'],
+                ['Present', str(status_counters.get('present', 0))],
+                ['Absent', str(status_counters.get('absent', 0))],
+                ['Late', str(status_counters.get('late', 0))],
+                ['Half Day', str(status_counters.get('half day', 0))],
+                ['On Leave', str(status_counters.get('on leave', 0))],
+                ['Exchanged Leave', str(status_counters.get('exchanged leave', 0))],
+                ['Total Employees', str(len(filtered_employees))]
+            ]
+            
+            summary_table = Table(summary_data, colWidths=[2*inch, 1*inch])
+            summary_table.setStyle(TableStyle([
                 # Header row
                 ('BACKGROUND', (0, 0), (-1, 0), colors.darkblue),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, 0), 8),
-                ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
+                ('FONTSIZE', (0, 0), (-1, 0), 10),
+                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                ('SPAN', (0, 0), (1, 0)),  # Merge header cells
                 
                 # Data rows
-                ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),
-                ('FONTSIZE', (0, 1), (-1, -2), 7),
+                ('BACKGROUND', (0, 1), (-1, -1), colors.white),
+                ('TEXTCOLOR', (0, 1), (-1, -1), colors.black),
+                ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+                ('FONTSIZE', (0, 1), (-1, -1), 9),
+                ('ALIGN', (0, 1), (0, -1), 'LEFT'),
+                ('ALIGN', (1, 1), (1, -1), 'CENTER'),
+                
+                # Grid
                 ('GRID', (0, 0), (-1, -1), 1, colors.black),
                 
-                # Summary row
-                ('BACKGROUND', (0, -1), (-1, -1), colors.lightgrey),
+                # Bold the total row
                 ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, -1), (-1, -1), 7),
-                
-                # Alternating row colors
-                ('ROWBACKGROUNDS', (0, 1), (-1, -2), [colors.white, colors.lightblue]),
+                ('BACKGROUND', (0, -1), (-1, -1), colors.lightgrey),
             ]))
-            
-            elements.append(table)
-    
-            
-            # Build PDF
+            elements.append(summary_table)
             doc.build(elements)
             
-            # Create response
             buffer.seek(0)
             response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
-            
-            # Generate filename
-            filename_parts = [company.name.replace(' ', '_')]
+            filename_parts = [company.name.replace(' ','_')]
             if location:
-                filename_parts.append(location.name.replace(' ', '_'))
-            if department:
-                filename_parts.append(department.name.replace(' ', '_'))
+                filename_parts.append(location.name.replace(' ','_'))
             if status_filter:
-                filename_parts.append(status_filter.replace(' ', '_'))
+                filename_parts.append(status_filter.replace(' ','_'))
             filename_parts.append(target_date.strftime('%Y_%m_%d'))
-            
             filename = f"Daily_Attendance_{'_'.join(filename_parts)}.pdf"
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
-            
-            # Log the report generation
-            self.create_log(
-                request=request,
-                action='PDF_REPORT',
-                model_name='AttendanceRecord',
-                changes={
-                    'report_type': 'company_daily_pdf',
-                    'company_id': company_id,
-                    'location_id': location_id,
-                    'department_id': department_id,
-                    'status_filter': status_filter,
-                    'date': date_str,
-                    'total_employees_in_company': len(employee_queryset),
-                    'filtered_employees': total_employees,
-                    'present': present_count,
-                    'absent': absent_count,
-                    'late': late_count,
-                    'half_day': half_day_count,
-                    'on_leave': on_leave_count,
-                    'exchanged_leave': exchanged_leave_count,
-                    'holiday': holiday_count,
-                    'weekend': weekend_count,
-                    'no_record': no_record_count,
-                    'strict_attendance': strict_attendance,
-                    'file_name': filename
-                }
-            )
-            
             buffer.close()
             return response
             
@@ -4128,6 +4222,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             weekend_days = []
             working_days_count = 0
             
+            # Calculate late hours statistics
+            total_late_minutes = attendance_records.aggregate(
+                total_late=models.Sum('late_minutes')
+            )['total_late'] or 0
+            
+            total_late_hours = total_late_minutes / 60  # Convert minutes to hours
+            late_days_count = attendance_records.filter(late_minutes__gt=0).count()
+            
             current_date = start_date
             while current_date <= end_date:
                 attendance_record = attendance_records.filter(date=current_date).first()
@@ -4158,6 +4260,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     worked_hours = attendance_record.workhours or 0
                     overtime_hours = attendance_record.overtime_hours or 0
                     regular_hours = max(0, worked_hours - overtime_hours)
+                    late_minutes = attendance_record.late_minutes or 0
+                    late_hours = late_minutes / 60
                     
                     total_worked_hours += worked_hours
                     total_regular_hours += regular_hours
@@ -4185,6 +4289,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'total_worked_hours': f"{worked_hours:.2f}",
                         'regular_hours': f"{regular_hours:.2f}",
                         'overtime_hours': f"{overtime_hours:.2f}",
+                        'late_minutes': late_minutes,
+                        'late_hours': f"{late_hours:.2f}",
                         'status': attendance_status,
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
@@ -4201,6 +4307,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'total_worked_hours': '0.00',
                         'regular_hours': '0.00',
                         'overtime_hours': '0.00',
+                        'late_minutes': 0,
+                        'late_hours': '0.00',
                         'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
@@ -4239,7 +4347,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Employee Information Section
             row = 1
-            ws.merge_cells(f'A{row}:K{row}')
+            ws.merge_cells(f'A{row}:M{row}')  # Extended for new columns
             cell = ws[f'A{row}']
             cell.value = f"MONTHLY ATTENDANCE REPORT - {company.name.upper()}"
             cell.font = Font(bold=True, size=16)
@@ -4262,7 +4370,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Summary Section
             row += 1
-            ws.merge_cells(f'A{row}:K{row}')
+            ws.merge_cells(f'A{row}:M{row}')
             cell = ws[f'A{row}']
             cell.value = "MONTHLY SUMMARY"
             cell.font = Font(bold=True, size=14)
@@ -4274,7 +4382,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ['Present Days:', present_days, 'Absent Days:', absent_days],
                 ['Late Days:', late_days, 'Half Days:', half_days],
                 ['Leave Days:', on_leave_days, 'Attendance %:', f"{attendance_percentage:.1f}%"],
-                ['Total Hours:', f"{total_worked_hours:.2f}", 'Overtime Hours:', f"{total_overtime_hours:.2f}"]
+                ['Total Hours:', f"{total_worked_hours:.2f}", 'Overtime Hours:', f"{total_overtime_hours:.2f}"],
+                ['Total Late Minutes:', total_late_minutes, 'Total Late Hours:', f"{total_late_hours:.2f}"]
             ]
             
             for summary_row in summary_data:
@@ -4286,7 +4395,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Daily Attendance Table
             row += 2
-            headers = ['SL no.','Date', 'Day', 'Check In', 'Check Out', 'Work Hours', 'Regular Hours', 'Overtime', 'Status', 'In Location', 'Out Location', 'Notes']
+            headers = ['SL no.','Date', 'Day', 'Check In', 'Check Out', 'Work Hours', 'Regular Hours', 'Overtime', 'Late Mins', 'Late Hours', 'Status', 'In Location', 'Out Location', 'Notes']
             
             for col, header in enumerate(headers, 1):
                 cell = ws.cell(row=row, column=col, value=header)
@@ -4308,6 +4417,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     record['total_worked_hours'],
                     record['regular_hours'],
                     record['overtime_hours'],
+                    record['late_minutes'],
+                    record['late_hours'],
                     record['status'].upper(),
                     record['check_in_location'],
                     record['check_out_location'],
@@ -4320,14 +4431,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     cell.alignment = center_alignment
                     
                     # Color coding for status
-                    if record['is_weekend']:
-                        cell.fill = PatternFill(start_color="E6E6FA", end_color="E6E6FA", fill_type="solid")
-                    elif record['is_holiday']:
-                        cell.fill = PatternFill(start_color="FFE4E1", end_color="FFE4E1", fill_type="solid")
-                    elif record['status'] == 'absent':
-                        cell.fill = PatternFill(start_color="FFB6C1", end_color="FFB6C1", fill_type="solid")
+                  
+                   
+                    if record['status'] == 'absent':
+                        cell.fill = PatternFill(start_color="F08181", end_color="F08181", fill_type="solid")
                     elif record['status'] == 'late':
-                        cell.fill = PatternFill(start_color="FFF8DC", end_color="FFF8DC", fill_type="solid")
+                        cell.fill = PatternFill(start_color="F0F081", end_color="F0F081", fill_type="solid")
                 
                 row += 1
             
@@ -4855,14 +4964,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Get styles
             styles = getSampleStyleSheet()
             
-            # Custom styles
+            # Custom styles - all black text on white background
             title_style = ParagraphStyle(
                 'CustomTitle',
                 parent=styles['Heading1'],
                 fontSize=16,
                 spaceAfter=30,
                 alignment=TA_CENTER,
-                textColor=colors.darkblue
+                textColor=colors.black
             )
             
             heading_style = ParagraphStyle(
@@ -4878,7 +4987,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 'CustomNormal',
                 parent=styles['Normal'],
                 fontSize=10,
-                spaceAfter=6
+                spaceAfter=6,
+                textColor=colors.black
             )
             
             # Story (content) list
@@ -4902,11 +5012,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             info_table.setStyle(TableStyle([
                 ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
                 ('FONTSIZE', (0, 0), (-1, -1), 10),
-                ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),  # First column bold
-                ('FONTNAME', (2, 0), (2, -1), 'Helvetica-Bold'),  # Third column bold
+                ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
+                ('FONTNAME', (2, 0), (2, -1), 'Helvetica-Bold'),
                 ('VALIGN', (0, 0), (-1, -1), 'TOP'),
                 ('LEFTPADDING', (0, 0), (-1, -1), 6),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                ('TEXTCOLOR', (0, 0), (-1, -1), colors.black),
             ]))
             
             story.append(info_table)
@@ -4924,14 +5035,15 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 'on_leave': 0,
                 'total_hours': 0,
                 'regular_hours': 0,
-                'overtime_hours': 0
+                'overtime_hours': 0,
+                'late_hours': 0
             }
             
-            # Headers
+            # Headers - removed Department column
             headers = [
-                'SL', 'Emp ID', 'Name', 'Department', 'Designation', 
+                'SL', 'Emp ID', 'Name', 'Designation', 
                 'Work Days', 'Present', 'Absent', 'Late', 'Half Day', 'Leave',
-                'Total Hrs', 'Regular Hrs', 'OT Hrs', 'Attend %', 'Status'
+                'Total Hrs', 'OT Hrs', 'Attend %', 'Status', 'Late Hours'
             ]
             employee_data.append(headers)
             
@@ -4944,6 +5056,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     employee=employee,
                     date__range=[start_date, end_date]
                 ).order_by('date')
+
+                total_late_minutes = attendance_records.aggregate(
+                total_late=models.Sum('late_minutes')
+                )['total_late'] or 0
+                total_late_hours = round(total_late_minutes / 60, 2)
                 
                 # Calculate working days and statistics
                 working_days_count = 0
@@ -5002,8 +5119,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 company_totals['half_day'] += half_days
                 company_totals['on_leave'] += on_leave_days
                 company_totals['total_hours'] += total_worked_hours
-                company_totals['regular_hours'] += total_regular_hours
                 company_totals['overtime_hours'] += total_overtime_hours
+                company_totals['late_hours'] += total_late_hours
                 
                 # Helper function to wrap long text
                 def wrap_text(text, max_length=20):
@@ -5027,17 +5144,16 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     
                     return "\n".join(lines)
                 
-                # Add employee row with text wrapping for long content
                 # Ensure employee_id is properly handled
                 emp_id = employee.employee_id
                 if not emp_id or emp_id.strip() == '':
-                    emp_id = f"EMP_{employee.id}"  # Generate fallback ID if empty
+                    emp_id = f"EMP_{employee.id}"
                 
+                # Add employee row - FIXED: removed department column data
                 employee_row = [
                     str(index),  # SL
-                    str(emp_id),  # Emp ID - ensure it's always a string
+                    str(emp_id),  # Emp ID
                     wrap_text(employee.employee_full_name() or 'N/A', 25),  # Name
-                    wrap_text(employee.employee_department.name if employee.employee_department else 'N/A', 18),  # Department
                     wrap_text(employee.employee_designation.title if employee.employee_designation else 'N/A', 18),  # Designation
                     str(working_days_count),  # Work Days
                     str(present_days),  # Present
@@ -5046,17 +5162,18 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     str(half_days),  # Half Day
                     str(on_leave_days),  # Leave
                     f"{total_worked_hours:.1f}",  # Total Hrs
-                    f"{total_regular_hours:.1f}",  # Regular Hrs
                     f"{total_overtime_hours:.1f}",  # OT Hrs
                     f"{attendance_percentage:.1f}%",  # Attend %
-                    str(status_text)  # Status - ensure it's always a string
+                    str(status_text),  # Status
+                    f"{total_late_hours:.2f}"  # Late Hours
                 ]
                 employee_data.append(employee_row)
             
-            # Add totals row
+            # Add totals row - FIXED: adjusted for correct column count
             total_attendance_percentage = (company_totals['present'] / company_totals['working_days'] * 100) if company_totals['working_days'] > 0 else 0
+
             total_row = [
-                '', 'TOTAL', f"{total_employees} Employees", '', '',
+                '', 'TOTAL', f"{total_employees} Employees", '',
                 str(company_totals['working_days']),
                 str(company_totals['present']),
                 str(company_totals['absent']),
@@ -5064,65 +5181,62 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 str(company_totals['half_day']),
                 str(company_totals['on_leave']),
                 f"{company_totals['total_hours']:.1f}",
-                f"{company_totals['regular_hours']:.1f}",
                 f"{company_totals['overtime_hours']:.1f}",
                 f"{total_attendance_percentage:.1f}%",
-                ''
+                '',
+                f"{company_totals['late_hours']:.2f}"
             ]
             employee_data.append(total_row)
             
-            # Create main data table with dynamic column widths
-            # Calculate dynamic column widths based on content
+            # Calculate column widths - FIXED: updated for 15 columns
             def calculate_column_widths(data, headers):
-                # Base widths for each column type - ensure critical columns have minimum visibility
+                # Base widths for each column type
                 base_widths = {
-                    0: 0.4*inch,   # SL - serial number
-                    1: 0.9*inch,   # Emp ID (increased)
+                    0: 0.4*inch,   # SL
+                    1: 0.9*inch,   # Emp ID
                     2: 1.4*inch,   # Name
-                    3: 1.1*inch,   # Department
-                    4: 1.1*inch,   # Designation
-                    5: 0.6*inch,   # Work Days
-                    6: 0.6*inch,   # Present
-                    7: 0.6*inch,   # Absent
-                    8: 0.5*inch,   # Late
-                    9: 0.6*inch,   # Half Day
-                    10: 0.5*inch,  # Leave
-                    11: 0.7*inch,  # Total Hrs
-                    12: 0.7*inch,  # Regular Hrs
-                    13: 0.6*inch,  # OT Hrs
-                    14: 0.7*inch,  # Attend %
-                    15: 0.8*inch,  # Status (increased)
+                    3: 1.1*inch,   # Designation
+                    4: 0.6*inch,   # Work Days
+                    5: 0.6*inch,   # Present
+                    6: 0.6*inch,   # Absent
+                    7: 0.5*inch,   # Late
+                    8: 0.6*inch,   # Half Day
+                    9: 0.5*inch,   # Leave
+                    10: 0.7*inch,  # Total Hrs
+                    11: 0.6*inch,  # OT Hrs
+                    12: 0.7*inch,  # Attend %
+                    13: 0.8*inch,  # Status
+                    14: 0.6*inch,  # Late Hours
                 }
                 
-                # Define minimum widths that should never be reduced
+                # Define minimum widths
                 minimum_widths = {
                     0: 0.3*inch,   # SL
-                    1: 0.7*inch,   # Emp ID - must be visible
+                    1: 0.7*inch,   # Emp ID
                     2: 1.0*inch,   # Name
-                    3: 0.8*inch,   # Department
-                    4: 0.8*inch,   # Designation
-                    5: 0.4*inch,   # Work Days
-                    6: 0.4*inch,   # Present
-                    7: 0.4*inch,   # Absent
-                    8: 0.4*inch,   # Late
-                    9: 0.4*inch,   # Half Day
-                    10: 0.4*inch,  # Leave
-                    11: 0.5*inch,  # Total Hrs
-                    12: 0.5*inch,  # Regular Hrs
-                    13: 0.4*inch,  # OT Hrs
-                    14: 0.5*inch,  # Attend %
-                    15: 0.6*inch,  # Status - must be visible
+                    3: 0.8*inch,   # Designation
+                    4: 0.4*inch,   # Work Days
+                    5: 0.4*inch,   # Present
+                    6: 0.4*inch,   # Absent
+                    7: 0.4*inch,   # Late
+                    8: 0.4*inch,   # Half Day
+                    9: 0.4*inch,   # Leave
+                    10: 0.5*inch,  # Total Hrs
+                    11: 0.4*inch,  # OT Hrs
+                    12: 0.5*inch,  # Attend %
+                    13: 0.6*inch,  # Status
+                    14: 0.4*inch,  # Late Hours
                 }
                 
-                # Calculate max content length for text columns that might vary
-                text_columns = [1, 2, 3, 4, 15]  # Emp ID, Name, Department, Designation, Status
+                # Calculate max content length for text columns
+                text_columns = [1, 2, 3, 14]  
                 max_lengths = {}
                 
                 for col_idx in text_columns:
-                    max_len = len(str(headers[col_idx]))  # Start with header length
-                    for row in data[1:]:  # Skip header row
+                    max_len = len(str(headers[col_idx]))
+                    for row in data[1:]:
                         if col_idx < len(row) and row[col_idx]:
-                            content_len = len(str(row[col_idx]).replace('\n', ''))  # Handle wrapped text
+                            content_len = len(str(row[col_idx]).replace('\n', ''))
                             max_len = max(max_len, content_len)
                     max_lengths[col_idx] = max_len
                 
@@ -5130,112 +5244,87 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 final_widths = []
                 for i in range(len(headers)):
                     if i in text_columns and i in max_lengths:
-                        # Dynamic width calculation with min/max limits
-                        char_width = 0.07*inch  # Approximate width per character
+                        char_width = 0.07*inch
                         content_width = max_lengths[i] * char_width
-                        min_width = max(base_widths[i] * 0.8, minimum_widths[i])  # Respect absolute minimum
-                        max_width = base_widths[i] * 1.5  # Maximum 150% of base width
+                        min_width = max(base_widths[i] * 0.8, minimum_widths[i])
+                        max_width = base_widths[i] * 1.5
                         
-                        if i in [3, 4]:  # Department and Designation - allow more flexibility
+                        if i == 3:  # Designation - allow more flexibility
                             max_width = base_widths[i] * 2.0
                         
                         adjusted_width = max(min_width, min(content_width, max_width))
                         final_widths.append(adjusted_width)
                     else:
-                        final_widths.append(base_widths[i])
+                        final_widths.append(base_widths.get(i, 0.5*inch))
                 
                 return final_widths, minimum_widths
             
             # Calculate optimal column widths
             col_widths, minimum_widths = calculate_column_widths(employee_data, headers)
             
-            # Ensure table fits within page width (landscape A4 - margins = ~10 inches)
-            max_table_width = 9.8 * inch  # Leave some margin
+            # Ensure table fits within page width
+            max_table_width = 9.8 * inch
             current_width = sum(col_widths)
             
             if current_width > max_table_width:
-                # Calculate how much we need to reduce
                 excess_width = current_width - max_table_width
-                total_reducible = sum(max(col_widths[i] - minimum_widths[i], 0) for i in range(len(col_widths)))
+                total_reducible = sum(max(col_widths[i] - minimum_widths.get(i, col_widths[i] * 0.5), 0) for i in range(len(col_widths)))
                 
                 if total_reducible > 0:
-                    # Reduce columns proportionally but respect minimum widths
                     for i in range(len(col_widths)):
-                        reducible_amount = max(col_widths[i] - minimum_widths[i], 0)
+                        reducible_amount = max(col_widths[i] - minimum_widths.get(i, col_widths[i] * 0.5), 0)
                         reduction = (reducible_amount / total_reducible) * excess_width
-                        col_widths[i] = max(col_widths[i] - reduction, minimum_widths[i])
+                        col_widths[i] = max(col_widths[i] - reduction, minimum_widths.get(i, col_widths[i] * 0.5))
                 else:
-                    # If we can't respect all minimums, scale proportionally but preserve critical columns
-                    critical_columns = [1, 15]  # Emp ID and Status
+                    critical_columns = [1, 13]  # Emp ID and Status
                     scale_factor = max_table_width / current_width
                     for i in range(len(col_widths)):
                         if i in critical_columns:
-                            # Preserve more width for critical columns
-                            col_widths[i] = max(col_widths[i] * scale_factor * 1.2, minimum_widths[i] * 0.8)
+                            col_widths[i] = max(col_widths[i] * scale_factor * 1.2, minimum_widths.get(i, col_widths[i] * 0.8))
                         else:
                             col_widths[i] = col_widths[i] * scale_factor
             
-            # Debug: Print column information (remove in production)
             print(f"Total columns: {len(col_widths)}")
             print(f"Column widths: {[f'{w:.2f}' for w in col_widths]}")
             print(f"Total width: {sum(col_widths):.2f} inches")
             
-            # Create table with dynamic widths
+            # Create table
             data_table = Table(employee_data, colWidths=col_widths, repeatRows=1)
             
-            # Table styling with improved text handling
+            # Table styling - FIXED: updated column alignment indices
             table_style = [
                 # Header row styling
-                ('BACKGROUND', (0, 0), (-1, 0), colors.darkblue),
-                ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.white),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.black),
                 ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, 0), (-1, 0), 8),
                 ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
                 
-                # Data rows styling with improved spacing for multi-line content
+                # Data rows styling
+                ('BACKGROUND', (0, 1), (-1, -1), colors.white),
+                ('TEXTCOLOR', (0, 1), (-1, -1), colors.black),
                 ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),
                 ('FONTSIZE', (0, 1), (-1, -2), 7),
                 ('GRID', (0, 0), (-1, -1), 1, colors.black),
-                ('VALIGN', (0, 0), (-1, -1), 'TOP'),  # Changed to TOP for better multi-line alignment
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
                 ('LEFTPADDING', (0, 0), (-1, -1), 3),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 3),
-                ('TOPPADDING', (0, 1), (-1, -1), 4),    # Add top padding for better spacing
-                ('BOTTOMPADDING', (0, 1), (-1, -1), 4), # Add bottom padding for better spacing
+                ('TOPPADDING', (0, 1), (-1, -1), 4),
+                ('BOTTOMPADDING', (0, 1), (-1, -1), 4),
                 
-                # Text alignment for specific columns
-                ('ALIGN', (1, 1), (1, -2), 'CENTER'),   # Center align Emp ID
-                ('ALIGN', (2, 1), (4, -2), 'LEFT'),     # Left align Name, Department, Designation
-                ('ALIGN', (5, 1), (14, -2), 'CENTER'), # Center align numeric columns
-                ('ALIGN', (15, 1), (15, -2), 'CENTER'), # Center align Status
+                # Text alignment - FIXED indices
+                ('ALIGN', (1, 1), (1, -2), 'CENTER'),   # Emp ID
+                ('ALIGN', (2, 1), (3, -2), 'LEFT'),     # Name, Designation
+                ('ALIGN', (4, 1), (-1, -2), 'CENTER'),  # All numeric columns
                 
                 # Totals row styling
-                ('BACKGROUND', (0, -1), (-1, -1), colors.lightgrey),
+                ('BACKGROUND', (0, -1), (-1, -1), colors.white),
+                ('TEXTCOLOR', (0, -1), (-1, -1), colors.black),
                 ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, -1), (-1, -1), 8),
                 ('VALIGN', (0, -1), (-1, -1), 'MIDDLE'),
             ]
-            
-            # Add alternating row colors for better readability
-            for i in range(1, len(employee_data) - 1):  # Skip header and total rows
-                if i % 2 == 0:
-                    table_style.append(('BACKGROUND', (0, i), (-1, i), colors.lightblue))
-            
-            # Color code attendance percentage column
-            for i in range(1, len(employee_data) - 1):  # Skip header and total rows
-                try:
-                    attendance_val = float(employee_data[i][14].replace('%', ''))
-                    if attendance_val >= 95:
-                        color = colors.lightgreen
-                    elif attendance_val >= 85:
-                        color = colors.lightyellow
-                    elif attendance_val >= 75:
-                        color = colors.orange
-                    else:
-                        color = colors.lightcoral
-                    table_style.append(('BACKGROUND', (14, i), (14, i), color))
-                except (ValueError, IndexError):
-                    pass
             
             data_table.setStyle(TableStyle(table_style))
             story.append(data_table)
@@ -5246,22 +5335,29 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             story.append(summary_title)
             
             summary_data = [
-                ['Total Employees:', str(total_employees), 'Average Attendance:', f"{total_attendance_percentage:.1f}%"],
-                ['Total Present Days:', str(company_totals['present']), 'Total Absent Days:', str(company_totals['absent'])],
-                ['Total Working Hours:', f"{company_totals['total_hours']:.1f}", 'Total Overtime Hours:', f"{company_totals['overtime_hours']:.1f}"]
-            ]
-            
-            summary_table = Table(summary_data, colWidths=[1.5*inch, 1*inch, 1.5*inch, 1*inch])
+                    ['Total Employees:', str(total_employees), 'Average Attendance:', f"{total_attendance_percentage:.1f}%"],
+                    ['Total Present Days:', str(company_totals['present']), 'Total Absent Days:', str(company_totals['absent'])],
+                    ['Total Working Hours:', f"{company_totals['total_hours']:.1f}", 'Total Overtime Hours:', f"{company_totals['overtime_hours']:.1f}"]
+                ]
+
+            summary_table = Table(summary_data, colWidths=[2*inch, 1*inch, 2*inch, 1*inch])
+
             summary_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, -1), colors.white),
+                ('TEXTCOLOR', (0, 0), (-1, -1), colors.black),
                 ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
                 ('FONTSIZE', (0, 0), (-1, -1), 10),
-                ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),  # First column bold
-                ('FONTNAME', (2, 0), (2, -1), 'Helvetica-Bold'),  # Third column bold
-                ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
+                ('FONTNAME', (2, 0), (2, -1), 'Helvetica-Bold'),
+                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+                ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+                ('ALIGN', (3, 0), (3, -1), 'RIGHT'),
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('GRID', (0, 0), (-1, -1), 1, colors.black),
                 ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 6),
             ]))
-            
+
             story.append(summary_table)
             
             # Add footer note
@@ -5486,6 +5582,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     employee=employee,
                     date__range=[start_date, end_date]
                 ).order_by('date')
+
+                total_late_minutes = attendance_records.aggregate(
+                total_late=models.Sum('late_minutes')
+                )['total_late'] or 0
+                total_late_hours = round(total_late_minutes / 60, 2)
                 
                 # Get employee's work schedule for duty duration calculation
                 work_schedule = EmployeeWorkSchedule.objects.filter(
@@ -5628,6 +5729,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             'regular_hours': f"{regular_hours:.2f}",
                             'overtime_hours': f"{overtime_hours:.2f}",
                             'status': attendance_record.status,
+                            'late_hours':attendance_record.late_minutes or 0,
                             'is_weekend': is_weekend,
                             'is_holiday': is_holiday,
                             'is_non_working_day': is_weekend or is_holiday,
@@ -5658,6 +5760,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             'total_worked_hours': '0.00',
                             'regular_hours': '0.00',
                             'overtime_hours': '0.00',
+                            'late_hours':0,
                             'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
                             'is_weekend': is_weekend,
                             'is_holiday': is_holiday,
@@ -5726,6 +5829,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'total_worked_hours': f"{total_worked_hours:.2f}",
                         'total_regular_hours': f"{total_regular_hours:.2f}",
                         'total_overtime_hours': f"{total_overtime_hours:.2f}",
+                        'total_late_hours':f"{total_late_hours}",
                         'average_daily_hours': f"{total_worked_hours / working_days_count:.2f}" if working_days_count > 0 else "0.00"
                     },
                     'daily_attendance': daily_attendance_records
@@ -5881,6 +5985,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 employee=employee,
                 date__range=[start_date, end_date]
             ).order_by('date')
+
+            total_late_minutes = attendance_records.aggregate(
+            total_late=models.Sum('late_minutes')
+            )['total_late'] or 0
+
+            total_late_hours = total_late_minutes / 60  # Convert minutes to hours
+
+            late_days_count = attendance_records.filter(late_minutes__gt=0).count()
             
             # Initialize BiotimeService if strict_attendance is enabled
             biotime_service = None
@@ -6054,6 +6166,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'total_worked_hours': f"{daily_hours:.2f}",
                         'regular_hours': f"{regular_hours:.2f}",
                         'overtime_hours': f"{overtime_hours:.2f}",
+                        'late_hours': round((attendance_record.late_minutes or 0) / 60, 2),
                         'status': attendance_record.status,
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
@@ -6105,6 +6218,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'total_worked_hours': '0.00',
                         'regular_hours': '0.00',
                         'overtime_hours': '0.00',
+                        'late_hours': 0,
                         'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
@@ -6207,6 +6321,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'total_worked_hours': f"{total_worked_hours:.2f}",
                     'total_regular_hours': f"{total_regular_hours:.2f}",
                     'total_overtime_hours': f"{total_overtime_hours:.2f}",
+                    'total_late_hours':f"{total_late_hours}",
                     'average_daily_hours': f"{total_worked_hours / working_days_count:.2f}" if working_days_count > 0 else "0.00"
                 },
                 'period_breakdown': {
@@ -6391,7 +6506,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Company Information Section
             row = 1
-            ws_summary.merge_cells(f'A{row}:Q{row}')
+            ws_summary.merge_cells(f'A{row}:R{row}')
             cell = ws_summary[f'A{row}']
             cell.value = f"CUSTOM RANGE ATTENDANCE REPORT - {company.name.upper()}"
             cell.font = Font(bold=True, size=16)
@@ -6416,7 +6531,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             row += 2
             summary_headers = [
                 'SL no.', 'Employee ID', 'Employee Name', 'Department', 'Designation', 'Location',
-                'Working Days', 'Present', 'Absent', 'Late', 'Half Day', 'On Leave',
+                'Working Days', 'Present', 'Absent', 'Late', 'Late Hours', 'Half Day', 'On Leave',
                 'Total Hours', 'Regular Hours', 'Overtime', 'Attendance %', 'Status'
             ]
             
@@ -6429,30 +6544,13 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             row += 1
             
-            # === DETAILED SHEET HEADERS ===
-            detailed_headers = ['Employee ID', 'Employee Name', 'Date', 'Day', 'Clock In', 'Clock Out', 
-                               'Work Hours', 'Regular Hours', 'Overtime', 'Status', 'In Location', 
-                               'Out Location', 'In Method', 'Out Method', 'Notes']
-            
-            if strict_attendance:
-                detailed_headers.extend(['Total Punches', 'All Punch Times'])
-            
-            detailed_row = 1
-            for col, header in enumerate(detailed_headers, 1):
-                cell = ws_detailed.cell(row=detailed_row, column=col, value=header)
-                cell.font = header_font
-                cell.fill = header_fill
-                cell.alignment = center_alignment
-                cell.border = border
-            
-            detailed_row += 1
-            
-            # Process each employee
+            # Company totals initialization
             company_totals = {
                 'total_employees': 0,
                 'total_present': 0,
                 'total_absent': 0,
                 'total_late': 0,
+                'total_late_hours': 0,
                 'total_half_day': 0,
                 'total_on_leave': 0,
                 'total_worked_hours': 0,
@@ -6460,6 +6558,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 'total_overtime_hours': 0
             }
             
+            # Process each employee for summary
             for index, employee in enumerate(employee_queryset, start=1):
                 company_totals['total_employees'] += 1
                 
@@ -6469,25 +6568,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     date__range=[start_date, end_date]
                 ).order_by('date')
                 
-                # Get work schedule
-                work_schedule = EmployeeWorkSchedule.objects.filter(
-                    employee=employee,
-                    is_current=True,
-                    effective_from__lte=end_date,
-                    effective_to__gte=start_date
-                ).first()
-                
-                duty_duration_hours = 0
-                if work_schedule and work_schedule.workshift:
-                    shift = work_schedule.workshift
-                    shift_start = datetime.combine(date.today(), shift.start_time)
-                    shift_end = datetime.combine(date.today(), shift.end_time)
-                    
-                    if shift.is_night_shift and shift.end_time <= shift.start_time:
-                        shift_end = shift_end + timedelta(days=1)
-                    
-                    duty_duration_seconds = (shift_end - shift_start).total_seconds()
-                    duty_duration_hours = duty_duration_seconds / 3600
+                # Calculate late hours
+                total_late_minutes = attendance_records.aggregate(
+                    total_late=models.Sum('late_minutes')
+                )['total_late'] or 0
+                total_late_hours = total_late_minutes / 60
                 
                 # Calculate statistics
                 present_days = attendance_records.filter(Q(status='present')|Q(status='exchanged leave')).count()
@@ -6516,15 +6601,16 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 company_totals['total_present'] += present_days
                 company_totals['total_absent'] += absent_days
                 company_totals['total_late'] += late_days
+                company_totals['total_late_hours'] += total_late_hours
                 company_totals['total_half_day'] += half_days
                 company_totals['total_on_leave'] += on_leave_days
                 company_totals['total_worked_hours'] += total_worked_hours
                 company_totals['total_regular_hours'] += total_regular_hours
                 company_totals['total_overtime_hours'] += total_overtime_hours
                 
-                # Add summary row
+                # Create row data
                 summary_data = [
-                    index,
+                    index,  # SL no.
                     employee.employee_id,
                     employee.employee_full_name(),
                     employee.employee_department.name if employee.employee_department else 'N/A',
@@ -6534,34 +6620,89 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     present_days,
                     absent_days,
                     late_days,
+                    f"{total_late_hours:.1f}",  # Late Hours
                     half_days,
                     on_leave_days,
-                    f"{total_worked_hours:.2f}",
-                    f"{total_regular_hours:.2f}",
-                    f"{total_overtime_hours:.2f}",
+                    f"{total_worked_hours:.1f}",
+                    f"{total_regular_hours:.1f}",
+                    f"{total_overtime_hours:.1f}",
                     f"{attendance_percentage:.1f}%",
                     status
                 ]
                 
+                # Write data to Excel
                 for col, value in enumerate(summary_data, 1):
                     cell = ws_summary.cell(row=row, column=col, value=value)
                     cell.border = border
                     cell.alignment = center_alignment
                     
-                    # Color coding based on attendance percentage
-                    if col == 16:  # Attendance percentage column
+                    # Color code attendance percentage
+                    if col == 17:  # Attendance % column
                         if attendance_percentage >= 95:
                             cell.fill = PatternFill(start_color="90EE90", end_color="90EE90", fill_type="solid")
                         elif attendance_percentage >= 85:
-                            cell.fill = PatternFill(start_color="FFFFE0", end_color="FFFFE0", fill_type="solid")
+                            cell.fill = PatternFill(start_color="FFFF99", end_color="FFFF99", fill_type="solid")
                         elif attendance_percentage >= 75:
                             cell.fill = PatternFill(start_color="FFA500", end_color="FFA500", fill_type="solid")
                         else:
                             cell.fill = PatternFill(start_color="FFB6C1", end_color="FFB6C1", fill_type="solid")
                 
                 row += 1
+            
+            # Add company total row
+            company_attendance_percentage = (company_totals['total_present'] / 
+                                            (company_totals['total_employees'] * working_days_count) * 100) \
+                                            if working_days_count > 0 and company_totals['total_employees'] > 0 else 0
+            
+            total_data = [
+                '', 'TOTAL', f"{company_totals['total_employees']} Employees", '', '', '',
+                working_days_count * company_totals['total_employees'],
+                company_totals['total_present'],
+                company_totals['total_absent'],
+                company_totals['total_late'],
+                f"{company_totals['total_late_hours']:.1f}",  # Total Late Hours
+                company_totals['total_half_day'],
+                company_totals['total_on_leave'],
+                f"{company_totals['total_worked_hours']:.1f}",
+                f"{company_totals['total_regular_hours']:.1f}",
+                f"{company_totals['total_overtime_hours']:.1f}",
+                f"{company_attendance_percentage:.1f}%",
+                ''
+            ]
+            
+            for col, value in enumerate(total_data, 1):
+                cell = ws_summary.cell(row=row, column=col, value=value)
+                cell.font = Font(bold=True)
+                cell.border = border
+                cell.alignment = center_alignment
+                cell.fill = PatternFill(start_color="D3D3D3", end_color="D3D3D3", fill_type="solid")
+            
+            # === DETAILED SHEET ===
+            # Detailed headers
+            detailed_headers = [
+                'Employee ID', 'Employee Name', 'Date', 'Day', 'Check In', 'Check Out',
+                'Work Hours', 'Regular Hours', 'Overtime', 'Late Hours', 'Status', 'Notes',
+                'Check In Location', 'Check Out Location', 'Is Weekend', 'Is Holiday'
+            ]
+            
+            # Write headers to detailed sheet
+            for col, header in enumerate(detailed_headers, 1):
+                cell = ws_detailed.cell(row=1, column=col, value=header)
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.alignment = center_alignment
+                cell.border = border
+            
+            detail_row = 2
+            
+            # Process detailed records for each employee
+            for employee in employee_queryset:
+                # Get attendance records for this employee
+                attendance_records = AttendanceRecord.objects.filter(
+                    employee=employee,
+                    date__range=[start_date, end_date]
+                ).order_by('date')
                 
-                # Add detailed daily records for this employee
                 current_date = start_date
                 while current_date <= end_date:
                     attendance_record = attendance_records.filter(date=current_date).first()
@@ -6581,33 +6722,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         worked_hours = attendance_record.workhours or 0
                         overtime_hours = attendance_record.overtime_hours or 0
                         regular_hours = max(0, worked_hours - overtime_hours)
-                        
-                        # Get punch data if strict_attendance
-                        all_punches = []
-                        if strict_attendance and biotime_service:
-                            try:
-                                date_str = current_date.strftime('%Y-%m-%d')
-                                biotime_records = biotime_service.fetch_all_records(date_str)
-                                
-                                emp_code = employee.employee_id
-                                if company.employee_id_prefix:
-                                    prefix = company.employee_id_prefix
-                                    if emp_code.startswith(prefix):
-                                        emp_code = emp_code[len(prefix):]
-                                
-                                employee_punches = [
-                                    record for record in biotime_records 
-                                    if record.get('emp_code') == emp_code
-                                ]
-                                
-                                sorted_punches = sorted(employee_punches, key=lambda x: x['punch_time'])
-                                
-                                for punch in sorted_punches:
-                                    punch_datetime = datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
-                                    all_punches.append(f"{punch_datetime.strftime('%H:%M:%S')} ({punch.get('area_alias', 'Unknown')})")
-                                    
-                            except Exception as e:
-                                pass
+                        late_hours = (attendance_record.late_minutes or 0) / 60
                         
                         detailed_data = [
                             employee.employee_id,
@@ -6619,22 +6734,17 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             f"{worked_hours:.2f}",
                             f"{regular_hours:.2f}",
                             f"{overtime_hours:.2f}",
-                            attendance_record.status.upper(),
+                            f"{late_hours:.2f}",
+                            attendance_record.status,
+                            attendance_record.notes or '',
                             attendance_record.check_in_location or 'N/A',
                             attendance_record.check_out_location or 'N/A',
-                            attendance_record.check_in_method or 'N/A',
-                            attendance_record.check_out_method or 'N/A',
-                            attendance_record.notes or ''
+                            'Yes' if is_weekend else 'No',
+                            'Yes' if is_holiday else 'No'
                         ]
-                        
-                        if strict_attendance:
-                            detailed_data.extend([
-                                len(all_punches),
-                                ' | '.join(all_punches) if all_punches else 'No punches'
-                            ])
                     else:
                         # No attendance record
-                        status = 'HOLIDAY' if is_holiday else ('WEEKEND' if is_weekend else 'NO RECORD')
+                        status = 'Holiday' if is_holiday else ('Weekend' if is_weekend else 'No Record')
                         detailed_data = [
                             employee.employee_id,
                             employee.employee_full_name(),
@@ -6645,62 +6755,24 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             '0.00',
                             '0.00',
                             '0.00',
+                            '0.00',
+                            status,
                             status,
                             'N/A',
                             'N/A',
-                            'N/A',
-                            'N/A',
-                            status
+                            'Yes' if is_weekend else 'No',
+                            'Yes' if is_holiday else 'No'
                         ]
-                        
-                        if strict_attendance:
-                            detailed_data.extend([0, 'No attendance record'])
                     
-                    # Add detailed row
+                    # Write to detailed sheet
                     for col, value in enumerate(detailed_data, 1):
-                        cell = ws_detailed.cell(row=detailed_row, column=col, value=value)
+                        cell = ws_detailed.cell(row=detail_row, column=col, value=value)
                         cell.border = border
-                        cell.alignment = center_alignment
-                        
-                        # Color coding based on status
-                        if col == 10:  # Status column
-                            if attendance_record and (attendance_record.status == 'present' or attendance_record.status == 'exchanged leave'):
-                                cell.fill = PatternFill(start_color="90EE90", end_color="90EE90", fill_type="solid")
-                            elif attendance_record and attendance_record.status == 'absent':
-                                cell.fill = PatternFill(start_color="FFB6C1", end_color="FFB6C1", fill_type="solid")
-                            elif attendance_record and attendance_record.status == 'late':
-                                cell.fill = PatternFill(start_color="FFF8DC", end_color="FFF8DC", fill_type="solid")
-                            elif is_holiday:
-                                cell.fill = PatternFill(start_color="FFE4E1", end_color="FFE4E1", fill_type="solid")
-                            elif is_weekend:
-                                cell.fill = PatternFill(start_color="E6E6FA", end_color="E6E6FA", fill_type="solid")
+                        if col in [3, 4, 5, 6]:  # Date, Check In, Check Out, Work Hours columns
+                            cell.alignment = center_alignment
                     
-                    detailed_row += 1
+                    detail_row += 1
                     current_date += timedelta(days=1)
-            
-            # Add company totals row in summary
-            row += 1
-            total_data = [
-                '', 'COMPANY TOTAL', f"{company_totals['total_employees']} Employees", '', '', '',
-                working_days_count * company_totals['total_employees'],
-                company_totals['total_present'],
-                company_totals['total_absent'],
-                company_totals['total_late'],
-                company_totals['total_half_day'],
-                company_totals['total_on_leave'],
-                f"{company_totals['total_worked_hours']:.2f}",
-                f"{company_totals['total_regular_hours']:.2f}",
-                f"{company_totals['total_overtime_hours']:.2f}",
-                f"{(company_totals['total_present'] / (company_totals['total_employees'] * working_days_count) * 100) if working_days_count > 0 and company_totals['total_employees'] > 0 else 0:.1f}%",
-                ''
-            ]
-            
-            for col, value in enumerate(total_data, 1):
-                cell = ws_summary.cell(row=row, column=col, value=value)
-                cell.font = Font(bold=True)
-                cell.border = border
-                cell.alignment = center_alignment
-                cell.fill = PatternFill(start_color="D3D3D3", end_color="D3D3D3", fill_type="solid")
             
             # Auto-adjust column widths for both sheets
             for sheet in [ws_summary, ws_detailed]:
@@ -6746,7 +6818,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'department_id': department_id,
                     'start_date': start_date_str,
                     'end_date': end_date_str,
-                    'total_employees': company_totals['total_employees'],
                     'strict_attendance': strict_attendance,
                     'file_name': filename
                 }
@@ -6935,28 +7006,27 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             elements.append(Spacer(1, 15))
             
             # === SUMMARY TABLE ===
-            # Summary headers with optimized widths
+            # Updated summary headers (removed Department and Regular)
             summary_headers = [
-                'SL', 'Emp ID', 'Employee Name', 'Department', 'Designation', 
-                'Work Days', 'Present', 'Absent', 'Late', 'Half Day', 'On Leave',
-                'Total Hrs', 'Regular', 'Overtime', 'Attend %', 'Status'
+                'SL', 'Emp ID', 'Employee Name', 'Designation', 
+                'Work Days', 'Present', 'Absent', 'Late','Late Hrs', 'Half Day', 'On Leave',
+                'Total Hrs', 'Overtime', 'Attend %', 'Status'
             ]
             
-            # Optimized column widths to prevent overlap (total width ~10.5 inches for landscape A4)
+            # Adjusted column widths (removed Department and Regular columns)
             summary_col_widths = [
                 0.3*inch,   # SL
                 0.6*inch,   # Emp ID
-                1.4*inch,   # Employee Name
-                1.4*inch,   # Department
-                1.4*inch,   # Designation
+                1.8*inch,   # Employee Name (increased width)
+                1.6*inch,   # Designation (increased width)
                 0.5*inch,   # Work Days
                 0.5*inch,   # Present
                 0.5*inch,   # Absent
                 0.4*inch,   # Late
+                0.5*inch,   # Late Hrs
                 0.5*inch,   # Half Day
                 0.5*inch,   # On Leave
                 0.6*inch,   # Total Hrs
-                0.5*inch,   # Regular
                 0.6*inch,   # Overtime
                 0.5*inch,   # Attend %
                 0.6*inch    # Status
@@ -6964,7 +7034,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             summary_data = [summary_headers]
             
-            # Company totals initialization
+            # Company totals initialization (removed regular hours)
             company_totals = {
                 'total_employees': 0,
                 'total_present': 0,
@@ -6973,7 +7043,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 'total_half_day': 0,
                 'total_on_leave': 0,
                 'total_worked_hours': 0,
-                'total_regular_hours': 0,
                 'total_overtime_hours': 0
             }
             
@@ -6986,6 +7055,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     employee=employee,
                     date__range=[start_date, end_date]
                 ).order_by('date')
+                total_late_minutes = attendance_records.aggregate(
+                    total_late=models.Sum('late_minutes')
+                )['total_late'] or 0
+                total_late_hours = total_late_minutes / 60
                 
                 # Calculate statistics
                 present_days = attendance_records.filter(Q(status='present')|Q(status='exchanged leave')).count()
@@ -6996,7 +7069,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 
                 total_worked_hours = sum(record.workhours or 0 for record in attendance_records)
                 total_overtime_hours = sum(record.overtime_hours or 0 for record in attendance_records)
-                total_regular_hours = total_worked_hours - total_overtime_hours
                 
                 attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
                 
@@ -7010,43 +7082,38 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 else:
                     status = "Poor"
                 
-                # Add to company totals
+                # Add to company totals (removed regular hours)
                 company_totals['total_present'] += present_days
                 company_totals['total_absent'] += absent_days
                 company_totals['total_late'] += late_days
                 company_totals['total_half_day'] += half_days
                 company_totals['total_on_leave'] += on_leave_days
                 company_totals['total_worked_hours'] += total_worked_hours
-                company_totals['total_regular_hours'] += total_regular_hours
                 company_totals['total_overtime_hours'] += total_overtime_hours
                 
                 # Truncate long names to fit columns
                 emp_name = employee.employee_full_name()
-                if len(emp_name) > 50:
-                    emp_name = emp_name[:45] + "..."
-                
-                dept_name = employee.employee_department.name if employee.employee_department else 'N/A'
-                if len(dept_name) > 50:
-                    dept_name = dept_name[:45] + "..."
+                if len(emp_name) > 60:
+                    emp_name = emp_name[:55] + "..."
                     
                 desig_name = employee.employee_designation.title if employee.employee_designation else 'N/A'
-                if len(desig_name) > 50:
-                    desig_name = desig_name[:45] + "..."
+                if len(desig_name) > 55:
+                    desig_name = desig_name[:50] + "..."
                 
+                # Updated summary row (removed dept_name and total_regular_hours)
                 summary_row = [
                     str(index),
                     employee.employee_id,
                     emp_name,
-                    dept_name,
                     desig_name,
                     str(working_days_count),
                     str(present_days),
                     str(absent_days),
                     str(late_days),
+                    f"{total_late_hours:.1f}",  
                     str(half_days),
                     str(on_leave_days),
                     f"{total_worked_hours:.1f}",
-                    f"{total_regular_hours:.1f}",
                     f"{total_overtime_hours:.1f}",
                     f"{attendance_percentage:.1f}%",
                     status
@@ -7054,21 +7121,21 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 
                 summary_data.append(summary_row)
             
-            # Add company total row
+            # Add company total row (removed regular hours)
             company_attendance_percentage = (company_totals['total_present'] / 
                                         (company_totals['total_employees'] * working_days_count) * 100) \
                                         if working_days_count > 0 and company_totals['total_employees'] > 0 else 0
             
             total_row = [
-                '', 'TOTAL', f"{company_totals['total_employees']} Emps", '', '',
+                '', 'TOTAL', f"{company_totals['total_employees']} Emps", '',
                 str(working_days_count * company_totals['total_employees']),
                 str(company_totals['total_present']),
                 str(company_totals['total_absent']),
                 str(company_totals['total_late']),
+                '',  # Late Hrs - empty for total row
                 str(company_totals['total_half_day']),
                 str(company_totals['total_on_leave']),
                 f"{company_totals['total_worked_hours']:.1f}",
-                f"{company_totals['total_regular_hours']:.1f}",
                 f"{company_totals['total_overtime_hours']:.1f}",
                 f"{company_attendance_percentage:.1f}%",
                 ''
@@ -7076,8 +7143,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             summary_data.append(total_row)
             
-            # Create summary table
-            summary_table = Table(summary_data, colWidths=summary_col_widths)
+            # Create summary table with repeating headers
+            summary_table = Table(summary_data, colWidths=summary_col_widths, repeatRows=1)
             
             # Summary table style
             summary_table.setStyle(TableStyle([
@@ -7103,10 +7170,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ('ROWBACKGROUNDS', (0, 1), (-1, -2), [colors.white, colors.lightblue]),
             ]))
             
-            # Add color coding for attendance percentages
+            # Add color coding for attendance percentages (updated column index from 14 to 13)
             for i in range(1, len(summary_data) - 1):  # Skip header and total rows
                 try:
-                    attendance_val = float(summary_data[i][14].replace('%', ''))
+                    attendance_val = float(summary_data[i][13].replace('%', ''))  # Changed from index 14 to 13
                     if attendance_val >= 95:
                         bg_color = colors.lightgreen
                     elif attendance_val >= 85:
@@ -7116,7 +7183,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     else:
                         bg_color = colors.lightpink
                     summary_table.setStyle(TableStyle([
-                        ('BACKGROUND', (14, i), (14, i), bg_color)
+                        ('BACKGROUND', (13, i), (13, i), bg_color)  # Changed from index 14 to 13
                     ]))
                 except (ValueError, IndexError):
                     pass
@@ -7126,156 +7193,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Add page break for detailed section if needed
             if len(employee_queryset) > 0:
                 elements.append(PageBreak())
-            
-            # === DETAILED DAILY RECORDS SECTION ===
-            elements.append(Paragraph("<b>DETAILED DAILY RECORDS</b>", title_style))
-            elements.append(Spacer(1, 10))
-            
-            # Detailed headers with optimized widths
-            detailed_headers = [
-                'Emp ID', 'Name', 'Date', 'Day', 'Check In', 'Check Out', 
-                'Work Hrs', 'Regular', 'Overtime', 'Status', 'Notes'
-            ]
-            
-            # Optimized detailed column widths
-            detailed_col_widths = [
-                0.6*inch,   # Emp ID
-                1.2*inch,   # Name
-                0.7*inch,   # Date
-                0.6*inch,   # Day
-                0.6*inch,   # Check In
-                0.6*inch,   # Check Out
-                0.6*inch,   # Work Hrs
-                0.6*inch,   # Regular
-                0.6*inch,   # Overtime
-                0.7*inch,   # Status
-                1.5*inch    # Notes
-            ]
-            
-            # Process detailed records (limit to prevent PDF from being too large)
-            max_detail_records = 500  # Limit detailed records
-            detail_count = 0
-            
-            for employee in employee_queryset[:10]:  # Limit to first 10 employees for PDF
-                if detail_count >= max_detail_records:
-                    break
-                    
-                # Employee header
-                employee_header = f"Employee: {employee.employee_id} - {employee.employee_full_name()}"
-                elements.append(Paragraph(f"<b>{employee_header}</b>", styles['Normal']))
-                elements.append(Spacer(1, 5))
-                
-                detailed_data = [detailed_headers]
-                
-                # Get attendance records for this employee
-                attendance_records = AttendanceRecord.objects.filter(
-                    employee=employee,
-                    date__range=[start_date, end_date]
-                ).order_by('date')
-                
-                current_date = start_date
-                while current_date <= end_date and detail_count < max_detail_records:
-                    attendance_record = attendance_records.filter(date=current_date).first()
-                    weekday = current_date.strftime('%a')
-                    
-                    # Check weekend/holiday status
-                    is_weekend = False
-                    company_weekend_days = list(self.get_company_non_working_days(company))
-                    for days in company_weekend_days:
-                        if current_date.weekday() == self.get_week_day_number(days):
-                            is_weekend = True
-                            break
-                    
-                    is_holiday = Holiday.is_date_off(company, current_date)
-                    
-                    # Truncate name for detail table
-                    emp_name = employee.employee_full_name()
-                    if len(emp_name) > 15:
-                        emp_name = emp_name[:12] + "..."
-                    
-                    if attendance_record:
-                        worked_hours = attendance_record.workhours or 0
-                        overtime_hours = attendance_record.overtime_hours or 0
-                        regular_hours = max(0, worked_hours - overtime_hours)
-                        
-                        notes = attendance_record.notes or ''
-                        if len(notes) > 30:
-                            notes = notes[:27] + "..."
-                        
-                        detailed_row = [
-                            employee.employee_id,
-                            emp_name,
-                            current_date.strftime('%m-%d'),
-                            weekday,
-                            attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M') if attendance_record.check_in_time else '--:--',
-                            attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M') if attendance_record.check_out_time else '--:--',
-                            f"{worked_hours:.1f}",
-                            f"{regular_hours:.1f}",
-                            f"{overtime_hours:.1f}",
-                            attendance_record.status.upper()[:8],
-                            notes
-                        ]
-                    else:
-                        # No attendance record
-                        status = 'HOLIDAY' if is_holiday else ('WEEKEND' if is_weekend else 'NO RECORD')
-                        detailed_row = [
-                            employee.employee_id,
-                            emp_name,
-                            current_date.strftime('%m-%d'),
-                            weekday,
-                            '--:--',
-                            '--:--',
-                            '0.0',
-                            '0.0',
-                            '0.0',
-                            status[:8],
-                            status
-                        ]
-                    
-                    detailed_data.append(detailed_row)
-                    detail_count += 1
-                    current_date += timedelta(days=1)
-                
-                # Create detailed table for this employee
-                detailed_table = Table(detailed_data, colWidths=detailed_col_widths)
-                detailed_table.setStyle(TableStyle([
-                    # Header row
-                    ('BACKGROUND', (0, 0), (-1, 0), colors.darkblue),
-                    ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 0), (-1, 0), 6),
-                    
-                    # Data rows
-                    ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-                    ('FONTSIZE', (0, 1), (-1, -1), 5),
-                    ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
-                    ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.lightblue]),
-                ]))
-                
-                elements.append(KeepTogether(detailed_table))
-                elements.append(Spacer(1, 10))
-            
-            # Add status legend
-            elements.append(Spacer(1, 15))
-            legend_title = Paragraph("<b>STATUS LEGEND:</b>", styles['Normal'])
-            elements.append(legend_title)
-            
-            legend_data = [
-                ['PRESENT - Present', 'ABSENT - Absent', 'LATE - Late arrival'],
-                ['HALF DAY - Half day', 'ON LEAVE - On leave', 'HOLIDAY - Company holiday'],
-                ['WEEKEND - Weekend', 'NO RECORD - No attendance record', '']
-            ]
-            
-            legend_table = Table(legend_data, colWidths=[2.5*inch, 2.5*inch, 2.5*inch])
-            legend_table.setStyle(TableStyle([
-                ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
-                ('FONTSIZE', (0, 0), (-1, -1), 7),
-                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-            ]))
-            
-            elements.append(legend_table)
-            
             # Build PDF
             doc.build(elements)
             
@@ -7316,16 +7233,16 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        
+            
 
-    @action(detail=False, methods=['GET'], url_path='employee-custom-range-excel')
-    def employee_custom_range_excel_report(self, request):
-        """Generate Excel report for a single employee's custom date range attendance."""
+    @action(detail=False, methods=['GET'], url_path='employee-custom-range-pdf')
+    def employee_custom_range_pdf(self, request):
+        """Generate PDF report for custom date range attendance for a single employee."""
         try:
-            # Get parameters
+            # Get query parameters (same as the existing report method)
             employee_id = request.query_params.get('employee_id')
-            start_date_str = request.query_params.get('start_date')  # Format: YYYY-MM-DD
-            end_date_str = request.query_params.get('end_date')      # Format: YYYY-MM-DD
+            start_date_str = request.query_params.get('start_date')
+            end_date_str = request.query_params.get('end_date')
             company_id = request.query_params.get('company_id')
             
             # Validate required parameters
@@ -7352,15 +7269,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            # Limit date range for Excel processing
-            date_diff = (end_date - start_date).days
-            if date_diff > 365:
+            # Limit date range
+            if (end_date - start_date).days > 365:
                 return Response(
-                    {"detail": "Date range cannot exceed 365 days for Excel reports."},
+                    {"detail": "Date range cannot exceed 365 days."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            # Verify company exists
+            # Get company
             try:
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
@@ -7369,7 +7285,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Get employee with related data
+            # Get employee
             try:
                 employee = EmployeeBasicInformation.objects.select_related(
                     'employee_department',
@@ -7389,312 +7305,199 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            strict_attendance = attendance_settings.strict_attendance
-            
             # Get attendance records
             attendance_records = AttendanceRecord.objects.filter(
                 employee=employee,
                 date__range=[start_date, end_date]
             ).order_by('date')
             
-            # Initialize BiotimeService if strict_attendance is enabled
-            biotime_service = None
-            if strict_attendance:
-                try:
-                    biotime_service = BiotimeService(company.id)
-                    if not biotime_service.authenticate():
-                        strict_attendance = False
-                        biotime_service = None
-                except Exception as e:
-                    strict_attendance = False
-                    biotime_service = None
-            
-            # Get work schedule
-            work_schedule = EmployeeWorkSchedule.objects.filter(
-                employee=employee,
-                is_current=True,
-                effective_from__lte=end_date,
-                effective_to__gte=start_date
-            ).first()
-            
-            duty_duration_hours = 0
-            if work_schedule and work_schedule.workshift:
-                shift = work_schedule.workshift
-                shift_start = datetime.combine(date.today(), shift.start_time)
-                shift_end = datetime.combine(date.today(), shift.end_time)
-                
-                if shift.is_night_shift and shift.end_time <= shift.start_time:
-                    shift_end = shift_end + timedelta(days=1)
-                
-                duty_duration_seconds = (shift_end - shift_start).total_seconds()
-                duty_duration_hours = duty_duration_seconds / 3600
-            
-            # Calculate working days
-            working_days_count = 0
-            current_date = start_date
-            while current_date <= end_date:
-                is_weekend = False
-                company_weekend_days = list(self.get_company_non_working_days(company))
-                for days in company_weekend_days:
-                    if current_date.weekday() == self.get_week_day_number(days):
-                        is_weekend = True
-                        break
-                
-                is_holiday = Holiday.is_date_off(company, current_date)
-                if not (is_weekend or is_holiday):
-                    working_days_count += 1
-                
-                current_date += timedelta(days=1)
-            
-            # Calculate statistics
+            # Calculate summary data
             total_days = (end_date - start_date).days + 1
-            present_days = attendance_records.filter(Q(status='present')|Q(status='exchanged leave')).count()
+            present_days = attendance_records.filter(status='present').count()
             absent_days = attendance_records.filter(status='absent').count()
             late_days = attendance_records.filter(status='late').count()
-            half_days = attendance_records.filter(status='half day').count()
-            on_leave_days = attendance_records.filter(status='on leave').count()
+            total_worked_hours = sum([record.workhours or 0 for record in attendance_records])
+            total_late_minutes = sum([record.late_minutes or 0 for record in attendance_records])
+            total_late_hours = round(total_late_minutes / 60, 2)
             
-            total_worked_hours = sum(record.workhours or 0 for record in attendance_records)
-            total_overtime_hours = sum(record.overtime_hours or 0 for record in attendance_records)
-            total_regular_hours = total_worked_hours - total_overtime_hours
-            
-            attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
-            
-            # Create Excel workbook
-            wb = Workbook()
-            ws = wb.active
-            ws.title = f"{employee.employee_first_name} Attendance"
-            
-            # Define styles
-            header_font = Font(bold=True, color="FFFFFF")
-            header_fill = PatternFill(start_color="366092", end_color="366092", fill_type="solid")
-            info_font = Font(bold=True)
-            center_alignment = Alignment(horizontal="center", vertical="center")
-            border = Border(
-                left=Side(style='thin'),
-                right=Side(style='thin'),
-                top=Side(style='thin'),
-                bottom=Side(style='thin')
+            # Generate PDF
+            buffer = BytesIO()
+            doc = SimpleDocTemplate(
+                buffer,
+                pagesize=A4,
+                rightMargin=40,
+                leftMargin=40,
+                topMargin=60,
+                bottomMargin=40
             )
             
-            # Employee Information Section
-            row = 1
-            max_cols = 17 if strict_attendance else 15
-            ws.merge_cells(f'A{row}:{get_column_letter(max_cols)}{row}')
-            cell = ws[f'A{row}']
-            cell.value = f"CUSTOM RANGE ATTENDANCE REPORT - {company.name.upper()}"
-            cell.font = Font(bold=True, size=16)
-            cell.alignment = center_alignment
+            elements = []
+            styles = getSampleStyleSheet()
             
-            row += 2
-            # Employee details
-            employee_info = [
-                ['Employee ID:', employee.employee_id, 'Period:', f"{start_date.strftime('%Y-%m-%d')} to {end_date.strftime('%Y-%m-%d')}"],
-                ['Employee Name:', employee.employee_full_name(), 'Total Days:', total_days],
-                ['Department:', employee.employee_department.name if employee.employee_department else 'N/A', 'Working Days:', working_days_count],
-                ['Designation:', employee.employee_designation.title if employee.employee_designation else 'N/A', 'Duty Hours/Day:', f"{duty_duration_hours:.2f}"]
+            # Title
+            title_style = ParagraphStyle(
+                'CustomTitle',
+                parent=styles['Heading1'],
+                fontSize=16,
+                spaceAfter=20,
+                alignment=1
+            )
+            title = Paragraph("Employee Attendance Report", title_style)
+            elements.append(title)
+            elements.append(Spacer(1, 20))
+            
+            # Employee Information
+            emp_info_data = [
+                ['Employee ID:', employee.employee_id],
+                ['Name:', employee.employee_full_name()],
+                ['Department:', employee.employee_department.name if employee.employee_department else 'N/A'],
+                ['Company:', company.name],
+                ['Report Period:', f"{start_date_str} to {end_date_str}"]
             ]
             
-            for info_row in employee_info:
-                for col, value in enumerate(info_row, 1):
-                    cell = ws.cell(row=row, column=col, value=value)
-                    if col % 2 == 1:  # Labels
-                        cell.font = info_font
-                row += 1
+            emp_table = Table(emp_info_data, colWidths=[2*inch, 3*inch])
+            emp_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (0, -1), colors.lightgrey),
+                ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+                ('FONTSIZE', (0, 0), (-1, -1), 10),
+                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ]))
             
-            # Summary Section
-            row += 1
-            ws.merge_cells(f'A{row}:{get_column_letter(max_cols)}{row}')
-            cell = ws[f'A{row}']
-            cell.value = "ATTENDANCE SUMMARY"
-            cell.font = Font(bold=True, size=14)
-            cell.alignment = center_alignment
+            elements.append(emp_table)
+            elements.append(Spacer(1, 20))
             
-            row += 1
+            # Summary Information
             summary_data = [
-                ['Present Days:', present_days, 'Total Worked Hours:', f"{total_worked_hours:.2f}"],
-                ['Absent Days:', absent_days, 'Regular Hours:', f"{total_regular_hours:.2f}"],
-                ['Late Days:', late_days, 'Overtime Hours:', f"{total_overtime_hours:.2f}"],
-                ['Half Days:', half_days, 'Attendance %:', f"{attendance_percentage:.1f}%"],
-                ['Leave Days:', on_leave_days, 'Average Daily Hours:', f"{total_worked_hours / working_days_count:.2f}" if working_days_count > 0 else "0.00"]
+                ['Total Days:', str(total_days)],
+                ['Present Days:', str(present_days)],
+                ['Absent Days:', str(absent_days)],
+                ['Late Days:', str(late_days)],
+                ['Total Worked Hours:', f"{total_worked_hours:.2f}"],
+                ['Total Late Minutes:', str(total_late_minutes)],
+                ['Total Late Hours:', f"{total_late_hours:.2f}"]
             ]
             
-            for summary_row in summary_data:
-                for col, value in enumerate(summary_row, 1):
-                    cell = ws.cell(row=row, column=col, value=value)
-                    if col % 2 == 1:  # Labels
-                        cell.font = info_font
-                row += 1
+            summary_table = Table(summary_data, colWidths=[2*inch, 1.5*inch])
+            summary_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (0, -1), colors.lightblue),
+                ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+                ('FONTSIZE', (0, 0), (-1, -1), 10),
+                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ]))
+            
+            elements.append(summary_table)
+            elements.append(Spacer(1, 20))
             
             # Daily Attendance Table
-            row += 2
-            headers = ['SL no.', 'Date', 'Day', 'Clock In', 'Clock Out', 'Work Hours', 'Regular Hours', 
-                      'Overtime', 'Status', 'In Location', 'Out Location', 'In Method', 'Out Method', 'Notes']
+            attendance_data = [['Date', 'Day', 'Check In', 'Check Out', 'Hours', 'Late Hrs', 'Status']]
             
-            if strict_attendance:
-                headers.extend(['Total Punches', 'All Punch Times'])
-            
-            for col, header in enumerate(headers, 1):
-                cell = ws.cell(row=row, column=col, value=header)
-                cell.font = header_font
-                cell.fill = header_fill
-                cell.alignment = center_alignment
-                cell.border = border
-            
-            row += 1
-            
-            # Add daily records
-            sl_no = 1
             current_date = start_date
             while current_date <= end_date:
+                # Find attendance record for this date
                 attendance_record = attendance_records.filter(date=current_date).first()
                 weekday = current_date.strftime('%A')
                 
-                # Check weekend/holiday status
-                is_weekend = False
-                company_weekend_days = list(self.get_company_non_working_days(company))
-                for days in company_weekend_days:
-                    if current_date.weekday() == self.get_week_day_number(days):
-                        is_weekend = True
-                        break
-                
-                is_holiday = Holiday.is_date_off(company, current_date)
-                
                 if attendance_record:
-                    worked_hours = attendance_record.workhours or 0
-                    overtime_hours = attendance_record.overtime_hours or 0
-                    regular_hours = max(0, worked_hours - overtime_hours)
+                    check_in = attendance_record.check_in_time.astimezone(
+                        pytz.timezone(attendance_settings.time_zone)
+                    ).strftime('%H:%M') if attendance_record.check_in_time else '--:--'
                     
-                    # Get punch data if strict_attendance
-                    all_punches = []
-                    if strict_attendance and biotime_service:
-                        try:
-                            date_str = current_date.strftime('%Y-%m-%d')
-                            biotime_records = biotime_service.fetch_all_records(date_str)
-                            
-                            emp_code = employee_id
-                            if company.employee_id_prefix:
-                                prefix = company.employee_id_prefix
-                                if emp_code.startswith(prefix):
-                                    emp_code = emp_code[len(prefix):]
-                            
-                            employee_punches = [
-                                record for record in biotime_records 
-                                if record.get('emp_code') == emp_code
-                            ]
-                            
-                            sorted_punches = sorted(employee_punches, key=lambda x: x['punch_time'])
-                            
-                            for punch in sorted_punches:
-                                punch_datetime = datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
-                                all_punches.append(f"{punch_datetime.strftime('%H:%M:%S')} ({punch.get('area_alias', 'Unknown')})")
-                                
-                        except Exception as e:
-                            pass
+                    check_out = attendance_record.check_out_time.astimezone(
+                        pytz.timezone(attendance_settings.time_zone)
+                    ).strftime('%H:%M') if attendance_record.check_out_time else '--:--'
                     
-                    data = [
-                        sl_no,
-                        current_date.strftime('%Y-%m-%d'),
-                        weekday,
-                        attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
-                        attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
-                        f"{worked_hours:.2f}",
-                        f"{regular_hours:.2f}",
-                        f"{overtime_hours:.2f}",
-                        attendance_record.status.upper(),
-                        attendance_record.check_in_location or 'N/A',
-                        attendance_record.check_out_location or 'N/A',
-                        attendance_record.check_in_method or 'N/A',
-                        attendance_record.check_out_method or 'N/A',
-                        attendance_record.notes or ''
-                    ]
-                    
-                    if strict_attendance:
-                        data.extend([
-                            len(all_punches),
-                            ' | '.join(all_punches) if all_punches else 'No punches'
-                        ])
+                    hours = f"{attendance_record.workhours:.2f}" if attendance_record.workhours else "0.00"
+                    late_hours = f"{(attendance_record.late_minutes or 0) / 60:.2f}"
+                    status_text = attendance_record.status
                 else:
-                    # No attendance record
-                    status = 'HOLIDAY' if is_holiday else ('WEEKEND' if is_weekend else 'NO RECORD')
-                    data = [
-                        sl_no,
-                        current_date.strftime('%Y-%m-%d'),
-                        weekday,
-                        '--:--:--',
-                        '--:--:--',
-                        '0.00',
-                        '0.00',
-                        '0.00',
-                        status,
-                        'N/A',
-                        'N/A',
-                        'N/A',
-                        'N/A',
-                        status
-                    ]
-                    
-                    if strict_attendance:
-                        data.extend([0, 'No attendance record'])
+                    check_in = '--:--'
+                    check_out = '--:--'
+                    hours = "0.00"
+                    late_hours = "0.00"
+                    status_text = 'No Record'
                 
-                for col, value in enumerate(data, 1):
-                    cell = ws.cell(row=row, column=col, value=value)
-                    cell.border = border
-                    cell.alignment = center_alignment
-                    
-                    # Color coding based on status
-                    if is_weekend:
-                        cell.fill = PatternFill(start_color="E6E6FA", end_color="E6E6FA", fill_type="solid")
-                    elif is_holiday:
-                        cell.fill = PatternFill(start_color="FFE4E1", end_color="FFE4E1", fill_type="solid")
-                    elif attendance_record and attendance_record.status == 'absent':
-                        cell.fill = PatternFill(start_color="FFB6C1", end_color="FFB6C1", fill_type="solid")
-                    elif attendance_record and attendance_record.status == 'late':
-                        cell.fill = PatternFill(start_color="FFF8DC", end_color="FFF8DC", fill_type="solid")
-                    elif attendance_record and (attendance_record.status == 'present' or attendance_record.status == 'exchanged leave'):
-                        cell.fill = PatternFill(start_color="90EE90", end_color="90EE90", fill_type="solid")
+                attendance_data.append([
+                    current_date.strftime('%Y-%m-%d'),
+                    weekday,
+                    check_in,
+                    check_out,
+                    hours,
+                    late_hours,
+                    status_text
+                ])
                 
-                row += 1
-                sl_no += 1
                 current_date += timedelta(days=1)
             
-            # Auto-adjust column widths
-            for column in ws.columns:
-                max_length = 0
-                column_letter = get_column_letter(column[0].column)
-                for cell in column:
-                    try:
-                        if len(str(cell.value)) > max_length:
-                            max_length = len(str(cell.value))
-                    except:
-                        pass
-                adjusted_width = min(max_length + 2, 50)
-                ws.column_dimensions[column_letter].width = adjusted_width
+            # Create attendance table with adjusted column widths
+            attendance_table = Table(attendance_data, colWidths=[1.1*inch, 0.9*inch, 0.9*inch, 0.9*inch, 0.7*inch, 0.7*inch, 0.8*inch])
             
-            # Create HTTP response with Excel file
-            response = HttpResponse(
-                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-            )
-            response['Content-Disposition'] = f'attachment; filename="{employee.employee_id}_Custom_Range_{start_date.strftime("%Y_%m_%d")}_to_{end_date.strftime("%Y_%m_%d")}_Report.xlsx"'
+            # Base table style
+            table_style = [
+                ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+                ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+                ('FONTSIZE', (0, 0), (-1, -1), 9),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ]
             
-            # Save workbook to response
-            wb.save(response)
+            # Apply color coding based on status
+            for i, row in enumerate(attendance_data[1:], 1):  # Skip header
+                status_text = row[6]  # Status column (now index 6 due to added Late Hrs column)
+                late_hrs_value = float(row[5])  # Late Hrs column value
+                
+                if status_text == 'absent':
+                    # Red background for absent days - only Check In, Check Out, and Status columns
+                    table_style.extend([
+                        ('BACKGROUND', (2, i), (2, i), colors.Color(red=240/255, green=129/255, blue=129/255)),   # Check In
+                        ('TEXTCOLOR',  (2, i), (2, i), colors.black),
+                        ('BACKGROUND', (3, i), (3, i), colors.Color(red=240/255, green=129/255, blue=129/255)),   # Check Out
+                        ('TEXTCOLOR',  (3, i), (3, i), colors.black),
+
+                        ('BACKGROUND', (6, i), (6, i), colors.Color(red=240/255, green=129/255, blue=129/255)),   # Status
+                        ('TEXTCOLOR',  (6, i), (6, i), colors.black),
+                    ])
+                elif status_text == 'late' or late_hrs_value > 0:
+                    # Yellow background for late days - only Check In, Check Out, and Status columns
+                    table_style.extend([
+                        ('BACKGROUND', (2, i), (2, i), colors.Color(red=245/255, green=241/255, blue=78/255)), # Check In
+                        ('TEXTCOLOR',  (2, i), (2, i), colors.black),
+
+                        ('BACKGROUND', (3, i), (3, i), colors.Color(red=245/255, green=241/255, blue=78/255)), # Check Out
+                        ('TEXTCOLOR',  (3, i), (3, i), colors.black),
+
+                        ('BACKGROUND', (6, i), (6, i), colors.Color(red=245/255, green=241/255, blue=78/255)), # Status
+                        ('TEXTCOLOR',  (6, i), (6, i), colors.black),
+                    ])
+
             
-            # Log the report generation
+            attendance_table.setStyle(TableStyle(table_style))
+            elements.append(attendance_table)
+            
+            # Build PDF
+            doc.build(elements)
+            
+            # Create HTTP response
+            buffer.seek(0)
+            response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+            response['Content-Disposition'] = f'attachment; filename="attendance_report_{employee.employee_id}_{start_date_str}_{end_date_str}.pdf"'
+            
+            # Log the PDF generation
             self.create_log(
                 request=request,
-                action='EXCEL_REPORT',
+                action='PDF_REPORT',
                 model_name='AttendanceRecord',
                 changes={
-                    'report_type': 'employee_custom_range_excel',
+                    'report_type': 'employee_custom_range_pdf',
                     'employee_id': employee_id,
                     'company_id': company_id,
                     'start_date': start_date_str,
-                    'end_date': end_date_str,
-                    'total_days': total_days,
-                    'working_days': working_days_count,
-                    'strict_attendance': strict_attendance,
-                    'file_name': f"{employee.employee_id}_Custom_Range_{start_date.strftime('%Y_%m_%d')}_to_{end_date.strftime('%Y_%m_%d')}_Report.xlsx"
+                    'end_date': end_date_str
                 }
             )
             

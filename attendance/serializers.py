@@ -151,6 +151,7 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'check_out_method',
             'check_in_location',
             'check_out_location',
+            'late_minutes',
             'workhours',
             'overtime_hours',
             'is_regularized',

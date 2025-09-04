@@ -119,7 +119,7 @@ class AttendanceRecord(models.Model):
     This model is for storing an employees attendance record
     """
 
-    ATTENDANCE_STATUS=[
+    ATTENDANCE_STATUS=[ 
         ('present','PRESENT'),
         ('absent','ABSENT'),
         ('late','LATE'),
@@ -172,6 +172,69 @@ class AttendanceRecord(models.Model):
     def __str__(self):
         status_display = dict(self.ATTENDANCE_STATUS).get(self.status, self.status)
         return f"{self.employee} - {self.date.strftime('%Y-%m-%d')} - {status_display}"
+    
+    def save(self, *args, **kwargs):
+        # Only calculate if we have check_in_time and it's not already calculated
+        if self.check_in_time and not hasattr(self, '_late_minutes_calculated'):
+            self.late_minutes = self._calculate_late_minutes()
+            self._late_minutes_calculated = True
+        super().save(*args, **kwargs)
+    
+    def _calculate_late_minutes(self):
+        """Calculate late minutes for this attendance record."""
+        if not self.check_in_time:
+            return 0
+        
+        try:
+            from employee.models import EmployeeWorkSchedule
+            from django.utils import timezone
+            from datetime import datetime, timedelta
+            import pytz
+            
+            # Get attendance settings for timezone
+            attendance_settings = AttendanceSettings.objects.filter(
+                company=self.employee.employee_company
+            ).first()
+            if not attendance_settings:
+                return 0
+            
+            # Get work schedule
+            work_schedule = EmployeeWorkSchedule.objects.filter(
+                employee=self.employee,
+                is_current=True,
+                effective_from__lte=self.date,
+                effective_to__gte=self.date
+            ).first()
+            
+            if not work_schedule or not work_schedule.workshift:
+                return 0
+            
+            workshift = work_schedule.workshift
+            
+            # Get expected start time
+            expected_start_time = datetime.combine(self.date, workshift.start_time)
+            expected_start_time = timezone.make_aware(
+                expected_start_time, 
+                pytz.timezone(attendance_settings.time_zone)
+            )
+            
+            # Add grace period
+            grace_end_time = expected_start_time + timedelta(minutes=workshift.grace_period_minutes)
+            
+            # Calculate late minutes
+            if self.check_in_time > grace_end_time:
+                late_duration = self.check_in_time - grace_end_time
+                return max(0, int(late_duration.total_seconds() / 60))
+            
+            return 0
+            
+        except Exception as e:
+            return 0
+
+    @property
+    def late_hours(self):
+        """Convert late minutes to hours for reporting"""
+        return round(self.late_minutes / 60, 2) if self.late_minutes > 0 else 0
 
     class Meta:
         verbose_name="AttendanceRecord"
