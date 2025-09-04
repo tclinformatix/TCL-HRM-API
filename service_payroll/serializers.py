@@ -2693,6 +2693,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'advance_deductions', 'net_salary', 'total_working_days',
             'remaining_amount_after_company_tax_policy','allowances','overtime','bonuses',
             'attendance_deductions','regular_deductions','outstanding_items','outstanding_deductions',
+            'original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions',
             'days_worked','days_present','days_late','days_half_day','days_absent','days_on_leave','overtime_hours','is_paid',
             'payment_date', 'remarks', 'line_items', 'created_at', 'updated_at'
         ]

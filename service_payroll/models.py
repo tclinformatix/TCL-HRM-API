@@ -953,6 +953,12 @@ class PayrollRecord(models.Model):
 
     total_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
 
+
+    original_regular_deductions = models.JSONField(default=dict, null=True, blank=True)
+    original_loan_deductions = models.JSONField(default=dict, null=True, blank=True) 
+    original_advance_deductions = models.JSONField(default=dict, null=True, blank=True)
+    original_attendance_deductions = models.JSONField(default=dict, null=True, blank=True)
+
     net_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
     
     # Working days information
