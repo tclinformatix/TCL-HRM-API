@@ -33,7 +33,8 @@ class AttendanceRecordAdmin(admin.ModelAdmin):
         'check_out_time', 
         'workhours',
         'overtime_hours',
-        'is_regularized'
+        'is_regularized',
+        'late_minutes'
     ]
 
 @admin.register(AttendanceRegularizationRequest)
