@@ -8,7 +8,8 @@ from employee.models import EmployeeBasicInformation,EmployeeInvestments
 from service_payroll.models import (
     PayrollRun, PayrollRecord, PayrollLineItem, PaymentMethod,
     PayPeriod, EmployeeLoan, SalaryAdvance, TaxBracket,EmployeeSalaryStructure,EmployeeAllowance,
-    EmployeeDeduction,OvertimeRecord,BonusRecord,PayrollSettings
+    EmployeeDeduction,OvertimeRecord,BonusRecord,PayrollSettings,OvertimeType,BonusType,
+    AllowanceType, DeductionType, LoanType, OutstandingDeductions
 )
 from business_company.models import Holiday
 from datetime import timedelta
@@ -66,9 +67,9 @@ class PayrollUtils:
                     ground_truth_salary = Decimal(salary_structure.salary_amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP) #monthly
                     total_salary_deduction_due_to_late_and_absent = max(0,ground_truth_salary - monthly_salary)
                     monthly_salary_line_items = {}
-                    line_items = []
+                    _line_items = []
                     if total_salary_deduction_due_to_late_and_absent > 0:
-                        line_items.append({
+                        _line_items.append({
                             'line_item_type': f'MONTHLY-ATTENDANCE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
                             'description': f'Attendance Deduction',
                             'amount': total_salary_deduction_due_to_late_and_absent,
@@ -76,7 +77,7 @@ class PayrollUtils:
                             'explanation': f'Actual monthly salary - monthly salary calculated based on working hours',
                             'formula': f'{ground_truth_salary:.2f} - {monthly_salary:.2f} = {total_salary_deduction_due_to_late_and_absent:.2f}'
                         })
-                    monthly_salary_line_items['line_items']['line_items'] = line_items
+                    monthly_salary_line_items['line_items']['line_items'] = _line_items
                 else:
                     #base salary equals monthly salary here otherwise
                     ground_truth_salary = Decimal(base_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP) #monthly
@@ -91,10 +92,22 @@ class PayrollUtils:
                 fiscal_start_year = fiscal_year_details['fiscal_year_start']
                 fiscal_end_year = fiscal_year_details['fiscal_year_end']
                 months_in_fiscal_year = fiscal_year_details['months_in_fiscal_year']
+
                 monthly_gross_salary = Decimal('0.00')
                 net_salary = Decimal('0.00')
                 total_deductions = Decimal('0.00')
+                total_allowances = Decimal('0.00')
 
+                allowance = Decimal('0.00')
+                overtime = Decimal('0.00')
+                bonuses = Decimal('0.00')
+                remaining_tax = Decimal('0.00')
+
+                regular_deduction = Decimal('0.00')
+                loan_deduction = Decimal('0.00')
+                advance_deduction = Decimal('0.00')
+                attendance_deduction = Decimal('0.00')
+                outstanding_deduction = Decimal('0.00')
 
                 print("NOTES")
                 print(f"fiscal year: {fiscal_start_year}-{fiscal_end_year}")
@@ -120,7 +133,17 @@ class PayrollUtils:
                 print(allowance_data)
                 print()
                 
+                allowance_dict = {}
+                all_allowance_types = AllowanceType.objects.filter(company=payroll_settings.company)
+                for _ in all_allowance_types:
+                    allowance_dict[_.allowance_name] = float(0)
+                for item in allowance_data['line_items']:
+                    allowance_dict[item['description']] += float(item['amount'])
+                    allowance += item['amount']
+                    total_allowances += item['amount']
+                    
 
+                
                 # Calculate overtime
                 overtime_data = PayrollUtils._calculate_overtime(employee, payroll_run.pay_period,fiscal_start_year,fiscal_end_year,
                                                                 annual=False,overtime_taxable=overtime_taxable) if include_overtime else {
@@ -132,7 +155,17 @@ class PayrollUtils:
                 print("overtime_data")
                 print(overtime_data)
                 print()
-                
+
+                overtime_dict = {}
+                all_overtime_types = OvertimeType.objects.filter(company=payroll_settings.company)
+                for  _ in all_overtime_types:
+                    overtime_dict[_.overtime_name] = float(0)
+                for item in overtime_data['line_items']:
+                    overtime_dict[item['description']] += float(item['amount'])
+                    overtime += item['amount']
+                    total_allowances += item['amount']
+
+
                 # Calculate bonuses
                 bonus_data = PayrollUtils._calculate_bonuses(employee, payroll_run.pay_period,fiscal_start_year,fiscal_end_year,
                                                             annual=False,bonus_taxable=bonus_taxable) if include_bonuses else {
@@ -143,6 +176,15 @@ class PayrollUtils:
                 print("bonus_data")
                 print(bonus_data)
                 print()
+
+                bonus_dict = {}
+                all_bonus_types = BonusType.objects.filter(company=payroll_settings.company)
+                for _ in all_bonus_types:
+                    bonus_dict[_.bonus_name] = float(0)
+                for item in bonus_data['line_items']:
+                    bonus_dict[item['description']] += float(item['amount'])
+                    bonuses += item['amount']
+                    total_allowances += item['amount']
 
                 # Calculate gross salary
                 monthly_gross_salary = (monthly_salary + allowance_data['total_allowances'] + bonus_data['total_bonuses'] + overtime_data['total_overtime'])
@@ -207,139 +249,297 @@ class PayrollUtils:
                     print()
 
 
+                tax_dict = {}
+                tax_dict['Monthly Tax'] = float(tax_data['monthly_tax'])
+
                 # Calculate total deductions
-                #total_deductions = Decimal(deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions'] + total_salary_deduction_due_to_late_and_absent).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
                 monthly_gross_salary = monthly_gross_salary + tax_data['monthly_remaining_tax']
                 total_deductions += tax_data['monthly_tax']
 
+                remaining_tax_amount_dict = {}
+                remaining_tax_amount_dict['Remaining Tax After Company Policy'] = float(tax_data['monthly_remaining_tax'])
+                total_allowances += tax_data['monthly_remaining_tax']
+                remaining_tax += tax_data['monthly_remaining_tax']
+
                 #subtracting tax first
-                net_salary = monthly_gross_salary - tax_data['monthly_tax']
+                net_salary = max(0,monthly_gross_salary - tax_data['monthly_tax'])
+
+                total_outstanding = Decimal('0.00')
+                outstanding_dict={}
 
                 carry_forward = False
                 #regular deductions
                 deduction_line_items =  deduction_data['line_items']
+                items_to_remove = []
                 for item in deduction_line_items:
-                    if not carry_forward:
+                    if not carry_forward and net_salary > Decimal('0.00'):
                         if net_salary - item['amount'] < Decimal('0.00'):
                             actual_amount = item['amount']
                             item['amount'] = net_salary
-                            item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item["description"]} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item["amount"] - net_salary} for this deduction is carried forward for next month'
+                            amount_paid = net_salary
+                            item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaing amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
                             carry_forward = True
-                            #TODO: populate in outstandpayroll records
+                            total_deductions += amount_paid
+                            net_salary -= amount_paid
+                            
+                            outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
+                            total_outstanding += Decimal(actual_amount - amount_paid)
                         else:
                             net_salary = net_salary - item['amount']
                             total_deductions = total_deductions + item['amount']
                     else:
-                        #TODO: populate in outstandpayroll records
-                        actual_amount = item['amount']
-                        item['amount'] = net_salary
-                        item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item["description"]} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item["amount"] - net_salary} for this deduction is carried forward for next month'
+                        
+                        # actual_amount = item['amount']
+                        # item['amount'] = net_salary
+                        #item['explanation'] = f"Actual deduction amount: {item['amount']}. Deduction - {item['description']} could be not paid this payroll as net salary is {net_salary}. Carried forward for next month"
+                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
+                        total_outstanding += item['amount']
+                        items_to_remove.append(item)
+                
+                deduction_line_items = [i for i in deduction_line_items if i not in items_to_remove]
+
 
                 loan_line_items = loan_data['line_items']
+                items_to_remove = []
                 for item in loan_line_items:
-                    if not carry_forward:
+                    if not carry_forward and net_salary > Decimal('0.00'):
                         if net_salary - item['amount'] < Decimal('0.00'):
                             actual_amount = item['amount']
                             item['amount'] = net_salary
-                            item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item["description"]} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item["amount"] - net_salary} for this deduction is carried forward for next month'
+                            amount_paid = net_salary
+                            item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaing amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
                             carry_forward = True
-                            #TODO: populate in outstandpayroll records
+                            total_deductions += amount_paid
+                            net_salary -= amount_paid
+                            
+                            outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
+                            total_outstanding += Decimal(actual_amount - amount_paid)
                         else:
                             net_salary = net_salary - item['amount']
                             total_deductions = total_deductions + item['amount']
                     else:
-                        #TODO: populate in outstandpayroll records
-                        actual_amount = item['amount']
-                        item['amount'] = net_salary
-                        item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item["description"]} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item["amount"] - net_salary} for this deduction is carried forward for next month'
+                        
+                        # actual_amount = item['amount']
+                        # item['amount'] = net_salary
+                        #item['explanation'] = f"Actual deduction amount: {item['amount']}. Deduction - {item['description']} could be not paid this payroll as net salary is {net_salary}. Carried forward for next month"
+                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
+                        total_outstanding += item['amount']
+                        items_to_remove.append(item)
 
+                deduction_line_items = [i for i in deduction_line_items if i not in items_to_remove]
                 
                 advance_line_items = advance_data['line_items']
+                items_to_remove = []
                 for item in advance_line_items:
-                    if not carry_forward:
+                    if not carry_forward and net_salary > Decimal('0.00'):
                         if net_salary - item['amount'] < Decimal('0.00'):
                             actual_amount = item['amount']
                             item['amount'] = net_salary
-                            item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item["description"]} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item["amount"] - net_salary} for this deduction is carried forward for next month'
+                            amount_paid = net_salary
+                            item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaing amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
                             carry_forward = True
-                            #TODO: populate in outstandpayroll records
+                            total_deductions += amount_paid
+                            net_salary -= amount_paid
+                            
+                            outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
+                            total_outstanding += Decimal(actual_amount - amount_paid)
                         else:
                             net_salary = net_salary - item['amount']
                             total_deductions = total_deductions + item['amount']
                     else:
-                        #TODO: populate in outstandpayroll records
-                        actual_amount = item['amount']
-                        item['amount'] = net_salary
-                        item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item["description"]} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item["amount"] - net_salary} for this deduction is carried forward for next month'
+                        
+                        # actual_amount = item['amount']
+                        # item['amount'] = net_salary
+                        #item['explanation'] = f"Actual deduction amount: {item['amount']}. Deduction - {item['description']} could be not paid this payroll as net salary is {net_salary}. Carried forward for next month"
+                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
+                        total_outstanding += item['amount']
+                        items_to_remove.append(item)
+
+                deduction_line_items = [i for i in deduction_line_items if i not in items_to_remove]
 
                 attendance_line_items = monthly_salary_line_items
+                items_to_remove = []
                 for item in attendance_line_items:
-                    if not carry_forward:
+                    if not carry_forward and net_salary > Decimal('0.00'):
                         if item['description'] == 'Attendance Deduction':
                             if net_salary - item['amount'] < Decimal('0.00'):
                                 actual_amount = item['amount']
                                 item['amount'] = net_salary
-                                item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item["description"]} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item["amount"] - net_salary} for this deduction is carried forward for next month'
+                                amount_paid = net_salary
+                                item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaing amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
                                 carry_forward = True
-                                #TODO: populate in outstandpayroll records
+                                total_deductions += amount_paid
+                                net_salary -= amount_paid
+                                
+                                outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
+                                total_outstanding += Decimal(actual_amount - amount_paid)
                             else:
                                 net_salary = net_salary - item['amount']
                                 total_deductions = total_deductions + item['amount']
                         else:
                             continue
                     else:
-                        #TODO: populate in outstandpayroll records
-                        actual_amount = item['amount']
-                        item['amount'] = net_salary
-                        item['explanation'] = f'Actual deduction amount - {actual_amount}. Deduction - {item["description"]} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {net_salary}/-. Remaing amount of, {item["amount"] - net_salary} for this deduction is carried forward for next month'
+                        if item['description'] == 'Attendance Deduction':
+                            # actual_amount = item['amount']
+                            # item['amount'] = net_salary
+                            #item['explanation'] = f"Actual deduction amount: {item['amount']}. Deduction - {item['description']} could be not paid this payroll as net salary is {net_salary}. Carried forward for next month"
+                            outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
+                            total_outstanding += item['amount']
+                            items_to_remove.append(item)
 
+                deduction_line_items = [i for i in deduction_line_items if i not in items_to_remove]
 
+                regular_deduction_dict = {}
+                reg_deduction_types = DeductionType.objects.filter(company=payroll_settings.company)
+                for  _ in reg_deduction_types:
+                    regular_deduction_dict[_.deduction_name] = float(0)
+                for item in deduction_line_items:
+                    regular_deduction_dict[item['description']] += float(item['amount'])
+                    regular_deduction += item['amount']
+
+                
+                loan_dict = {}
+                all_loan_types = LoanType.objects.filter(company=payroll_settings.company)
+                for _ in all_loan_types:
+                    loan_dict[f'{_.loan_name}'] = float(0)
+                for item in loan_line_items:
+                    loan_dict[item['description']] += float(item['amount'])
+                    loan_deduction += item['amount']
+
+                
+                advance_dict={}
+                advance_dict['Advance Recovery'] = float(0)
+                for item in loan_line_items:
+                    advance_dict['Advance Recovery'] += float(item['amount'])
+                    advance_deduction += item['amount']
+
+                attendance_dict = {}
+                attendance_dict['Attendance Deduction'] = float(0)
+                for item in attendance_line_items:
+                    if item['description'] == 'Attendance Deduction':
+                        attendance_dict['Attendance Deduction'] += float(item['amount'])
+                        attendance_deduction += item['amount']
+                    else:
+                        continue
+                line_items = []
+                records_to_delete = []
+                previously_outstanding_deductions = OutstandingDeductions.objects.filter(employee=employee,total_outstanding__gt = 0)
+                if previously_outstanding_deductions and net_salary > Decimal('0.00'):
+                    flag = False
+                    for _ in previously_outstanding_deductions:
+                        outstanding_d = _.outstanding
+                        key_to_delete = []
+                        if not flag:
+                            for key,value in outstanding_d.items():
+                                if not flag and value > float(0):
+                                    if net_salary - Decimal(value) < 0:
+                                        flag = True
+                                        amount_paid = net_salary
+                                        outstanding_d[key] = float(value - float(amount_paid))
+                                        net_salary = max(0,net_salary - amount_paid)
+                                        total_deductions += amount_paid
+                                        _.total_outstanding -= amount_paid
+                                        line_items.append({
+                                            'line_item_type': f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                                            'description': key,
+                                            'amount': amount_paid,
+                                            'explanation':f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(value - float(amount_paid))}'
+                                        })
+                                        _.payment_history.append({
+                                            'payroll_run_id':payroll_run.pk,
+                                            f'{key}':f'old amount: {float(value)}, new amount: {float(value - float(amount_paid))}',
+                                            'amount_paid':float(amount_paid),
+                                            'remaining_amount':float(value - float(amount_paid))
+                                        })
+                                    else:
+                                        amount_paid = Decimal(value)
+                                        outstanding_d[key] = float(value - float(amount_paid))
+                                        net_salary -= amount_paid
+                                        total_deductions += amount_paid
+                                        _.total_outstanding -= amount_paid
+                                        line_items.append({
+                                            'line_item_type': f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                                            'description': key,
+                                            'amount': amount_paid,
+                                            'explanation':f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(float(value - float(amount_paid)))}'
+                                        })
+                                        _.payment_history.append({
+                                            'payroll_run_id':payroll_run.pk,
+                                            f'{key}':f'old amount: {float(value)}, new amount: {float(value-float(amount_paid))}',
+                                            'amount_paid':float(amount_paid),
+                                            'remaining_amount':float(value - float(amount_paid))
+                                        })
+                                        key_to_delete.append(key)
+                        # for k in key_to_delete:
+                        #     del outstanding_d[k]
+                        _.save()
+                        # if _.total_outstanding <= Decimal('0.00'):
+                        #     records_to_delete.append(_)
+
+                # for d in records_to_delete:
+                #     d.delete()
+                outstanding_deduction_dict={}
+                for item in line_items:
+                    if item['description'] not in outstanding_deduction_dict:
+                        outstanding_deduction_dict[f"Paid {item['description']}"] = float(0)
+                    outstanding_deduction_dict[f"Paid {item['description']}"] += float(item['amount'])
+                    outstanding_deduction += item['amount']
 
                 print("total deductions")
                 print(total_deductions)
                 print()
 
-                total_deductions += tax_data['monthly_tax']
-                # Calculate net salary
-                net_salary = max(0,Decimal(monthly_gross_salary - total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
                 print("net salary for the month")
                 print(net_salary)
                 print()
-
-                # Create all line items
-                all_line_items = (attendance_line_items + allowance_data['line_items'] + overtime_data['line_items'] + 
-                                bonus_data['line_items'] + deduction_line_items + 
-                                tax_data['line_items'] + loan_line_items + 
-                                advance_line_items)
                 
                 # Create payroll record
                 payroll_record = PayrollRecord(
                     payroll_run=payroll_run,
                     employee=employee,
                     base_salary=Decimal(max(0,monthly_salary)).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                    salary_for_this_month = Decimal(max(0,net_salary)).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                    total_allowances=Decimal(allowance_data['total_allowances']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                    total_overtime=Decimal(overtime_data['total_overtime']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                    total_bonuses=Decimal(bonus_data['total_bonuses']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
+                    allowances = allowance_dict,
+                    overtime=overtime_dict,
+                    bonuses=bonus_dict,
+                    remaining_amount_after_company_tax_policy = remaining_tax_amount_dict,
+                    total_allowances=Decimal(total_allowances).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     gross_salary=max(0,Decimal(monthly_gross_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
+                    regular_deductions = regular_deduction_dict,
+                    tax_deductions=tax_dict,
+                    loan_deductions = loan_dict,
+                    advance_deductions = advance_dict,
+                    outstanding_deductions = outstanding_deduction_dict,
+                    attendance_deductions = attendance_dict,
                     total_deductions=Decimal(total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                    tax_deductions=Decimal(tax_data['monthly_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                    normal_deductions = Decimal(deduction_data['total_deductions']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                    remaining_amount_after_company_tax_policy = Decimal(tax_data['monthly_remaining_tax']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                    loan_deductions=Decimal(loan_data['loan_deductions']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                    attendance_deductions = Decimal(total_salary_deduction_due_to_late_and_absent).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                    advance_deductions=Decimal(advance_data['advance_deductions']).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     net_salary=max(0,Decimal(net_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
                     total_days_in_the_month = working_data['total_days_in_the_month'],
                     total_working_days=working_data['total_working_days'],
                     days_worked=working_data['days_worked'],
                     days_absent=working_data['days_absent'],
                     days_on_leave=working_data['days_on_leave'],
+                    days_present = working_data['days_present'],
+                    days_late = working_data['days_late'],
+                    days_half_day = working_data['days_half_day'],
                     overtime_hours=overtime_data['overtime_hours']
                 )
 
                 payroll_record.save(skip_recalculate=True)
+
+                if total_outstanding > Decimal('0.00'):
+                    out_instance = OutstandingDeductions.objects.create(
+                        employee = employee,
+                        payroll_run = payroll_run,
+                        payroll_record = payroll_record,
+                        total_outstanding = total_outstanding,
+                        outstanding = outstanding_dict
+                    )
+
+                # Create all line items
+                all_line_items = (attendance_line_items + allowance_data['line_items'] + overtime_data['line_items'] + 
+                                bonus_data['line_items'] + deduction_line_items + 
+                                tax_data['line_items'] + loan_line_items + 
+                                advance_line_items + line_items)
 
                 PayrollLineItem.objects.bulk_create([
                     PayrollLineItem(
@@ -401,6 +601,10 @@ class PayrollUtils:
         absent_days = len(absent_records)
         on_leave_days = len(on_leave_records)
         worked_days = len(attendance_records)
+
+        days_present = len(attendance_records.filter(status__in=['present']))
+        days_half_day = len(attendance_records.filter(status__in=['half day']))
+        days_late = len(attendance_records.filter(status__in=['late']))
         
         # Calculate totals
         totals = attendance_records.aggregate(
@@ -415,6 +619,9 @@ class PayrollUtils:
             'days_worked':worked_days,
             'days_absent': absent_days,
             'days_on_leave': on_leave_days,
+            'days_present': days_present,
+            'days_half_day':days_half_day,
+            'days_late':days_late,
             'total_workhours': totals['total_workhours'] or Decimal('0.00'),
             'total_overtime_hours': totals['total_overtime'] or Decimal('0.00'),
             'note':'total overtime hours here is retrieved from AttendanceRecord. Requests for this overtimes are made, in OverTimeRecord but those which are approved and finally marked as paid, those overtimes are taxable. So this total overtime may be more than that found in overtime record.'
@@ -780,7 +987,7 @@ class PayrollUtils:
         
         line_items.append({
             'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-            'description': 'Monthly Tax Deduction from Salary',
+            'description': 'Monthly Tax Deduction From Salary',
             'amount': monthly_payable_tax,
             'explanation': 'Net monthly tax to be paid',
             'formula': f'({company_tax_amount:,.2f} ÷ 12)  = {monthly_payable_tax:,.2f}'
@@ -828,7 +1035,7 @@ class PayrollUtils:
                 overtime_hours += overtime.hours_worked
                 line_items.append({
                     'line_item_type': f'YEARLY-OVERTIME-{fiscal_year_start.year}-{fiscal_year_end.year}',
-                    'description': f"Overtime - {overtime.overtime_date}",
+                    'description': f"{overtime.overtime_type.overtime_name}",
                     'amount': overtime.total_amount,
                     'overtime_record': overtime,
                     'overtime_paid':True
@@ -845,7 +1052,7 @@ class PayrollUtils:
                 overtime_hours += overtime.hours_worked
                 line_items.append({
                     'line_item_type': f'MONTHLY-OVERTIME-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
-                    'description': f"Overtime - {overtime.overtime_date}",
+                    'description': f"{overtime.overtime_type.overtime_name}",
                     'amount': overtime.total_amount,
                     'overtime_record': overtime,
                     'overtime_paid':True
@@ -883,7 +1090,7 @@ class PayrollUtils:
                 total_bonuses += bonus.get_bonus_amount()
                 line_items.append({
                     'line_item_type': f'YEARLY-BONUS-{fiscal_start_year.year}-{fiscal_end_year.year}',
-                    'description': f"Bonus - {bonus.bonus_type.bonus_name}",
+                    'description': f"{bonus.bonus_type.bonus_name}",
                     'amount': bonus.get_bonus_amount(),
                     'bonus_record': bonus
                 })
@@ -900,7 +1107,7 @@ class PayrollUtils:
                 total_bonuses += bonus.get_bonus_amount()
                 line_items.append({
                     'line_item_type': f'MONTHLY-BONUS-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
-                    'description': f"Bonus - {bonus.bonus_type.bonus_name}",
+                    'description': f"{bonus.bonus_type.bonus_name}",
                     'amount': bonus.get_bonus_amount(),
                     'bonus_record': bonus
                 })
@@ -947,7 +1154,7 @@ class PayrollUtils:
                     loan_deductions += deduction_amount
                     line_items.append({
                         'line_item_type': f'YEARLY-LOAN-{fiscal_year_start.year}-{fiscal_year_end.year}',
-                        'description': f"Annual Loan Repayment - {loan.loan_type.loan_name}",
+                        'description': f"{loan.loan_type.loan_name}",
                         'amount': deduction_amount,
                         'loan': loan
                     })
@@ -961,7 +1168,7 @@ class PayrollUtils:
                     loan_deductions += deduction_amount
                     line_items.append({
                         'line_item_type': f'MONTHLY-LOAN-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
-                        'description': f"Loan Repayment",
+                        'description': f"{loan.loan_type.loan_name}",
                         'amount': deduction_amount,
                         'loan': loan
                     })
@@ -1118,7 +1325,7 @@ class PayrollUtils:
                     advance_deductions += deduction_amount
                     line_items.append({
                         'line_item_type': f'YEARLY-ADVANCE-{fiscal_year_start.year}-{fiscal_year_end.year}',
-                        'description': f"Annual Advance Recovery - {advance.advance_date}",
+                        'description': f"Advance Recovery",
                         'amount': deduction_amount,
                         'advance': advance
                     })
