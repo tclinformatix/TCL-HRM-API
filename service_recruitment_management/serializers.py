@@ -1,6 +1,7 @@
 import os
 from datetime import date, timedelta
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Count
 from rest_framework import serializers
 from .models import *
 
@@ -740,3 +741,22 @@ class ResponseDownloadSerializer(serializers.ModelSerializer):
             'id', 'questionnaire', 'respondent_email', 'respondent_ip_address',
             'submitted_at', 'last_updated_at', 'question_responses'
         ]
+
+class JobCardsListSerializer(serializers.ModelSerializer):
+    '''Detailed serializer for listing job cards with all stats'''
+    institution_stat=serializers.SerializerMethodField()
+    
+    def get_institution_stat(self, obj):
+        all_applications_for_job = JobDefaultQuestionAnswer.objects.filter(job_posting=obj)
+        
+        institution_stat = (
+            all_applications_for_job
+            .values('highest_achieved_education_institution')
+            .annotate(count=Count('highest_achieved_education_institution'))
+        )
+        
+        # Convert queryset to dictionary
+        return {
+            entry['highest_achieved_education_institution']: entry['count']
+            for entry in institution_stat
+        }
