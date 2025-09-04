@@ -1008,7 +1008,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 deduction_line_items = deduction_data['line_items']
                 items_to_remove = []
                 for item in deduction_line_items:
-                    if not carry_forward:
+                    if not carry_forward and net_salary > Decimal('0.00'):
                         if net_salary - item['amount'] < Decimal('0.00'):
                             actual_amount = item['amount']
                             item['amount'] = net_salary
@@ -1041,7 +1041,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 loan_line_items = loan_data['line_items']
                 items_to_remove = []
                 for item in loan_line_items:
-                    if not carry_forward:
+                    if not carry_forward and net_salary > Decimal('0.00'):
                         if net_salary - item['amount'] < Decimal('0.00'):
                             actual_amount = item['amount']
                             item['amount'] = net_salary
@@ -1072,7 +1072,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 advance_line_items = advance_data['line_items']
                 items_to_remove = []
                 for item in advance_line_items:
-                    if not carry_forward:
+                    if not carry_forward and net_salary > Decimal('0.00'):
                         if net_salary - item['amount'] < Decimal('0.00'):
                             actual_amount = item['amount']
                             item['amount'] = net_salary
@@ -1103,7 +1103,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 attendance_line_items = monthly_salary_line_items
                 items_to_remove = []
                 for item in attendance_line_items:
-                    if not carry_forward:
+                    if not carry_forward and net_salary > Decimal('0.00'):
                         if item['description'] == 'Attendance Deduction':
                             if net_salary - item['amount'] < Decimal('0.00'):
                                 actual_amount = item['amount']
@@ -1235,6 +1235,16 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 print("Outstanding Dictionary for update")
                 print(outstanding_deduction_dict)
                 print()
+
+                if max(0,monthly_gross_salary - total_deductions) != net_salary:
+                    print("NO MATCHHHHH")
+                    print("Monthly Gross Salart")
+                    print(monthly_gross_salary)
+                    print()
+                    print("total Deductions")
+                    print(total_deductions)
+                    print()
+                    raise serializers.ValidationError({f'Does not match for employee {payroll_record.employee.employee_id}'})
 
                 # Update payroll record
                 payroll_record.allowances = allowances_dict
