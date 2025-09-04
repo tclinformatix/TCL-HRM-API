@@ -1706,6 +1706,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
+    
     @action(detail=False, methods=['get'])
     def export_location_reports(self, request):
         """
@@ -1719,6 +1720,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         - end_date: End date for filtering (YYYY-MM-DD)
         - status: Payroll run status filter (optional)
         - include_inactive_locations: Include locations with no payroll data (default: false)
+        - type: Export format (csv, excel, pdf) (optional)
         """
         
         try:
@@ -1730,11 +1732,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             end_date = request.query_params.get('end_date')
             status_filter = request.query_params.get('status')
             include_inactive_locations = request.query_params.get('include_inactive_locations', 'false').lower() == 'true'
-            export_format = request.query_params.get('type', 'excel').lower()
+            export_format = request.query_params.get('type', '').lower()
 
-            if export_format not in ['csv', 'excel', 'pdf']:
+            # Validate export format if provided
+            if export_format and export_format not in ['csv', 'excel', 'pdf']:
                 return Response(
-                    {"error": "Invalid format. Use 'csv', 'excel', 'pdf', or 'json'"},
+                    {"error": "Invalid format. Use 'csv', 'excel', or 'pdf'"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
@@ -1758,6 +1761,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'end_date': end_date,
                     'status_filter': status_filter,
                     'include_inactive_locations': include_inactive_locations,
+                    'export_format': export_format,
                 }
             )
             
@@ -1849,37 +1853,113 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         status=status.HTTP_400_BAD_REQUEST
                     )
             
-            # Get payroll records grouped by location
-            from django.db.models import Sum, Count
-            
+            # Get payroll records - fetch all records first for manual processing
             payroll_records = PayrollRecord.objects.filter(query).select_related(
                 'employee__employee_working_location',
                 'payroll_run__pay_period'
             )
-            
-            # Group by location and calculate aggregates
-            location_summaries = payroll_records.values(
-                'employee__employee_working_location__id',
-                'employee__employee_working_location__name',
-                'employee__employee_working_location__location_type'
-            ).annotate(
-                total_employees=Count('employee__employee_id', distinct=True),
-                total_gross_salary=Sum('gross_salary'),
-                total_base_salary=Sum('base_salary'),
-                total_allowances=Sum('total_allowances'),
-                total_bonuses=Sum('total_bonuses'),
-                total_overtime=Sum('total_overtime'),
-                total_deductions=Sum('total_deductions'),
-                total_tax_deductions=Sum('tax_deductions'),
-                total_loan_deductions=Sum('loan_deductions'),
-                total_advance_deductions=Sum('advance_deductions'),
-                net_payable_salary=Sum('net_salary'),
-                total_days_worked=Sum('days_worked'),
-                total_days_absent=Sum('days_absent'),
-                total_days_on_leave=Sum('days_on_leave'),
-                total_overtime_hours=Sum('overtime_hours'),
-                total_records=Count('id')
-            ).order_by('employee__employee_working_location__name')
+
+            # Manually calculate location summaries since we have JSON fields
+            location_summaries = {}
+
+            for record in payroll_records:
+                location_id = record.employee.employee_working_location.id
+                location_name = record.employee.employee_working_location.name
+                location_type = record.employee.employee_working_location.get_location_type_display()
+                
+                if location_id not in location_summaries:
+                    location_summaries[location_id] = {
+                        'employee__employee_working_location__id': location_id,
+                        'employee__employee_working_location__name': location_name,
+                        'employee__employee_working_location__location_type': location_type,
+                        'total_employees': set(),
+                        'total_gross_salary': Decimal('0.00'),
+                        'total_base_salary': Decimal('0.00'),
+                        'total_allowances': Decimal('0.00'),
+                        'total_bonuses': Decimal('0.00'),
+                        'total_overtime': Decimal('0.00'),
+                        'total_deductions': Decimal('0.00'),
+                        'total_tax_deductions': Decimal('0.00'),
+                        'total_loan_deductions': Decimal('0.00'),
+                        'total_advance_deductions': Decimal('0.00'),
+                        'net_payable_salary': Decimal('0.00'),
+                        'total_days_worked': 0,
+                        'total_days_absent': 0,
+                        'total_days_on_leave': 0,
+                        'total_overtime_hours': Decimal('0.00'),
+                        'total_records': 0
+                    }
+                
+                # Add employee to set (for distinct count)
+                location_summaries[location_id]['total_employees'].add(record.employee.employee_id)
+                
+                # Sum regular fields
+                location_summaries[location_id]['total_gross_salary'] += Decimal(str(record.gross_salary or 0))
+                location_summaries[location_id]['total_base_salary'] += Decimal(str(record.base_salary or 0))
+                location_summaries[location_id]['total_allowances'] += Decimal(str(record.total_allowances or 0))
+                location_summaries[location_id]['total_deductions'] += Decimal(str(record.total_deductions or 0))
+                location_summaries[location_id]['net_payable_salary'] += Decimal(str(record.net_salary or 0))
+                location_summaries[location_id]['total_days_worked'] += record.days_worked or 0
+                location_summaries[location_id]['total_days_absent'] += record.days_absent or 0
+                location_summaries[location_id]['total_days_on_leave'] += record.days_on_leave or 0
+                location_summaries[location_id]['total_overtime_hours'] += Decimal(str(record.overtime_hours or 0))
+                location_summaries[location_id]['total_records'] += 1
+                
+                # Sum JSON field values
+                # Bonuses
+                if record.bonuses:
+                    for key, value in record.bonuses.items():
+                        try:
+                            location_summaries[location_id]['total_bonuses'] += Decimal(str(value))
+                        except (ValueError, TypeError):
+                            continue
+                
+                # Overtime
+                if record.overtime:
+                    for key, value in record.overtime.items():
+                        try:
+                            location_summaries[location_id]['total_overtime'] += Decimal(str(value))
+                        except (ValueError, TypeError):
+                            continue
+                
+                # Tax deductions
+                if record.tax_deductions:
+                    for key, value in record.tax_deductions.items():
+                        try:
+                            location_summaries[location_id]['total_tax_deductions'] += Decimal(str(value))
+                        except (ValueError, TypeError):
+                            continue
+                
+                # Loan deductions
+                if record.loan_deductions:
+                    for key, value in record.loan_deductions.items():
+                        try:
+                            location_summaries[location_id]['total_loan_deductions'] += Decimal(str(value))
+                        except (ValueError, TypeError):
+                            continue
+                
+                # Advance deductions
+                if record.advance_deductions:
+                    for key, value in record.advance_deductions.items():
+                        try:
+                            location_summaries[location_id]['total_advance_deductions'] += Decimal(str(value))
+                        except (ValueError, TypeError):
+                            continue
+
+            # Convert sets to counts and create ordered list
+            location_summaries_list = []
+            for location_id, summary in location_summaries.items():
+                summary['total_employees'] = len(summary['total_employees'])
+                location_summaries_list.append(summary)
+
+            # Sort by location name
+            location_summaries_list.sort(key=lambda x: x['employee__employee_working_location__name'])
+
+            # Convert to dictionary for easy lookup
+            location_summary_dict = {
+                summary['employee__employee_working_location__id']: summary 
+                for summary in location_summaries_list
+            }
             
             # Prepare location data
             location_data = []
@@ -1904,12 +1984,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'total_records': 0,
                 'locations_with_data': 0,
                 'total_locations': 0
-            }
-            
-            # Convert QuerySet to dictionary for easier lookup
-            location_summary_dict = {
-                summary['employee__employee_working_location__id']: summary 
-                for summary in location_summaries
             }
             
             # Process each location
@@ -1946,20 +2020,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     # Add to company totals
                     company_totals['total_employees'] += location_summary['total_employees'] or 0
-                    company_totals['total_gross_salary'] += Decimal(str(location_summary['total_gross_salary'] or 0))
-                    company_totals['total_base_salary'] += Decimal(str(location_summary['total_base_salary'] or 0))
-                    company_totals['total_allowances'] += Decimal(str(location_summary['total_allowances'] or 0))
-                    company_totals['total_bonuses'] += Decimal(str(location_summary['total_bonuses'] or 0))
-                    company_totals['total_overtime'] += Decimal(str(location_summary['total_overtime'] or 0))
-                    company_totals['total_deductions'] += Decimal(str(location_summary['total_deductions'] or 0))
-                    company_totals['total_tax_deductions'] += Decimal(str(location_summary['total_tax_deductions'] or 0))
-                    company_totals['total_loan_deductions'] += Decimal(str(location_summary['total_loan_deductions'] or 0))
-                    company_totals['total_advance_deductions'] += Decimal(str(location_summary['total_advance_deductions'] or 0))
-                    company_totals['net_payable_salary'] += Decimal(str(location_summary['net_payable_salary'] or 0))
+                    company_totals['total_gross_salary'] += location_summary['total_gross_salary'] or Decimal('0.00')
+                    company_totals['total_base_salary'] += location_summary['total_base_salary'] or Decimal('0.00')
+                    company_totals['total_allowances'] += location_summary['total_allowances'] or Decimal('0.00')
+                    company_totals['total_bonuses'] += location_summary['total_bonuses'] or Decimal('0.00')
+                    company_totals['total_overtime'] += location_summary['total_overtime'] or Decimal('0.00')
+                    company_totals['total_deductions'] += location_summary['total_deductions'] or Decimal('0.00')
+                    company_totals['total_tax_deductions'] += location_summary['total_tax_deductions'] or Decimal('0.00')
+                    company_totals['total_loan_deductions'] += location_summary['total_loan_deductions'] or Decimal('0.00')
+                    company_totals['total_advance_deductions'] += location_summary['total_advance_deductions'] or Decimal('0.00')
+                    company_totals['net_payable_salary'] += location_summary['net_payable_salary'] or Decimal('0.00')
                     company_totals['total_days_worked'] += location_summary['total_days_worked'] or 0
                     company_totals['total_days_absent'] += location_summary['total_days_absent'] or 0
                     company_totals['total_days_on_leave'] += location_summary['total_days_on_leave'] or 0
-                    company_totals['total_overtime_hours'] += Decimal(str(location_summary['total_overtime_hours'] or 0))
+                    company_totals['total_overtime_hours'] += location_summary['total_overtime_hours'] or Decimal('0.00')
                     company_totals['total_records'] += location_summary['total_records'] or 0
                     company_totals['locations_with_data'] += 1
                     
@@ -2092,53 +2166,55 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 }
             )
             
-            export_data = []
-            for location in location_data:
-                if location['has_payroll_data']:
-                    row_data = {
-                        'Location ID': location['location_id'],
-                        'Location Name': location['location_name'],
-                        'Location Type': location['location_type'],
-                        'Location Address': location['location_address'],
-                        'Total Employees': location['payroll_summary']['total_employees'],
-                        'Total Gross Salary': location['payroll_summary']['total_gross_salary'],
-                        'Total Base Salary': location['payroll_summary']['total_base_salary'],
-                        'Total Allowances': location['payroll_summary']['total_allowances'],
-                        'Total Bonuses': location['payroll_summary']['total_bonuses'],
-                        'Total Overtime': location['payroll_summary']['total_overtime'],
-                        'Total Deductions': location['payroll_summary']['total_deductions'],
-                        'Total Tax Deductions': location['payroll_summary']['total_tax_deductions'],
-                        'Total Loan Deductions': location['payroll_summary']['total_loan_deductions'],
-                        'Total Advance Deductions': location['payroll_summary']['total_advance_deductions'],
-                        'Net Payable Salary': location['payroll_summary']['net_payable_salary'],
-                        'Total Days Worked': location['payroll_summary']['total_days_worked'],
-                        'Total Days Absent': location['payroll_summary']['total_days_absent'],
-                        'Total Days on Leave': location['payroll_summary']['total_days_on_leave'],
-                        'Total Overtime Hours': location['payroll_summary']['total_overtime_hours'],
-                        'Total Payroll Records': location['payroll_summary']['total_payroll_records']
-                    }
-                    export_data.append(row_data)
+            # Handle export if format specified
+            if export_format:
+                export_data = []
+                for location in location_data:
+                    if location['has_payroll_data']:
+                        row_data = {
+                            'Location ID': location['location_id'],
+                            'Location Name': location['location_name'],
+                            'Location Type': location['location_type'],
+                            'Location Address': location['location_address'],
+                            'Total Employees': location['payroll_summary']['total_employees'],
+                            'Total Gross Salary': location['payroll_summary']['total_gross_salary'],
+                            'Total Base Salary': location['payroll_summary']['total_base_salary'],
+                            'Total Allowances': location['payroll_summary']['total_allowances'],
+                            'Total Bonuses': location['payroll_summary']['total_bonuses'],
+                            'Total Overtime': location['payroll_summary']['total_overtime'],
+                            'Total Deductions': location['payroll_summary']['total_deductions'],
+                            'Total Tax Deductions': location['payroll_summary']['total_tax_deductions'],
+                            'Total Loan Deductions': location['payroll_summary']['total_loan_deductions'],
+                            'Total Advance Deductions': location['payroll_summary']['total_advance_deductions'],
+                            'Net Payable Salary': location['payroll_summary']['net_payable_salary'],
+                            'Total Days Worked': location['payroll_summary']['total_days_worked'],
+                            'Total Days Absent': location['payroll_summary']['total_days_absent'],
+                            'Total Days on Leave': location['payroll_summary']['total_days_on_leave'],
+                            'Total Overtime Hours': location['payroll_summary']['total_overtime_hours'],
+                            'Total Payroll Records': location['payroll_summary']['total_payroll_records']
+                        }
+                        export_data.append(row_data)
 
-            if not export_data:
-                return Response(
-                    {"error": "No location data available for export"},
-                    status=status.HTTP_404_NOT_FOUND
-                )
+                if not export_data:
+                    return Response(
+                        {"error": "No location data available for export"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
 
-            # Generate filename
-            timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
-            filename_base = f"Location_Payroll_Report_{company.name}_{timestamp}"
+                # Generate filename
+                timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+                filename_base = f"Location_Payroll_Report_{company.name.replace(' ', '_')}_{timestamp}"
 
-            totals_data = company_totals_formatted
+                # Export based on format
+                if export_format == 'csv':
+                    return PayrollRunViewSet._export_csv(export_data, filename_base, company_totals_formatted)
+                elif export_format == 'excel':
+                    return PayrollRunViewSet._export_location_excel(export_data, filename_base, company_totals_formatted)
+                elif export_format == 'pdf':
+                    return PayrollRunViewSet._export_location_pdf(export_data, filename_base, company_totals_formatted)
 
-            # Export based on format
-            if export_format == 'csv':
-                return PayrollRunViewSet._export_csv(export_data, filename_base, totals_data)
-            elif export_format == 'excel':
-                return PayrollRunViewSet._export_location_excel(export_data, filename_base, totals_data)
-            elif export_format == 'pdf':
-                return PayrollRunViewSet._export_location_pdf(export_data, filename_base, totals_data)
-
+            # Return JSON response if no export format specified
+            return Response(response_data, status=status.HTTP_200_OK)
             
         except Exception as e:
             # Log failure
