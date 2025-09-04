@@ -3,6 +3,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from django.shortcuts import get_object_or_404
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from ..models import (
     EmployeeBasicInformation,
@@ -35,6 +36,7 @@ from authentication.models import HRMUser
 from django.http import HttpResponse
 import csv
 import pandas as pd
+User=get_user_model()
 
 
 class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -118,6 +120,17 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         if serializer.is_valid():
             with transaction.atomic():
                 employee = serializer.save()
+
+                if not User.objects.filter(username=employee.employee_id).exists():
+                    user = User(
+                        username=employee.employee_id,
+                        employee_profile=employee,
+                        is_active=True,
+                        is_verified=True
+                    )
+                    pre_fix = employee.employee_company.employee_id_prefix
+                    user.set_password(f"{pre_fix}@{employee.employee_id}")
+                    user.save()
                 
                 # Log the create action
                 self.log_action(

@@ -12,6 +12,8 @@ from rest_framework.response import Response
 from django.http import HttpResponse
 from audit.utils import AuditLogMixin
 import logging
+from django.contrib.auth import get_user_model
+User=get_user_model()
 
 logger = logging.getLogger(__name__)
 
@@ -195,6 +197,18 @@ class BulkEmployeeAddViewset(AuditLogMixin,viewsets.ViewSet):
                 if EmployeeBasicInformation.objects.filter(employee_id=employee_id).exists():
                     errors.append(f"Row {index}: Employee with ID '{employee_id}' already exists.")
                     continue
+
+                if not User.objects.filter(username=employee.employee_id).exists():
+                    user = User(
+                        username=employee.employee_id,
+                        employee_profile=employee,
+                        is_active=True,
+                        is_verified=True
+                    )
+                    pre_fix = employee.employee_company.employee_id_prefix
+                    user.set_password(f"{pre_fix}@{employee.employee_id}")
+                    user.save()
+
                 employees_to_create.append(employee)
                 employees_to_create_ids.append(employee_id)
                 
