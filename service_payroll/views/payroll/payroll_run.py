@@ -3695,6 +3695,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     else:
                         # Truncate text to prevent overlap
                         text = str(value)
+                        max_length = {
+                            # 'Employee ID': 12,
+                            # 'Employee Name': 15,
+                            'Location': 12,
+                            # 'Department': 12,
+                            # 'Bank Name': 15
+                        }.get(col, 10)
+                        
+                        if len(text) > max_length:
+                            text = text[:max_length-3] + "..."
                         row_data.append(text)
                 table_data.append(row_data)
             
