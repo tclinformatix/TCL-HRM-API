@@ -893,9 +893,14 @@ class PayrollRun(models.Model):
     run_name = models.CharField(max_length=100, help_text="e.g., 'Regular Payroll - Jan 2025'")
     
     total_employees = models.IntegerField(default=0)
-    total_gross_pay = models.DecimalField(max_digits=18, decimal_places=2, default=0) # type: ignore
-    total_deductions = models.DecimalField(max_digits=18, decimal_places=2, default=0) # type: ignore
-    total_net_pay = models.DecimalField(max_digits=18, decimal_places=2, default=0) # type: ignore
+    total_gross_pay = models.DecimalField(max_digits=18, decimal_places=2, default=0) 
+    total_deductions = models.DecimalField(max_digits=18, decimal_places=2, default=0) 
+    total_net_pay = models.DecimalField(max_digits=18, decimal_places=2, default=0) 
+
+    total_employees_system_generated = models.IntegerField(default=0)
+    total_gross_pay_system_generated = models.DecimalField(max_digits=18, decimal_places=2, default=0) 
+    total_deductions_system_generated = models.DecimalField(max_digits=18, decimal_places=2, default=0) 
+    total_net_pay_system_generated = models.DecimalField(max_digits=18, decimal_places=2, default=0) 
 
     include_overtime = models.BooleanField(default=False)
     include_bonuses = models.BooleanField(default=False)
@@ -926,6 +931,129 @@ class PayrollRun(models.Model):
     
     def __str__(self):
         return f"{self.company.name} - {self.run_name}"
+    
+class PayrollRecordSystemGenerated(models.Model):
+    """Individual employee payroll record for a pay period"""
+    payroll_run = models.ForeignKey(PayrollRun, on_delete=models.CASCADE, related_name='payroll_records_system_generated')
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='payroll_records_systen_generated')
+    
+    # Salary components
+    base_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+
+    allowances = models.JSONField(default=dict,null=True,blank=True)
+    overtime = models.JSONField(default=dict,null=True,blank=True)
+    bonuses = models.JSONField(default=dict,null=True,blank=True)
+    remaining_amount_after_company_tax_policy = models.JSONField(default=dict,null=True,blank=True)
+    total_allowances = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    
+    gross_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
+    
+    # Deductions
+    regular_deductions = models.JSONField(default=dict,null=True,blank=True)
+    tax_deductions = models.JSONField(default=dict,null=True,blank=True)
+    loan_deductions = models.JSONField(default=dict,null=True,blank=True)
+    advance_deductions = models.JSONField(default=dict,null=True,blank=True)
+    outstanding_deductions = models.JSONField(default=dict,null=True,blank=True)
+    attendance_deductions =models.JSONField(default=dict,null=True,blank=True)
+
+    total_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
+
+
+    original_regular_deductions = models.JSONField(default=dict, null=True, blank=True)
+    original_loan_deductions = models.JSONField(default=dict, null=True, blank=True) 
+    original_advance_deductions = models.JSONField(default=dict, null=True, blank=True)
+    original_attendance_deductions = models.JSONField(default=dict, null=True, blank=True)
+
+    net_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
+    
+    # Working days information
+    total_working_days = models.IntegerField(default=0)
+    total_days_in_the_month = models.IntegerField(default=0)
+    days_worked = models.IntegerField(default=0)
+    days_present = models.IntegerField(default=0)
+    days_absent = models.IntegerField(default=0)
+    days_late = models.IntegerField(default=0)
+    days_half_day = models.IntegerField(default=0)
+    days_on_leave = models.IntegerField(default=0)
+    
+    # Overtime information
+    overtime_hours = models.DecimalField(max_digits=6, decimal_places=2, default=0) 
+    
+    # Status and notes
+    is_paid = models.BooleanField(default=False)
+    payment_date = models.DateField(null=True, blank=True)
+    
+    remarks = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Payroll Record System Generated"
+        verbose_name_plural = "Payroll Records System Generated"
+        unique_together = ('payroll_run', 'employee')
+        ordering = ['employee']
+
+    def calculate_total_allowances(self):
+
+        total_allowance = Decimal('0.00')
+
+        for field in [
+            self.allowances,
+            self.overtime,
+            self.bonuses,
+            self.remaining_amount_after_company_tax_policy
+        ]:
+            for key, value in (field or {}).items():
+                try:
+                    total_allowance += Decimal(str(value))
+                except (ValueError, TypeError):
+                    continue  # skip invalid values
+
+        self.total_allowances = total_allowance
+
+    def calculate_total_deductions(self):
+
+        total_deductions = Decimal('0.00')
+
+        for field in [
+            self.tax_deductions,
+            self.loan_deductions,
+            self.advance_deductions,
+            self.attendance_deductions,
+            self.regular_deductions,
+            self.outstanding_deductions
+        ]:
+            for key, value in (field or {}).items():
+                try:
+                    total_deductions += Decimal(str(value))
+                except (ValueError, TypeError):
+                    continue  # skip invalid values
+
+        self.total_deductions = total_deductions
+
+
+    def calculate_gross_salary(self):
+        self.gross_salary = max(0,Decimal(self.total_allowances + self.base_salary ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+    
+    def calculate_net_salary(self):
+        """Calculate net salary after deductions"""
+        self.net_salary = max(0,Decimal(self.gross_salary - self.total_deductions ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+    
+    def recalculate_totals(self):
+        """Recalculate gross and net salary"""
+        self.calculate_total_allowances()
+        self.calculate_total_deductions()
+        self.calculate_gross_salary()
+        self.calculate_net_salary()
+    
+    def save(self, *args, **kwargs):
+        if not kwargs.pop('skip_recalculate', False):
+            self.recalculate_totals()
+        super().save(*args, **kwargs)
+    
+    def __str__(self):
+        return f"{self.employee.employee_id} - {self.payroll_run.run_name}"
 
 class PayrollRecord(models.Model):
     """Individual employee payroll record for a pay period"""
@@ -1049,6 +1177,48 @@ class PayrollRecord(models.Model):
     
     def __str__(self):
         return f"{self.employee.employee_id} - {self.payroll_run.run_name}"
+    
+class PayrollLineItemSystemGenerated(models.Model):
+    """Detailed line items for payroll records"""
+    LINE_ITEM_TYPE_CHOICES = [
+        ('ALLOWANCE', 'Allowance'),
+        ('DEDUCTION', 'Deduction'),
+        ('OVERTIME', 'Overtime'),
+        ('BONUS', 'Bonus'),
+        ('LOAN', 'Loan Repayment'),
+        ('ADVANCE', 'Advance Recovery'),
+        ('TAX', 'Tax'),
+        ('OTHER', 'Other'),
+    ]
+    
+    payroll_record = models.ForeignKey(PayrollRecordSystemGenerated, on_delete=models.CASCADE, related_name='line_items_system_generated')
+    
+    line_item_type = models.CharField(max_length=1000, choices=LINE_ITEM_TYPE_CHOICES)
+    description = models.CharField(max_length=2000)
+    
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    
+    # References to related objects
+    allowance_type = models.ForeignKey(AllowanceType, on_delete=models.SET_NULL, null=True, blank=True)
+    deduction_type = models.ForeignKey(DeductionType, on_delete=models.SET_NULL, null=True, blank=True)
+    overtime_record = models.ForeignKey(OvertimeRecord, on_delete=models.SET_NULL, null=True, blank=True)
+    bonus_record = models.ForeignKey(BonusRecord, on_delete=models.SET_NULL, null=True, blank=True)
+    loan = models.ForeignKey(EmployeeLoan, on_delete=models.SET_NULL, null=True, blank=True)
+    advance = models.ForeignKey(SalaryAdvance, on_delete=models.SET_NULL, null=True, blank=True)
+
+    explanation = models.CharField(max_length=2000,null=True,blank=True,help_text="Additional details about this line item")
+    formula = models.CharField(max_length=2000,null=True,blank=True,help_text="Formula used to calculate this line item")
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Payroll Line Item System Generated"
+        verbose_name_plural = "Payroll Line Items"
+        ordering = ['line_item_type', 'description']
+    
+    def __str__(self):
+        return f"{self.payroll_record.employee.employee_id} - {self.description} - {self.amount}"
 
 class PayrollLineItem(models.Model):
     """Detailed line items for payroll records"""
@@ -1313,6 +1483,22 @@ class PayrollSignatoryApprovalLayer(models.Model):
             return previous_approval_layer.status == 'Approved'
         except PayrollSignatoryApprovalLayer.DoesNotExist:
             return True
+        
+class OutstandingDeductionsSystemGenerated(models.Model):
+
+    employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
+    payroll_run = models.ForeignKey(PayrollRun,on_delete=models.CASCADE)
+    payroll_record = models.ForeignKey(PayrollRecordSystemGenerated,on_delete=models.CASCADE)
+
+    total_outstanding =  models.DecimalField(max_digits=15, decimal_places=2, default=0) 
+    outstanding = models.JSONField(default=dict,null=True,blank=True)
+    payment_history = models.JSONField(default=list,null=True,blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Outstanding Deduction'
         
 
 class OutstandingDeductions(models.Model):

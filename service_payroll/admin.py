@@ -518,14 +518,18 @@ class PayrollRecordInline(admin.TabularInline):
 class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
         'run_name', 'company', 'pay_period', 'total_employees',
-        'total_gross_pay', 'total_net_pay', 'status', 'created_at'
+        'total_gross_pay', 'total_net_pay', 'status', 'created_at',
+        'total_employees_system_generated','total_gross_pay_system_generated',
+        'total_deductions_system_generated','total_net_pay_system_generated'
     ]
     list_filter = [CompanyFilter, 'status', 'pay_period', 'created_at']
     search_fields = ['run_name', 'company__name', 'pay_period__period_name']
     readonly_fields = [
         'total_employees', 'total_gross_pay', 'total_deductions', 'total_net_pay',
         'calculation_started_at', 'calculation_completed_at', 'approved_at',
-        'finalized_at', 'created_at', 'updated_at'
+        'finalized_at', 'created_at', 'updated_at',
+        'total_employees_system_generated','total_gross_pay_system_generated',
+        'total_deductions_system_generated','total_net_pay_system_generated'
     ]
     list_per_page = 50
     inlines = [PayrollRecordInline]

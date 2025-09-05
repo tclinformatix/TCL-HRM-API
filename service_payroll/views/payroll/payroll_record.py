@@ -878,9 +878,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 # Extract working data from input
                 working_data = {
-                    'total_days_in_the_month': record_data.get('total_days_in_the_month', 0),
-                    'total_working_days': record_data.get('total_working_days', 0),
-                    'days_worked': record_data.get('days_worked', 0),
+                    'total_days_in_the_month': payroll_record.total_days_in_the_month,
+                    'total_working_days': payroll_record.total_working_days,
+                    'days_worked': payroll_record.days_worked,
                     'days_present': record_data.get('days_present', 0),
                     'days_absent': record_data.get('days_absent', 0),
                     'days_on_leave': record_data.get('days_on_leave', 0),

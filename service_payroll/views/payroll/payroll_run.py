@@ -423,6 +423,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 payroll_run.total_gross_pay = calculation_summary['total_gross_pay']
                 payroll_run.total_deductions = calculation_summary['total_deductions']
                 payroll_run.total_net_pay = calculation_summary['total_net_pay']
+                #storing system generated copy
+                payroll_run.total_employees_system_generated = calculation_summary['total_employees']
+                payroll_run.total_gross_pay_system_generated = calculation_summary['total_gross_pay']
+                payroll_run.total_deductions_system_generated = calculation_summary['total_deductions']
+                payroll_run.total_net_pay_system_generated = calculation_summary['total_net_pay']
+
                 payroll_run.status = 'CALCULATED'
                 payroll_run.calculation_completed_at = timezone.now()
                 payroll_run.include_overtime = include_overtime
@@ -838,6 +844,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             employee_id = request.query_params.get('employee_id')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
+            system_generated = request.query_params.get('system_generated',False)
             
             # Log the export attempt
             self.log_action(
@@ -954,18 +961,32 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     )
             
             # Get payroll records
-            payroll_records = PayrollRecord.objects.filter(query).select_related(
-                'employee',
-                'employee__employee_company',
-                'employee__employee_working_location',
-                'employee__employee_department',
-                'employee__employee_designation',
-                'payroll_run',
-                'payroll_run__pay_period'
-            ).order_by(
-                'payroll_run__pay_period__start_date',
-                'employee__employee_id'
-            )
+            if system_generated:
+                payroll_records = PayrollRecordSystemGenerated.objects.filter(query).select_related(
+                    'employee',
+                    'employee__employee_company',
+                    'employee__employee_working_location',
+                    'employee__employee_department',
+                    'employee__employee_designation',
+                    'payroll_run',
+                    'payroll_run__pay_period'
+                ).order_by(
+                    'payroll_run__pay_period__start_date',
+                    'employee__employee_id'
+                )
+            else:
+                payroll_records = PayrollRecord.objects.filter(query).select_related(
+                    'employee',
+                    'employee__employee_company',
+                    'employee__employee_working_location',
+                    'employee__employee_department',
+                    'employee__employee_designation',
+                    'payroll_run',
+                    'payroll_run__pay_period'
+                ).order_by(
+                    'payroll_run__pay_period__start_date',
+                    'employee__employee_id'
+                )
             
             if not payroll_records.exists():
                 return Response(
@@ -1092,10 +1113,17 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     f"MONTHLY-TAX-{month}-{year}",
                     f"MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{month}-{year}",
                 ]
-                deduction_line_items = record.line_items.filter(
-                    line_item_type__in=line_item_types,
-                    payroll_record__employee__employee_working_location__name=location_name,
-                )
+
+                if system_generated:
+                    deduction_line_items = record.line_items_system_generated.filter(
+                        line_item_type__in=line_item_types,
+                        payroll_record__employee__employee_working_location__name=location_name,
+                    )
+                else:
+                    deduction_line_items = record.line_items.filter(
+                        line_item_type__in=line_item_types,
+                        payroll_record__employee__employee_working_location__name=location_name,
+                    )
                 
                 for item in deduction_line_items:
                     deduction_type = item.description
@@ -1109,6 +1137,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     if deduction_type not in location_wise_deductions[location_name]:
                         location_wise_deductions[location_name][deduction_type] = Decimal('0')
                     location_wise_deductions[location_name][deduction_type] += Decimal(item.amount)
+
             totals_data = {
                 'total_employees': total_employees,
                 'total_allowances':total_allowances,
@@ -1226,6 +1255,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             employee_id = request.query_params.get('employee_id')
             department_id = request.query_params.get('department')
             export_format = request.query_params.get('type', 'excel').lower()
+            system_generated = request.query_params.get('system_generated',False)
 
             if export_format not in ['csv', 'excel', 'pdf']:
                 return Response(
@@ -1351,20 +1381,36 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     )
             
             # Get payroll records with related data
-            payroll_records = PayrollRecord.objects.filter(query).select_related(
-                'employee',
-                'employee__employee_company',
-                'employee__employee_working_location',
-                'employee__employee_department',
-                'employee__employee_designation',
-                'payroll_run',
-                'payroll_run__pay_period'
-            ).prefetch_related(
-                'line_items'
-            ).order_by(
-                'payroll_run__pay_period__start_date',
-                'employee__employee_id'
-            )
+            if system_generated:
+                payroll_records = PayrollRecordSystemGenerated.objects.filter(query).select_related(
+                    'employee',
+                    'employee__employee_company',
+                    'employee__employee_working_location',
+                    'employee__employee_department',
+                    'employee__employee_designation',
+                    'payroll_run',
+                    'payroll_run__pay_period'
+                ).prefetch_related(
+                    'line_items'
+                ).order_by(
+                    'payroll_run__pay_period__start_date',
+                    'employee__employee_id'
+                )
+            else:
+                payroll_records = PayrollRecord.objects.filter(query).select_related(
+                    'employee',
+                    'employee__employee_company',
+                    'employee__employee_working_location',
+                    'employee__employee_department',
+                    'employee__employee_designation',
+                    'payroll_run',
+                    'payroll_run__pay_period'
+                ).prefetch_related(
+                    'line_items'
+                ).order_by(
+                    'payroll_run__pay_period__start_date',
+                    'employee__employee_id'
+                )
             
             if not payroll_records.exists():
                 return Response(
@@ -1423,49 +1469,94 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 line_items = []
                 
                 # Get allowance line items
-                allowance_line_items = record.line_items.filter(line_item_type=f'MONTHLY-ALLOWANCE-{month}-{year}')
-                for item in allowance_line_items:
-                    line_items.append({
-                        'type': 'Allowance',
-                        'description': item.description,
-                        'amount': float(item.amount)
-                    })
-                
-                # Get overtime line items
-                overtime_line_items = record.line_items.filter(line_item_type=f'MONTHLY-OVERTIME-{month}-{year}')
-                for item in overtime_line_items:
-                    line_items.append({
-                        'type': 'Overtime',
-                        'description': item.description,
-                        'amount': float(item.amount)
-                    })
-                
-                # Get bonus line items
-                bonus_line_items = record.line_items.filter(line_item_type=f'MONTHLY-BONUS-{month}-{year}')
-                for item in bonus_line_items:
-                    line_items.append({
-                        'type': 'Bonus',
-                        'description': item.description,
-                        'amount': float(item.amount)
-                    })
-                
-                # Get deduction line items
-                deduction_line_item_types = [
-                    f"MONTHLY-DEDUCTION-{month}-{year}",
-                    f"MONTHLY-LOAN-{month}-{year}",
-                    f"MONTHLY-ADVANCE-{month}-{year}",
-                    f"MONTHLY-ATTENDANCE-DEDUCTION-{month}-{year}",
-                    f"MONTHLY-TAX-{month}-{year}",
-                    f"MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{month}-{year}",
-                ]
-                
-                deduction_line_items = record.line_items.filter(line_item_type__in=deduction_line_item_types)
-                for item in deduction_line_items:
-                    line_items.append({
-                        'type': 'Deduction',
-                        'description': item.description,
-                        'amount': float(item.amount)
-                    })
+                if system_generated:
+                    allowance_line_items = record.line_items_system_generated.filter(line_item_type=f'MONTHLY-ALLOWANCE-{month}-{year}')
+                    for item in allowance_line_items:
+                        line_items.append({
+                            'type': 'Allowance',
+                            'description': item.description,
+                            'amount': float(item.amount)
+                        })
+                    
+                    # Get overtime line items
+                    overtime_line_items = record.line_items_system_generated.filter(line_item_type=f'MONTHLY-OVERTIME-{month}-{year}')
+                    for item in overtime_line_items:
+                        line_items.append({
+                            'type': 'Overtime',
+                            'description': item.description,
+                            'amount': float(item.amount)
+                        })
+                    
+                    # Get bonus line items
+                    bonus_line_items = record.line_items_system_generated.filter(line_item_type=f'MONTHLY-BONUS-{month}-{year}')
+                    for item in bonus_line_items:
+                        line_items.append({
+                            'type': 'Bonus',
+                            'description': item.description,
+                            'amount': float(item.amount)
+                        })
+                    
+                    # Get deduction line items
+                    deduction_line_item_types = [
+                        f"MONTHLY-DEDUCTION-{month}-{year}",
+                        f"MONTHLY-LOAN-{month}-{year}",
+                        f"MONTHLY-ADVANCE-{month}-{year}",
+                        f"MONTHLY-ATTENDANCE-DEDUCTION-{month}-{year}",
+                        f"MONTHLY-TAX-{month}-{year}",
+                        f"MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{month}-{year}",
+                    ]
+                    
+                    deduction_line_items = record.line_items_system_generated.filter(line_item_type__in=deduction_line_item_types)
+                    for item in deduction_line_items:
+                        line_items.append({
+                            'type': 'Deduction',
+                            'description': item.description,
+                            'amount': float(item.amount)
+                        })
+                else:
+                    allowance_line_items = record.line_items.filter(line_item_type=f'MONTHLY-ALLOWANCE-{month}-{year}')
+                    for item in allowance_line_items:
+                        line_items.append({
+                            'type': 'Allowance',
+                            'description': item.description,
+                            'amount': float(item.amount)
+                        })
+                    
+                    # Get overtime line items
+                    overtime_line_items = record.line_items.filter(line_item_type=f'MONTHLY-OVERTIME-{month}-{year}')
+                    for item in overtime_line_items:
+                        line_items.append({
+                            'type': 'Overtime',
+                            'description': item.description,
+                            'amount': float(item.amount)
+                        })
+                    
+                    # Get bonus line items
+                    bonus_line_items = record.line_items.filter(line_item_type=f'MONTHLY-BONUS-{month}-{year}')
+                    for item in bonus_line_items:
+                        line_items.append({
+                            'type': 'Bonus',
+                            'description': item.description,
+                            'amount': float(item.amount)
+                        })
+                    
+                    # Get deduction line items
+                    deduction_line_item_types = [
+                        f"MONTHLY-DEDUCTION-{month}-{year}",
+                        f"MONTHLY-LOAN-{month}-{year}",
+                        f"MONTHLY-ADVANCE-{month}-{year}",
+                        f"MONTHLY-ATTENDANCE-DEDUCTION-{month}-{year}",
+                        f"MONTHLY-TAX-{month}-{year}",
+                        f"MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{month}-{year}",
+                    ]
+                    
+                    deduction_line_items = record.line_items.filter(line_item_type__in=deduction_line_item_types)
+                    for item in deduction_line_items:
+                        line_items.append({
+                            'type': 'Deduction',
+                            'description': item.description,
+                            'amount': float(item.amount)
+                        })
                 
                 try:
                     bank_info = record.employee.employeebankinformation
@@ -1583,7 +1674,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     f"MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{month}-{year}",
                 ]
                 
-                deduction_line_items = record.line_items.filter(line_item_type__in=deduction_line_item_types)
+                if system_generated:
+                    deduction_line_items = record.line_items_system_generated.filter(line_item_type__in=deduction_line_item_types)
+                else:
+                    deduction_line_items = record.line_items.filter(line_item_type__in=deduction_line_item_types)
                 for item in deduction_line_items:
                     deduction_type = item.deduction_type.deduction_name if item.deduction_type else item.description
                     if deduction_type not in deduction_totals:
@@ -1792,6 +1886,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             status_filter = request.query_params.get('status')
             include_inactive_locations = request.query_params.get('include_inactive_locations', 'false').lower() == 'true'
             export_format = request.query_params.get('type', '').lower()
+            system_generated = request.query_params.get('system_generated', False)
 
             # Validate export format if provided
             if export_format and export_format not in ['csv', 'excel', 'pdf']:
@@ -1913,10 +2008,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     )
             
             # Get payroll records - fetch all records first for manual processing
-            payroll_records = PayrollRecord.objects.filter(query).select_related(
-                'employee__employee_working_location',
-                'payroll_run__pay_period'
-            )
+            if system_generated:
+                payroll_records = PayrollRecordSystemGenerated.objects.filter(query).select_related(
+                    'employee__employee_working_location',
+                    'payroll_run__pay_period'
+                )
+            else:
+                payroll_records = PayrollRecord.objects.filter(query).select_related(
+                    'employee__employee_working_location',
+                    'payroll_run__pay_period'
+                )
 
             # Manually calculate location summaries since we have JSON fields
             location_summaries = {}
@@ -2330,6 +2431,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             department_id = request.query_params.get('department')
             min_tax_amount = request.query_params.get('min_tax_amount')
             export_format = request.query_params.get('export_format', 'excel').lower()
+            system_generated = request.query_params.get('system_generated',False)
 
             if export_format not in ['excel', 'pdf']:
                 return Response(
@@ -2486,22 +2588,40 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     )
             
             # Get payroll records with tax deductions
-            payroll_records = PayrollRecord.objects.filter(query).select_related(
-                'employee',
-                'employee__employee_company',
-                'employee__employee_working_location',
-                'employee__employee_department',
-                'employee__employee_designation',
-                'payroll_run',
-                'payroll_run__pay_period'
-            ).prefetch_related(
-                'line_items'
-            ).order_by(
-                'employee__employee_working_location__name',
-                'payroll_run__pay_period__start_date',
-                'payroll_run__run_name',
-                'employee__employee_id'
-            )
+            if system_generated:
+                payroll_records = PayrollRecordSystemGenerated.objects.filter(query).select_related(
+                    'employee',
+                    'employee__employee_company',
+                    'employee__employee_working_location',
+                    'employee__employee_department',
+                    'employee__employee_designation',
+                    'payroll_run',
+                    'payroll_run__pay_period'
+                ).prefetch_related(
+                    'line_items'
+                ).order_by(
+                    'employee__employee_working_location__name',
+                    'payroll_run__pay_period__start_date',
+                    'payroll_run__run_name',
+                    'employee__employee_id'
+                )
+            else:
+                payroll_records = PayrollRecord.objects.filter(query).select_related(
+                    'employee',
+                    'employee__employee_company',
+                    'employee__employee_working_location',
+                    'employee__employee_department',
+                    'employee__employee_designation',
+                    'payroll_run',
+                    'payroll_run__pay_period'
+                ).prefetch_related(
+                    'line_items'
+                ).order_by(
+                    'employee__employee_working_location__name',
+                    'payroll_run__pay_period__start_date',
+                    'payroll_run__run_name',
+                    'employee__employee_id'
+                )
             
             if not payroll_records.exists():
                 return Response(
@@ -2574,7 +2694,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Get detailed tax breakdown from line items
                 month = record.payroll_run.pay_period.start_date.strftime("%B")
                 year = record.payroll_run.pay_period.end_date.year
-                tax_line_items = record.line_items.filter(line_item_type=f'MONTHLY-TAX-{month}-{year}')
+                if system_generated:
+                    tax_line_items = record.line_items_system_generated.filter(line_item_type=f'MONTHLY-TAX-{month}-{year}')
+                else:
+                    tax_line_items = record.line_items.filter(line_item_type=f'MONTHLY-TAX-{month}-{year}')
                 tax_breakdown = []
                 
                 for tax_item in tax_line_items:
