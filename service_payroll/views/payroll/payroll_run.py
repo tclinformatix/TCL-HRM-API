@@ -7058,8 +7058,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Add location summary section
             comprehensive_sheet_data.extend([
-                ['LOCATION SUMMARY', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-                ['Location', 'Employees', 'Gross Salary', 'Tax Deductions', 'Net Salary', 'Average Salary', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+                ['LOCATION SUMMARY', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+                ['Location', 'Employees', 'Gross Salary', 'Total Deductions','Tax Deductions', 'Net Salary', 'Average Salary', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
             ])
             
             for location_name, location_info in location_analysis.items():
@@ -7068,6 +7068,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     location_name,
                     location_info['total_employees'],
                     location_info['total_gross_salary'],
+                    location_info['total_deductions'],
                     location_info['total_tax_deductions'],
                     location_info['total_net_salary'],
                     avg_salary,
