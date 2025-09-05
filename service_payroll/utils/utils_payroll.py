@@ -193,7 +193,7 @@ class PayrollUtils:
                         original_regular_deduction_dict[item['description']] += float(item['amount'])
 
                 # Original loan deductions
-                original_loan_dict = None
+                original_loan_dict = {}
                 if include_loans:
                     original_loan_dict = {}
                     all_loan_types = LoanType.objects.filter(company=payroll_settings.company)
@@ -204,7 +204,7 @@ class PayrollUtils:
                             original_loan_dict[item['description']] += float(item['amount'])
 
                 # Original advance deductions
-                original_advance_dict = None
+                original_advance_dict = {}
                 if include_advances:
                     original_advance_dict = {}
                     original_advance_dict['Advance Recovery'] = float(0)
@@ -274,7 +274,7 @@ class PayrollUtils:
                     allowance += item['amount']
                     total_allowances += item['amount']
 
-                overtime_dict = None
+                overtime_dict = {}
                 if include_overtime:
                     overtime_dict = {}
                     all_overtime_types = OvertimeType.objects.filter(company=payroll_settings.company)
@@ -285,7 +285,7 @@ class PayrollUtils:
                         overtime += item['amount']
                         total_allowances += item['amount']
 
-                bonus_dict = None
+                bonus_dict = {}
                 if include_bonuses:
                     bonus_dict = {}
                     all_bonus_types = BonusType.objects.filter(company=payroll_settings.company)
@@ -299,8 +299,8 @@ class PayrollUtils:
                 # Calculate gross salary
                 monthly_gross_salary = (monthly_salary + allowance_data['total_allowances'] + bonus_data['total_bonuses'] + overtime_data['total_overtime'])
 
-                tax_dict = None
-                remaining_tax_amount_dict = None
+                tax_dict = {}
+                remaining_tax_amount_dict = {}
                 if payroll_settings.tax_calculation_enabled:
                     tax_dict = {}
                     tax_dict['Monthly Tax'] = float(tax_data['monthly_tax'])
@@ -448,7 +448,7 @@ class PayrollUtils:
                     regular_deduction_dict[item['description']] += float(item['amount'])
                     regular_deduction += item['amount']
 
-                loan_dict = None
+                loan_dict = {}
                 if include_loans:
                     loan_dict = {}
                     for loan_type in all_loan_types:
@@ -458,10 +458,12 @@ class PayrollUtils:
                         loan_deduction += item['amount']
 
                 advance_dict = {}
-                advance_dict['Advance Recovery'] = float(0)
-                for item in advance_line_items:  # Fixed: was using loan_line_items
-                    advance_dict['Advance Recovery'] += float(item['amount'])
-                    advance_deduction += item['amount']
+                if include_advances:
+                    advance_dict = {}
+                    advance_dict['Advance Recovery'] = float(0)
+                    for item in advance_line_items:  # Fixed: was using loan_line_items
+                        advance_dict['Advance Recovery'] += float(item['amount'])
+                        advance_deduction += item['amount']
 
                 attendance_dict = {}
                 attendance_dict['Attendance Deduction'] = float(0)
