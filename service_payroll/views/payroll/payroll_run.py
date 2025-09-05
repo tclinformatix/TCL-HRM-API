@@ -1176,6 +1176,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'deduction_totals': deduction_totals,
                 'location_wise_deductions': location_wise_deductions,
                 'export_settings': export_settings,
+                'company': company.name,
+                'payroll_name': f'{payroll_run.pay_period.start_date.strftime("%B")} - {payroll_run.pay_period.end_date.year}'
             }
 
             # Generate filename
@@ -1847,7 +1849,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'employee_records': response_data['employee_records'],
                 'summary_totals': response_data['summary_totals'],
                 'metadata': response_data['metadata'],
-                'export_settings': export_settings 
+                'export_settings': export_settings,
+                'company': company.name,
+                'payroll_name': f'{payroll_run.pay_period.start_date.strftime("%B")} - {payroll_run.pay_period.end_date.year}'
             }
 
             # Add location-wise analysis
@@ -2313,7 +2317,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'total_locations': company_totals['total_locations'],
                 'total_deductions_without_tax': float(company_totals['total_deductions']),
                 'total_net_salary': float(company_totals['net_payable_salary']),
-                'deduction_totals': {}
+                'deduction_totals': {},
+                'company': company.name,
+                'payroll_name': f'{payroll_run.pay_period.start_date.strftime("%B")} - {payroll_run.pay_period.end_date.year}'
             }
 
             # Conditionally add fields
@@ -3736,11 +3742,25 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             textColor=colors.Color(0.1, 0.3, 0.7),
             fontName='Helvetica-Bold'
         )
+
+        subtitle_style = ParagraphStyle(
+            'CustomSubtitle',
+            parent=styles['Normal'],
+            fontSize=12,
+            leading=14,
+            alignment=TA_CENTER,
+            textColor=colors.grey,
+            fontName='Helvetica'
+        )
         
         # Title and metadata
         title = Paragraph("Payroll Export Report", title_style)
         elements.append(title)
-        elements.append(Spacer(1, 10))
+        subtitle = Paragraph(str(totals_data['company']), subtitle_style)
+        elements.append(subtitle)
+        info = Paragraph(str(totals_data['payroll_name']), subtitle_style)
+        elements.append(info)
+        elements.append(Spacer(1, 15))
         
         total_records = len(data)
         export_date = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
@@ -6969,6 +6989,17 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             textColor=colors.Color(0.2, 0.4, 0.6),
             fontName='Helvetica-Bold'
         )
+
+        subtitle_style = ParagraphStyle(
+            'CustomSubtitle',
+            parent=styles['Normal'],
+            fontSize=12,
+            leading=14,
+            alignment=TA_CENTER,
+            textColor=colors.grey,
+            fontName='Helvetica'
+        )
+
         
         # Extract company name from data
         company_name = "Company"
@@ -6978,7 +7009,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         # Title
         title = Paragraph(f"Location-wise Payroll Report - {company_name}", title_style)
         elements.append(title)
-        elements.append(Spacer(1, 10))
+        subtitle = Paragraph(str(totals_data['company']), subtitle_style)
+        elements.append(subtitle)
+        info = Paragraph(str(totals_data['payroll_name']), subtitle_style)
+        elements.append(info)
+        elements.append(Spacer(1, 15))
         
         # Calculate available width
         available_width = page_size[0] - 20
@@ -7490,11 +7525,26 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             textColor=colors.Color(0.212, 0.376, 0.573),
             fontName='Helvetica-Bold'
         )
+
+        subtitle_style = ParagraphStyle(
+            'CustomSubtitle',
+            parent=styles['Normal'],
+            fontSize=12,
+            leading=14,
+            alignment=TA_CENTER,
+            textColor=colors.grey,
+            fontName='Helvetica'
+        )
+
         
         # Title
         title = Paragraph("Comprehensive Payroll Report", title_style)
         elements.append(title)
-        elements.append(Spacer(1, 10))
+        subtitle = Paragraph(str(comprehensive_data['company']), subtitle_style)
+        elements.append(subtitle)
+        info = Paragraph(str(comprehensive_data['payroll_name']), subtitle_style)
+        elements.append(info)
+        elements.append(Spacer(1, 15))
         
         # Get data
         summary_totals = comprehensive_data['summary_totals']
