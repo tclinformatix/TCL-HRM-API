@@ -1203,6 +1203,18 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         - department: Department ID filter (optional)
         """
         
+        def sum_json_field(json_field):
+            """Helper function to sum values from JSON field"""
+            if not json_field:
+                return Decimal('0.00')
+            total = Decimal('0.00')
+            for key, value in json_field.items():
+                try:
+                    total += Decimal(str(value))
+                except (ValueError, TypeError):
+                    continue
+            return total
+        
         try:
             # Get query parameters
             company_id = request.query_params.get('company')
@@ -1371,10 +1383,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'total_allowances': Decimal('0.00'),
                 'total_bonuses': Decimal('0.00'),
                 'total_overtime': Decimal('0.00'),
+                'total_remaining_amount': Decimal('0.00'),
                 'total_deductions': Decimal('0.00'),
                 'total_tax_deducted': Decimal('0.00'),
                 'total_loan_deductions': Decimal('0.00'),
                 'total_advance_deductions': Decimal('0.00'),
+                'total_regular_deductions': Decimal('0.00'),
+                'total_outstanding_deductions': Decimal('0.00'),
+                'total_attendance_deductions': Decimal('0.00'),
                 'total_net_payable': Decimal('0.00'),
                 'total_days_worked': 0,
                 'total_days_absent': 0,
@@ -1387,62 +1403,66 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Employee information
                 employee_name = f"{record.employee.employee_first_name or ''} {record.employee.employee_last_name or ''}".strip()
                 
-                # Get line items breakdown for detailed view
-                line_items = []
-                allowance_items = record.line_items.filter(line_item_type='ALLOWANCE')
-                deduction_items = record.line_items.filter(line_item_type='DEDUCTION')
-                bonus_items = record.line_items.filter(line_item_type='BONUS')
-                overtime_items = record.line_items.filter(line_item_type='OVERTIME')
-                loan_items = record.line_items.filter(line_item_type='LOAN')
-                advance_items = record.line_items.filter(line_item_type='ADVANCE')
-                tax_items = record.line_items.filter(line_item_type='TAX')
+                # Calculate amounts from JSON fields
+                allowances_total = sum_json_field(record.allowances)
+                overtime_total = sum_json_field(record.overtime)
+                bonuses_total = sum_json_field(record.bonuses)
+                remaining_amount_total = sum_json_field(record.remaining_amount_after_company_tax_policy)
                 
-                # Build line items summary
-                for item in allowance_items:
+                regular_deductions_total = sum_json_field(record.regular_deductions)
+                tax_deductions_total = sum_json_field(record.tax_deductions)
+                loan_deductions_total = sum_json_field(record.loan_deductions)
+                advance_deductions_total = sum_json_field(record.advance_deductions)
+                outstanding_deductions_total = sum_json_field(record.outstanding_deductions)
+                attendance_deductions_total = sum_json_field(record.attendance_deductions)
+                
+                # Get line items breakdown using the correct line item type patterns
+                month = record.payroll_run.pay_period.start_date.strftime("%B")
+                year = record.payroll_run.pay_period.end_date.year
+                
+                line_items = []
+                
+                # Get allowance line items
+                allowance_line_items = record.line_items.filter(line_item_type=f'MONTHLY-ALLOWANCE-{month}-{year}')
+                for item in allowance_line_items:
                     line_items.append({
                         'type': 'Allowance',
                         'description': item.description,
                         'amount': float(item.amount)
                     })
                 
-                for item in deduction_items:
-                    line_items.append({
-                        'type': 'Deduction',
-                        'description': item.description,
-                        'amount': float(item.amount)
-                    })
-                
-                for item in bonus_items:
-                    line_items.append({
-                        'type': 'Bonus',
-                        'description': item.description,
-                        'amount': float(item.amount)
-                    })
-                
-                for item in overtime_items:
+                # Get overtime line items
+                overtime_line_items = record.line_items.filter(line_item_type=f'MONTHLY-OVERTIME-{month}-{year}')
+                for item in overtime_line_items:
                     line_items.append({
                         'type': 'Overtime',
                         'description': item.description,
                         'amount': float(item.amount)
                     })
                 
-                for item in loan_items:
+                # Get bonus line items
+                bonus_line_items = record.line_items.filter(line_item_type=f'MONTHLY-BONUS-{month}-{year}')
+                for item in bonus_line_items:
                     line_items.append({
-                        'type': 'Loan Deduction',
+                        'type': 'Bonus',
                         'description': item.description,
                         'amount': float(item.amount)
                     })
                 
-                for item in advance_items:
-                    line_items.append({
-                        'type': 'Advance Deduction',
-                        'description': item.description,
-                        'amount': float(item.amount)
-                    })
+                # Get deduction line items
+                deduction_line_item_types = [
+                    f"MONTHLY-DEDUCTION-{month}-{year}",
+                    f"MONTHLY-LOAN-{month}-{year}",
+                    f"MONTHLY-ADVANCE-{month}-{year}",
+                    f"MONTHLY-ATTENDANCE-DEDUCTION-{month}-{year}",
+                    f"MONTHLY-TAX-{month}-{year}",
+                    f"MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{month}-{year}",
+                ]
                 
-                for item in tax_items:
+                deduction_line_items = record.line_items.filter(line_item_type__in=deduction_line_item_types)
+                for item in deduction_line_items:
                     line_items.append({
-                        'type': 'Tax Deduction',
+                        'type': 'Deduction',
                         'description': item.description,
                         'amount': float(item.amount)
                     })
@@ -1491,20 +1511,27 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     },
                     'salary_breakdown': {
                         'base_salary': float(record.base_salary or 0),
-                        'total_allowances': float(record.total_allowances or 0),
-                        'total_overtime': float(record.total_overtime or 0),
-                        'total_bonuses': float(record.total_bonuses or 0),
+                        'total_allowances': float(allowances_total),
+                        'total_overtime': float(overtime_total),
+                        'total_bonuses': float(bonuses_total),
+                        'total_remaining_amount': float(remaining_amount_total),
                         'gross_salary': float(record.gross_salary or 0),
                         'total_deductions': float(record.total_deductions or 0),
-                        'tax_deductions': float(record.tax_deductions or 0),
-                        'loan_deductions': float(record.loan_deductions or 0),
-                        'advance_deductions': float(record.advance_deductions or 0),
+                        'tax_deductions': float(tax_deductions_total),
+                        'loan_deductions': float(loan_deductions_total),
+                        'advance_deductions': float(advance_deductions_total),
+                        'regular_deductions': float(regular_deductions_total),
+                        'outstanding_deductions': float(outstanding_deductions_total),
+                        'attendance_deductions': float(attendance_deductions_total),
                         'net_salary': float(record.net_salary or 0)
                     },
                     'attendance_info': {
                         'total_days_in_month': record.total_days_in_the_month or 0,
                         'total_working_days': record.total_working_days or 0,
                         'days_worked': record.days_worked or 0,
+                        'days_present': record.days_present or 0,
+                        'days_late': record.days_late or 0,
+                        'days_half_day': record.days_half_day or 0,
                         'days_absent': record.days_absent or 0,
                         'days_on_leave': record.days_on_leave or 0,
                         'overtime_hours': float(record.overtime_hours or 0)
@@ -1524,22 +1551,39 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 summary_totals['total_employees'] += 1
                 summary_totals['total_gross_salary'] += Decimal(str(record.gross_salary or 0))
                 summary_totals['total_base_salary'] += Decimal(str(record.base_salary or 0))
-                summary_totals['total_allowances'] += Decimal(str(record.total_allowances or 0))
-                summary_totals['total_bonuses'] += Decimal(str(record.total_bonuses or 0))
-                summary_totals['total_overtime'] += Decimal(str(record.total_overtime or 0))
+                summary_totals['total_allowances'] += allowances_total
+                summary_totals['total_bonuses'] += bonuses_total
+                summary_totals['total_overtime'] += overtime_total
+                summary_totals['total_remaining_amount'] += remaining_amount_total
                 summary_totals['total_deductions'] += Decimal(str(record.total_deductions or 0))
-                summary_totals['total_tax_deducted'] += Decimal(str(record.tax_deductions or 0))
-                summary_totals['total_loan_deductions'] += Decimal(str(record.loan_deductions or 0))
-                summary_totals['total_advance_deductions'] += Decimal(str(record.advance_deductions or 0))
+                summary_totals['total_tax_deducted'] += tax_deductions_total
+                summary_totals['total_loan_deductions'] += loan_deductions_total
+                summary_totals['total_advance_deductions'] += advance_deductions_total
+                summary_totals['total_regular_deductions'] += regular_deductions_total
+                summary_totals['total_outstanding_deductions'] += outstanding_deductions_total
+                summary_totals['total_attendance_deductions'] += attendance_deductions_total
                 summary_totals['total_net_payable'] += Decimal(str(record.net_salary or 0))
                 summary_totals['total_days_worked'] += record.days_worked or 0
                 summary_totals['total_days_absent'] += record.days_absent or 0
                 summary_totals['total_days_on_leave'] += record.days_on_leave or 0
                 summary_totals['total_overtime_hours'] += Decimal(str(record.overtime_hours or 0))
 
+            # Calculate deduction totals from line items
             deduction_totals = {}
             for record in payroll_records:
-                deduction_line_items = record.line_items.filter(line_item_type='DEDUCTION')
+                month = record.payroll_run.pay_period.start_date.strftime("%B")
+                year = record.payroll_run.pay_period.end_date.year
+                
+                deduction_line_item_types = [
+                    f"MONTHLY-DEDUCTION-{month}-{year}",
+                    f"MONTHLY-LOAN-{month}-{year}",
+                    f"MONTHLY-ADVANCE-{month}-{year}",
+                    f"MONTHLY-ATTENDANCE-DEDUCTION-{month}-{year}",
+                    f"MONTHLY-TAX-{month}-{year}",
+                    f"MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{month}-{year}",
+                ]
+                
+                deduction_line_items = record.line_items.filter(line_item_type__in=deduction_line_item_types)
                 for item in deduction_line_items:
                     deduction_type = item.deduction_type.deduction_name if item.deduction_type else item.description
                     if deduction_type not in deduction_totals:
@@ -1554,16 +1598,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'total_allowances': float(summary_totals['total_allowances']),
                 'total_bonuses': float(summary_totals['total_bonuses']),
                 'total_overtime': float(summary_totals['total_overtime']),
+                'total_remaining_amount': float(summary_totals['total_remaining_amount']),
                 'total_deductions': float(summary_totals['total_deductions']),
                 'total_tax_deductions': float(summary_totals['total_tax_deducted']),
                 'total_loan_deductions': float(summary_totals['total_loan_deductions']),
                 'total_advance_deductions': float(summary_totals['total_advance_deductions']),
+                'total_regular_deductions': float(summary_totals['total_regular_deductions']),
+                'total_outstanding_deductions': float(summary_totals['total_outstanding_deductions']),
+                'total_attendance_deductions': float(summary_totals['total_attendance_deductions']),
                 'total_net_salary': float(summary_totals['total_net_payable']),
                 'total_days_worked': summary_totals['total_days_worked'],
                 'total_days_absent': summary_totals['total_days_absent'],
                 'total_days_on_leave': summary_totals['total_days_on_leave'],
                 'total_overtime_hours': float(summary_totals['total_overtime_hours']),
-                'total_deductions_without_tax': float(summary_totals['total_deductions']),
+                'total_deductions_without_tax': float(summary_totals['total_deductions'] - summary_totals['total_tax_deducted']),
                 'total_overtime_amount': float(summary_totals['total_overtime']), 
                 'deduction_totals': {k: float(v) for k, v in deduction_totals.items()} 
             }
@@ -1605,6 +1653,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 }
             )
             
+            # Prepare export data
             export_data = []
             for record in employee_data:
                 row_data = {
@@ -1620,15 +1669,22 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Total Allowances': record['salary_breakdown']['total_allowances'],
                     'Total Overtime Amount': record['salary_breakdown']['total_overtime'],
                     'Total Bonuses': record['salary_breakdown']['total_bonuses'],
+                    'Total Remaining Amount': record['salary_breakdown']['total_remaining_amount'],
                     'Gross Salary': record['salary_breakdown']['gross_salary'],
-                    'Total Deductions (without Tax)': record['salary_breakdown']['total_deductions'],
+                    'Total Regular Deductions': record['salary_breakdown']['regular_deductions'],
                     'Tax Deductions': record['salary_breakdown']['tax_deductions'],
                     'Loan Deductions': record['salary_breakdown']['loan_deductions'],
                     'Advance Deductions': record['salary_breakdown']['advance_deductions'],
+                    'Outstanding Deductions': record['salary_breakdown']['outstanding_deductions'],
+                    'Attendance Deductions': record['salary_breakdown']['attendance_deductions'],
+                    'Total Deductions': record['salary_breakdown']['total_deductions'],
                     'Net Salary': record['salary_breakdown']['net_salary'],
                     'Total Days in Month': record['attendance_info']['total_days_in_month'],
                     'Total Working Days': record['attendance_info']['total_working_days'],
                     'Days Worked': record['attendance_info']['days_worked'],
+                    'Days Present': record['attendance_info']['days_present'],
+                    'Days Late': record['attendance_info']['days_late'],
+                    'Days Half Day': record['attendance_info']['days_half_day'],
                     'Days Absent': record['attendance_info']['days_absent'],
                     'Days on Leave': record['attendance_info']['days_on_leave'],
                     'Overtime Hours': record['attendance_info']['overtime_hours'],
