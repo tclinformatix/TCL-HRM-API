@@ -3593,7 +3593,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     # First deduction
                     if i < len(deduction_items):
                         deduction_type, amount = deduction_items[i]
-                        row.extend([deduction_type[:20] + "..." if len(deduction_type) > 20 else deduction_type, 
+                        row.extend([deduction_type, 
                                 f"{float(amount):,.0f}"])
                     else:
                         row.extend(['', ''])
@@ -3601,7 +3601,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     # Second deduction
                     if i + 1 < len(deduction_items):
                         deduction_type, amount = deduction_items[i + 1]
-                        row.extend([deduction_type[:20] + "..." if len(deduction_type) > 20 else deduction_type, 
+                        row.extend([deduction_type, 
                                 f"{float(amount):,.0f}"])
                     else:
                         row.extend(['', ''])
@@ -3695,16 +3695,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     else:
                         # Truncate text to prevent overlap
                         text = str(value)
-                        max_length = {
-                            'Employee ID': 12,
-                            'Employee Name': 15,
-                            'Location': 12,
-                            'Department': 12,
-                            'Bank Name': 15
-                        }.get(col, 10)
-                        
-                        if len(text) > max_length:
-                            text = text[:max_length-3] + "..."
                         row_data.append(text)
                 table_data.append(row_data)
             
@@ -6823,21 +6813,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     if pd.isna(value):
                         row_data.append('')
                     elif col in ['Total Gross Salary', 'Total Tax Deductions', 'Net Payable Salary']:
-                        # Smart number formatting
-                        if value >= 1000000:
-                            formatted_value = f"{value/1000000:.1f}M"
-                        elif value >= 1000:
-                            formatted_value = f"{value/1000:.0f}K"
-                        else:
-                            formatted_value = f"{value:,.0f}"
+                        formatted_value = f"{value:,.0f}"
                         row_data.append(formatted_value)
                     elif col in ['Total Employees', 'Total Payroll Records']:
                         row_data.append(str(int(value)) if value != 0 else '0')
                     else:
                         # Truncate location names if too long
                         text = str(value)
-                        if len(text) > 18:
-                            text = text[:15] + "..."
                         row_data.append(text)
                 table_data.append(row_data)
             
@@ -7122,12 +7104,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return response
     
-    @staticmethod  
+    @staticmethod
     def _export_main_report_pdf(comprehensive_data, filename_base):
-        """Export comprehensive main report as PDF with optimized layout"""
+        """Export comprehensive main report as PDF in single comprehensive view"""
         import io
         from reportlab.lib import colors
-        from reportlab.lib.pagesizes import A3, landscape
+        from reportlab.lib.pagesizes import letter, landscape, A4
         from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
         from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
         from reportlab.lib.units import inch
@@ -7135,15 +7117,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         from django.utils import timezone
         
         buffer = io.BytesIO()
-        page_size = landscape(A3)  # Use A3 for maximum space
-        
         doc = SimpleDocTemplate(
             buffer, 
-            pagesize=page_size, 
-            rightMargin=8, 
-            leftMargin=8, 
-            topMargin=15, 
-            bottomMargin=15
+            pagesize=landscape(A4), 
+            rightMargin=15, 
+            leftMargin=15, 
+            topMargin=20, 
+            bottomMargin=20
         )
         
         elements = []
@@ -7152,8 +7132,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         title_style = ParagraphStyle(
             'CustomTitle',
             parent=styles['Heading1'],
-            fontSize=16,
-            spaceAfter=10,
+            fontSize=18,
+            spaceAfter=15,
             alignment=TA_CENTER,
             textColor=colors.Color(0.212, 0.376, 0.573),
             fontName='Helvetica-Bold'
@@ -7162,76 +7142,70 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         # Title
         title = Paragraph("Comprehensive Payroll Report", title_style)
         elements.append(title)
-        elements.append(Spacer(1, 8))
+        elements.append(Spacer(1, 10))
         
         # Get data
         summary_totals = comprehensive_data['summary_totals']
         location_analysis = comprehensive_data['location_analysis']
         employee_records = comprehensive_data['employee_records']
         
-        available_width = page_size[0] - 16  # Account for margins
+        available_width = landscape(A4)[0] - 30
         
-        # Executive Summary Section - Compact 2x3 layout
+        # Executive Summary Section
         summary_data = [
-            ['EXECUTIVE SUMMARY', '', '', ''],
-            ['Total Employees', f"{summary_totals['total_employees']:,}", 
-            'Total Locations', str(len(location_analysis))],
-            ['Total Gross Salary', f"{summary_totals['total_gross_salary']/1000000:.1f}M", 
-            'Total Net Salary', f"{summary_totals['total_net_salary']/1000000:.1f}M"],
-            ['Total Deductions', f"{summary_totals['total_deductions']/1000000:.1f}M", 
-            'Total Tax', f"{summary_totals['total_tax_deductions']/1000000:.1f}M"],
+            ['EXECUTIVE SUMMARY', ''],
+            ['Total Employees', f"{summary_totals['total_employees']:,}"],
+            ['Total Locations', str(len(location_analysis))],
+            ['Total Gross Salary', f"{summary_totals['total_gross_salary']:,.0f}"],
+            ['Total Deductions', f"{summary_totals['total_deductions']:,.0f}"],  # Add this line
+            ['Total Tax Deductions', f"{summary_totals['total_tax_deductions']:,.0f}"],
+            ['Total Net Salary', f"{summary_totals['total_net_salary']:,.0f}"], 
         ]
         
-        summary_col_widths = [available_width * 0.25, available_width * 0.25, 
-                            available_width * 0.25, available_width * 0.25]
-        
-        summary_table = Table(summary_data, colWidths=summary_col_widths)
+        summary_table = Table(summary_data, colWidths=[available_width * 0.5, available_width * 0.5])
         summary_table.setStyle(TableStyle([
             ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 0), (-1, 0), 10),
+            ('FONTSIZE', (0, 0), (-1, 0), 12),
             ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
-            ('SPAN', (0, 0), (-1, 0)),
-            ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-            ('FONTSIZE', (0, 1), (-1, -1), 8),
+            ('FONTNAME', (0, 1), (-1, -1), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 1), (-1, -1), 10),
             ('ALIGN', (0, 1), (0, -1), 'LEFT'),
             ('ALIGN', (1, 1), (1, -1), 'RIGHT'),
-            ('ALIGN', (2, 1), (2, -1), 'LEFT'),
-            ('ALIGN', (3, 1), (3, -1), 'RIGHT'),
-            ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+            ('GRID', (0, 0), (-1, -1), 1, colors.black),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('TOPPADDING', (0, 0), (-1, -1), 4),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
-            ('LEFTPADDING', (0, 0), (-1, -1), 6),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+            ('TOPPADDING', (0, 0), (-1, -1), 8),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+            ('LEFTPADDING', (0, 0), (-1, -1), 10),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 10),
         ]))
         elements.append(summary_table)
-        elements.append(Spacer(1, 12))
+        elements.append(Spacer(1, 15))
         
-        # Location Summary Section - Horizontal layout
+        # Location Summary Section
         location_data = [
-            ['LOCATION BREAKDOWN', '', '', '', '', ''],
-            ['Location', 'Employees', 'Gross (M)', 'Deductions (M)', 'Tax (M)', 'Net (M)']
+            ['LOCATION SUMMARY', '', '', '', '', ''],  # Updated span to 6 columns
+            ['Location', 'Employees', 'Gross Salary', 'Total Deductions', 'Tax Deductions', 'Net Salary']  # Added Total Deductions
         ]
         
         for location_name, location_info in location_analysis.items():
             location_data.append([
-                location_name[:12] + "..." if len(location_name) > 12 else location_name,
+                location_name[:15] + "..." if len(location_name) > 15 else location_name,
                 str(location_info['total_employees']),
-                f"{location_info['total_gross_salary']/1000000:.1f}",
-                f"{location_info['total_deductions']/1000000:.1f}",
-                f"{location_info['total_tax_deductions']/1000000:.1f}",
-                f"{location_info['total_net_salary']/1000000:.1f}"
+                f"{location_info['total_gross_salary']:,.0f}",
+                f"{location_info['total_deductions']:,.0f}",  # Add this line
+                f"{location_info['total_tax_deductions']:,.0f}",
+                f"{location_info['total_net_salary']:,.0f}"
             ])
         
         location_col_widths = [
-            available_width * 0.25,  # Location
-            available_width * 0.15,  # Employees
-            available_width * 0.15,  # Gross
-            available_width * 0.15,  # Deductions
-            available_width * 0.15,  # Tax
-            available_width * 0.15   # Net
+            available_width * 0.20,  # Location - reduced from 0.25
+            available_width * 0.12,  # Employees - reduced from 0.15
+            available_width * 0.17,  # Gross - reduced from 0.2
+            available_width * 0.17,  # Total Deductions - new column
+            available_width * 0.17,  # Tax Deductions - reduced from 0.2
+            available_width * 0.17   # Net - reduced from 0.2
         ]
         
         location_table = Table(location_data, colWidths=location_col_widths, repeatRows=2)
@@ -7239,58 +7213,55 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 0), (-1, 0), 10),
+            ('FONTSIZE', (0, 0), (-1, 0), 12),
             ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
             ('SPAN', (0, 0), (-1, 0)),
             ('BACKGROUND', (0, 1), (-1, 1), colors.Color(0.3, 0.5, 0.8)),
             ('TEXTCOLOR', (0, 1), (-1, 1), colors.white),
             ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 1), (-1, 1), 8),
+            ('FONTSIZE', (0, 1), (-1, 1), 10),
             ('ALIGN', (0, 1), (-1, 1), 'CENTER'),
             ('FONTNAME', (0, 2), (-1, -1), 'Helvetica'),
-            ('FONTSIZE', (0, 2), (-1, -1), 7),
+            ('FONTSIZE', (0, 2), (-1, -1), 8),
             ('ALIGN', (0, 2), (0, -1), 'LEFT'),
             ('ALIGN', (1, 2), (-1, -1), 'RIGHT'),
             ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('TOPPADDING', (0, 0), (-1, -1), 3),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
-            ('LEFTPADDING', (0, 0), (-1, -1), 3),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ('LEFTPADDING', (0, 0), (-1, -1), 5),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 5),
         ]))
         elements.append(location_table)
         elements.append(PageBreak())
         
-        # Employee Details Section - Optimized columns
+        # Employee Details Section
         employee_data = [
-            ['EMPLOYEE DETAILS', '', '', '', '', '', '', '', ''],
-            ['ID', 'Name', 'Location', 'Gross', 'Tax', 'Net', 'Bank', 'Account', 'Payment']
+            ['EMPLOYEE DETAILS', '', '', '', '', '', '', ''],
+            ['Employee ID', 'Name', 'Location', 'Gross Salary', 'Tax Deductions', 'Net Salary', 'Bank Name', 'Account No']
         ]
         
         for record in employee_records:
-            payment_method = 'CASH' if 'cash' in record['bank_name'].lower() else 'BANK'
             employee_data.append([
-                record['employee_id'][:8],  # Truncate ID if too long
+                record['employee_id'],
                 record['employee_name'][:12] + "..." if len(record['employee_name']) > 12 else record['employee_name'],
-                record['location']['name'][:8] + "..." if len(record['location']['name']) > 8 else record['location']['name'],
-                f"{record['salary_breakdown']['gross_salary']/1000:.0f}K" if record['salary_breakdown']['gross_salary'] >= 1000 else f"{record['salary_breakdown']['gross_salary']:.0f}",
-                f"{record['salary_breakdown']['tax_deductions']/1000:.0f}K" if record['salary_breakdown']['tax_deductions'] >= 1000 else f"{record['salary_breakdown']['tax_deductions']:.0f}",
-                f"{record['salary_breakdown']['net_salary']/1000:.0f}K" if record['salary_breakdown']['net_salary'] >= 1000 else f"{record['salary_breakdown']['net_salary']:.0f}",
-                record['bank_name'][:10] + "..." if len(record['bank_name']) > 10 else record['bank_name'],
-                str(record['account_number'])[:10] + "..." if len(str(record['account_number'])) > 10 else str(record['account_number']),
-                payment_method
+                record['location']['name'][:10] + "..." if len(record['location']['name']) > 10 else record['location']['name'],
+                f"{record['salary_breakdown']['gross_salary']:,.0f}",
+                f"{record['salary_breakdown']['tax_deductions']:,.0f}",
+                f"{record['salary_breakdown']['net_salary']:,.0f}",
+                record['bank_name'][:12] + "..." if len(record['bank_name']) > 12 else record['bank_name'],
+                str(record['account_number'])[:12] + "..." if len(str(record['account_number'])) > 12 else str(record['account_number'])
             ])
         
         employee_col_widths = [
-            available_width * 0.08,   # ID
-            available_width * 0.15,   # Name
-            available_width * 0.10,   # Location
-            available_width * 0.12,   # Gross
-            available_width * 0.10,   # Tax
-            available_width * 0.12,   # Net
-            available_width * 0.12,   # Bank
-            available_width * 0.12,   # Account
-            available_width * 0.09    # Payment
+            available_width * 0.12,  # ID
+            available_width * 0.15,  # Name
+            available_width * 0.12,  # Location
+            available_width * 0.15,  # Gross
+            available_width * 0.13,  # Tax
+            available_width * 0.15,  # Net
+            available_width * 0.1,   # Bank
+            available_width * 0.08   # Account
         ]
         
         employee_table = Table(employee_data, colWidths=employee_col_widths, repeatRows=2)
@@ -7298,43 +7269,27 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 0), (-1, 0), 10),
+            ('FONTSIZE', (0, 0), (-1, 0), 12),
             ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
             ('SPAN', (0, 0), (-1, 0)),
             ('BACKGROUND', (0, 1), (-1, 1), colors.Color(0.3, 0.5, 0.8)),
             ('TEXTCOLOR', (0, 1), (-1, 1), colors.white),
             ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 1), (-1, 1), 7),
+            ('FONTSIZE', (0, 1), (-1, 1), 9),
             ('ALIGN', (0, 1), (-1, 1), 'CENTER'),
             ('FONTNAME', (0, 2), (-1, -1), 'Helvetica'),
-            ('FONTSIZE', (0, 2), (-1, -1), 5),  # Very small font
+            ('FONTSIZE', (0, 2), (-1, -1), 7),
             ('ALIGN', (0, 2), (2, -1), 'LEFT'),
             ('ALIGN', (3, 2), (-1, -1), 'RIGHT'),
-            ('GRID', (0, 0), (-1, -1), 0.25, colors.black),
+            ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('TOPPADDING', (0, 0), (-1, -1), 2),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
-            ('LEFTPADDING', (0, 0), (-1, -1), 2),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 2),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 3),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 3),
         ]))
         
         elements.append(employee_table)
-        
-        # Footer with abbreviations note
-        elements.append(Spacer(1, 15))
-        footer_text = """
-        <i>Report generated on {date}. Abbreviations: M=millions, K=thousands. 
-        Large datasets truncated for display.</i>
-        """.format(date=timezone.now().strftime('%Y-%m-%d %H:%M:%S'))
-        
-        footer = Paragraph(footer_text, ParagraphStyle(
-            'Footer',
-            parent=styles['Normal'],
-            fontSize=6,
-            alignment=TA_CENTER,
-            textColor=colors.Color(0.5, 0.5, 0.5)
-        ))
-        elements.append(footer)
         
         # Build PDF
         try:
