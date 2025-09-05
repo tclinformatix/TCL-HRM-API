@@ -638,7 +638,7 @@ class PayrollUtils:
                 ])
 
                 PayrollLineItemSystemGenerated.objects.bulk_create([
-                    PayrollLineItem(
+                    PayrollLineItemSystemGenerated(
                         payroll_record=payroll_record_system_generated,
                         **{k: v for k, v in item_data.items() if k not in ['calculation_type', 'overtime_paid']}
                     )
