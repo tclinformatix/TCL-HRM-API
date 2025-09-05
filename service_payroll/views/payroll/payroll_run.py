@@ -423,6 +423,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 payroll_run.total_gross_pay = calculation_summary['total_gross_pay']
                 payroll_run.total_deductions = calculation_summary['total_deductions']
                 payroll_run.total_net_pay = calculation_summary['total_net_pay']
+                #storing system generated copy
+                payroll_run.total_employees_system_generated = calculation_summary['total_employees']
+                payroll_run.total_gross_pay_system_generated = calculation_summary['total_gross_pay']
+                payroll_run.total_deductions_system_generated = calculation_summary['total_deductions']
+                payroll_run.total_net_pay_system_generated = calculation_summary['total_net_pay']
+
                 payroll_run.status = 'CALCULATED'
                 payroll_run.calculation_completed_at = timezone.now()
                 payroll_run.include_overtime = include_overtime

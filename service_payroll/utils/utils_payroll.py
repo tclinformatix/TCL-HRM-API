@@ -9,7 +9,8 @@ from service_payroll.models import (
     PayrollRun, PayrollRecord, PayrollLineItem, PaymentMethod,
     PayPeriod, EmployeeLoan, SalaryAdvance, TaxBracket,EmployeeSalaryStructure,EmployeeAllowance,
     EmployeeDeduction,OvertimeRecord,BonusRecord,PayrollSettings,OvertimeType,BonusType,
-    AllowanceType, DeductionType, LoanType, OutstandingDeductions
+    AllowanceType, DeductionType, LoanType, OutstandingDeductions,
+    PayrollRecordSystemGenerated,PayrollLineItemSystemGenerated,OutstandingDeductionsSystemGenerated
 )
 from business_company.models import Holiday
 from datetime import timedelta
@@ -564,11 +565,60 @@ class PayrollUtils:
 
                 payroll_record.save(skip_recalculate=True)
 
+
+                payroll_record_system_generated = PayrollRecordSystemGenerated(
+                    payroll_run=payroll_run,
+                    employee=employee,
+                    base_salary=Decimal(max(0, monthly_salary)).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
+                    allowances=allowance_dict,
+                    overtime=overtime_dict,
+                    bonuses=bonus_dict,
+                    remaining_amount_after_company_tax_policy=remaining_tax_amount_dict,
+                    total_allowances=Decimal(total_allowances).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
+                    gross_salary=max(0, Decimal(monthly_gross_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
+                    
+                    # EXISTING FIELDS (what was actually paid/deducted)
+                    regular_deductions=regular_deduction_dict,
+                    tax_deductions=tax_dict,
+                    loan_deductions=loan_dict,
+                    advance_deductions=advance_dict,
+                    outstanding_deductions=outstanding_deduction_dict,
+                    attendance_deductions=attendance_dict,
+                    
+                    total_deductions=Decimal(total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
+                    net_salary=max(0, Decimal(net_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
+                    total_days_in_the_month=working_data['total_days_in_the_month'],
+                    total_working_days=working_data['total_working_days'],
+                    days_worked=working_data['days_worked'],
+                    days_absent=working_data['days_absent'],
+                    days_on_leave=working_data['days_on_leave'],
+                    days_present=working_data['days_present'],
+                    days_late=working_data['days_late'],
+                    days_half_day=working_data['days_half_day'],
+                    overtime_hours=overtime_data['overtime_hours']
+                )
+
+                
+                payroll_record_system_generated.original_regular_deductions = original_regular_deduction_dict
+                payroll_record_system_generated.original_loan_deductions = original_loan_dict
+                payroll_record_system_generated.original_advance_deductions = original_advance_dict
+                payroll_record_system_generated.original_attendance_deductions = original_attendance_dict
+
+                payroll_record_system_generated.save(skip_recalculate=True)
+
                 if total_outstanding > Decimal('0.00'):
                     OutstandingDeductions.objects.create(
                         employee=employee,
                         payroll_run=payroll_run,
                         payroll_record=payroll_record,
+                        total_outstanding=total_outstanding,
+                        outstanding=outstanding_dict
+                    )
+
+                    OutstandingDeductionsSystemGenerated.objects.create(
+                        employee=employee,
+                        payroll_run=payroll_run,
+                        payroll_record=payroll_record_system_generated,
                         total_outstanding=total_outstanding,
                         outstanding=outstanding_dict
                     )
@@ -580,6 +630,14 @@ class PayrollUtils:
                                 advance_line_items + line_items)
 
                 PayrollLineItem.objects.bulk_create([
+                    PayrollLineItem(
+                        payroll_record=payroll_record,
+                        **{k: v for k, v in item_data.items() if k not in ['calculation_type', 'overtime_paid']}
+                    )
+                    for item_data in all_line_items
+                ])
+
+                PayrollLineItemSystemGenerated.objects.bulk_create([
                     PayrollLineItem(
                         payroll_record=payroll_record,
                         **{k: v for k, v in item_data.items() if k not in ['calculation_type', 'overtime_paid']}
