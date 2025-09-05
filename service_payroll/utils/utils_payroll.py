@@ -652,7 +652,7 @@ class PayrollUtils:
                 if include_loans:
                     all_line_items = all_line_items + loan_line_items
                 if include_overtime:
-                    all_line_items = all_line_items + + overtime_data['line_items']
+                    all_line_items = all_line_items +  overtime_data['line_items']
 
                 PayrollLineItem.objects.bulk_create([
                     PayrollLineItem(
