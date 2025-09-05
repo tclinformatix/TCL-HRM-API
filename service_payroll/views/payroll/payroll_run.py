@@ -1719,9 +1719,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 location_analysis[location_name] = {
                     'total_employees': len(location_records),
                     'total_gross_salary': sum(r['salary_breakdown']['gross_salary'] for r in location_records),
+                    'total_deductions': sum(r['salary_breakdown']['total_deductions'] for r in location_records),
                     'total_net_salary': sum(r['salary_breakdown']['net_salary'] for r in location_records),
                     'total_tax_deductions': sum(r['salary_breakdown']['tax_deductions'] for r in location_records),
-                    'total_deductions': sum(r['salary_breakdown']['total_deductions'] for r in location_records),
+                    'total_allowances': sum(r['salary_breakdown']['total_allowances'] for r in location_records),
+                    'total_overtime': sum(r['salary_breakdown']['total_overtime'] for r in location_records),
+                    'total_bonuses': sum(r['salary_breakdown']['total_bonuses'] for r in location_records),
                     'employees': location_records
                 }
 
