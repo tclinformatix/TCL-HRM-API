@@ -3692,8 +3692,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         if len(formatted_value) > 12:
                             formatted_value = f"{value/1000:.0f}K"
                         row_data.append(formatted_value)
-                    else:
-                        # Truncate text to prevent overlap
+                    elif col in ['Location']:
                         text = str(value)
                         max_length = {
                             # 'Employee ID': 12,
@@ -3705,6 +3704,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         
                         if len(text) > max_length:
                             text = text[:max_length-3] + "..."
+                        row_data.append(text)
+                    else:
+                        # Truncate text to prevent overlap
+                        text = str(value)
                         row_data.append(text)
                 table_data.append(row_data)
             
