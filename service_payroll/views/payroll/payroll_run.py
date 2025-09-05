@@ -994,6 +994,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
+            payroll_settings = PayrollSettings.objects.filter(company=company).first()
+            export_settings = {
+                'include_overtime': payroll_run.include_overtime,
+                'include_bonuses': payroll_run.include_bonuses,
+                'include_loans': payroll_run.include_loans,
+                'include_advances': payroll_run.include_advances,
+                'tax_calculation_enabled': payroll_settings.tax_calculation_enabled
+            }
+
             # Prepare data for export
             export_data = []
             for record in payroll_records:
@@ -1044,15 +1053,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Base Salary': float(record.base_salary or 0)
                 })
                 row_data.update(record.allowances)
-                row_data.update(record.overtime)
-                row_data.update(record.bonuses)
+                if export_settings['include_overtime']:
+                    row_data.update(record.overtime)
+                if export_settings['include_bonuses']:
+                    row_data.update(record.bonuses)
                 row_data.update(record.remaining_amount_after_company_tax_policy)
                 row_data.update({'Total Allowances': float(record.total_allowances or 0)})
                 row_data.update({'Gross Salary': float(record.gross_salary or 0)})
                 row_data.update(record.regular_deductions)
-                row_data.update(record.tax_deductions)
-                row_data.update(record.loan_deductions)
-                row_data.update(record.advance_deductions)
+                if export_settings['tax_calculation_enabled']:
+                    row_data.update(record.tax_deductions)
+                if export_settings['include_loans']:
+                    row_data.update(record.loan_deductions)
+                if export_settings['include_advances']:
+                    row_data.update(record.advance_deductions)
                 row_data.update(record.outstanding_deductions)
                 row_data.update(record.attendance_deductions)
                 row_data.update({'Total Deductions': float(record.total_deductions or 0) })
@@ -1066,32 +1080,41 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Days Half Day':days_half_day,
                     'Days Absent': days_absent,
                     'Days on Leave': days_on_leave,
-                    'Overtime Hours': float(record.overtime_hours or 0),
                     'Is Paid': 'Yes' if record.is_paid else 'No',
                     'Payment Date': record.payment_date.strftime('%Y-%m-%d') if record.payment_date else '',
                     'Created At': record.created_at.strftime('%Y-%m-%d %H:%M:%S') if record.created_at else '',
                     'Payment Method': payment_method_type,
                     'Bank Name': bank_name,
-                    'Account Number': account_number,
-                    'Overtime Amount Dictionary': record.overtime or {},
-                    'Tax Deduction Dictionary':record.tax_deductions or {}
+                    'Account Number': account_number
                 })
+                if export_settings['include_overtime']:
+                    row_data.update({'Overtime Hours': float(record.overtime_hours or 0)})
+                if export_settings['include_overtime']:
+                    row_data.update({'Overtime Amount Dictionary': record.overtime or {}})
+                if export_settings['tax_calculation_enabled']:
+                    row_data.update({'Tax Deduction Dictionary': record.tax_deductions or {}})
                 export_data.append(row_data)
             
             total_employees = len(export_data)
             total_gross_salary = sum(row['Gross Salary'] for row in export_data)
             total_deductions = sum (row['Total Deductions'] for row in export_data)
-            total_overtime_hours = sum(row['Overtime Hours'] for row in export_data)
             total_allowances = sum(row['Total Allowances'] for row in export_data)
+
             total_overtime_amount = 0
             total_tax_deductions = 0
+
             for record in payroll_records:
-                temp_tax_dict = record.tax_deductions
-                temp_overtime_dict = record.overtime
-                for key,value in temp_tax_dict.items():
-                    total_tax_deductions += Decimal(value)
-                for key,value in temp_overtime_dict.items():
-                    total_overtime_amount += Decimal(value)
+                if export_settings['tax_calculation_enabled']:
+                    temp_tax_dict = record.tax_deductions
+                    for key, value in temp_tax_dict.items():
+                        total_tax_deductions += Decimal(value)
+                
+                if export_settings['include_overtime']:
+                    temp_overtime_dict = record.overtime
+                    for key, value in temp_overtime_dict.items():
+                        total_overtime_amount += Decimal(value)
+
+            total_overtime_hours = sum(row.get('Overtime Hours', 0) for row in export_data) if export_settings['include_overtime'] else 0
             total_net_salary = sum(row['Net Salary'] for row in export_data)
 
             deduction_totals = {}
@@ -1140,15 +1163,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
             totals_data = {
                 'total_employees': total_employees,
-                'total_allowances':total_allowances,
+                'total_allowances': total_allowances,
                 'total_gross_salary': total_gross_salary,
-                'total_tax_deductions': total_tax_deductions,
+                'total_tax_deductions': total_tax_deductions if export_settings['tax_calculation_enabled'] else 0,
                 'total_deductions': total_deductions,
                 'total_overtime_hours': total_overtime_hours,
-                'total_overtime_amount': total_overtime_amount,
+                'total_overtime_amount': total_overtime_amount if export_settings['include_overtime'] else 0,
                 'total_net_salary': total_net_salary,
                 'deduction_totals': deduction_totals,
-                'location_wise_deductions': location_wise_deductions
+                'location_wise_deductions': location_wise_deductions,
+                'export_settings': export_settings,
             }
 
             # Generate filename
@@ -3133,8 +3157,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
     @staticmethod
     def _export_excel(data, filename_base, totals_data=None, location_wise_summary=False):
+
+        export_settings = totals_data.get('export_settings', {}) if totals_data else {}
             
-        exclude_fields = ['Overtime Amount Dictionary', 'Tax Deduction Dictionary', 'SomeOtherField']
+        exclude_fields = []
+        if not export_settings.get('include_overtime', True):
+            exclude_fields.extend(['Overtime Hours', 'Overtime Amount Dictionary'])
+        else:
+            exclude_fields.append('Overtime Amount Dictionary')
+        
+        if not export_settings.get('tax_calculation_enabled', True):
+            exclude_fields.append('Tax Deduction Dictionary')
+        else:
+            exclude_fields.append('Tax Deduction Dictionary')
+
         df = pd.DataFrame(data)
         df = df.drop(columns=[c for c in exclude_fields if c in df.columns])
         
@@ -3167,14 +3203,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     totals_data_rows = [
                         ('Total Employees:', totals_data['total_employees']),
-                        ('Total Allowances',totals_data['total_allowances']),
+                        ('Total Allowances', totals_data['total_allowances']),
                         ('Total Gross Salary:', totals_data['total_gross_salary']),
                         ('Total Deductions:', totals_data['total_deductions']),
                         ('Total Net Payable Salary:', totals_data['total_net_salary']),
-                        ('Total Tax Deductions:', totals_data['total_tax_deductions']),
-                        ('Total Overtime Hours:', totals_data['total_overtime_hours']),
-                        ('Total Overtime Amount:', totals_data['total_overtime_amount']),
                     ]
+
+                    if export_settings.get('tax_calculation_enabled', True):
+                        totals_data_rows.append(('Total Tax Deductions:', totals_data['total_tax_deductions']))
+                    
+                    if export_settings.get('include_overtime', True):
+                        totals_data_rows.extend([
+                            ('Total Overtime Hours:', totals_data['total_overtime_hours']),
+                            ('Total Overtime Amount:', totals_data['total_overtime_amount']),
+                        ])
                     
                     for label, value in totals_data_rows:
                         worksheet[f'A{start_row}'] = label
@@ -3544,14 +3586,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     totals_data_rows = [
                         ('Total Employees:', totals_data['total_employees']),
-                        ('Total Allowances',totals_data['total_allowances']),
+                        ('Total Allowances', totals_data['total_allowances']),
                         ('Total Gross Salary:', totals_data['total_gross_salary']),
-                        # ('Total Deductions:', totals_data['total_deductions']),
+                        ('Total Deductions:', totals_data['total_deductions']),
                         ('Total Net Payable Salary:', totals_data['total_net_salary']),
-                        ('Total Tax Deductions:', totals_data['total_tax_deductions']),
-                        ('Total Overtime Hours:', totals_data['total_overtime_hours']),
-                        ('Total Overtime Amount:', totals_data['total_overtime_amount']),
                     ]
+
+                    if export_settings.get('tax_calculation_enabled', True):
+                        totals_data_rows.append(('Total Tax Deductions:', totals_data['total_tax_deductions']))
+                    
+                    if export_settings.get('include_overtime', True):
+                        totals_data_rows.extend([
+                            ('Total Overtime Hours:', totals_data['total_overtime_hours']),
+                            ('Total Overtime Amount:', totals_data['total_overtime_amount']),
+                        ])
                     
                     for label, value in totals_data_rows:
                         worksheet[f'A{start_row}'] = label
@@ -3664,17 +3712,25 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             section_title = Paragraph("Summary Totals", section_header_style)
             elements.append(section_title)
             elements.append(Spacer(1, 8))
+
+            export_settings = totals_data.get('export_settings', {}) if totals_data else {}
             
             summary_totals_data = [
                 ['Particulars', 'Amount'],
                 ['Total Employees', str(totals_data['total_employees'])],
                 ['Total Gross Salary', f"{totals_data['total_gross_salary']:,.0f}"],
-                ['Total Tax Deductions', f"{totals_data['total_tax_deductions']:,.0f}"],
                 ['Total Deductions', f"{totals_data['total_deductions']:,.0f}"],
-                ['Total Overtime Hours', f"{totals_data['total_overtime_hours']:,.1f}"],
-                ['Total Overtime Amount', f"{totals_data['total_overtime_amount']:,.0f}"],
                 ['Total Net Salary', f"{totals_data['total_net_salary']:,.0f}"],
             ]
+
+            if export_settings.get('tax_calculation_enabled', True):
+                summary_totals_data.append(['Total Tax Deductions', f"{totals_data['total_tax_deductions']:,.0f}"])
+            
+            if export_settings.get('include_overtime', True):
+                summary_totals_data.extend([
+                    ['Total Overtime Hours', f"{totals_data['total_overtime_hours']:,.1f}"],
+                    ['Total Overtime Amount', f"{totals_data['total_overtime_amount']:,.0f}"],
+                ])
             
             # Fixed column widths for summary
             summary_col_widths = [available_width * 0.6, available_width * 0.4]
@@ -3768,12 +3824,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             elements.append(Spacer(1, 10))
             
             df = pd.DataFrame(data)
+
+            export_settings = totals_data.get('export_settings', {}) if totals_data else {}
             
             # Carefully selected columns that fit in landscape A3
             essential_columns = [
                 'Employee ID', 'Employee Name', 'Location', 'Department', 
                 'Gross Salary', 'Total Deductions', 'Net Salary', 'Bank Name'
             ]
+            if export_settings.get('include_overtime', True):
+                essential_columns.insert(-1, 'Overtime Hours')
             available_columns = [col for col in essential_columns if col in df.columns]
             
             # Calculate precise column widths based on content
