@@ -639,7 +639,7 @@ class PayrollUtils:
 
                 PayrollLineItemSystemGenerated.objects.bulk_create([
                     PayrollLineItem(
-                        payroll_record=payroll_record,
+                        payroll_record=payroll_record_system_generated,
                         **{k: v for k, v in item_data.items() if k not in ['calculation_type', 'overtime_paid']}
                     )
                     for item_data in all_line_items
