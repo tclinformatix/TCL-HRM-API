@@ -7050,8 +7050,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ['Total Employees', summary_totals['total_employees'], '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
                 ['Total Locations', len(location_analysis), '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
                 ['Total Gross Salary', summary_totals['total_gross_salary'], '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-                ['Total Tax Deductions', summary_totals['total_tax_deductions'], '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+                ['Total Deductions', summary_totals['total_deductions'], '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
                 ['Total Net Salary', summary_totals['total_net_salary'], '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+                ['Total Tax Deductions', summary_totals['total_tax_deductions'], '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
                 ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
                 ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
             ])
@@ -7150,7 +7151,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 worksheet[f'{get_column_letter(col)}{current_row}'].fill = section_fill
             
             # Format summary data rows
-            for i in range(5):
+            for i in range(6):
                 current_row += 1
                 worksheet[f'A{current_row}'].font = bold_font
                 worksheet[f'B{current_row}'].font = normal_font
@@ -7166,7 +7167,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             current_row += 1
             # Format location headers
-            for col in range(1, 7):
+            for col in range(1, 8):
                 cell = worksheet[f'{get_column_letter(col)}{current_row}']
                 cell.font = header_font
                 cell.fill = header_fill
@@ -7176,7 +7177,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             for location_name in location_analysis.keys():
                 current_row += 1
                 worksheet[f'A{current_row}'].font = normal_font
-                for col in range(2, 7):
+                for col in range(2, 8):
                     cell = worksheet[f'{get_column_letter(col)}{current_row}']
                     cell.font = normal_font
                     cell.alignment = right_align
@@ -7296,8 +7297,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             ['Total Employees', f"{summary_totals['total_employees']:,}"],
             ['Total Locations', str(len(location_analysis))],
             ['Total Gross Salary', f"{summary_totals['total_gross_salary']:,.0f}"],
+            ['Total Deductions', f"{summary_totals['total_deductions']:,.0f}"],  # Add this line
             ['Total Tax Deductions', f"{summary_totals['total_tax_deductions']:,.0f}"],
-            ['Total Net Salary', f"{summary_totals['total_net_salary']:,.0f}"],
+            ['Total Net Salary', f"{summary_totals['total_net_salary']:,.0f}"], 
         ]
         
         summary_table = Table(summary_data, colWidths=[available_width * 0.5, available_width * 0.5])
@@ -7323,8 +7325,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         # Location Summary Section
         location_data = [
-            ['LOCATION SUMMARY', '', '', '', ''],
-            ['Location', 'Employees', 'Gross Salary', 'Tax Deductions', 'Net Salary']
+            ['LOCATION SUMMARY', '', '', '', '', ''],  # Updated span to 6 columns
+            ['Location', 'Employees', 'Gross Salary', 'Total Deductions', 'Tax Deductions', 'Net Salary']  # Added Total Deductions
         ]
         
         for location_name, location_info in location_analysis.items():
@@ -7332,16 +7334,18 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 location_name[:15] + "..." if len(location_name) > 15 else location_name,
                 str(location_info['total_employees']),
                 f"{location_info['total_gross_salary']:,.0f}",
+                f"{location_info['total_deductions']:,.0f}",  # Add this line
                 f"{location_info['total_tax_deductions']:,.0f}",
                 f"{location_info['total_net_salary']:,.0f}"
             ])
         
         location_col_widths = [
-            available_width * 0.25,  # Location
-            available_width * 0.15,  # Employees  
-            available_width * 0.2,   # Gross
-            available_width * 0.2,   # Tax
-            available_width * 0.2    # Net
+            available_width * 0.20,  # Location - reduced from 0.25
+            available_width * 0.12,  # Employees - reduced from 0.15
+            available_width * 0.17,  # Gross - reduced from 0.2
+            available_width * 0.17,  # Total Deductions - new column
+            available_width * 0.17,  # Tax Deductions - reduced from 0.2
+            available_width * 0.17   # Net - reduced from 0.2
         ]
         
         location_table = Table(location_data, colWidths=location_col_widths, repeatRows=2)
