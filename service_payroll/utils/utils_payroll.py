@@ -641,10 +641,18 @@ class PayrollUtils:
                     )
 
                 # Create all line items
-                all_line_items = (attendance_line_items + allowance_data['line_items'] + overtime_data['line_items'] + 
-                                bonus_data['line_items'] + deduction_line_items + 
-                                tax_data['line_items'] + loan_line_items + 
-                                advance_line_items + line_items)
+                all_line_items = (attendance_line_items + allowance_data['line_items']  + deduction_line_items +  line_items)
+                
+                if payroll_settings.tax_calculation_enabled:
+                    all_line_items = all_line_items + tax_data['line_items']
+                if include_advances:
+                    all_line_items = all_line_items + advance_line_items
+                if include_bonuses:
+                    all_line_items = all_line_items + bonus_data['line_items']
+                if include_loans:
+                    all_line_items = all_line_items + loan_line_items
+                if include_overtime:
+                    all_line_items = all_line_items + + overtime_data['line_items']
 
                 PayrollLineItem.objects.bulk_create([
                     PayrollLineItem(
