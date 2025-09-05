@@ -193,19 +193,23 @@ class PayrollUtils:
                         original_regular_deduction_dict[item['description']] += float(item['amount'])
 
                 # Original loan deductions
-                original_loan_dict = {}
-                all_loan_types = LoanType.objects.filter(company=payroll_settings.company)
-                for loan_type in all_loan_types:
-                    original_loan_dict[f'{loan_type.loan_name}'] = float(0)
-                for item in loan_data['line_items']:
-                    if item['description'] in original_loan_dict:
-                        original_loan_dict[item['description']] += float(item['amount'])
+                original_loan_dict = None
+                if include_loans:
+                    original_loan_dict = {}
+                    all_loan_types = LoanType.objects.filter(company=payroll_settings.company)
+                    for loan_type in all_loan_types:
+                        original_loan_dict[f'{loan_type.loan_name}'] = float(0)
+                    for item in loan_data['line_items']:
+                        if item['description'] in original_loan_dict:
+                            original_loan_dict[item['description']] += float(item['amount'])
 
                 # Original advance deductions
-                original_advance_dict = {}
-                original_advance_dict['Advance Recovery'] = float(0)
-                for item in advance_data['line_items']:
-                    original_advance_dict['Advance Recovery'] += float(item['amount'])
+                original_advance_dict = None
+                if include_advances:
+                    original_advance_dict = {}
+                    original_advance_dict['Advance Recovery'] = float(0)
+                    for item in advance_data['line_items']:
+                        original_advance_dict['Advance Recovery'] += float(item['amount'])
 
                 # Original attendance deductions
                 original_attendance_dict = {}
@@ -270,41 +274,48 @@ class PayrollUtils:
                     allowance += item['amount']
                     total_allowances += item['amount']
 
-                overtime_dict = {}
-                all_overtime_types = OvertimeType.objects.filter(company=payroll_settings.company)
-                for overtime_type in all_overtime_types:
-                    overtime_dict[overtime_type.overtime_name] = float(0)
-                for item in overtime_data['line_items']:
-                    overtime_dict[item['description']] += float(item['amount'])
-                    overtime += item['amount']
-                    total_allowances += item['amount']
+                overtime_dict = None
+                if include_overtime:
+                    overtime_dict = {}
+                    all_overtime_types = OvertimeType.objects.filter(company=payroll_settings.company)
+                    for overtime_type in all_overtime_types:
+                        overtime_dict[overtime_type.overtime_name] = float(0)
+                    for item in overtime_data['line_items']:
+                        overtime_dict[item['description']] += float(item['amount'])
+                        overtime += item['amount']
+                        total_allowances += item['amount']
 
-                bonus_dict = {}
-                all_bonus_types = BonusType.objects.filter(company=payroll_settings.company)
-                for bonus_type in all_bonus_types:
-                    bonus_dict[bonus_type.bonus_name] = float(0)
-                for item in bonus_data['line_items']:
-                    bonus_dict[item['description']] += float(item['amount'])
-                    bonuses += item['amount']
-                    total_allowances += item['amount']
+                bonus_dict = None
+                if include_bonuses:
+                    bonus_dict = {}
+                    all_bonus_types = BonusType.objects.filter(company=payroll_settings.company)
+                    for bonus_type in all_bonus_types:
+                        bonus_dict[bonus_type.bonus_name] = float(0)
+                    for item in bonus_data['line_items']:
+                        bonus_dict[item['description']] += float(item['amount'])
+                        bonuses += item['amount']
+                        total_allowances += item['amount']
 
                 # Calculate gross salary
                 monthly_gross_salary = (monthly_salary + allowance_data['total_allowances'] + bonus_data['total_bonuses'] + overtime_data['total_overtime'])
 
-                tax_dict = {}
-                tax_dict['Monthly Tax'] = float(tax_data['monthly_tax'])
+                tax_dict = None
+                remaining_tax_amount_dict = None
+                if payroll_settings.tax_calculation_enabled:
+                    tax_dict = {}
+                    tax_dict['Monthly Tax'] = float(tax_data['monthly_tax'])
 
-                # Calculate total deductions and net salary
-                monthly_gross_salary = monthly_gross_salary + tax_data['monthly_remaining_tax']
-                total_deductions += tax_data['monthly_tax']
+                    # Calculate total deductions and net salary
+                    monthly_gross_salary = monthly_gross_salary + tax_data['monthly_remaining_tax']
+                    total_deductions += tax_data['monthly_tax']
 
-                remaining_tax_amount_dict = {}
-                remaining_tax_amount_dict['Remaining Tax After Company Policy'] = float(tax_data['monthly_remaining_tax'])
-                total_allowances += tax_data['monthly_remaining_tax']
-                remaining_tax += tax_data['monthly_remaining_tax']
+                    remaining_tax_amount_dict = {}
+                    remaining_tax_amount_dict['Remaining Tax After Company Policy'] = float(tax_data['monthly_remaining_tax'])
+                    total_allowances += tax_data['monthly_remaining_tax']
+                    remaining_tax += tax_data['monthly_remaining_tax']
 
-                # Subtract tax first
-                net_salary = max(0, monthly_gross_salary - tax_data['monthly_tax'])
+                    # Subtract tax first
+                    net_salary = max(0, monthly_gross_salary - tax_data['monthly_tax'])
 
                 total_outstanding = Decimal('0.00')
                 outstanding_dict = {}
@@ -343,58 +354,60 @@ class PayrollUtils:
                 deduction_line_items = [i for i in deduction_line_items if i not in items_to_remove]
 
                 # Process loan deductions (existing logic)
-                loan_line_items = loan_data['line_items']
-                items_to_remove = []
-                for item in loan_line_items:
-                    if not carry_forward and net_salary > Decimal('0.00'):
-                        if net_salary - item['amount'] < Decimal('0.00'):
-                            actual_amount = item['amount']
-                            item['amount'] = net_salary
-                            amount_paid = net_salary
-                            item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
-                            item['formula'] = None
-                            carry_forward = True
-                            total_deductions += amount_paid
-                            net_salary -= amount_paid
-                            
-                            outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
-                            total_outstanding += Decimal(actual_amount - amount_paid)
+                if include_loans:
+                    loan_line_items = loan_data['line_items']
+                    items_to_remove = []
+                    for item in loan_line_items:
+                        if not carry_forward and net_salary > Decimal('0.00'):
+                            if net_salary - item['amount'] < Decimal('0.00'):
+                                actual_amount = item['amount']
+                                item['amount'] = net_salary
+                                amount_paid = net_salary
+                                item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
+                                item['formula'] = None
+                                carry_forward = True
+                                total_deductions += amount_paid
+                                net_salary -= amount_paid
+                                
+                                outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
+                                total_outstanding += Decimal(actual_amount - amount_paid)
+                            else:
+                                net_salary = net_salary - item['amount']
+                                total_deductions = total_deductions + item['amount']
                         else:
-                            net_salary = net_salary - item['amount']
-                            total_deductions = total_deductions + item['amount']
-                    else:
-                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
-                        total_outstanding += item['amount']
-                        items_to_remove.append(item)
+                            outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
+                            total_outstanding += item['amount']
+                            items_to_remove.append(item)
 
-                loan_line_items = [i for i in loan_line_items if i not in items_to_remove]
+                    loan_line_items = [i for i in loan_line_items if i not in items_to_remove]
                 
                 # Process advance deductions (existing logic)
-                advance_line_items = advance_data['line_items']
-                items_to_remove = []
-                for item in advance_line_items:
-                    if not carry_forward and net_salary > Decimal('0.00'):
-                        if net_salary - item['amount'] < Decimal('0.00'):
-                            actual_amount = item['amount']
-                            item['amount'] = net_salary
-                            amount_paid = net_salary
-                            item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
-                            item['formula'] = None
-                            carry_forward = True
-                            total_deductions += amount_paid
-                            net_salary -= amount_paid
-                            
-                            outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
-                            total_outstanding += Decimal(actual_amount - amount_paid)
+                if include_advances:
+                    advance_line_items = advance_data['line_items']
+                    items_to_remove = []
+                    for item in advance_line_items:
+                        if not carry_forward and net_salary > Decimal('0.00'):
+                            if net_salary - item['amount'] < Decimal('0.00'):
+                                actual_amount = item['amount']
+                                item['amount'] = net_salary
+                                amount_paid = net_salary
+                                item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
+                                item['formula'] = None
+                                carry_forward = True
+                                total_deductions += amount_paid
+                                net_salary -= amount_paid
+                                
+                                outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
+                                total_outstanding += Decimal(actual_amount - amount_paid)
+                            else:
+                                net_salary = net_salary - item['amount']
+                                total_deductions = total_deductions + item['amount']
                         else:
-                            net_salary = net_salary - item['amount']
-                            total_deductions = total_deductions + item['amount']
-                    else:
-                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
-                        total_outstanding += item['amount']
-                        items_to_remove.append(item)
+                            outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
+                            total_outstanding += item['amount']
+                            items_to_remove.append(item)
 
-                advance_line_items = [i for i in advance_line_items if i not in items_to_remove]
+                    advance_line_items = [i for i in advance_line_items if i not in items_to_remove]
 
                 # Process attendance deductions (existing logic)
                 attendance_line_items = monthly_salary_line_items
@@ -435,12 +448,14 @@ class PayrollUtils:
                     regular_deduction_dict[item['description']] += float(item['amount'])
                     regular_deduction += item['amount']
 
-                loan_dict = {}
-                for loan_type in all_loan_types:
-                    loan_dict[f'{loan_type.loan_name}'] = float(0)
-                for item in loan_line_items:
-                    loan_dict[item['description']] += float(item['amount'])
-                    loan_deduction += item['amount']
+                loan_dict = None
+                if include_loans:
+                    loan_dict = {}
+                    for loan_type in all_loan_types:
+                        loan_dict[f'{loan_type.loan_name}'] = float(0)
+                    for item in loan_line_items:
+                        loan_dict[item['description']] += float(item['amount'])
+                        loan_deduction += item['amount']
 
                 advance_dict = {}
                 advance_dict['Advance Recovery'] = float(0)
