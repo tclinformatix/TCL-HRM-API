@@ -1176,6 +1176,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'deduction_totals': deduction_totals,
                 'location_wise_deductions': location_wise_deductions,
                 'export_settings': export_settings,
+                'company': company.name
             }
 
             # Generate filename
@@ -3736,11 +3737,23 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             textColor=colors.Color(0.1, 0.3, 0.7),
             fontName='Helvetica-Bold'
         )
+
+        subtitle_style = ParagraphStyle(
+            'CustomSubtitle',
+            parent=styles['Normal'],
+            fontSize=12,
+            leading=14,
+            alignment=TA_CENTER,
+            textColor=colors.grey,
+            fontName='Helvetica'
+        )
         
         # Title and metadata
         title = Paragraph("Payroll Export Report", title_style)
         elements.append(title)
-        elements.append(Spacer(1, 10))
+        subtitle = Paragraph(str(totals_data['company']), subtitle_style)
+        elements.append(subtitle)
+        elements.append(Spacer(1, 15))
         
         total_records = len(data)
         export_date = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
