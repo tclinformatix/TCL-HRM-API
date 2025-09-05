@@ -324,6 +324,7 @@ class PayrollUtils:
                             item['amount'] = net_salary
                             amount_paid = net_salary
                             item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
+                            item['formula'] = None
                             carry_forward = True
                             total_deductions += amount_paid
                             net_salary -= amount_paid
@@ -350,6 +351,7 @@ class PayrollUtils:
                             item['amount'] = net_salary
                             amount_paid = net_salary
                             item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
+                            item['formula'] = None
                             carry_forward = True
                             total_deductions += amount_paid
                             net_salary -= amount_paid
@@ -376,6 +378,7 @@ class PayrollUtils:
                             item['amount'] = net_salary
                             amount_paid = net_salary
                             item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
+                            item['formula'] = None
                             carry_forward = True
                             total_deductions += amount_paid
                             net_salary -= amount_paid
@@ -403,6 +406,7 @@ class PayrollUtils:
                                 item['amount'] = net_salary
                                 amount_paid = net_salary
                                 item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
+                                item['formula'] = None
                                 carry_forward = True
                                 total_deductions += amount_paid
                                 net_salary -= amount_paid
