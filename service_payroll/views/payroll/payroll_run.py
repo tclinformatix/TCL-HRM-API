@@ -4045,6 +4045,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         buffer.seek(0)
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="{filename_base}.pdf"'
+        response['Access-Control-Expose-Headers'] = 'Content-Disposition'
         
         return response
 
@@ -4976,6 +4977,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         buffer.seek(0)
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="{filename_base}.pdf"'
+        response['Access-Control-Expose-Headers'] = 'Content-Disposition'
         
         return response
     def _export_comparison_excel(self, data, filename_base):
@@ -6735,6 +6737,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         buffer.seek(0)
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="{filename_base}.pdf"'
+        response['Access-Control-Expose-Headers'] = 'Content-Disposition'
         
         return response
 
@@ -7230,6 +7233,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         buffer.seek(0)
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="{filename_base}.pdf"'
+        response['Access-Control-Expose-Headers'] = 'Content-Disposition'
         
         return response
     
@@ -7760,6 +7764,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         buffer.seek(0)
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="{filename_base}.pdf"'
+        response['Access-Control-Expose-Headers'] = 'Content-Disposition'
         
         return response
     
