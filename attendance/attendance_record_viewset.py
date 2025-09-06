@@ -972,7 +972,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                                 before_end = target_date - timedelta(days=1)
                                 
                                 while current_date <= before_end:
-                                    if not Holiday.is_date_off(company, current_date):
+                                    if leave_type.include_holidays:
+                                        before_working_days += 1
+                                    elif not Holiday.is_date_off(company, current_date):
                                         before_working_days += 1
                                     current_date += timedelta(days=1)
                                 
@@ -999,7 +1001,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                                 after_end = original_end
                                 
                                 while current_date <= after_end:
-                                    if not Holiday.is_date_off(company, current_date):
+                                    if leave_type.include_holidays:
+                                        after_working_days += 1
+                                    elif not Holiday.is_date_off(company, current_date):
                                         after_working_days += 1
                                     current_date += timedelta(days=1)
                                 

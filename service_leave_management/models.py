@@ -19,6 +19,8 @@ class CompanyLeavePolicy(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    include_holidays = models.BooleanField(default=False, help_text="If true, weekends are counted as leave days")
+
     def __str__(self):
         return f"{self.company.name} - {self.leave_type}"
     
@@ -116,7 +118,7 @@ class LeaveRequest(models.Model):
         if self.leave_end_date < self.leave_start_date:
             raise ValidationError("Leave end date cannot be before start date.")
         
-        working_days = self._calculate_working_days()
+        working_days = self._calculate_working_days(self.leave_policy.include_holidays)
         if working_days == 0:
             non_working_dates = self._get_non_working_dates_in_range()
             non_working_dates_str = ", ".join([date.strftime('%Y-%m-%d (%A)') for date in non_working_dates])
@@ -168,9 +170,9 @@ class LeaveRequest(models.Model):
             
             # Ensure dates are valid before calculating
             self.clean()
-            
-            self.leave_days = self._calculate_working_days()
-            
+
+            self.leave_days = self._calculate_working_days(self.leave_policy.include_holidays)
+
             # Detect status change from non-approved to approved
             if not is_new:
                 old_request = LeaveRequest.objects.get(pk=self.pk)
@@ -332,7 +334,7 @@ class LeaveRequest(models.Model):
                     status='Pending'
                 )
 
-    def _calculate_working_days(self):
+    def _calculate_working_days(self,include_holidays):
         """Calculate working days excluding company holidays and non-working days"""
         if not self.employee or not self.employee.employee_company:
             # Fallback to simple calculation if no company context
@@ -344,7 +346,9 @@ class LeaveRequest(models.Model):
         current_date = self.leave_start_date
         
         while current_date <= self.leave_end_date:
-            if not Holiday.is_date_off(company, current_date):
+            if include_holidays:
+                working_days += 1
+            elif not Holiday.is_date_off(company, current_date):
                 working_days += 1
             current_date += timedelta(days=1)
         
@@ -370,7 +374,7 @@ class LeaveRequest(models.Model):
         """Get information about excluded non-working days for user notification"""
         non_working_dates = self._get_non_working_dates_in_range()
         calendar_days = (self.leave_end_date - self.leave_start_date).days + 1
-        working_days = self._calculate_working_days()
+        working_days = self._calculate_working_days(self.leave_policy.include_holidays)
         
         return {
             'total_calendar_days': calendar_days,
