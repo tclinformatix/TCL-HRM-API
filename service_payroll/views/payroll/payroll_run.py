@@ -1426,7 +1426,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'payroll_run',
                     'payroll_run__pay_period'
                 ).prefetch_related(
-                    'line_items'
+                    'line_items_system_generated'
                 ).order_by(
                     'payroll_run__pay_period__start_date',
                     'employee__employee_id'
@@ -2690,7 +2690,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'payroll_run',
                     'payroll_run__pay_period'
                 ).prefetch_related(
-                    'line_items'
+                    'line_items_system_generated'
                 ).order_by(
                     'employee__employee_working_location__name',
                     'payroll_run__pay_period__start_date',
@@ -4161,7 +4161,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'payroll_run',
                     'payroll_run__pay_period'
                 ).prefetch_related(
-                    'line_items'
+                    'line_items_system_generated'
                 )
             else:
                 payroll_records = PayrollRecord.objects.filter(
