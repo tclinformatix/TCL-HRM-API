@@ -455,16 +455,16 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                     continue
                                 
                                 # Use the helper function to update the record
-                                updated_record = PayrollRecordViewSet.update_payroll_record_calculation(record_data)
+                                #updated_record = PayrollRecordViewSet.update_payroll_record_calculation(record_data)
                                 
                                 results['updated_records'].append({
                                     'payroll_record_id': payroll_record_id,
-                                    'employee_id': updated_record.employee.employee_id,
-                                    'employee_name': updated_record.employee.employee_full_name(),
+                                    'employee_id': payroll_record.employee.employee_id,
+                                    'employee_name': payroll_record.employee.employee_full_name(),
                                     'updated_fields': updated_fields
                                 })
                                 
-                                payroll_runs_to_recalculate.add(updated_record.payroll_run.id)
+                                #payroll_runs_to_recalculate.add(updated_record.payroll_run.id)
                                 results['successful'] += 1
                                 
                                 # Log the update action
@@ -474,7 +474,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                     model_name='PayrollRecord',
                                     record_id=str(payroll_record_id),
                                     changes={
-                                        'employee_id': updated_record.employee.employee_id,
+                                        'employee_id': payroll_record.employee.employee_id,
                                         'updated_fields': updated_fields,
                                         'source': 'excel_bulk_update'
                                     }
@@ -489,12 +489,12 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         results['failed'] += 1
                 
                 # Recalculate payroll run totals for affected runs
-                for payroll_run_id in payroll_runs_to_recalculate:
-                    try:
-                        payroll_run = PayrollRun.objects.get(id=payroll_run_id)
-                        self._recalculate_payroll_run_totals(payroll_run)
-                    except Exception as e:
-                        results['errors'].append(f"Error recalculating totals for payroll run {payroll_run_id}: {str(e)}")
+                # for payroll_run_id in payroll_runs_to_recalculate:
+                #     try:
+                #         payroll_run = PayrollRun.objects.get(id=payroll_run_id)
+                #         self._recalculate_payroll_run_totals(payroll_run)
+                #     except Exception as e:
+                #         results['errors'].append(f"Error recalculating totals for payroll run {payroll_run_id}: {str(e)}")
             
             # Log the bulk update action
             self.log_action(
