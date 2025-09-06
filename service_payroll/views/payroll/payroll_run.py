@@ -2934,7 +2934,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'success': True,
                 'metadata': metadata,
                 'company_totals': formatted_company_totals,
-                'locations': formatted_location_data
+                'locations': formatted_location_data,
+                'company': company.name,
+                'payroll_name': f'{payroll_run.pay_period.start_date.strftime("%B")} - {payroll_run.pay_period.end_date.year}'
             }
             
             # Handle export formats if requested
@@ -6476,11 +6478,25 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             textColor=colors.Color(0.1, 0.3, 0.7),
             fontName='Helvetica-Bold'
         )
+
+        subtitle_style = ParagraphStyle(
+            'CustomSubtitle',
+            parent=styles['Normal'],
+            fontSize=12,
+            leading=14,
+            alignment=TA_CENTER,
+            textColor=colors.grey,
+            fontName='Helvetica'
+        )
         
         # Title
         company_name = data['metadata']['company']['name']
-        title = Paragraph(f"Tax Deduction Report by Location - {company_name}", title_style)
+        title = Paragraph(f"Tax Deduction Report by Location")
         elements.append(title)
+        subtitle = Paragraph(str(data['company']), subtitle_style)
+        elements.append(subtitle)
+        info = Paragraph(str(data['payroll_name']), subtitle_style)
+        elements.append(info)
         elements.append(Spacer(1, 15))
         
         # Report metadata
@@ -7422,7 +7438,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             for location_name in location_analysis.keys():
                 current_row += 1
                 worksheet[f'A{current_row}'].font = normal_font
-                for col in range(2, 8):
+                for col in range(1, 8):
                     cell = worksheet[f'{get_column_letter(col)}{current_row}']
                     cell.font = normal_font
                     cell.alignment = right_align
