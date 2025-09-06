@@ -1182,7 +1182,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
             # Generate filename
             timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
-            filename_base = f"Payroll_{payroll_run.run_name}_export_{timestamp}"
+            if system_generated:
+                filename_base = f"{totals_data['company']}_Payroll_Run_System_Generated_{totals_data['payroll_name']}_export_{timestamp}"
+            else:
+                filename_base = f"{totals_data['company']}_Payroll_Run_{totals_data['payroll_name']}_export_{timestamp}"
             
             # Log successful export
             self.log_action(
@@ -1842,7 +1845,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 export_data.append(row_data)
 
             timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
-            filename_base = f"Payroll_Main_Report_export_{timestamp}"
 
             # Prepare comprehensive report data
             comprehensive_data = {
@@ -1853,6 +1855,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'company': company.name,
                 'payroll_name': f'{payroll_run.pay_period.start_date.strftime("%B")} - {payroll_run.pay_period.end_date.year}'
             }
+            
+            if system_generated:
+                filename_base = f"{comprehensive_data['company']}_Overall_Payroll_Run_System_Generated_{comprehensive_data['payroll_name']}_export_{timestamp}"
+            else:
+                filename_base = f"{comprehensive_data['company']}_Overall_Payroll_Run_{comprehensive_data['payroll_name']}_export_{timestamp}"
 
             # Add location-wise analysis
             location_analysis = {}
@@ -2444,7 +2451,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 # Generate filename
                 timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
-                filename_base = f"Location_Payroll_Report_{company.name.replace(' ', '_')}_{timestamp}"
+
+                if system_generated:
+                    filename_base = f"{company.name.replace(' ', '_')}_Payroll_Run_System_Generated_{timestamp}"
+                else:
+                    filename_base = f"{company.name.replace(' ', '_')}_Payroll_Run_{timestamp}"
 
                 # Export based on format
                 if export_format == 'csv':
@@ -2941,7 +2952,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Handle export formats if requested
             if export_format in ['excel', 'pdf']:
-                return self._export_tax_report(response_data, export_format, company.name,list(name_of_locations))
+                return self._export_tax_report(response_data, export_format, company.name,list(name_of_locations),system_generated)
             
             # Log successful retrieval
             self.log_action(
@@ -2990,11 +3001,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    def _export_tax_report(self, data, export_format, company_name,name_of_locations):
+    def _export_tax_report(self, data, export_format, company_name,name_of_locations,system_generated=False):
         try:
             timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
             locations_str = "_".join(loc.replace(" ", "_") for loc in name_of_locations)
-            filename_base = f"{company_name.replace(' ', '_')}_Tax_Report_By_Locations_{locations_str}_{timestamp}"
+            if system_generated:
+                filename_base = f"{company_name.replace(' ', '_')}_Tax_Report_System_Generated_{locations_str}_{timestamp}"
+            else:
+                filename_base = f"{company_name.replace(' ', '_')}_Tax_Report_{locations_str}_{timestamp}"
 
             print("Printing file name")
             print(filename_base)
@@ -4576,7 +4590,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Handle export formats if requested
             if export_format in ['excel', 'csv', 'pdf']:
-                return self._export_comparison_report(response_data, export_format, company.name)
+                return self._export_comparison_report(response_data, export_format, company.name,system_generated)
             
             # Log successful analysis
             self.log_action(
@@ -4609,12 +4623,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             )
     
 
-    def _export_comparison_report(self, data, export_format, company_name):
+    def _export_comparison_report(self, data, export_format, company_name,system_generated=False):
         """Export payroll comparison report in specified format with multiple sheets"""
         try:
             timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
-            filename_base = f"payroll_comparison_{company_name.replace(' ', '_')}_{timestamp}"
-            
+            if system_generated:
+                filename_base = f"{company_name.replace(' ', '_')}_Payroll_Comparison_{data['overview_comparison']['base_run_info']['name']}_VS_{data['overview_comparison']['comparison_runs_info'][0]['name']}_System_Generated_{timestamp}"
+            else:
+                filename_base = f"{company_name.replace(' ', '_')}_Payroll_Comparison_{data['overview_comparison']['base_run_info']['name']}_VS_{data['overview_comparison']['comparison_runs_info'][0]['name']}_{timestamp}"
+
             if export_format == 'excel':
                 return self._export_comparison_excel(data, filename_base)
             elif export_format == 'pdf':
