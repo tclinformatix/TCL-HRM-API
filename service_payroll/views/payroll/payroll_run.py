@@ -2934,7 +2934,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'success': True,
                 'metadata': metadata,
                 'company_totals': formatted_company_totals,
-                'locations': formatted_location_data
+                'locations': formatted_location_data,
+                'company': company.name,
+                'payroll_name': f'{payroll_run.pay_period.start_date.strftime("%B")} - {payroll_run.pay_period.end_date.year}'
             }
             
             # Handle export formats if requested
@@ -4036,17 +4038,19 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     def compare_payroll_runs(self, request):
         """
         Compare payroll runs and provide comprehensive insights on changes, joinings, terminations, and trends
-        
-        Query Parameters:
-        - base_payroll_run: Base payroll run ID for comparison (required)
-        - comparison_runs: Comma-separated comparison payroll run IDs (required)
-        - company: Company ID (optional - will be derived from payroll runs)
-        - include_terminated: Include terminated employees in analysis (default: true)
-        - include_location_analysis: Include location-wise analysis (default: true)
-        - include_department_analysis: Include department-wise analysis (default: true)
-        - export_format: excel, csv (optional - for multi-sheet export)
-        - analysis_type: summary, detailed, or comprehensive (default: comprehensive)
         """
+        
+        def sum_json_field(json_field):
+            """Helper function to sum values from JSON field"""
+            if not json_field:
+                return Decimal('0.00')
+            total = Decimal('0.00')
+            for key, value in json_field.items():
+                try:
+                    total += Decimal(str(value))
+                except (ValueError, TypeError):
+                    continue
+            return total
         
         try:
             # Get query parameters
@@ -4058,6 +4062,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             include_department_analysis = request.query_params.get('include_department_analysis', 'true').lower() == 'true'
             export_format = request.query_params.get('export_format', '').lower()
             analysis_type = request.query_params.get('analysis_type', 'comprehensive').lower()
+            system_generated = request.query_params.get('system_generated', False)
             
             # Validate required parameters
             if not base_payroll_run_id:
@@ -4071,24 +4076,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     {"error": "comparison_runs parameter is required"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
-            
-            # Log the request
-            self.log_action(
-                request=request,
-                action='READ',
-                model_name='PayrollRecord',
-                record_id='payroll_comparison_analysis',
-                changes={
-                    'base_payroll_run_id': base_payroll_run_id,
-                    'comparison_run_ids': comparison_run_ids,
-                    'company_id': company_id,
-                    'include_terminated': include_terminated,
-                    'include_location_analysis': include_location_analysis,
-                    'include_department_analysis': include_department_analysis,
-                    'export_format': export_format,
-                    'analysis_type': analysis_type,
-                }
-            )
             
             # Get user's accessible companies and locations
             companies, user_locations = PrivateUserData._get_user_company_and_location(request)
@@ -4114,7 +4101,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     id__in=comparison_run_ids
                 )
                 
-                # Validate access to all comparison runs
                 for run in comparison_runs:
                     if run.company not in companies:
                         return Response(
@@ -4134,26 +4120,49 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            # Ensure all runs are from the same company (optional - can be relaxed if cross-company comparison is needed)
-            all_runs = [base_run] + list(comparison_runs)
             company = base_run.company
+            
+            # Get export settings
+            payroll_settings = PayrollSettings.objects.filter(company=company).first()
+            export_settings = {
+                'include_overtime': base_run.include_overtime,
+                'include_bonuses': base_run.include_bonuses,
+                'include_loans': base_run.include_loans,
+                'include_advances': base_run.include_advances,
+                'tax_calculation_enabled': payroll_settings.tax_calculation_enabled if payroll_settings else True
+            }
             
             # Get payroll records for all runs
             all_run_ids = [base_run.id] + comparison_run_ids
             
-            payroll_records = PayrollRecord.objects.filter(
-                payroll_run_id__in=all_run_ids
-            ).select_related(
-                'employee',
-                'employee__employee_company',
-                'employee__employee_working_location',
-                'employee__employee_department',
-                'employee__employee_designation',
-                'payroll_run',
-                'payroll_run__pay_period'
-            ).prefetch_related(
-                'line_items'
-            )
+            if system_generated:
+                    payroll_records = PayrollRecordSystemGenerated.objects.filter(
+                    payroll_run_id__in=all_run_ids
+                ).select_related(
+                    'employee',
+                    'employee__employee_company',
+                    'employee__employee_working_location',
+                    'employee__employee_department',
+                    'employee__employee_designation',
+                    'payroll_run',
+                    'payroll_run__pay_period'
+                ).prefetch_related(
+                    'line_items'
+                )
+            else:
+                payroll_records = PayrollRecord.objects.filter(
+                    payroll_run_id__in=all_run_ids
+                ).select_related(
+                    'employee',
+                    'employee__employee_company',
+                    'employee__employee_working_location',
+                    'employee__employee_department',
+                    'employee__employee_designation',
+                    'payroll_run',
+                    'payroll_run__pay_period'
+                ).prefetch_related(
+                    'line_items'
+                )
             
             if not payroll_records.exists():
                 return Response(
@@ -4181,7 +4190,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         }
                     }
                 
-                # Store employee data
+                # Store employee data with proper JSON field handling
                 emp_id = record.employee.employee_id
                 run_data[run_id]['employees'][emp_id] = {
                     'record': record,
@@ -4197,29 +4206,29 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         'net_salary': record.net_salary or Decimal('0.00'),
                         'base_salary': record.base_salary or Decimal('0.00'),
                         'total_deductions': record.total_deductions or Decimal('0.00'),
-                        'tax_deductions': record.tax_deductions or Decimal('0.00'),
-                        'total_allowances': record.total_allowances or Decimal('0.00'),
-                        'total_bonuses': record.total_bonuses or Decimal('0.00'),
-                        'total_overtime': record.total_overtime or Decimal('0.00')
+                        'tax_deductions': sum_json_field(record.tax_deductions),
+                        'total_allowances': sum_json_field(record.allowances),
+                        'total_bonuses': sum_json_field(record.bonuses),
+                        'total_overtime': sum_json_field(record.overtime)
                     }
                 }
                 
-                # Update run totals
+                # Update run totals with proper JSON field summing
                 totals = run_data[run_id]['totals']
                 totals['total_employees'] += 1
                 totals['total_gross_salary'] += record.gross_salary or Decimal('0.00')
                 totals['total_net_salary'] += record.net_salary or Decimal('0.00')
                 totals['total_deductions'] += record.total_deductions or Decimal('0.00')
-                totals['total_tax_deductions'] += record.tax_deductions or Decimal('0.00')
-                totals['total_allowances'] += record.total_allowances or Decimal('0.00')
-                totals['total_bonuses'] += record.total_bonuses or Decimal('0.00')
-                totals['total_overtime'] += record.total_overtime or Decimal('0.00')
+                totals['total_allowances'] += sum_json_field(record.allowances)
+                totals['total_tax_deductions'] += sum_json_field(record.tax_deductions)
+                totals['total_bonuses'] += sum_json_field(record.bonuses)
+                totals['total_overtime'] += sum_json_field(record.overtime)
             
             # Base run data
             base_run_data = run_data[base_run.id]
             base_employees = set(base_run_data['employees'].keys())
             
-            # ===== ANALYSIS 1: OVERVIEW COMPARISON =====
+            # ===== OVERVIEW COMPARISON =====
             overview_comparison = {
                 'base_run_info': {
                     'id': base_run.id,
@@ -4295,16 +4304,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'employee_turnover_rate': 0.00  # Will calculate below
             }
             
-            # ===== ANALYSIS 2: EMPLOYEE MOVEMENTS =====
+            # ===== ENHANCED EMPLOYEE MOVEMENTS =====
             all_comparison_employees = set()
             for comp_run in comparison_runs:
                 all_comparison_employees.update(run_data[comp_run.id]['employees'].keys())
             
-            # New joinings (employees in comparison runs but not in base)
             new_employees = all_comparison_employees - base_employees
-            # Departures (employees in base but not in any comparison run)
             departed_employees = base_employees - all_comparison_employees
-            # Retained (employees in both base and at least one comparison run)
             retained_employees = base_employees & all_comparison_employees
             
             employee_movements = {
@@ -4316,12 +4322,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 },
                 'new_joinings': [],
                 'departures': [],
-                'retained_employees': []
+                'salary_impact': {
+                    'new_joinings_cost': Decimal('0.00'),
+                    'departures_cost_saved': Decimal('0.00'),
+                    'net_cost_impact': Decimal('0.00')
+                }
             }
             
-            # Get details for new employees
+            # Enhanced new joinings with full salary breakdown
             for emp_id in new_employees:
-                # Find which run(s) this employee appears in
                 appears_in_runs = []
                 emp_details = None
                 
@@ -4334,7 +4343,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         })
                         if not emp_details:
                             emp_details = run_data[comp_run.id]['employees'][emp_id]
-                
+
                 if emp_details:
                     try:
                         bank_info = emp_details['record'].employee.employeebankinformation
@@ -4343,6 +4352,19 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     except:
                         bank_name = "Not Available"
                         account_number = "Not Available"
+                    
+                    record = emp_details['record']
+                    salary_breakdown = {
+                        'base_salary': float(record.base_salary or 0),
+                        'allowances_breakdown': record.allowances or {},
+                        'overtime_breakdown': record.overtime or {} if export_settings['include_overtime'] else {},
+                        'bonuses_breakdown': record.bonuses or {} if export_settings['include_bonuses'] else {},
+                        'deductions_breakdown': record.regular_deductions or {},
+                        'tax_breakdown': record.tax_deductions or {} if export_settings['tax_calculation_enabled'] else {},
+                        'loan_deductions': record.loan_deductions or {} if export_settings['include_loans'] else {},
+                        'advance_deductions': record.advance_deductions or {} if export_settings['include_advances'] else {}
+                    }
+                    
                     employee_movements['new_joinings'].append({
                         'employee_id': emp_id,
                         'employee_name': emp_details['employee_info']['name'],
@@ -4352,20 +4374,36 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         'designation': emp_details['employee_info']['designation'],
                         'location': emp_details['employee_info']['location'],
                         'appears_in_runs': appears_in_runs,
-                        'latest_salary_info': {k: float(v) if isinstance(v, Decimal) else v for k, v in emp_details['salary_data'].items()}
+                        'salary_summary': {k: float(v) if isinstance(v, Decimal) else v for k, v in emp_details['salary_data'].items()},
+                        'salary_breakdown': salary_breakdown
                     })
-            
-            # Get details for departed employees
+                    
+                    employee_movements['salary_impact']['new_joinings_cost'] += emp_details['salary_data']['net_salary']
+
+            # Enhanced departures with full salary breakdown
             for emp_id in departed_employees:
+                emp_details = base_run_data['employees'][emp_id]
+                record = emp_details['record']
+                
                 try:
-                    bank_info = base_run_data['employees'][emp_id]['record'].employee.employeebankinformation
+                    bank_info = record.employee.employeebankinformation
                     bank_name = bank_info.bank_name or "Not Available"
                     account_number = bank_info.account_number or "Not Available"
                 except:
                     bank_name = "Not Available"
                     account_number = "Not Available"
+                
+                salary_breakdown = {
+                    'base_salary': float(record.base_salary or 0),
+                    'allowances_breakdown': record.allowances or {},
+                    'overtime_breakdown': record.overtime or {} if export_settings['include_overtime'] else {},
+                    'bonuses_breakdown': record.bonuses or {} if export_settings['include_bonuses'] else {},
+                    'deductions_breakdown': record.regular_deductions or {},
+                    'tax_breakdown': record.tax_deductions or {} if export_settings['tax_calculation_enabled'] else {},
+                    'loan_deductions': record.loan_deductions or {} if export_settings['include_loans'] else {},
+                    'advance_deductions': record.advance_deductions or {} if export_settings['include_advances'] else {}
+                }
 
-                emp_details = base_run_data['employees'][emp_id]
                 employee_movements['departures'].append({
                     'employee_id': emp_id,
                     'employee_name': emp_details['employee_info']['name'],
@@ -4374,13 +4412,28 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'department': emp_details['employee_info']['department'],
                     'designation': emp_details['employee_info']['designation'],
                     'location': emp_details['employee_info']['location'],
-                    'last_salary_info': {k: float(v) if isinstance(v, Decimal) else v for k, v in emp_details['salary_data'].items()}
+                    'salary_summary': {k: float(v) if isinstance(v, Decimal) else v for k, v in emp_details['salary_data'].items()},
+                    'salary_breakdown': salary_breakdown
                 })
+                
+                employee_movements['salary_impact']['departures_cost_saved'] += emp_details['salary_data']['net_salary']
+
+            # Calculate net impact
+            employee_movements['salary_impact']['net_cost_impact'] = (
+                employee_movements['salary_impact']['new_joinings_cost'] - 
+                employee_movements['salary_impact']['departures_cost_saved']
+            )
+
+            # Convert to float for JSON serialization
+            employee_movements['salary_impact'] = {
+                k: float(v) if isinstance(v, Decimal) else v 
+                for k, v in employee_movements['salary_impact'].items()
+            }
             
             # Update turnover rate in overview
             overview_comparison['summary_changes']['employee_turnover_rate'] = employee_movements['summary']['turnover_rate']
             
-            # ===== ANALYSIS 3: SALARY CHANGES =====
+            # ===== SALARY CHANGES =====
             salary_changes = {
                 'summary': {
                     'employees_with_increases': 0,
@@ -4463,90 +4516,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'highest_decrease': highest_decrease
             })
             
-            # ===== ANALYSIS 4: DEPARTMENT ANALYSIS (if enabled) =====
-            department_analysis = {}
-            if include_department_analysis:
-                dept_data = {}
-                
-                # Aggregate by department for base run
-                for emp_id, emp_data in base_run_data['employees'].items():
-                    dept = emp_data['employee_info']['department'] or 'Unknown'
-                    if dept not in dept_data:
-                        dept_data[dept] = {
-                            'base': {'count': 0, 'total_gross': Decimal('0.00'), 'total_net': Decimal('0.00')},
-                            'comparisons': {}
-                        }
-                    
-                    dept_data[dept]['base']['count'] += 1
-                    dept_data[dept]['base']['total_gross'] += emp_data['salary_data']['gross_salary']
-                    dept_data[dept]['base']['total_net'] += emp_data['salary_data']['net_salary']
-                
-                # Aggregate by department for comparison runs
-                for comp_run in comparison_runs:
-                    comp_run_data = run_data[comp_run.id]
-                    
-                    for emp_id, emp_data in comp_run_data['employees'].items():
-                        dept = emp_data['employee_info']['department'] or 'Unknown'
-                        if dept not in dept_data:
-                            dept_data[dept] = {
-                                'base': {'count': 0, 'total_gross': Decimal('0.00'), 'total_net': Decimal('0.00')},
-                                'comparisons': {}
-                            }
-                        
-                        if comp_run.id not in dept_data[dept]['comparisons']:
-                            dept_data[dept]['comparisons'][comp_run.id] = {
-                                'run_name': comp_run.run_name,
-                                'count': 0,
-                                'total_gross': Decimal('0.00'),
-                                'total_net': Decimal('0.00')
-                            }
-                        
-                        dept_data[dept]['comparisons'][comp_run.id]['count'] += 1
-                        dept_data[dept]['comparisons'][comp_run.id]['total_gross'] += emp_data['salary_data']['gross_salary']
-                        dept_data[dept]['comparisons'][comp_run.id]['total_net'] += emp_data['salary_data']['net_salary']
-                
-                # Format department analysis
-                department_analysis = {
-                    'departments': []
-                }
-                
-                for dept, data in dept_data.items():
-                    dept_analysis = {
-                        'department_name': dept,
-                        'base_metrics': {
-                            'employee_count': data['base']['count'],
-                            'total_gross_salary': float(data['base']['total_gross']),
-                            'total_net_salary': float(data['base']['total_net']),
-                            'average_gross_salary': float(data['base']['total_gross'] / data['base']['count']) if data['base']['count'] > 0 else 0.00
-                        },
-                        'comparison_metrics': []
-                    }
-                    
-                    for run_id, comp_data in data['comparisons'].items():
-                        dept_analysis['comparison_metrics'].append({
-                            'run_id': run_id,
-                            'run_name': comp_data['run_name'],
-                            'employee_count': comp_data['count'],
-                            'total_gross_salary': float(comp_data['total_gross']),
-                            'total_net_salary': float(comp_data['total_net']),
-                            'average_gross_salary': float(comp_data['total_gross'] / comp_data['count']) if comp_data['count'] > 0 else 0.00,
-                            'changes_from_base': {
-                                'employee_count_change': comp_data['count'] - data['base']['count'],
-                                'total_gross_change': float(comp_data['total_gross'] - data['base']['total_gross']),
-                                'total_net_change': float(comp_data['total_net'] - data['base']['total_net']),
-                                'avg_gross_change': float((comp_data['total_gross'] / comp_data['count']) - (data['base']['total_gross'] / data['base']['count'])) if comp_data['count'] > 0 and data['base']['count'] > 0 else 0.00
-                            }
-                        })
-                    
-                    department_analysis['departments'].append(dept_analysis)
-            
-            # ===== ANALYSIS 5: LOCATION ANALYSIS (if enabled) =====
-            location_analysis = {}
-            if include_location_analysis:
-                # Similar structure to department analysis but for locations
-                location_analysis = {'message': 'Location analysis structure similar to department analysis - implement as needed'}
-            
-            # ===== ANALYSIS 6: COST ANALYSIS =====
+            # ===== COST ANALYSIS =====
             cost_analysis = {
                 'base_costs': {k: float(v) if isinstance(v, Decimal) else v for k, v in base_run_data['totals'].items()},
                 'comparison_costs': [],
@@ -4572,16 +4542,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     }
                 }
                 cost_analysis['comparison_costs'].append(cost_comparison)
-                
-                # Add to trends
-                cost_analysis['cost_trends']['gross_salary_trend'].append({
-                    'run_name': comp_run.run_name,
-                    'value': float(comp_totals['total_gross_salary'])
-                })
-                cost_analysis['cost_trends']['net_salary_trend'].append({
-                    'run_name': comp_run.run_name,
-                    'value': float(comp_totals['total_net_salary'])
-                })
             
             # Prepare metadata
             metadata = {
@@ -4598,13 +4558,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'analysis_type': analysis_type
                 },
                 'generated_at': timezone.now().strftime('%Y-%m-%d %H:%M:%S'),
-                'total_runs_analyzed': len(all_runs)
+                'total_runs_analyzed': len([base_run] + list(comparison_runs))
             }
             
             # Prepare response data
             response_data = {
                 'success': True,
                 'metadata': metadata,
+                'export_settings': export_settings,
                 'analysis_sheets': {
                     'overview_comparison': overview_comparison,
                     'employee_movements': employee_movements,
@@ -4613,15 +4574,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 }
             }
             
-            # Add optional analyses
-            if include_department_analysis:
-                response_data['analysis_sheets']['department_analysis'] = department_analysis
-            
-            if include_location_analysis:
-                response_data['analysis_sheets']['location_analysis'] = location_analysis
-            
             # Handle export formats if requested
-            if export_format in ['excel', 'csv','pdf']:
+            if export_format in ['excel', 'csv', 'pdf']:
                 return self._export_comparison_report(response_data, export_format, company.name)
             
             # Log successful analysis
@@ -4649,21 +4603,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             import traceback
             traceback.print_exc()
             
-            # Log failure
-            self.log_action(
-                request=request,
-                action='READ',
-                model_name='PayrollRecord',
-                record_id='payroll_comparison_failed',
-                changes={
-                    'error': str(e),
-                    'parameters': {
-                        'base_payroll_run_id': request.query_params.get('base_payroll_run'),
-                        'comparison_run_ids': request.query_params.get('comparison_runs', '').split(','),
-                    }
-                }
-            )
-            
             return Response(
                 {"error": f"Failed to generate payroll comparison analysis: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
@@ -4689,8 +4628,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
-    def _export_comparison_pdf(data, filename_base):
-        """Export comprehensive comparison report as PDF with detailed analysis"""
+    def _export_comparison_pdf(self, data, filename_base):
+        """Export comparison report as PDF with conditional sections"""
         import io
         from reportlab.lib import colors
         from reportlab.lib.pagesizes import letter, landscape, A4
@@ -4699,6 +4638,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         from reportlab.lib.units import inch
         from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
         from django.utils import timezone
+        
+        export_settings = data.get('export_settings', {})
         
         buffer = io.BytesIO()
         doc = SimpleDocTemplate(
@@ -4713,7 +4654,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         elements = []
         styles = getSampleStyleSheet()
         
-        # Custom styles
         title_style = ParagraphStyle(
             'CustomTitle',
             parent=styles['Heading1'],
@@ -4756,43 +4696,74 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         section_title = Paragraph("Overview Comparison", section_header_style)
         elements.append(section_title)
         
-        overview_data = [
-            ['Run Name', 'Total Employees', 'Gross Salary', 'Net Salary', 'Employee Change', 'New Employees', 'Departures']
-        ]
+        # Build conditional overview columns
+        overview_headers = ['Run Name', 'Total Employees', 'Gross Salary', 'Allowances']
+        
+        if export_settings.get('include_overtime', True):
+            overview_headers.append('Overtime')
+        if export_settings.get('include_bonuses', True):
+            overview_headers.append('Bonuses')
+        if export_settings.get('tax_calculation_enabled', True):
+            overview_headers.append('Tax Deductions')
+            
+        overview_headers.extend(['Net Salary', 'Employee Change', 'New', 'Departures'])
+        
+        overview_data = [overview_headers]
         
         # Base run
         base_info = data['analysis_sheets']['overview_comparison']['base_run_info']
-        overview_data.append([
-            f"Base: {base_info['name']}",
+        base_row = [
+            f"Base: {base_info['name'][:15]}",
             str(base_info['totals']['total_employees']),
             f"{base_info['totals']['total_gross_salary']:,.0f}",
+            f"{base_info['totals']['total_allowances']:,.0f}",
+        ]
+        
+        if export_settings.get('include_overtime', True):
+            base_row.append(f"{base_info['totals']['total_overtime']:,.0f}")
+        if export_settings.get('include_bonuses', True):
+            base_row.append(f"{base_info['totals']['total_bonuses']:,.0f}")
+        if export_settings.get('tax_calculation_enabled', True):
+            base_row.append(f"{base_info['totals']['total_tax_deductions']:,.0f}")
+            
+        base_row.extend([
             f"{base_info['totals']['total_net_salary']:,.0f}",
             "0",
             "0",
             "0"
         ])
         
+        overview_data.append(base_row)
+        
         # Comparison runs
         for comp_run in data['analysis_sheets']['overview_comparison']['comparison_runs_info']:
-            overview_data.append([
+            comp_row = [
                 comp_run['name'][:15] + "..." if len(comp_run['name']) > 15 else comp_run['name'],
                 str(comp_run['totals']['total_employees']),
                 f"{comp_run['totals']['total_gross_salary']:,.0f}",
+                f"{comp_run['totals']['total_allowances']:,.0f}",
+            ]
+            
+            if export_settings.get('include_overtime', True):
+                comp_row.append(f"{comp_run['totals']['total_overtime']:,.0f}")
+            if export_settings.get('include_bonuses', True):
+                comp_row.append(f"{comp_run['totals']['total_bonuses']:,.0f}")
+            if export_settings.get('tax_calculation_enabled', True):
+                comp_row.append(f"{comp_run['totals']['total_tax_deductions']:,.0f}")
+                
+            comp_row.extend([
                 f"{comp_run['totals']['total_net_salary']:,.0f}",
                 f"{comp_run['changes_from_base']['employee_count_change']:+d}",
                 str(comp_run['changes_from_base']['new_employees']),
                 str(comp_run['changes_from_base']['departed_employees'])
             ])
+            
+            overview_data.append(comp_row)
         
-        overview_col_widths = [
-            available_width * 0.20,  # Run Name
-            available_width * 0.12,  # Employees
-            available_width * 0.16,  # Gross
-            available_width * 0.16,  # Net
-            available_width * 0.12,  # Change
-            available_width * 0.12,  # New
-            available_width * 0.12   # Departures
-        ]
+        # Calculate column widths dynamically
+        num_cols = len(overview_headers)
+        col_width = available_width / num_cols
+        overview_col_widths = [col_width] * num_cols
         
         overview_table = Table(overview_data, colWidths=overview_col_widths, repeatRows=1)
         overview_table.setStyle(TableStyle([
@@ -4800,13 +4771,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 0), (-1, 0), 10),
+            ('FONTSIZE', (0, 0), (-1, 0), 8),
             ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
             
             # Base row
             ('BACKGROUND', (0, 1), (-1, 1), colors.Color(0.95, 0.95, 0.95)),
             ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 1), (-1, -1), 9),
+            ('FONTSIZE', (0, 1), (-1, -1), 7),
             ('ALIGN', (0, 1), (0, -1), 'LEFT'),
             ('ALIGN', (1, 1), (-1, -1), 'RIGHT'),
             
@@ -4814,8 +4785,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             ('FONTNAME', (0, 2), (-1, -1), 'Helvetica'),
             ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('TOPPADDING', (0, 0), (-1, -1), 6),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 3),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 3),
         ]))
         
         elements.append(overview_table)
@@ -4827,17 +4800,19 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         # Movement Summary
         movements = data['analysis_sheets']['employee_movements']
+        salary_impact = movements['salary_impact']
+        
         summary_data = [
-            ['Movement Type', 'Count', 'Total Net Salary'],
+            ['Movement Type', 'Count', 'Total Salary Impact'],
             ['New Joinings', 
             str(movements['summary']['total_new_joinings']), 
-            f"{sum(emp['latest_salary_info']['net_salary'] for emp in movements['new_joinings']):,.0f}"],
+            f"{salary_impact['new_joinings_cost']:,.0f}"],
             ['Departures', 
             str(movements['summary']['total_departures']), 
-            f"{sum(emp['last_salary_info']['net_salary'] for emp in movements['departures']):,.0f}"],
-            ['Net Change', 
+            f"{salary_impact['departures_cost_saved']:,.0f}"],
+            ['Net Impact', 
             f"{movements['summary']['total_new_joinings'] - movements['summary']['total_departures']:+d}", 
-            f"{sum(emp['latest_salary_info']['net_salary'] for emp in movements['new_joinings']) - sum(emp['last_salary_info']['net_salary'] for emp in movements['departures']):+,.0f}"]
+            f"{salary_impact['net_cost_impact']:+,.0f}"]
         ]
         
         summary_table = Table(summary_data, colWidths=[available_width * 0.4, available_width * 0.2, available_width * 0.4])
@@ -4845,68 +4820,104 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.3, 0.5, 0.8)),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 0), (-1, 0), 11),
+            ('FONTSIZE', (0, 0), (-1, 0), 10),
             ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
             ('FONTNAME', (0, 1), (-1, -1), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 1), (-1, -1), 10),
+            ('FONTSIZE', (0, 1), (-1, -1), 9),
             ('ALIGN', (0, 1), (0, -1), 'LEFT'),
             ('ALIGN', (1, 1), (-1, -1), 'RIGHT'),
             ('GRID', (0, 0), (-1, -1), 1, colors.black),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('TOPPADDING', (0, 0), (-1, -1), 8),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
         ]))
         
         elements.append(summary_table)
         elements.append(Spacer(1, 15))
         
-        # Detailed Movement List (sample - top 10 of each type)
+        # Employee Movement Details with conditional columns
         if movements['new_joinings'] or movements['departures']:
-            detail_data = [['Employee ID', 'Name', 'Movement', 'Department', 'Net Salary']]
+            detail_headers = ['Employee ID', 'Name', 'Movement', 'Department', 'Base Salary']
+            
+            if export_settings.get('include_overtime', True):
+                detail_headers.append('Overtime')
+            if export_settings.get('include_bonuses', True):
+                detail_headers.append('Bonuses')
+            if export_settings.get('tax_calculation_enabled', True):
+                detail_headers.append('Tax Ded.')
+                
+            detail_headers.append('Net Salary')
+            
+            detail_data = [detail_headers]
             
             # Add top 10 new joinings
             for emp in movements['new_joinings'][:10]:
-                detail_data.append([
+                emp_row = [
                     emp['employee_id'],
-                    emp['employee_name'][:15] + "..." if len(emp['employee_name']) > 15 else emp['employee_name'],
-                    'New Joining',
-                    emp['department'][:10] + "..." if len(emp['department']) > 10 else emp['department'],
-                    f"{emp['latest_salary_info']['net_salary']:,.0f}"
-                ])
+                    emp['employee_name'][:12] + "..." if len(emp['employee_name']) > 12 else emp['employee_name'],
+                    'New',
+                    emp['department'][:8] + "..." if len(emp['department']) > 8 else emp['department'],
+                    f"{emp['salary_breakdown']['base_salary']:,.0f}",
+                ]
+                
+                if export_settings.get('include_overtime', True):
+                    overtime_total = sum(emp['salary_breakdown']['overtime_breakdown'].values()) if emp['salary_breakdown']['overtime_breakdown'] else 0
+                    emp_row.append(f"{overtime_total:,.0f}")
+                if export_settings.get('include_bonuses', True):
+                    bonus_total = sum(emp['salary_breakdown']['bonuses_breakdown'].values()) if emp['salary_breakdown']['bonuses_breakdown'] else 0
+                    emp_row.append(f"{bonus_total:,.0f}")
+                if export_settings.get('tax_calculation_enabled', True):
+                    tax_total = sum(emp['salary_breakdown']['tax_breakdown'].values()) if emp['salary_breakdown']['tax_breakdown'] else 0
+                    emp_row.append(f"{tax_total:,.0f}")
+                    
+                emp_row.append(f"{emp['salary_summary']['net_salary']:,.0f}")
+                detail_data.append(emp_row)
             
             # Add top 10 departures
             for emp in movements['departures'][:10]:
-                detail_data.append([
+                emp_row = [
                     emp['employee_id'],
-                    emp['employee_name'][:15] + "..." if len(emp['employee_name']) > 15 else emp['employee_name'],
-                    'Departure',
-                    emp['department'][:10] + "..." if len(emp['department']) > 10 else emp['department'],
-                    f"{emp['last_salary_info']['net_salary']:,.0f}"
-                ])
+                    emp['employee_name'][:12] + "..." if len(emp['employee_name']) > 12 else emp['employee_name'],
+                    'Left',
+                    emp['department'][:8] + "..." if len(emp['department']) > 8 else emp['department'],
+                    f"{emp['salary_breakdown']['base_salary']:,.0f}",
+                ]
+                
+                if export_settings.get('include_overtime', True):
+                    overtime_total = sum(emp['salary_breakdown']['overtime_breakdown'].values()) if emp['salary_breakdown']['overtime_breakdown'] else 0
+                    emp_row.append(f"{overtime_total:,.0f}")
+                if export_settings.get('include_bonuses', True):
+                    bonus_total = sum(emp['salary_breakdown']['bonuses_breakdown'].values()) if emp['salary_breakdown']['bonuses_breakdown'] else 0
+                    emp_row.append(f"{bonus_total:,.0f}")
+                if export_settings.get('tax_calculation_enabled', True):
+                    tax_total = sum(emp['salary_breakdown']['tax_breakdown'].values()) if emp['salary_breakdown']['tax_breakdown'] else 0
+                    emp_row.append(f"{tax_total:,.0f}")
+                    
+                emp_row.append(f"{emp['salary_summary']['net_salary']:,.0f}")
+                detail_data.append(emp_row)
             
-            detail_col_widths = [
-                available_width * 0.15,  # ID
-                available_width * 0.25,  # Name
-                available_width * 0.15,  # Movement
-                available_width * 0.20,  # Department
-                available_width * 0.25   # Salary
-            ]
+            # Calculate column widths for detail table
+            detail_num_cols = len(detail_headers)
+            detail_col_width = available_width / detail_num_cols
+            detail_col_widths = [detail_col_width] * detail_num_cols
             
             detail_table = Table(detail_data, colWidths=detail_col_widths, repeatRows=1)
             detail_table.setStyle(TableStyle([
                 ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.3, 0.5, 0.8)),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, 0), 9),
+                ('FONTSIZE', (0, 0), (-1, 0), 7),
                 ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
                 ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-                ('FONTSIZE', (0, 1), (-1, -1), 8),
+                ('FONTSIZE', (0, 1), (-1, -1), 6),
                 ('ALIGN', (0, 1), (3, -1), 'LEFT'),
-                ('ALIGN', (4, 1), (4, -1), 'RIGHT'),
+                ('ALIGN', (4, 1), (-1, -1), 'RIGHT'),
                 ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('TOPPADDING', (0, 0), (-1, -1), 4),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                ('TOPPADDING', (0, 0), (-1, -1), 3),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+                ('LEFTPADDING', (0, 0), (-1, -1), 2),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 2),
             ]))
             
             # Color code by movement type
@@ -4927,7 +4938,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         elements.append(Spacer(1, 20))
         footer_text = f"""
         <i>This payroll comparison report was generated on {data['metadata']['generated_at']}.<br/>
-        Report includes comprehensive analysis of payroll changes, employee movements, and cost implications.</i>
+        Report includes analysis of payroll changes, employee movements, and cost implications.</i>
         """
         footer = Paragraph(footer_text, ParagraphStyle(
             'Footer',
@@ -4950,13 +4961,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         response['Content-Disposition'] = f'attachment; filename="{filename_base}.pdf"'
         
         return response
-
     def _export_comparison_excel(self, data, filename_base):
-        """Export comprehensive comparison report to Excel with enhanced formatting and employee movement details"""
+        """Export comprehensive comparison report to Excel with conditional columns"""
         response = HttpResponse(
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
         )
         response['Content-Disposition'] = f'attachment; filename="{filename_base}.xlsx"'
+        
+        export_settings = data.get('export_settings', {})
         
         with pd.ExcelWriter(response, engine='openpyxl') as writer:
             from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
@@ -4965,6 +4977,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Define consistent styling
             header_fill = PatternFill(start_color='366092', end_color='366092', fill_type='solid')
             section_fill = PatternFill(start_color='D9E2F3', end_color='D9E2F3', fill_type='solid')
+            new_employee_fill = PatternFill(start_color='E8F5E8', end_color='E8F5E8', fill_type='solid')
+            departed_employee_fill = PatternFill(start_color='FFE8E8', end_color='FFE8E8', fill_type='solid')
             header_font = Font(color='FFFFFF', bold=True, size=12)
             section_font = Font(bold=True, size=14, color='366092')
             bold_font = Font(bold=True, size=11)
@@ -4980,8 +4994,26 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             overview_data = []
             base_info = data['analysis_sheets']['overview_comparison']['base_run_info']
             
+            # Build conditional columns for overview
+            overview_columns = [
+                'Run Type', 'Run ID', 'Run Name', 'Pay Period', 'Status', 
+                'Total Employees', 'Total Gross Salary', 'Total Allowances'
+            ]
+            
+            if export_settings.get('include_overtime', True):
+                overview_columns.append('Total Overtime')
+            if export_settings.get('include_bonuses', True):
+                overview_columns.append('Total Bonuses')
+            if export_settings.get('tax_calculation_enabled', True):
+                overview_columns.append('Total Tax Deductions')
+                
+            overview_columns.extend([
+                'Total Net Salary', 'Employee Count Change', 'Gross Salary Change', 
+                'Net Salary Change', 'Gross Change %', 'Net Change %', 'New Employees', 'Departed Employees'
+            ])
+            
             # Add base run info
-            overview_data.append({
+            base_row = {
                 'Run Type': 'Base Run',
                 'Run ID': base_info['id'],
                 'Run Name': base_info['name'],
@@ -4989,6 +5021,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'Status': base_info['status'],
                 'Total Employees': base_info['totals']['total_employees'],
                 'Total Gross Salary': base_info['totals']['total_gross_salary'],
+                'Total Allowances': base_info['totals']['total_allowances'],
                 'Total Net Salary': base_info['totals']['total_net_salary'],
                 'Employee Count Change': 0,
                 'Gross Salary Change': 0,
@@ -4997,11 +5030,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'Net Change %': 0,
                 'New Employees': 0,
                 'Departed Employees': 0
-            })
+            }
+            
+            if export_settings.get('include_overtime', True):
+                base_row['Total Overtime'] = base_info['totals']['total_overtime']
+            if export_settings.get('include_bonuses', True):
+                base_row['Total Bonuses'] = base_info['totals']['total_bonuses']
+            if export_settings.get('tax_calculation_enabled', True):
+                base_row['Total Tax Deductions'] = base_info['totals']['total_tax_deductions']
+                
+            overview_data.append(base_row)
             
             # Add comparison runs
             for comp_run in data['analysis_sheets']['overview_comparison']['comparison_runs_info']:
-                overview_data.append({
+                comp_row = {
                     'Run Type': 'Comparison Run',
                     'Run ID': comp_run['id'],
                     'Run Name': comp_run['name'],
@@ -5009,6 +5051,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Status': comp_run['status'],
                     'Total Employees': comp_run['totals']['total_employees'],
                     'Total Gross Salary': comp_run['totals']['total_gross_salary'],
+                    'Total Allowances': comp_run['totals']['total_allowances'],
                     'Total Net Salary': comp_run['totals']['total_net_salary'],
                     'Employee Count Change': comp_run['changes_from_base']['employee_count_change'],
                     'Gross Salary Change': comp_run['changes_from_base']['gross_salary_change'],
@@ -5017,100 +5060,119 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Net Change %': comp_run['changes_from_base']['net_salary_pct_change'],
                     'New Employees': comp_run['changes_from_base']['new_employees'],
                     'Departed Employees': comp_run['changes_from_base']['departed_employees']
-                })
+                }
+                
+                if export_settings.get('include_overtime', True):
+                    comp_row['Total Overtime'] = comp_run['totals']['total_overtime']
+                if export_settings.get('include_bonuses', True):
+                    comp_row['Total Bonuses'] = comp_run['totals']['total_bonuses']
+                if export_settings.get('tax_calculation_enabled', True):
+                    comp_row['Total Tax Deductions'] = comp_run['totals']['total_tax_deductions']
+                    
+                overview_data.append(comp_row)
             
             df_overview = pd.DataFrame(overview_data)
             df_overview.to_excel(writer, sheet_name='Overview Comparison', index=False)
             
-            # Apply formatting
+            # Apply formatting to overview sheet
             workbook = writer.book
             worksheet = writer.sheets['Overview Comparison']
             
-            # Header formatting
             for cell in worksheet[1]:
                 cell.fill = header_fill
                 cell.font = header_font
                 cell.alignment = center_align
                 cell.border = thin_border
             
-            # Data formatting with alternating colors
             for row in worksheet.iter_rows(min_row=2, max_row=worksheet.max_row, max_col=worksheet.max_column):
                 for cell in row:
                     cell.border = thin_border
                     cell.alignment = center_align
-                    # Alternate row colors
                     if row[0].row % 2 == 0:
                         cell.fill = PatternFill(start_color='F8F9FA', end_color='F8F9FA', fill_type='solid')
-            
-            # Format numeric columns
-            for col in range(6, 15):  # Salary and change columns
-                col_letter = get_column_letter(col)
-                for row in range(2, worksheet.max_row + 1):
-                    cell = worksheet[f'{col_letter}{row}']
-                    if col in [6, 7, 9, 10]:  # Salary columns
-                        cell.number_format = '#,##0'
-                    elif col in [11, 12]:  # Percentage columns
-                        cell.number_format = '0.00%'
-                    cell.alignment = right_align
             
             # Auto-adjust column widths
             for column in worksheet.columns:
                 max_length = max(len(str(cell.value)) if cell.value is not None else 0 for cell in column)
                 worksheet.column_dimensions[get_column_letter(column[0].column)].width = min(max_length + 2, 25)
             
-            # ===== SHEET 2: EMPLOYEE MOVEMENTS DETAILED =====
+            # ===== SHEET 2: EMPLOYEE MOVEMENTS BREAKDOWN =====
             movements_data = []
+            
+            # Build conditional columns for movements
+            movement_columns = [
+                'Movement Type', 'Employee ID', 'Employee Name', 'Department', 
+                'Designation', 'Location', 'Base Salary', 'Allowances'
+            ]
+            
+            if export_settings.get('include_overtime', True):
+                movement_columns.append('Overtime')
+            if export_settings.get('include_bonuses', True):
+                movement_columns.append('Bonuses')
+            if export_settings.get('tax_calculation_enabled', True):
+                movement_columns.append('Tax Deductions')
+                
+            movement_columns.extend(['Net Salary', 'Bank Name', 'Account Number'])
             
             # New joinings with detailed info
             for emp in data['analysis_sheets']['employee_movements']['new_joinings']:
-                movements_data.append({
+                row_data = {
                     'Movement Type': 'New Joining',
                     'Employee ID': emp['employee_id'],
                     'Employee Name': emp['employee_name'],
                     'Department': emp['department'],
                     'Designation': emp['designation'],
                     'Location': emp['location'],
+                    'Base Salary': emp['salary_breakdown']['base_salary'],
+                    'Allowances': sum(emp['salary_breakdown']['allowances_breakdown'].values()) if emp['salary_breakdown']['allowances_breakdown'] else 0,
+                    'Net Salary': emp['salary_summary']['net_salary'],
                     'Bank Name': emp['bank_name'],
-                    'Account Number': emp['account_number'],
-                    'Gross Salary': emp['latest_salary_info']['gross_salary'],
-                    'Base Salary': emp['latest_salary_info']['base_salary'],
-                    'Total Allowances': emp['latest_salary_info']['total_allowances'],
-                    'Total Bonuses': emp['latest_salary_info']['total_bonuses'],
-                    'Total Overtime': emp['latest_salary_info']['total_overtime'],
-                    'Tax Deductions': emp['latest_salary_info']['tax_deductions'],
-                    'Total Deductions': emp['latest_salary_info']['total_deductions'],
-                    'Net Salary': emp['latest_salary_info']['net_salary'],
-                    'Appears in Runs': ', '.join([run['run_name'] for run in emp['appears_in_runs']])
-                })
+                    'Account Number': emp['account_number']
+                }
+                
+                if export_settings.get('include_overtime', True):
+                    row_data['Overtime'] = sum(emp['salary_breakdown']['overtime_breakdown'].values()) if emp['salary_breakdown']['overtime_breakdown'] else 0
+                
+                if export_settings.get('include_bonuses', True):
+                    row_data['Bonuses'] = sum(emp['salary_breakdown']['bonuses_breakdown'].values()) if emp['salary_breakdown']['bonuses_breakdown'] else 0
+                
+                if export_settings.get('tax_calculation_enabled', True):
+                    row_data['Tax Deductions'] = sum(emp['salary_breakdown']['tax_breakdown'].values()) if emp['salary_breakdown']['tax_breakdown'] else 0
+                
+                movements_data.append(row_data)
             
             # Departures with detailed info
             for emp in data['analysis_sheets']['employee_movements']['departures']:
-                movements_data.append({
+                row_data = {
                     'Movement Type': 'Departure',
                     'Employee ID': emp['employee_id'],
                     'Employee Name': emp['employee_name'],
                     'Department': emp['department'],
                     'Designation': emp['designation'],
                     'Location': emp['location'],
+                    'Base Salary': emp['salary_breakdown']['base_salary'],
+                    'Allowances': sum(emp['salary_breakdown']['allowances_breakdown'].values()) if emp['salary_breakdown']['allowances_breakdown'] else 0,
+                    'Net Salary': emp['salary_summary']['net_salary'],
                     'Bank Name': emp['bank_name'],
-                    'Account Number': emp['account_number'],
-                    'Gross Salary': emp['last_salary_info']['gross_salary'],
-                    'Base Salary': emp['last_salary_info']['base_salary'],
-                    'Total Allowances': emp['last_salary_info']['total_allowances'],
-                    'Total Bonuses': emp['last_salary_info']['total_bonuses'],
-                    'Total Overtime': emp['last_salary_info']['total_overtime'],
-                    'Tax Deductions': emp['last_salary_info']['tax_deductions'],
-                    'Total Deductions': emp['last_salary_info']['total_deductions'],
-                    'Net Salary': emp['last_salary_info']['net_salary'],
-                    'Appears in Runs': 'Base Run Only'
-                })
+                    'Account Number': emp['account_number']
+                }
+                
+                if export_settings.get('include_overtime', True):
+                    row_data['Overtime'] = sum(emp['salary_breakdown']['overtime_breakdown'].values()) if emp['salary_breakdown']['overtime_breakdown'] else 0
+                
+                if export_settings.get('include_bonuses', True):
+                    row_data['Bonuses'] = sum(emp['salary_breakdown']['bonuses_breakdown'].values()) if emp['salary_breakdown']['bonuses_breakdown'] else 0
+                
+                if export_settings.get('tax_calculation_enabled', True):
+                    row_data['Tax Deductions'] = sum(emp['salary_breakdown']['tax_breakdown'].values()) if emp['salary_breakdown']['tax_breakdown'] else 0
+                
+                movements_data.append(row_data)
             
             if movements_data:
                 df_movements = pd.DataFrame(movements_data)
-                df_movements.to_excel(writer, sheet_name='Employee Movements', index=False)
+                df_movements.to_excel(writer, sheet_name='Employee Movements Detail', index=False)
                 
-                # Apply similar formatting to movements sheet
-                movements_ws = writer.sheets['Employee Movements']
+                movements_ws = writer.sheets['Employee Movements Detail']
                 
                 # Header formatting
                 for cell in movements_ws[1]:
@@ -5119,23 +5181,25 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     cell.alignment = center_align
                     cell.border = thin_border
                 
-                # Data formatting
+                # Data formatting with color coding
                 for row in movements_ws.iter_rows(min_row=2, max_row=movements_ws.max_row, max_col=movements_ws.max_column):
                     for cell in row:
                         cell.border = thin_border
-                        # Color code by movement type
-                        if row[0].value == 'New Joining':
-                            cell.fill = PatternFill(start_color='E8F5E8', end_color='E8F5E8', fill_type='solid')
-                        elif row[0].value == 'Departure':
-                            cell.fill = PatternFill(start_color='FFE8E8', end_color='FFE8E8', fill_type='solid')
+                        movement_type = movements_ws[f'A{cell.row}'].value
+                        if movement_type == 'New Joining':
+                            cell.fill = new_employee_fill
+                        elif movement_type == 'Departure':
+                            cell.fill = departed_employee_fill
                 
-                # Format salary columns (8-15)
-                for col in range(9, 17):
-                    col_letter = get_column_letter(col)
-                    for row in range(2, movements_ws.max_row + 1):
-                        cell = movements_ws[f'{col_letter}{row}']
-                        cell.number_format = '#,##0'
-                        cell.alignment = right_align
+                # Format salary columns
+                salary_col_start = 7  # Base Salary column
+                for col in range(salary_col_start, len(movement_columns)):
+                    if movement_columns[col-1] in ['Base Salary', 'Allowances', 'Overtime', 'Bonuses', 'Tax Deductions', 'Net Salary']:
+                        col_letter = get_column_letter(col)
+                        for row in range(2, movements_ws.max_row + 1):
+                            cell = movements_ws[f'{col_letter}{row}']
+                            cell.number_format = '#,##0'
+                            cell.alignment = right_align
                 
                 # Auto-adjust column widths
                 for column in movements_ws.columns:
@@ -5148,18 +5212,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 movements_ws[f'A{summary_start_row}'].font = section_font
                 movements_ws[f'A{summary_start_row}'].fill = section_fill
                 
-                new_joinings_count = len([emp for emp in movements_data if emp['Movement Type'] == 'New Joining'])
-                departures_count = len([emp for emp in movements_data if emp['Movement Type'] == 'Departure'])
-                new_joinings_cost = sum([emp['Net Salary'] for emp in movements_data if emp['Movement Type'] == 'New Joining'])
-                departures_cost = sum([emp['Net Salary'] for emp in movements_data if emp['Movement Type'] == 'Departure'])
-                
+                salary_impact = data['analysis_sheets']['employee_movements']['salary_impact']
                 summary_data = [
-                    ('Total New Joinings:', new_joinings_count),
-                    ('Total Departures:', departures_count),
-                    ('Net Employee Change:', new_joinings_count - departures_count),
-                    ('New Joinings Net Cost:', new_joinings_cost),
-                    ('Departures Net Cost:', departures_cost),
-                    ('Net Cost Impact:', new_joinings_cost - departures_cost)
+                    ('Total New Joinings:', len(data['analysis_sheets']['employee_movements']['new_joinings'])),
+                    ('Total Departures:', len(data['analysis_sheets']['employee_movements']['departures'])),
+                    ('New Joinings Cost:', salary_impact['new_joinings_cost']),
+                    ('Departures Cost Saved:', salary_impact['departures_cost_saved']),
+                    ('Net Cost Impact:', salary_impact['net_cost_impact'])
                 ]
                 
                 for i, (label, value) in enumerate(summary_data):
@@ -5172,28 +5231,64 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # ===== SHEET 3: SALARY CHANGES =====
             salary_changes_data = []
+            salary_change_columns = [
+                'Employee ID', 'Employee Name', 'Department', 'Designation', 
+                'Comparison Run', 'Base Gross Salary', 'Base Allowances'
+            ]
+            
+            if export_settings.get('include_overtime', True):
+                salary_change_columns.append('Base Overtime')
+            if export_settings.get('include_bonuses', True):
+                salary_change_columns.append('Base Bonuses')
+            if export_settings.get('tax_calculation_enabled', True):
+                salary_change_columns.append('Base Tax Deductions')
+                
+            salary_change_columns.extend([
+                'Base Net Salary', 'New Gross Salary', 'New Allowances'
+            ])
+            
+            if export_settings.get('include_overtime', True):
+                salary_change_columns.append('New Overtime')
+            if export_settings.get('include_bonuses', True):
+                salary_change_columns.append('New Bonuses')
+            if export_settings.get('tax_calculation_enabled', True):
+                salary_change_columns.append('New Tax Deductions')
+                
+            salary_change_columns.extend([
+                'New Net Salary', 'Net Salary Change', 'Net Change %'
+            ])
+            
             for emp in data['analysis_sheets']['salary_changes']['detailed_changes']:
                 for change in emp['comparison_changes']:
-                    salary_changes_data.append({
+                    row_data = {
                         'Employee ID': emp['employee_id'],
                         'Employee Name': emp['employee_name'],
                         'Department': emp['department'],
                         'Designation': emp['designation'],
                         'Comparison Run': change['run_name'],
                         'Base Gross Salary': emp['base_salary_info']['gross_salary'],
+                        'Base Allowances': emp['base_salary_info']['total_allowances'],
                         'Base Net Salary': emp['base_salary_info']['net_salary'],
                         'New Gross Salary': change['new_salary_info']['gross_salary'],
-                        'New Net Salary': change['new_salary_info']['net_salary'],
-                        'Gross Salary Change': change['new_salary_info']['gross_salary'] - emp['base_salary_info']['gross_salary'],
-                        'Net Salary Change': change['salary_change'],
-                        'Net Change %': change['percentage_change'],
-                        'Base Allowances': emp['base_salary_info']['total_allowances'],
                         'New Allowances': change['new_salary_info']['total_allowances'],
-                        'Allowances Change': change['new_salary_info']['total_allowances'] - emp['base_salary_info']['total_allowances'],
-                        'Base Deductions': emp['base_salary_info']['total_deductions'],
-                        'New Deductions': change['new_salary_info']['total_deductions'],
-                        'Deductions Change': change['new_salary_info']['total_deductions'] - emp['base_salary_info']['total_deductions']
-                    })
+                        'New Net Salary': change['new_salary_info']['net_salary'],
+                        'Net Salary Change': change['salary_change'],
+                        'Net Change %': change['percentage_change']
+                    }
+                    
+                    if export_settings.get('include_overtime', True):
+                        row_data['Base Overtime'] = emp['base_salary_info']['total_overtime']
+                        row_data['New Overtime'] = change['new_salary_info']['total_overtime']
+                    
+                    if export_settings.get('include_bonuses', True):
+                        row_data['Base Bonuses'] = emp['base_salary_info']['total_bonuses']
+                        row_data['New Bonuses'] = change['new_salary_info']['total_bonuses']
+                    
+                    if export_settings.get('tax_calculation_enabled', True):
+                        row_data['Base Tax Deductions'] = emp['base_salary_info']['tax_deductions']
+                        row_data['New Tax Deductions'] = change['new_salary_info']['tax_deductions']
+                    
+                    salary_changes_data.append(row_data)
             
             if salary_changes_data:
                 df_salary_changes = pd.DataFrame(salary_changes_data)
@@ -5212,136 +5307,27 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 for row in salary_ws.iter_rows(min_row=2, max_row=salary_ws.max_row, max_col=salary_ws.max_column):
                     for cell in row:
                         cell.border = thin_border
-                        # Color code salary changes
-                        if cell.column == 12:  # Net Change % column
+                        # Color code salary changes - find Net Change % column
+                        if cell.column == len(salary_change_columns):  # Net Change % column
                             if isinstance(cell.value, (int, float)):
                                 if cell.value > 0:
-                                    cell.fill = PatternFill(start_color='E8F5E8', end_color='E8F5E8', fill_type='solid')
+                                    cell.fill = new_employee_fill
                                 elif cell.value < 0:
-                                    cell.fill = PatternFill(start_color='FFE8E8', end_color='FFE8E8', fill_type='solid')
+                                    cell.fill = departed_employee_fill
                 
                 # Format numeric columns
-                for col in range(6, 19):
-                    col_letter = get_column_letter(col)
+                salary_col_indices = [i for i, col in enumerate(salary_change_columns, 1) 
+                                    if 'Salary' in col or 'Allowances' in col or 'Overtime' in col or 'Bonuses' in col or 'Tax' in col or 'Change' in col]
+                
+                for col_idx in salary_col_indices:
+                    col_letter = get_column_letter(col_idx)
                     for row in range(2, salary_ws.max_row + 1):
                         cell = salary_ws[f'{col_letter}{row}']
-                        if col == 12:  # Percentage column
+                        if 'Change %' in salary_change_columns[col_idx-1]:
                             cell.number_format = '0.00%'
                         else:
                             cell.number_format = '#,##0'
                         cell.alignment = right_align
-            
-            # ===== SHEET 4: COST ANALYSIS =====
-            cost_data = []
-            base_costs = data['analysis_sheets']['cost_analysis']['base_costs']
-            
-            # Add base costs
-            cost_data.append({
-                'Run Type': 'Base Run',
-                'Total Employees': base_costs['total_employees'],
-                'Total Gross Salary': base_costs['total_gross_salary'],
-                'Total Net Salary': base_costs['total_net_salary'],
-                'Total Deductions': base_costs['total_deductions'],
-                'Total Tax Deductions': base_costs['total_tax_deductions'],
-                'Total Allowances': base_costs['total_allowances'],
-                'Total Bonuses': base_costs['total_bonuses'],
-                'Total Overtime': base_costs['total_overtime'],
-                'Gross Change': 0,
-                'Net Change': 0,
-                'Deduction Change': 0,
-                'Tax Change': 0,
-                'Average Salary per Employee': base_costs['total_gross_salary'] / base_costs['total_employees'] if base_costs['total_employees'] > 0 else 0
-            })
-            
-            # Add comparison costs
-            for comp_cost in data['analysis_sheets']['cost_analysis']['comparison_costs']:
-                avg_salary = comp_cost['costs']['total_gross_salary'] / comp_cost['costs']['total_employees'] if comp_cost['costs']['total_employees'] > 0 else 0
-                cost_data.append({
-                    'Run Type': 'Comparison Run',
-                    'Run Name': comp_cost['run_name'],
-                    'Total Employees': comp_cost['costs']['total_employees'],
-                    'Total Gross Salary': comp_cost['costs']['total_gross_salary'],
-                    'Total Net Salary': comp_cost['costs']['total_net_salary'],
-                    'Total Deductions': comp_cost['costs']['total_deductions'],
-                    'Total Tax Deductions': comp_cost['costs']['total_tax_deductions'],
-                    'Total Allowances': comp_cost['costs']['total_allowances'],
-                    'Total Bonuses': comp_cost['costs']['total_bonuses'],
-                    'Total Overtime': comp_cost['costs']['total_overtime'],
-                    'Gross Change': comp_cost['cost_changes']['gross_salary_change'],
-                    'Net Change': comp_cost['cost_changes']['net_salary_change'],
-                    'Deduction Change': comp_cost['cost_changes']['deduction_change'],
-                    'Tax Change': comp_cost['cost_changes']['tax_change'],
-                    'Average Salary per Employee': avg_salary
-                })
-            
-            df_costs = pd.DataFrame(cost_data)
-            df_costs.to_excel(writer, sheet_name='Cost Analysis', index=False)
-            
-            # Apply formatting to cost analysis sheet
-            cost_ws = writer.sheets['Cost Analysis']
-            
-            for cell in cost_ws[1]:
-                cell.fill = header_fill
-                cell.font = header_font
-                cell.alignment = center_align
-                cell.border = thin_border
-            
-            # Format all numeric columns
-            for col in range(3, cost_ws.max_column + 1):
-                col_letter = get_column_letter(col)
-                for row in range(2, cost_ws.max_row + 1):
-                    cell = cost_ws[f'{col_letter}{row}']
-                    cell.number_format = '#,##0'
-                    cell.alignment = right_align
-                    cell.border = thin_border
-            
-            # Add department analysis if available
-            if 'department_analysis' in data['analysis_sheets']:
-                dept_data = []
-                for dept in data['analysis_sheets']['department_analysis']['departments']:
-                    base_metrics = dept['base_metrics']
-                    dept_row = {
-                        'Department': dept['department_name'],
-                        'Base Employee Count': base_metrics['employee_count'],
-                        'Base Total Gross': base_metrics['total_gross_salary'],
-                        'Base Average Gross': base_metrics['average_gross_salary']
-                    }
-                    
-                    # Add comparison metrics
-                    for comp_metric in dept['comparison_metrics']:
-                        prefix = f"{comp_metric['run_name']}_"
-                        dept_row.update({
-                            f"{prefix}Employee Count": comp_metric['employee_count'],
-                            f"{prefix}Total Gross": comp_metric['total_gross_salary'],
-                            f"{prefix}Average Gross": comp_metric['average_gross_salary'],
-                            f"{prefix}Count Change": comp_metric['changes_from_base']['employee_count_change'],
-                            f"{prefix}Total Gross Change": comp_metric['changes_from_base']['total_gross_change'],
-                            f"{prefix}Avg Gross Change": comp_metric['changes_from_base']['avg_gross_change']
-                        })
-                    
-                    dept_data.append(dept_row)
-                
-                if dept_data:
-                    df_dept = pd.DataFrame(dept_data)
-                    df_dept.to_excel(writer, sheet_name='Department Analysis', index=False)
-                    
-                    dept_ws = writer.sheets['Department Analysis']
-                    
-                    # Header formatting
-                    for cell in dept_ws[1]:
-                        cell.fill = header_fill
-                        cell.font = header_font
-                        cell.alignment = center_align
-                        cell.border = thin_border
-                    
-                    # Format numeric columns
-                    for col in range(2, dept_ws.max_column + 1):
-                        col_letter = get_column_letter(col)
-                        for row in range(2, dept_ws.max_row + 1):
-                            cell = dept_ws[f'{col_letter}{row}']
-                            cell.number_format = '#,##0'
-                            cell.alignment = right_align
-                            cell.border = thin_border
         
         return response
 
@@ -6476,11 +6462,25 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             textColor=colors.Color(0.1, 0.3, 0.7),
             fontName='Helvetica-Bold'
         )
+
+        subtitle_style = ParagraphStyle(
+            'CustomSubtitle',
+            parent=styles['Normal'],
+            fontSize=12,
+            leading=14,
+            alignment=TA_CENTER,
+            textColor=colors.grey,
+            fontName='Helvetica'
+        )
         
         # Title
         company_name = data['metadata']['company']['name']
-        title = Paragraph(f"Tax Deduction Report by Location - {company_name}", title_style)
+        title = Paragraph(f"Tax Deduction Report by Location")
         elements.append(title)
+        subtitle = Paragraph(str(data['company']), subtitle_style)
+        elements.append(subtitle)
+        info = Paragraph(str(data['payroll_name']), subtitle_style)
+        elements.append(info)
         elements.append(Spacer(1, 15))
         
         # Report metadata
@@ -7422,7 +7422,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             for location_name in location_analysis.keys():
                 current_row += 1
                 worksheet[f'A{current_row}'].font = normal_font
-                for col in range(2, 8):
+                for col in range(1, 8):
                     cell = worksheet[f'{get_column_letter(col)}{current_row}']
                     cell.font = normal_font
                     cell.alignment = right_align
