@@ -3705,7 +3705,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     adjusted_width = min(max_length + 2, 50)
                     worksheet.column_dimensions[column_letter].width = adjusted_width
         
-        return response
+        return response, filename_base
 
 
     @staticmethod
@@ -4046,7 +4046,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="{filename_base}.pdf"'
         
-        return response
+        return response, filename_base
 
     @action(detail=False, methods=['get'])
     def compare_payroll_runs(self, request):
