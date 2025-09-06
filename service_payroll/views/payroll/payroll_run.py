@@ -4062,6 +4062,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             include_department_analysis = request.query_params.get('include_department_analysis', 'true').lower() == 'true'
             export_format = request.query_params.get('export_format', '').lower()
             analysis_type = request.query_params.get('analysis_type', 'comprehensive').lower()
+            system_generated = request.query_params.get('system_generated', False)
             
             # Validate required parameters
             if not base_payroll_run_id:
@@ -4134,19 +4135,34 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Get payroll records for all runs
             all_run_ids = [base_run.id] + comparison_run_ids
             
-            payroll_records = PayrollRecord.objects.filter(
-                payroll_run_id__in=all_run_ids
-            ).select_related(
-                'employee',
-                'employee__employee_company',
-                'employee__employee_working_location',
-                'employee__employee_department',
-                'employee__employee_designation',
-                'payroll_run',
-                'payroll_run__pay_period'
-            ).prefetch_related(
-                'line_items'
-            )
+            if system_generated:
+                    payroll_records = PayrollRecordSystemGenerated.objects.filter(
+                    payroll_run_id__in=all_run_ids
+                ).select_related(
+                    'employee',
+                    'employee__employee_company',
+                    'employee__employee_working_location',
+                    'employee__employee_department',
+                    'employee__employee_designation',
+                    'payroll_run',
+                    'payroll_run__pay_period'
+                ).prefetch_related(
+                    'line_items'
+                )
+            else:
+                payroll_records = PayrollRecord.objects.filter(
+                    payroll_run_id__in=all_run_ids
+                ).select_related(
+                    'employee',
+                    'employee__employee_company',
+                    'employee__employee_working_location',
+                    'employee__employee_department',
+                    'employee__employee_designation',
+                    'payroll_run',
+                    'payroll_run__pay_period'
+                ).prefetch_related(
+                    'line_items'
+                )
             
             if not payroll_records.exists():
                 return Response(
