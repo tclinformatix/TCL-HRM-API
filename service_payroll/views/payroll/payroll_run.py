@@ -4628,9 +4628,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
             if system_generated:
-                filename_base = f"{company_name.replace(' ', '_')}_Payroll_Comparison_{data['overview_comparison']['base_run_info']['name']}_VS_{data['overview_comparison']['comparison_runs_info'][0]['name']}_System_Generated_{timestamp}"
+                filename_base = f"{company_name.replace(' ', '_')}_Payroll_Comparison_{data['analysis_sheets']['overview_comparison']['base_run_info']['name']}_VS_{data['overview_comparison']['comparison_runs_info'][0]['name']}_System_Generated_{timestamp}"
             else:
-                filename_base = f"{company_name.replace(' ', '_')}_Payroll_Comparison_{data['overview_comparison']['base_run_info']['name']}_VS_{data['overview_comparison']['comparison_runs_info'][0]['name']}_{timestamp}"
+                filename_base = f"{company_name.replace(' ', '_')}_Payroll_Comparison_{data['analysis_sheets']['overview_comparison']['base_run_info']['name']}_VS_{data['analysis_sheets']['overview_comparison']['comparison_runs_info'][0]['name']}_{timestamp}"
 
             if export_format == 'excel':
                 return self._export_comparison_excel(data, filename_base)
