@@ -135,6 +135,12 @@ CORS_ALLOW_METHODS = [
     'PUT',
 ]
 
+CORS_EXPOSE_HEADERS = [
+    'Content-Disposition',
+    'Content-Type',
+    'Content-Length',
+]
+
 CORS_ALLOW_HEADERS = [
     "accept",
     "accept-encoding",
