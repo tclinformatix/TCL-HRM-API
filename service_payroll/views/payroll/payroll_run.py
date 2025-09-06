@@ -3705,7 +3705,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     adjusted_width = min(max_length + 2, 50)
                     worksheet.column_dimensions[column_letter].width = adjusted_width
         
-        return response
+        return response, filename_base
 
 
     @staticmethod
@@ -4046,7 +4046,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="{filename_base}.pdf"'
         
-        return response
+        return response, filename_base
 
     @action(detail=False, methods=['get'])
     def compare_payroll_runs(self, request):
@@ -4628,9 +4628,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
             if system_generated:
-                filename_base = f"{company_name.replace(' ', '_')}_Payroll_Comparison_{data['analysis_sheets']['overview_comparison']['base_run_info']['name']}_VS_{data['overview_comparison']['comparison_runs_info'][0]['name']}_System_Generated_{timestamp}"
+                filename_base = f"{company_name.replace(' ', '_')}_Payroll_Comparison_System_Generated_{timestamp}"
             else:
-                filename_base = f"{company_name.replace(' ', '_')}_Payroll_Comparison_{data['analysis_sheets']['overview_comparison']['base_run_info']['name']}_VS_{data['analysis_sheets']['overview_comparison']['comparison_runs_info'][0]['name']}_{timestamp}"
+                filename_base = f"{company_name.replace(' ', '_')}_Payroll_Comparison_{timestamp}"
 
             if export_format == 'excel':
                 return self._export_comparison_excel(data, filename_base)
