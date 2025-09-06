@@ -6475,7 +6475,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         # Title
         company_name = data['metadata']['company']['name']
-        title = Paragraph(f"Tax Deduction Report by Location")
+        title = Paragraph(f"Tax Deduction Report by Location",title_style)
         elements.append(title)
         subtitle = Paragraph(str(data['company']), subtitle_style)
         elements.append(subtitle)
