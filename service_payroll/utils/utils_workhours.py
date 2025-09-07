@@ -2,6 +2,7 @@ from attendance.models import AttendanceSettings
 from decimal import Decimal,ROUND_HALF_UP
 from datetime import timedelta
 from business_company.models import Holiday
+from django.utils import timezone
 
 def get_working_hours_per_month(company):
     try:
@@ -62,7 +63,8 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
             'amount': salary_deducted_for_absent_days,
             'calculation_type': 'ABSENT_DAYS',
             'explanation': f'Employee was absent for {absent_days} days out of {total_working_days_in_the_current_month} working days',
-            'formula': f'{salary_per_day_this_month:.2f} (daily salary) × {absent_days} (absent days) = {salary_deducted_for_absent_days:.2f}'
+            'formula': f'{salary_per_day_this_month:.2f} (daily salary) × {absent_days} (absent days) = {salary_deducted_for_absent_days:.2f}',
+            'created_at':timezone.now()
         })
 
     #calculation for late days
@@ -85,7 +87,8 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
                     'amount': total_late_penalty,
                     'calculation_type': 'LATE_PENALTY',
                     'explanation': f'Late Days: {late_days} | Threshold: {payroll_settings.late_days_threshold} | Penalty Days: {penalty_days} | Rate: {payroll_settings.late_penalty_percentage}% | Amount: {payroll_settings.late_days_amount}x daily salary',
-                    'formula': f'{salary_per_day_this_month:.2f} × {payroll_settings.late_days_amount} × {payroll_settings.late_penalty_percentage}% × {penalty_days} = {total_late_penalty:.2f}'
+                    'formula': f'{salary_per_day_this_month:.2f} × {payroll_settings.late_days_amount} × {payroll_settings.late_penalty_percentage}% × {penalty_days} = {total_late_penalty:.2f}',
+                    'created_at':timezone.now()
                 })
 
 
@@ -98,7 +101,8 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
                 'amount': total_penalty,
                 'calculation_type': 'ATTENDANCE PENALTY',
                 'explanation': f'Penalty due to Absent days + Penalty due to late days',
-                'formula': f'{salary_deducted_for_absent_days:.2f} + {total_late_penalty:.2f} = {total_penalty:.2f}'
+                'formula': f'{salary_deducted_for_absent_days:.2f} + {total_late_penalty:.2f} = {total_penalty:.2f}',
+                'created_at':timezone.now()
             })
 
     return {

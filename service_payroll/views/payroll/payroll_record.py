@@ -1123,7 +1123,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                             line_items.append({
                                 'description': desc,
                                 'amount': Decimal(str(amount)),
-                                'line_item_type': f'{line_item_type_prefix}-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}'
+                                'line_item_type': f'{line_item_type_prefix}-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                                'created_at':timezone.now()
                             })
                     return line_items
 
@@ -1290,7 +1291,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                             'line_item_type': f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
                                             'description': key,
                                             'amount': amount_paid,
-                                            'explanation': f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(value - float(amount_paid))}'
+                                            'explanation': f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(value - float(amount_paid))}',
+                                            'created_at':timezone.now()
                                         })
                                         outstanding_record.payment_history.append({
                                             'payroll_run_id': payroll_run.pk,
@@ -1308,7 +1310,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                             'line_item_type': f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
                                             'description': key,
                                             'amount': amount_paid,
-                                            'explanation': f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(float(value - float(amount_paid)))}'
+                                            'explanation': f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(float(value - float(amount_paid)))}',
+                                            'created_at':timezone.now()
                                         })
                                         outstanding_record.payment_history.append({
                                             'payroll_run_id': payroll_run.pk,
@@ -1350,7 +1353,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         allowance_data['line_items'].append({
                             'description': desc,
                             'amount': Decimal(str(amount)),
-                            'line_item_type': f'MONTHLY-ALLOWANCE-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}'
+                            'line_item_type': f'MONTHLY-ALLOWANCE-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                            'created_at':timezone.now()
                         })
 
                 overtime_data = {'line_items': [], 'overtime_hours': overtime_hours}
@@ -1359,7 +1363,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         overtime_data['line_items'].append({
                             'description': desc,
                             'amount': Decimal(str(amount)),
-                            'line_item_type': f'MONTHLY-OVERTIME-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}'
+                            'line_item_type': f'MONTHLY-OVERTIME-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                            'created_at':timezone.now()
                         })
 
                 bonus_data = {'line_items': []}
@@ -1368,7 +1373,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         bonus_data['line_items'].append({
                             'description': desc,
                             'amount': Decimal(str(amount)),
-                            'line_item_type': f'MONTHLY-BONUS-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}'
+                            'line_item_type': f'MONTHLY-BONUS-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                            'created_at':timezone.now()
                         })
 
                 tax_data = {'line_items': [], 'monthly_tax': monthly_tax, 'monthly_remaining_tax': remaining_tax}
@@ -1378,7 +1384,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                             tax_data['line_items'].append({
                                 'description': desc,
                                 'amount': Decimal(str(amount)),
-                                'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}'
+                                'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                                'created_at':timezone.now()
                             })
 
                 # Update payroll record with both original and paid amounts

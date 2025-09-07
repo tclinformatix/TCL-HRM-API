@@ -2680,7 +2680,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_working_location = serializers.CharField(source='employee.employee_working_location', read_only=True)
-    line_items = PayrollLineItemSerializer(many=True, read_only=True)
+    line_items = serializers.SerializerMethodField()
     outstanding_items = serializers.SerializerMethodField()
     overtime_hours = serializers.SerializerMethodField()
 
@@ -2701,6 +2701,11 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         read_only_fields = [
             'id', 'created_at', 'updated_at'
         ]
+        
+    def get_line_items(self, obj):
+        items = obj.line_items.all().order_by('created_at')  # ascending
+        return PayrollLineItemSerializer(items, many=True).data
+    
     def get_overtime_hours(self,obj):
         if obj.overtime_hours and obj.overtime_hours > 0:
             return obj.overtime_hours
