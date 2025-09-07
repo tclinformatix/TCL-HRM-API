@@ -371,10 +371,12 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                     # Check regular deductions
                                     elif column in current_regular_deductions:
                                         old_value = current_regular_deductions[column]
-                                        print("pritn regular deduction",old_value,new_value)
+                                        print("print regular deduction", old_value)
                                         try:
+                                            print("print new value", new_value)
                                             new_value = float(new_value) if pd.notna(new_value) else 0.0
                                         except (ValueError, TypeError):
+                                            print("print regular deduction with ERROR", old_value)
                                             results['errors'].append(f"Row {index + 2}: Invalid decimal value for {column}")
                                             continue
                                         if old_value != new_value:
