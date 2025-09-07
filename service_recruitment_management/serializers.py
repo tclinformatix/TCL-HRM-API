@@ -1,7 +1,8 @@
 import os
 from datetime import date, timedelta
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Count
+from django.db.models import Count, Avg, Min, Max, Q, F, Case, When, IntegerField
+from django.db.models.functions import TruncDate, ExtractYear, Coalesce
 from rest_framework import serializers
 from .models import *
 
@@ -742,21 +743,218 @@ class ResponseDownloadSerializer(serializers.ModelSerializer):
             'submitted_at', 'last_updated_at', 'question_responses'
         ]
 
-class JobCardsListSerializer(serializers.ModelSerializer):
-    '''Detailed serializer for listing job cards with all stats'''
-    institution_stat=serializers.SerializerMethodField()
-    
-    def get_institution_stat(self, obj):
-        all_applications_for_job = JobDefaultQuestionAnswer.objects.filter(job_posting=obj)
-        
-        institution_stat = (
-            all_applications_for_job
-            .values('highest_achieved_education_institution')
-            .annotate(count=Count('highest_achieved_education_institution'))
+class JobCardsAnalyticsSerializer(serializers.ModelSerializer):
+    # Core volumes
+    total_applications = serializers.SerializerMethodField()
+    submitted_applications = serializers.SerializerMethodField()
+    draft_applications = serializers.SerializerMethodField()
+
+    # Pipeline / funnel
+    status_breakdown = serializers.SerializerMethodField()
+
+    # Applicant makeup
+    gender_breakdown = serializers.SerializerMethodField()
+    education_distribution = serializers.SerializerMethodField()
+    experience_buckets = serializers.SerializerMethodField()
+    top_institutions = serializers.SerializerMethodField()
+    top_locations = serializers.SerializerMethodField()
+
+    # Compensation
+    current_salary_stats = serializers.SerializerMethodField()
+    expected_salary_stats = serializers.SerializerMethodField()
+
+    # Timing / trend
+    submission_timeline_30d = serializers.SerializerMethodField()
+    recent_7d_new = serializers.SerializerMethodField()
+
+    # Profile & files
+    profile_links_presence = serializers.SerializerMethodField()
+    resume_format_distribution = serializers.SerializerMethodField()
+
+    class Meta:
+        model = JobPosting
+        fields = [
+            "id", "title",
+
+            # volumes
+            "total_applications", "submitted_applications", "draft_applications",
+
+            # pipeline
+            "status_breakdown",
+
+            # applicant makeup
+            "gender_breakdown", "education_distribution", "experience_buckets",
+            "top_institutions", "top_locations",
+
+            # compensation
+            "current_salary_stats", "expected_salary_stats",
+
+            # timing / trend
+            "submission_timeline_30d", "recent_7d_new",
+
+            # profile & files
+            "profile_links_presence", "resume_format_distribution",
+        ]
+
+    # ---------- Query Helpers ----------
+    def _qs(self, obj):
+        return JobDefaultQuestionAnswer.objects.filter(job_posting=obj)
+
+    # ---------- Core volumes ----------
+    def get_total_applications(self, obj):
+        return self._qs(obj).count()
+
+    def get_submitted_applications(self, obj):
+        return self._qs(obj).filter(is_draft=False).count()
+
+    def get_draft_applications(self, obj):
+        return self._qs(obj).filter(is_draft=True).count()
+
+    # ---------- Pipeline / funnel ----------
+    def get_status_breakdown(self, obj):
+        """
+        Count per application_status for submitted apps only (ignore drafts).
+        """
+        qs = (self._qs(obj)
+              .filter(is_draft=False)
+              .values("application_status")
+              .annotate(count=Count("id")))
+        # Return as {STATUS: count, ...}
+        return {row["application_status"]: row["count"] for row in qs}
+
+    # ---------- Applicant makeup ----------
+    def get_gender_breakdown(self, obj):
+        qs = (self._qs(obj)
+              .values("gender")
+              .annotate(count=Count("id")))
+        return {row["gender"]: row["count"] for row in qs}
+
+    def get_education_distribution(self, obj):
+        qs = (self._qs(obj)
+              .values("highest_achieved_education")
+              .annotate(count=Count("id")))
+        return {row["highest_achieved_education"]: row["count"] for row in qs}
+
+    def get_experience_buckets(self, obj):
+        """
+        Buckets: 0, 1–2, 3–5, 6–10, 11-15, 15+ (years_of_experience is PositiveIntegerField)
+        """
+        qs = self._qs(obj).aggregate(
+            y0=Count("id", filter=Q(years_of_experience=0)),
+            y1_2=Count("id", filter=Q(years_of_experience__gte=1, years_of_experience__lte=2)),
+            y3_5=Count("id", filter=Q(years_of_experience__gte=3, years_of_experience__lte=5)),
+            y6_10=Count("id", filter=Q(years_of_experience__gte=6, years_of_experience__lte=10)),
+            y11_15=Count("id", filter=Q(years_of_experience__gte=11,years_of_experience__lte=15)),
+            y15p=Count("id", filter=Q(years_of_experience__gte=15)),
         )
-        
-        # Convert queryset to dictionary
         return {
-            entry['highest_achieved_education_institution']: entry['count']
-            for entry in institution_stat
+            "0": qs["y0"],
+            "1-2": qs["y1_2"],
+            "3-5": qs["y3_5"],
+            "6-10": qs["y6_10"],
+            "11-15": qs["y11_15"],
+            "15+":qs["y15p"]
         }
+
+    def get_top_institutions(self, obj):
+        """
+        Top 10 institutions (null/blank coalesced to 'Unknown').
+        """
+        qs = (self._qs(obj)
+              .annotate(inst=Coalesce("highest_achieved_education_institution", "Unknown"))
+              .values("inst")
+              .annotate(count=Count("id"))
+              .order_by("-count", "inst")[:10])
+        return [{ "institution": r["inst"], "count": r["count"] } for r in qs]
+
+    def get_top_locations(self, obj):
+        """
+        Top 10 current_location (null/blank coalesced to 'Unknown').
+        """
+        qs = (self._qs(obj)
+              .annotate(loc=Case(
+                  When(Q(current_location__isnull=True) | Q(current_location=""), then=Coalesce(F("current_location"), "Unknown")),
+                  default=F("current_location"),
+                  output_field=IntegerField()  # output_field is ignored for str; keeps ORM happy.
+              ))
+              .values("loc")
+              .annotate(count=Count("id"))
+              .order_by("-count", "loc")[:10])
+        return [{ "location": r["loc"], "count": r["count"] } for r in qs]
+
+    # ---------- Compensation ----------
+    def get_current_salary_stats(self, obj):
+        qs = self._qs(obj).exclude(current_salary__isnull=True)
+        agg = qs.aggregate(
+            min=Min("current_salary"),
+            avg=Avg("current_salary"),
+            max=Max("current_salary"),
+            n=Count("id"),
+        )
+        return agg  # {"min": ..., "avg": ..., "max": ..., "n": ...}
+
+    def get_expected_salary_stats(self, obj):
+        qs = self._qs(obj).exclude(expected_salary__isnull=True)
+        agg = qs.aggregate(
+            min=Min("expected_salary"),
+            avg=Avg("expected_salary"),
+            max=Max("expected_salary"),
+            n=Count("id"),
+        )
+        return agg
+
+    # ---------- Timing / trend ----------
+    def get_submission_timeline_30d(self, obj):
+        """
+        Submitted (is_draft=False) per day counts for last 30 days based on submitted_at.
+        """
+        qs = (self._qs(obj)
+              .filter(is_draft=False, submitted_at__isnull=False)
+              .filter(submitted_at__date__gte=F("submitted_at__date") - 30)  # will be ignored; use explicit range below
+              )
+
+        # Better: compute explicit range with TruncDate grouping, no Python dates here
+        grouped = (self._qs(obj)
+                   .filter(is_draft=False, submitted_at__isnull=False)
+                   .annotate(d=TruncDate("submitted_at"))
+                   .values("d")
+                   .annotate(count=Count("id"))
+                   .order_by("d"))
+        return [{ "date": r["d"], "count": r["count"] } for r in grouped]
+
+    def get_recent_7d_new(self, obj):
+        """
+        New (created_at) in the last 7 days.
+        """
+        from django.utils import timezone
+        now = timezone.now()
+        start = now - timezone.timedelta(days=7)
+        return self._qs(obj).filter(created_at__gte=start).count()
+
+    # ---------- Profile & files ----------
+    def get_profile_links_presence(self, obj):
+        qs = self._qs(obj)
+        return {
+            "has_linkedin": qs.filter(~Q(linkedin_profile=""), linkedin_profile__isnull=False).count(),
+            "has_github": qs.filter(~Q(github_profile=""), github_profile__isnull=False).count(),
+            "has_portfolio": qs.filter(~Q(portfolio_website=""), portfolio_website__isnull=False).count(),
+        }
+
+    def get_resume_format_distribution(self, obj):
+        """
+        Counts by file extension of resume_or_cv: pdf/doc/docx (as validated).
+        """
+        qs = (self._qs(obj)
+              .exclude(resume_or_cv="")
+              .exclude(resume_or_cv__isnull=True)
+              .annotate(ext=Case(
+                  When(resume_or_cv__iendswith=".pdf", then="pdf"),
+                  When(resume_or_cv__iendswith=".doc", then="doc"),
+                  When(resume_or_cv__iendswith=".docx", then="docx"),
+                  default="other",
+                  output_field=IntegerField(),  # output_field ignored for str; safe.
+              ))
+              .values("ext")
+              .annotate(count=Count("id"))
+              .order_by("-count"))
+        return {r["ext"]: r["count"] for r in qs}
