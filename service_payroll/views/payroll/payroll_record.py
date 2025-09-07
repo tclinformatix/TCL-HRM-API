@@ -852,7 +852,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Generate filename
             timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
-            filename_base = f"Payroll_{payroll_run.run_name}_export_{timestamp}"
+            filename_base = f"Payroll_{payroll_run.run_name.replace(' ', '_')}_export_{timestamp}"
             
             # Log successful export
             self.log_action(
