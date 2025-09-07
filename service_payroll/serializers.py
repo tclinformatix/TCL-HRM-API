@@ -2705,7 +2705,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         if obj.overtime_hours and obj.overtime_hours > 0:
             return obj.overtime_hours
         else:
-            return None
+            return 0
         
     def get_outstanding_items(self,obj):
         employee = obj.employee
