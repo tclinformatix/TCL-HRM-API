@@ -2317,6 +2317,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['GET'], url_path='employee-daily-pdf')
     def employee_daily_pdf(self, request):
         """Generate PDF for daily attendance report."""
+        from reportlab.platypus import Table, TableStyle
+
         try:
             employee_id = request.query_params.get('employee_id')
             report_date = request.query_params.get('date')  # Format: YYYY-MM-DD
@@ -2431,43 +2433,48 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             title_style = ParagraphStyle(
                 'CustomTitle',
                 parent=styles['Heading1'],
-                fontSize=18,
+                fontSize=12,
                 spaceAfter=10,
-                alignment=1  # Center alignment
+                alignment=1  # Center text inside its cell
             )
-            logo = None
-            if company.logo:
-                try:
-                    logo_path = company.logo.path
-                    print(f"Trying to load logo from database path: {logo_path}")
-                    
-                    # Check if file exists locally
-                    if os.path.exists(logo_path):
-                        logo = Image(logo_path, width=80, height=130)
-                        logo.hAlign = 'LEFT'
-                        print("Logo loaded successfully from database")
-                    else:
-                        logo = None
-                        
-                except Exception as e:
-                    print(f"Error loading company logo from database: {e}")
-                    logo = None
-            else:
-                print("No logo found in company database record")
-                logo = None
 
-            # Add logo to story if it exists
-            if logo:
-                story.append(logo)
-                story.append(Spacer(1, 4))
-            else:
-                # No logo - just add a small spacer for consistent layout
-                story.append(Spacer(1, 20))
+            subtitle_style = ParagraphStyle(
+                'CustomTitle',
+                parent=styles['Heading2'],
+                fontSize=11,
+                spaceAfter=10,
+                alignment=1  # Center text inside its cell
+            )
 
-            # Add company name and report title
-            story.append(Paragraph(company.name.upper(), title_style))
-            story.append(Paragraph(f"Daily Attendance Report of {employee.employee_full_name()}({employee.employee_id})", title_style))
-            story.append(Spacer(1, 6))
+            # Prepare logo
+            if company.logo and os.path.exists(company.logo.path):
+                logo = Image(company.logo.path, width=80, height=80)
+                logo.hAlign = 'LEFT'
+            else:
+                logo = Spacer(1, 80)
+
+            # Title text
+            title = Paragraph(f"{company.name.upper()}<br/>",title_style)
+            sub_heading = Paragraph(f"Daily Attendance Report of {employee.employee_full_name()} ({employee.employee_id})", subtitle_style)
+
+            header_table = Table(
+                [[logo, title, '']],
+                colWidths=[90, doc.width - 180, 90] 
+            )
+
+            header_table.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),  # center title
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+
+            story.append(header_table)
+            story.append(Spacer(1, 5))
+            story.append(sub_heading)
+            story.append(Spacer(1, 5))
             
             # Employee Information
             employee_data = [
@@ -2734,47 +2741,53 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             )
             styles = getSampleStyleSheet()
             story = []
-            
-            # Title
+
             title_style = ParagraphStyle(
                 'CustomTitle',
                 parent=styles['Heading1'],
-                fontSize=18,
-                spaceAfter=20,
-                alignment=1  # Center alignment
+                fontSize=12,
+                spaceAfter=10,
+                alignment=1  # Center text inside its cell
             )
-            logo = None
-            if company.logo:
-                try:
-                    logo_path = company.logo.path
-                    print(f"Trying to load logo from database path: {logo_path}")
-                    
-                    # Check if file exists locally
-                    if os.path.exists(logo_path):
-                        logo = Image(logo_path, width=80, height=130)
-                        logo.hAlign = 'LEFT'
-                        print("Logo loaded successfully from database")
-                    else:
-                        logo = None
-                        
-                except Exception as e:
-                    print(f"Error loading company logo from database: {e}")
-                    logo = None
-            else:
-                print("No logo found in company database record")
-                logo = None
 
-            # Add logo to story if it exists
-            if logo:
-                story.append(logo)
-                story.append(Spacer(1, 4))
+            subtitle_style = ParagraphStyle(
+                'CustomTitle',
+                parent=styles['Heading2'],
+                fontSize=11,
+                spaceAfter=10,
+                alignment=1  # Center text inside its cell
+            )
+
+            # Prepare logo
+            if company.logo and os.path.exists(company.logo.path):
+                logo = Image(company.logo.path, width=80, height=80)
+                logo.hAlign = 'LEFT'
             else:
-                # No logo - just add a small spacer for consistent layout
-                story.append(Spacer(1, 20))
-            story.append(Paragraph(company.name.upper(),title_style))
-            story.append(Paragraph(f"Weekly Attendance Report of {employee.employee_full_name()}({employee.employee_id})", title_style))
-            story.append(Spacer(1, 6))
-            
+                logo = Spacer(1, 80)
+
+            # Title text
+            title = Paragraph(f"{company.name.upper()}<br/>",title_style)
+            sub_heading = Paragraph(f"Weekly Attendance Report of {employee.employee_full_name()}({employee.employee_id})", subtitle_style)
+
+            header_table = Table(
+                [[logo, title, '']],
+                colWidths=[90, doc.width - 180, 90] 
+            )
+
+            header_table.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),  # center title
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+
+            story.append(header_table)
+            story.append(Spacer(1,5))
+            story.append(sub_heading)
+            story.append(Spacer(1, 5))
+        
             # Employee Information
             employee_data = [
                 ['Employee ID:', employee.employee_id],
@@ -2813,12 +2826,28 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
                 ('GRID', (0, 0), (-1, -1), 1, colors.black),
             ]))
-            story.append(Paragraph("Weekly Summary", styles['Heading2']))
+
+            weekend_style = ParagraphStyle(
+                'CustomTitle',
+                parent=styles['Heading2'],
+                fontSize=11,
+                spaceAfter=10,
+                alignment=1  # Center text inside its cell
+            )
+            story.append(Paragraph("Weekly Summary", weekend_style))
             story.append(summary_table)
             story.append(Spacer(1, 6))
             
+            daily_style = ParagraphStyle(
+                'CustomTitle',
+                parent=styles['Heading2'],
+                fontSize=11,
+                spaceAfter=10,
+                alignment=1  # Center text inside its cell
+            )
+
             # Daily Attendance Details
-            story.append(Paragraph("Daily Attendance Details", styles['Heading2']))
+            story.append(Paragraph("Daily Attendance Details", daily_style))
             daily_headers = [['Date', 'Day', 'Clock In', 'Clock Out', 'Hours', 'Status','Total Late Hours']]
             daily_data = daily_headers + [
                 [record['date'], record['weekday'], record['clock_in'], record['clock_out'],
@@ -3121,49 +3150,52 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             )
             styles = getSampleStyleSheet()
             story = []
-            
-            # Title - Compact
+
             title_style = ParagraphStyle(
                 'CustomTitle',
                 parent=styles['Heading1'],
-                fontSize=10,
-                spaceAfter=2,
-                alignment=1,  # Center alignment
-                textColor=colors.black
+                fontSize=12,
+                spaceAfter=10,
+                alignment=1  # Center text inside its cell
             )
-            logo = None
-            if company.logo:
-                try:
-                    logo_path = company.logo.path
-                    print(f"Trying to load logo from database path: {logo_path}")
-                    
-                    # Check if file exists locally
-                    if os.path.exists(logo_path):
-                        logo = Image(logo_path, width=60, height=130)
-                        logo.hAlign = 'LEFT'
-                        print("Logo loaded successfully from database")
-                    else:
-                        logo = None
-                        
-                except Exception as e:
-                    print(f"Error loading company logo from database: {e}")
-                    logo = None
-            else:
-                print("No logo found in company database record")
-                logo = None
 
-            # Add logo to story if it exists
-            if logo:
-                story.append(logo)
-                story.append(Spacer(1, 4))
-            else:
-                # No logo - just add a small spacer for consistent layout
-                story.append(Spacer(1, 20))
+            subtitle_style = ParagraphStyle(
+                'CustomTitle',
+                parent=styles['Heading2'],
+                fontSize=11,
+                spaceAfter=10,
+                alignment=1  # Center text inside its cell
+            )
 
-            # Add company name and report title
-            story.append(Paragraph(company.name.upper(), title_style))
-            story.append(Paragraph(f"Monthly Attendance Report of {employee.employee_full_name()}({employee.employee_id})", title_style))
-            story.append(Spacer(1, 6))
+            # Prepare logo
+            if company.logo and os.path.exists(company.logo.path):
+                logo = Image(company.logo.path, width=80, height=80)
+                logo.hAlign = 'LEFT'
+            else:
+                logo = Spacer(1, 80)
+
+            # Title text
+            title = Paragraph(f"{company.name.upper()}<br/>",title_style)
+            sub_heading = Paragraph(f"Monthly Attendance Report of {employee.employee_full_name()}({employee.employee_id})", subtitle_style)
+
+            header_table = Table(
+                [[logo, title, '']],
+                colWidths=[90, doc.width - 180, 90] 
+            )
+
+            header_table.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),  # center title
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+
+            story.append(header_table)
+            story.append(Spacer(1,5))
+            story.append(sub_heading)
+            story.append(Spacer(1, 5))
 
             
             # Create a two-column layout for employee info and summary
@@ -3218,10 +3250,16 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             story.append(combined_table)
             story.append(Spacer(1, 8))
             
+            daily_style = ParagraphStyle(
+                'CustomTitle',
+                parent=styles['Heading2'],
+                fontSize=11,
+                spaceAfter=10,
+                alignment=1  # Center text inside its cell
+            )
+
             # Daily Attendance Details - Compact
-            story.append(Paragraph("Daily Attendance Details", 
-                                ParagraphStyle('SubHeading', parent=styles['Heading2'], 
-                                            fontSize=10, spaceAfter=4)))
+            story.append(Paragraph("Daily Attendance Details", daily_style))
             
             # Prepare daily data with status-based styling
             daily_headers = [['Date', 'Day', 'Check In', 'Check Out', 'Hours', 'Late Hrs', 'Status']]
@@ -4026,46 +4064,52 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             elements = []
             styles = getSampleStyleSheet()
+
             title_style = ParagraphStyle(
                 'CustomTitle',
                 parent=styles['Heading1'],
-                fontSize=16,
-                spaceAfter=30,
-                alignment=1,
-                textColor=colors.black
+                fontSize=12,
+                spaceAfter=10,
+                alignment=1  # Center text inside its cell
             )
-            
-            logo = None
-            if company.logo:
-                try:
-                    logo_path = company.logo.path
-                    print(f"Trying to load logo from database path: {logo_path}")
-                    
-                    # Check if file exists locally
-                    if os.path.exists(logo_path):
-                        logo = Image(logo_path, width=80, height=130)
-                        logo.hAlign = 'LEFT'
-                        print("Logo loaded successfully from database")
-                    else:
-                        logo = None
-                        
-                except Exception as e:
-                    print(f"Error loading company logo from database: {e}")
-                    logo = None
-            else:
-                print("No logo found in company database record")
-                logo = None
-            if logo:
-                elements.append(logo)
-                elements.append(Spacer(1, 4))
-            else:
-                elements.append(Spacer(1, 20))
-            # Title
-            title1 = Paragraph(company.name.upper(), title_style)
 
-            title = Paragraph(f"DAILY ATTENDANCE REPORT",title_style)
-            elements.append(title1)
-            elements.append(title)
+            subtitle_style = ParagraphStyle(
+                'CustomTitle',
+                parent=styles['Heading2'],
+                fontSize=11,
+                spaceAfter=10,
+                alignment=1  # Center text inside its cell
+            )
+
+            # Prepare logo
+            if company.logo and os.path.exists(company.logo.path):
+                logo = Image(company.logo.path, width=80, height=80)
+                logo.hAlign = 'LEFT'
+            else:
+                logo = Spacer(1, 80)
+
+            # Title text
+            title = Paragraph(f"{company.name.upper()}<br/>",title_style)
+            sub_heading = Paragraph("DAILY ATTENDANCE REPORT", subtitle_style)
+
+            header_table = Table(
+                [[logo, title, '']],
+                colWidths=[90, doc.width - 180, 90] 
+            )
+
+            header_table.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),  # center title
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+
+            elements.append(header_table)
+            elements.append(Spacer(1,5))
+            elements.append(sub_heading)
+            elements.append(Spacer(1, 5))
             
             
             # Company info
@@ -7165,49 +7209,52 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             elements = []
             styles = getSampleStyleSheet()
-            
-            # Title style
+
             title_style = ParagraphStyle(
                 'CustomTitle',
                 parent=styles['Heading1'],
-                fontSize=14,
-                spaceAfter=20,
-                alignment=1,  # Center
-                textColor=colors.black
+                fontSize=12,
+                spaceAfter=10,
+                alignment=1  # Center text inside its cell
             )
-            
-            logo = None
-            if company.logo:
-                try:
-                    logo_path = company.logo.path
-                    print(f"Trying to load logo from database path: {logo_path}")
-                    
-                    # Check if file exists locally
-                    if os.path.exists(logo_path):
-                        logo = Image(logo_path, width=60, height=130)
-                        logo.hAlign = 'LEFT'
-                        print("Logo loaded successfully from database")
-                    else:
-                        logo = None
-                        
-                except Exception as e:
-                    print(f"Error loading company logo from database: {e}")
-                    logo = None
-            else:
-                print("No logo found in company database record")
-                logo = None
 
-            # Add logo to story if it exists
-            if logo:
-                elements.append(logo)
-                elements.append(Spacer(1, 4))
+            subtitle_style = ParagraphStyle(
+                'CustomTitle',
+                parent=styles['Heading2'],
+                fontSize=11,
+                spaceAfter=10,
+                alignment=1  # Center text inside its cell
+            )
+
+            # Prepare logo
+            if company.logo and os.path.exists(company.logo.path):
+                logo = Image(company.logo.path, width=80, height=80)
+                logo.hAlign = 'LEFT'
             else:
-                # No logo - just add a small spacer for consistent layout
-                elements.append(Spacer(1, 20))
-            
-            # Title
-            title = Paragraph(f"ATTENDANCE REPORT - {company.name.upper()}", title_style)
-            elements.append(title)
+                logo = Spacer(1, 80)
+
+            # Title text
+            title = Paragraph(f"{company.name.upper()}<br/>",title_style)
+            sub_heading = Paragraph(f"ATTENDANCE REPORT", subtitle_style)
+
+            header_table = Table(
+                [[logo, title, '']],
+                colWidths=[90, doc.width - 180, 90] 
+            )
+
+            header_table.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),  # center title
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+
+            elements.append(header_table)
+            elements.append(Spacer(1,5))
+            elements.append(sub_heading)
+            elements.append(Spacer(1, 5))
             
             # Company information
             total_days = (end_date - start_date).days + 1
@@ -7298,13 +7345,13 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 
                 # Determine status
                 if attendance_percentage >= 95:
-                    status = "Excellent"
+                    attendance_status = "Excellent"
                 elif attendance_percentage >= 85:
-                    status = "Good"
+                    attendance_status = "Good"
                 elif attendance_percentage >= 75:
-                    status = "Average"
+                    attendance_status = "Average"
                 else:
-                    status = "Poor"
+                    attendance_status = "Poor"
                 
                 # Add to company totals (removed regular hours)
                 company_totals['total_present'] += present_days
@@ -7340,7 +7387,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     f"{total_worked_hours:.1f}",
                     f"{total_overtime_hours:.1f}",
                     f"{attendance_percentage:.1f}%",
-                    status
+                    attendance_status
                 ]
                 
                 summary_data.append(summary_row)
@@ -7558,47 +7605,52 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             elements = []
             styles = getSampleStyleSheet()
-            
-            # Title
+
             title_style = ParagraphStyle(
                 'CustomTitle',
                 parent=styles['Heading1'],
-                fontSize=16,
-                spaceAfter=20,
-                alignment=1
+                fontSize=12,
+                spaceAfter=10,
+                alignment=1  # Center text inside its cell
             )
 
-            logo = None
-            if company.logo:
-                try:
-                    logo_path = company.logo.path
-                    print(f"Trying to load logo from database path: {logo_path}")
-                    
-                    # Check if file exists locally
-                    if os.path.exists(logo_path):
-                        logo = Image(logo_path, width=60, height=130)
-                        logo.hAlign = 'LEFT'
-                        print("Logo loaded successfully from database")
-                    else:
-                        logo = None
-                        
-                except Exception as e:
-                    print(f"Error loading company logo from database: {e}")
-                    logo = None
-            else:
-                print("No logo found in company database record")
-                logo = None
+            subtitle_style = ParagraphStyle(
+                'CustomTitle',
+                parent=styles['Heading2'],
+                fontSize=11,
+                spaceAfter=10,
+                alignment=1  # Center text inside its cell
+            )
 
-            # Add logo to story if it exists
-            if logo:
-                elements.append(logo)
-                elements.append(Spacer(1, 4))
+            # Prepare logo
+            if company.logo and os.path.exists(company.logo.path):
+                logo = Image(company.logo.path, width=80, height=80)
+                logo.hAlign = 'LEFT'
             else:
-                # No logo - just add a small spacer for consistent layout
-                elements.append(Spacer(1, 20))
-            title = Paragraph("Employee Attendance Report", title_style)
-            elements.append(title)
-            elements.append(Spacer(1, 20))
+                logo = Spacer(1, 80)
+
+            # Title text
+            title = Paragraph(f"{company.name.upper()}<br/>",title_style)
+            sub_heading = Paragraph("Employee Attendance Report", subtitle_style)
+
+            header_table = Table(
+                [[logo, title, '']],
+                colWidths=[90, doc.width - 180, 90] 
+            )
+
+            header_table.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),  # center title
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+
+            elements.append(header_table)
+            elements.append(Spacer(1,5))
+            elements.append(sub_heading)
+            elements.append(Spacer(1, 5))
             
             # Employee Information
             emp_info_data = [
