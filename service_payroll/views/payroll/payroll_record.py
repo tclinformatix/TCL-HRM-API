@@ -166,9 +166,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         
     @action(detail=False, methods=['post'])
     def bulk_update_from_excel(self, request):
-        """
-        Bulk update payroll records from uploaded Excel file using the calculation helper
-        """
+
         try:
             if 'file' not in request.FILES:
                 return Response({"error": "No file provided"}, status=status.HTTP_400_BAD_REQUEST)
@@ -210,7 +208,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'Total Working Days',
                 'Attendance Deduction',
                 'Overtime Hours',
-                
             }
             
             results = {
@@ -224,6 +221,89 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             payroll_runs_to_recalculate = set()
             
             with transaction.atomic():
+                # Pre-fetch column category mapping for efficiency
+                column_category_cache = {}
+                try:
+                    # Get all unique payroll runs from the Excel data
+                    payroll_run_ids = set()
+                    for _, row in df.iterrows():
+                        try:
+                            record_id = str(row['PayRoll Record ID (!Do Not Delete This Column!)']).strip()
+                            temp_record = PayrollRecord.objects.get(id=record_id)
+                            payroll_run_ids.add(temp_record.payroll_run.id)
+                        except:
+                            continue
+                    
+                    # Fetch sample records from these payroll runs to build category mapping
+                    sample_records = PayrollRecord.objects.filter(
+                        payroll_run_id__in=payroll_run_ids
+                    )
+                    
+                    # Build the category mapping once
+                    for sample_record in sample_records:
+                        # Check allowances
+                        if sample_record.allowances:
+                            for col in sample_record.allowances.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'allowances'
+                        
+                        # Check regular_deductions  
+                        if sample_record.regular_deductions:
+                            for col in sample_record.regular_deductions.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'regular_deductions'
+                        
+                        # Check bonuses
+                        if sample_record.bonuses:
+                            for col in sample_record.bonuses.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'bonuses'
+                        
+                        # Check overtime
+                        if sample_record.overtime:
+                            for col in sample_record.overtime.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'overtime'
+                        
+                        # Check tax_deductions
+                        if sample_record.tax_deductions:
+                            for col in sample_record.tax_deductions.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'tax_deductions'
+                        
+                        # Check loan_deductions
+                        if sample_record.loan_deductions:
+                            for col in sample_record.loan_deductions.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'loan_deductions'
+                        
+                        # Check advance_deductions
+                        if sample_record.advance_deductions:
+                            for col in sample_record.advance_deductions.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'advance_deductions'
+                        
+                        # Check remaining_amount_after_company_tax_policy
+                        if sample_record.remaining_amount_after_company_tax_policy:
+                            for col in sample_record.remaining_amount_after_company_tax_policy.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'remaining_amount_after_company_tax_policy'
+                        
+                        # Check outstanding_deductions
+                        if sample_record.outstanding_deductions:
+                            for col in sample_record.outstanding_deductions.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'outstanding_deductions'
+                        
+                        # Check attendance_deductions
+                        if sample_record.attendance_deductions:
+                            for col in sample_record.attendance_deductions.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'attendance_deductions'
+
+                except Exception as e:
+                    print(f"Error building column category cache: {str(e)}")
+                
                 for index, row in df.iterrows():
                     try:
                         payroll_record_id = str(row['PayRoll Record ID (!Do Not Delete This Column!)']).strip()
@@ -311,19 +391,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                         record_data[field_name] = new_value
                                         updated_fields.append({'field': column, 'old_value': old_value, 'new_value': new_value})
                                 
-                                # Handle overtime hours
-                                # elif column == 'Overtime Hours':
-                                #     old_value = float(record_data['overtime_hours'])
-                                #     try:
-                                #         new_value = Decimal(str(new_value)) if pd.notna(new_value) else Decimal('0.00')
-                                #     except (ValueError, TypeError, InvalidOperation):
-                                #         results['errors'].append(f"Row {index + 2}: Invalid decimal value for {column}")
-                                #         continue
-                                    
-                                #     if old_value != float(new_value):
-                                #         record_data['overtime_hours'] = new_value
-                                #         updated_fields.append({'field': column, 'old_value': old_value, 'new_value': float(new_value)})
-                                
                                 # Map to appropriate dictionary based on existing structure
                                 else:
                                     # Check which dictionary this column belongs to
@@ -371,12 +438,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                     # Check regular deductions
                                     elif column in current_regular_deductions:
                                         old_value = current_regular_deductions[column]
-                                        print("print regular deduction", old_value)
                                         try:
-                                            print("print new value", new_value)
                                             new_value = float(new_value) if pd.notna(new_value) else 0.0
                                         except (ValueError, TypeError):
-                                            print("print regular deduction with ERROR", old_value)
                                             results['errors'].append(f"Row {index + 2}: Invalid decimal value for {column}")
                                             continue
                                         if old_value != new_value:
@@ -436,9 +500,29 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                             updated_fields.append({'field': column, 'old_value': old_value, 'new_value': new_value})
                                         dict_found = True
                                     
-                                    # If column not found in any dictionary, skip it
-                                    if not dict_found:
-                                        continue
+                                    # Handle new columns using cached category discovery
+                                    else:
+                                        # Use cached category or default to allowances
+                                        target_category = column_category_cache.get(column, 'allowances')
+                                        
+                                        # Process the column with discovered/default category
+                                        old_value = 0.0  # New columns default to 0
+                                        try:
+                                            new_value = float(new_value) if pd.notna(new_value) else 0.0
+                                        except (ValueError, TypeError):
+                                            results['errors'].append(f"Row {index + 2}: Invalid decimal value for {column}")
+                                            continue
+                                        
+                                        if old_value != new_value:
+                                            record_data[target_category][column] = new_value
+                                            updated_fields.append({
+                                                'field': column, 
+                                                'old_value': old_value, 
+                                                'new_value': new_value,
+                                                'discovered_category': target_category
+                                            })
+                                        
+                                        dict_found = True
                             
                             except Exception as e:
                                 results['errors'].append(f"Row {index + 2}: Error processing {column}: {str(e)}")
