@@ -22,7 +22,7 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
     working_days = serializers.MultipleChoiceField(choices=AttendanceSettings.DAY_CHOICES)
 
     WORKING_DAYS_ORDER = [
-        "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"
+        'saturday', 'sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday'
     ]
     
     class Meta:
@@ -59,9 +59,11 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
     
     def to_representation(self, instance):
         rep = super().to_representation(instance)
-        rep['working_days'] = [
-            day for day in self.WORKING_DAYS_ORDER if day in rep['working_days']
-        ]
+        working_days_keys = rep.get('working_days', [])
+
+        day_display_map = dict(AttendanceSettings.DAY_CHOICES)
+        ordered_days = [day_display_map[k] for k in self.WORKING_DAYS_ORDER if k in working_days_keys]
+        rep['working_days'] = ordered_days
         return rep
     
 
