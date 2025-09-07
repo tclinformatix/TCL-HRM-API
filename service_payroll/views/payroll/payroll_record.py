@@ -209,6 +209,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'Net Salary',
                 'Total Working Days',
                 'Attendance Deduction',
+                'Overtime Hours',
                 
             }
             
@@ -265,7 +266,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                             'advance_deductions': current_advance_deductions.copy(),
                             'outstanding_deductions': current_outstanding_deductions.copy(),
                             'attendance_deductions': current_attendance_deductions.copy(),
-                            'overtime_hours': payroll_record.overtime_hours or Decimal('0.00'),
                             'total_days_in_the_month': payroll_record.total_days_in_the_month or 0,
                             'total_working_days': payroll_record.total_working_days or 0,
                             'days_worked': payroll_record.days_worked or 0,
@@ -281,8 +281,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         # Process all columns except ignored ones
                         for column in df.columns:
                             if (column in ignored_columns or 
-                                column.startswith('Paid Outstanding') or 
-                                pd.isna(row[column])):
+                                column.startswith('Paid Outstanding')):
                                 continue
                                 
                             try:
