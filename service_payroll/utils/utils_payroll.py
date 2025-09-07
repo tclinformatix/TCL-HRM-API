@@ -1207,7 +1207,7 @@ class PayrollUtils:
             'total_tax': total_tax,
             'monthly_tax':monthly_payable_tax,
             'monthly_remaining_tax': monthly_remaining_tax,
-            'line_items':line_items[::-1]
+            'line_items':line_items
         }
 
     @staticmethod
