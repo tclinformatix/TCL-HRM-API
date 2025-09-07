@@ -495,7 +495,8 @@ class PayrollUtils:
                                             'line_item_type': f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
                                             'description': key,
                                             'amount': amount_paid,
-                                            'explanation': f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(value - float(amount_paid))}'
+                                            'explanation': f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(value - float(amount_paid))}',
+                                            'created_at':timezone.now()
                                         })
                                         outstanding_record.payment_history.append({
                                             'payroll_run_id': payroll_run.pk,
@@ -513,7 +514,8 @@ class PayrollUtils:
                                             'line_item_type': f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
                                             'description': key,
                                             'amount': amount_paid,
-                                            'explanation': f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(float(value - float(amount_paid)))}'
+                                            'explanation': f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(float(value - float(amount_paid)))}',
+                                            'created_at':timezone.now()
                                         })
                                         outstanding_record.payment_history.append({
                                             'payroll_run_id': payroll_run.pk,
@@ -543,7 +545,8 @@ class PayrollUtils:
                                             'line_item_type': f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
                                             'description': key,
                                             'amount': amount_paid,
-                                            'explanation': f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(value - float(amount_paid))}'
+                                            'explanation': f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(value - float(amount_paid))}',
+                                            'created_at':timezone.now()
                                         })
                                         outstanding_record.payment_history.append({
                                             'payroll_run_id': payroll_run.pk,
@@ -561,7 +564,8 @@ class PayrollUtils:
                                             'line_item_type': f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
                                             'description': key,
                                             'amount': amount_paid,
-                                            'explanation': f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(float(value - float(amount_paid)))}'
+                                            'explanation': f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(float(value - float(amount_paid)))}',
+                                            'created_at':timezone.now()
                                         })
                                         outstanding_record.payment_history.append({
                                             'payroll_run_id': payroll_run.pk,
@@ -872,7 +876,8 @@ class PayrollUtils:
                         'description': allowance.allowance_type.allowance_name,
                         'amount': amount,
                         'allowance_type': allowance.allowance_type,
-                        'calculation_type':allowance.allowance_type.calculation_type
+                        'calculation_type':allowance.allowance_type.calculation_type,
+                        'created_at':timezone.now()
                     })
 
             for allowance in salary_structure_allowances:
@@ -883,7 +888,8 @@ class PayrollUtils:
                         'line_item_type': f'YEARLY-ALLOWANCE-{fiscal_year_start.year}-{fiscal_year_end.year}',
                         'description': allowance.allowance_name,
                         'amount': amount,
-                        'calculation_type':allowance.calculation_type
+                        'calculation_type':allowance.calculation_type,
+                        'created_at':timezone.now()
                     })
         else:
             employee_allowances = employee_allowances.filter(effective_from__lte = pay_period.end_date).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=pay_period.start_date)).filter(tax_filter)
@@ -898,7 +904,8 @@ class PayrollUtils:
                         'description': allowance.allowance_type.allowance_name,
                         'amount': amount,
                         'allowance_type': allowance.allowance_type,
-                        'calculation_type':allowance.allowance_type.calculation_type
+                        'calculation_type':allowance.allowance_type.calculation_type,
+                        'created_at':timezone.now()
                     })
 
             for allowance in salary_structure_allowances:
@@ -909,7 +916,8 @@ class PayrollUtils:
                         'line_item_type': f'MONTHLY-ALLOWANCE-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                         'description': allowance.allowance_name,
                         'amount': amount,
-                        'calculation_type':allowance.calculation_type
+                        'calculation_type':allowance.calculation_type,
+                        'created_at':timezone.now()
                     })
 
         return {
@@ -952,7 +960,8 @@ class PayrollUtils:
                         'description': deduction.deduction_type.deduction_name,
                         'amount': amount,
                         'deduction_type': deduction.deduction_type,
-                        'calculation_type':deduction.deduction_type.calculation_type
+                        'calculation_type':deduction.deduction_type.calculation_type,
+                        'created_at':timezone.now()
                     })
 
             for deduction in salary_structure_deduction:
@@ -963,7 +972,8 @@ class PayrollUtils:
                         'line_item_type': f'YEARLY-DEDUCTION-{fiscal_year_start.year}-{fiscal_year_end.year}',
                         'description': deduction.deduction_name,
                         'amount': amount,
-                        'calculation_type':deduction.calculation_type
+                        'calculation_type':deduction.calculation_type,
+                        'created_at':timezone.now()
                     })
         else:
             employee_deductions = employee_deductions.filter(effective_from__lte = pay_period.end_date).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=pay_period.start_date))
@@ -978,7 +988,8 @@ class PayrollUtils:
                         'description': deduction.deduction_type.deduction_name,
                         'amount': amount,
                         'deduction_type': deduction.deduction_type,
-                        'calculation_type':deduction.deduction_type.calculation_type
+                        'calculation_type':deduction.deduction_type.calculation_type,
+                        'created_at':timezone.now()
                     })
 
             for deduction in salary_structure_deduction:
@@ -989,7 +1000,8 @@ class PayrollUtils:
                         'line_item_type': f'MONTHLY-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                         'description': deduction.deduction_name,
                         'amount': amount,
-                        'calculation_type':deduction.calculation_type
+                        'calculation_type':deduction.calculation_type,
+                        'created_at':timezone.now()
                     })
 
         return {
@@ -1077,7 +1089,8 @@ class PayrollUtils:
         line_items.append({
                 'line_item_type': 'EXEMPTION AMOUNT',
                 'description': f"Exemption amount: Min({Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP)}, {exemption_amount}) i.e Min (annual_net_salary/3,{exemption_amount})",
-                'amount': exemption_amount
+                'amount': exemption_amount,
+                'created_at':timezone.now()
             })
         exemption_amount = min(Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP),exemption_amount)
         print("minimum amount among exemption amount and annual net salary is choosen as exemtion amount")
@@ -1086,7 +1099,8 @@ class PayrollUtils:
         line_items.append({
                 'line_item_type': 'EXEMPTION AMOUNT',
                 'description': 'Exemption amount calculated',
-                'amount': exemption_amount
+                'amount': exemption_amount,
+                'created_at':timezone.now()
             })
         
         annual_net_salary = annual_net_salary - exemption_amount
@@ -1094,13 +1108,15 @@ class PayrollUtils:
         line_items.append({
                 'line_item_type': 'EXEMPTION AMOUNT',
                 'description': 'Exemption amount deducted from annual net salary',
-                'amount': exemption_amount
+                'amount': exemption_amount,
+                'created_at':timezone.now()
             })
         if annual_net_salary <= 0:
             line_items.append({
                 'line_item_type': 'EXEMPTION AMOUNT MORE',
                 'description': 'Net annual salary after exemption amount deducted is 0 or less. No tax calculation required',
-                'amount': exemption_amount
+                'amount': exemption_amount,
+                'created_at':timezone.now()
             })
             print("net annual salary after exemption amount deducted is 0 or less, so no tax calculation needed")
             return {
@@ -1120,7 +1136,8 @@ class PayrollUtils:
         line_items.append({
                 'line_item_type': 'PROGRESSIVE TAX',
                 'description': f'calculated total tax\nTotal breakdown : {bracket_breakdowns}',
-                'amount': total_tax
+                'amount': total_tax,
+                'created_at':timezone.now()
             })
 
         payroll_settings = PayrollSettings.objects.filter(company=payroll_run.company).first()
@@ -1140,7 +1157,8 @@ class PayrollUtils:
                 'description': 'Investment Rebate Applied',
                 'amount': rebate_amount,
                 'explanation': f'Tax rebate of {payroll_settings.rebate_percentage}% applied on annual net salary due to qualifying investment activities',
-                'formula': f'({payroll_settings.rebate_percentage}% × {annual_net_salary:,.2f}) ÷ 100 = {rebate_amount:,.2f}'
+                'formula': f'({payroll_settings.rebate_percentage}% × {annual_net_salary:,.2f}) ÷ 100 = {rebate_amount:,.2f}',
+                'created_at':timezone.now()
             })
         else:
             print(f"No investments found for employee: {employee.employee_id}, so no rebate amount applied")
@@ -1149,7 +1167,8 @@ class PayrollUtils:
                 'description': 'No Investment Rebate Available',
                 'amount': Decimal('0.00'),
                 'explanation': f'Employee {employee.employee_id} does not have any qualifying approved investments for this fiscal year',
-                'formula': 'No calculation applicable - Rebate amount: 0.00'
+                'formula': 'No calculation applicable - Rebate amount: 0.00',
+                'created_at':timezone.now()
             })
 
         minimum_tax_payable = total_tax - rebate_amount if (total_tax - rebate_amount) > 0 else 0
@@ -1161,7 +1180,8 @@ class PayrollUtils:
             'description': 'Minimum Tax Payable (Before Company Policy)',
             'amount': minimum_tax_payable,
             'explanation': 'Net tax liability after applying investment rebate, ensuring minimum value cannot be negative',
-            'formula': f'max({total_tax:,.2f} - {rebate_amount:,.2f}, 0.00) = {minimum_tax_payable:,.2f}'
+            'formula': f'max({total_tax:,.2f} - {rebate_amount:,.2f}, 0.00) = {minimum_tax_payable:,.2f}',
+            'created_at':timezone.now()
         })
         
         company_tax_percentage = payroll_settings.company_tax_percentage
@@ -1173,7 +1193,8 @@ class PayrollUtils:
             'description': 'Company Tax Contribution (Annual)',
             'amount': company_tax_amount,
             'explanation': f'{company_tax_percentage}% of the employee\'s tax liability as per company policy',
-            'formula': f'({company_tax_percentage} × {minimum_tax_payable:,.2f}) ÷ 100 = {company_tax_amount:,.2f}'
+            'formula': f'({company_tax_percentage} × {minimum_tax_payable:,.2f}) ÷ 100 = {company_tax_amount:,.2f}',
+            'created_at':timezone.now()
         })
         remaining_tax_amount = (full_tax_amount - company_tax_amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         line_items.append({
@@ -1181,7 +1202,8 @@ class PayrollUtils:
             'description': 'Employee Remaining Tax (Annual)',
             'amount': remaining_tax_amount,
             'explanation': f'Remaining tax amount that employee gets with net salary',
-            'formula': f'{full_tax_amount:,.2f} - {company_tax_amount:,.2f} = {remaining_tax_amount:,.2f}'
+            'formula': f'{full_tax_amount:,.2f} - {company_tax_amount:,.2f} = {remaining_tax_amount:,.2f}',
+            'created_at':timezone.now()
         })
 
         monthly_remaining_tax = Decimal(remaining_tax_amount / 12).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
@@ -1192,7 +1214,8 @@ class PayrollUtils:
             'description': 'Monthly Tax Deduction From Salary',
             'amount': monthly_payable_tax,
             'explanation': 'Net monthly tax to be paid',
-            'formula': f'({company_tax_amount:,.2f} ÷ 12)  = {monthly_payable_tax:,.2f}'
+            'formula': f'({company_tax_amount:,.2f} ÷ 12)  = {monthly_payable_tax:,.2f}',
+            'created_at':timezone.now()
         })
 
         line_items.append({
@@ -1200,14 +1223,15 @@ class PayrollUtils:
             'description': 'Monthly Remaining Tax Addition to Net Salary',
             'amount': monthly_remaining_tax,
             'explanation': 'Net monthly remaining tax to be added to employee\'s salary',
-            'formula': f'({remaining_tax_amount:,.2f} ÷ 12)  = {monthly_remaining_tax:,.2f}'
+            'formula': f'({remaining_tax_amount:,.2f} ÷ 12)  = {monthly_remaining_tax:,.2f}',
+            'created_at':timezone.now()
         })
 
         return {
             'total_tax': total_tax,
             'monthly_tax':monthly_payable_tax,
             'monthly_remaining_tax': monthly_remaining_tax,
-            'line_items':line_items[::-1]
+            'line_items':line_items
         }
 
     @staticmethod
@@ -1241,7 +1265,8 @@ class PayrollUtils:
                         'description': f"{overtime.overtime_type.overtime_name}",
                         'amount': overtime.total_amount,
                         'overtime_record': overtime,
-                        'overtime_paid':True
+                        'overtime_paid':True,
+                        'created_at':timezone.now()
                     })
         else:
             overtime_records = OvertimeRecord.objects.filter(
@@ -1259,7 +1284,8 @@ class PayrollUtils:
                         'description': f"{overtime.overtime_type.overtime_name}",
                         'amount': overtime.total_amount,
                         'overtime_record': overtime,
-                        'overtime_paid':True
+                        'overtime_paid':True,
+                        'created_at':timezone.now()
                     })
 
         return {
@@ -1297,7 +1323,8 @@ class PayrollUtils:
                         'line_item_type': f'YEARLY-BONUS-{fiscal_start_year.year}-{fiscal_end_year.year}',
                         'description': f"{bonus.bonus_type.bonus_name}",
                         'amount': bonus.get_bonus_amount(),
-                        'bonus_record': bonus
+                        'bonus_record': bonus,
+                        'created_at':timezone.now()
                     })
         else:
             bonus_records = BonusRecord.objects.filter(
@@ -1315,7 +1342,8 @@ class PayrollUtils:
                         'line_item_type': f'MONTHLY-BONUS-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                         'description': f"{bonus.bonus_type.bonus_name}",
                         'amount': bonus.get_bonus_amount(),
-                        'bonus_record': bonus
+                        'bonus_record': bonus,
+                        'created_at':timezone.now()
                     })
         
 
@@ -1362,7 +1390,8 @@ class PayrollUtils:
                         'line_item_type': f'YEARLY-LOAN-{fiscal_year_start.year}-{fiscal_year_end.year}',
                         'description': f"{loan.loan_type.loan_name}",
                         'amount': deduction_amount,
-                        'loan': loan
+                        'loan': loan,
+                        'created_at':timezone.now()
                     })
             else:
                 # Calculate monthly loan deduction
@@ -1376,7 +1405,8 @@ class PayrollUtils:
                         'line_item_type': f'MONTHLY-LOAN-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                         'description': f"{loan.loan_type.loan_name}",
                         'amount': deduction_amount,
-                        'loan': loan
+                        'loan': loan,
+                        'created_at':timezone.now()
                     })
                     
                     # Create loan repayment record for monthly calculation
@@ -1533,7 +1563,8 @@ class PayrollUtils:
                         'line_item_type': f'YEARLY-ADVANCE-{fiscal_year_start.year}-{fiscal_year_end.year}',
                         'description': f"Advance Recovery",
                         'amount': deduction_amount,
-                        'advance': advance
+                        'advance': advance,
+                        'created_at':timezone.now()
                     })
             else:
                 # Calculate monthly advance deduction
@@ -1547,7 +1578,8 @@ class PayrollUtils:
                         'line_item_type': f'MONTHLY-ADVANCE-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                         'description': f"Advance Recovery",
                         'amount': deduction_amount,
-                        'advance': advance
+                        'advance': advance,
+                        'created_at':timezone.now()
                     })
                     
                     # Update advance recovery for monthly calculation
