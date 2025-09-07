@@ -312,17 +312,17 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                         updated_fields.append({'field': column, 'old_value': old_value, 'new_value': new_value})
                                 
                                 # Handle overtime hours
-                                elif column == 'Overtime Hours':
-                                    old_value = float(record_data['overtime_hours'])
-                                    try:
-                                        new_value = Decimal(str(new_value)) if pd.notna(new_value) else Decimal('0.00')
-                                    except (ValueError, TypeError, InvalidOperation):
-                                        results['errors'].append(f"Row {index + 2}: Invalid decimal value for {column}")
-                                        continue
+                                # elif column == 'Overtime Hours':
+                                #     old_value = float(record_data['overtime_hours'])
+                                #     try:
+                                #         new_value = Decimal(str(new_value)) if pd.notna(new_value) else Decimal('0.00')
+                                #     except (ValueError, TypeError, InvalidOperation):
+                                #         results['errors'].append(f"Row {index + 2}: Invalid decimal value for {column}")
+                                #         continue
                                     
-                                    if old_value != float(new_value):
-                                        record_data['overtime_hours'] = new_value
-                                        updated_fields.append({'field': column, 'old_value': old_value, 'new_value': float(new_value)})
+                                #     if old_value != float(new_value):
+                                #         record_data['overtime_hours'] = new_value
+                                #         updated_fields.append({'field': column, 'old_value': old_value, 'new_value': float(new_value)})
                                 
                                 # Map to appropriate dictionary based on existing structure
                                 else:
@@ -371,6 +371,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                     # Check regular deductions
                                     elif column in current_regular_deductions:
                                         old_value = current_regular_deductions[column]
+                                        print("pritn regular deduction",old_value,new_value)
                                         try:
                                             new_value = float(new_value) if pd.notna(new_value) else 0.0
                                         except (ValueError, TypeError):
