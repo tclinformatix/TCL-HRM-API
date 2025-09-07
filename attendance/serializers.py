@@ -61,7 +61,7 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
         rep = super().to_representation(instance)
         rep['working_days'] = sorted(
             rep['working_days'],
-            key=lambda x: self.WORKING_DAYS_ORDER.index(x)
+            key=lambda x: self.WORKING_DAYS_ORDER.index(x) if x in self.WORKING_DAYS_ORDER else 999
         )
         return rep
     
