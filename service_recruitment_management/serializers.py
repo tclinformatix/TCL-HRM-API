@@ -1,7 +1,7 @@
 import os
 from datetime import date, timedelta
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Count, Avg, Min, Max, Q, F, Case, When, IntegerField
+from django.db.models import Count, Avg, Min, Max, Q, F, Case, When, IntegerField,Value,CharField
 from django.db.models.functions import TruncDate, ExtractYear, Coalesce
 from rest_framework import serializers
 from .models import *
@@ -858,29 +858,46 @@ class JobCardsAnalyticsSerializer(serializers.ModelSerializer):
 
     def get_top_institutions(self, obj):
         """
-        Top 10 institutions (null/blank coalesced to 'Unknown').
+        Top 10 institutions (NULL/blank -> 'Unknown')
         """
-        qs = (self._qs(obj)
-              .annotate(inst=Coalesce("highest_achieved_education_institution", "Unknown"))
-              .values("inst")
-              .annotate(count=Count("id"))
-              .order_by("-count", "inst")[:10])
-        return [{ "institution": r["inst"], "count": r["count"] } for r in qs]
+        qs = (
+            self._qs(obj)
+            .annotate(
+                inst=Case(
+                    When(
+                        Q(highest_achieved_education_institution__isnull=True) |
+                        Q(highest_achieved_education_institution=""),
+                        then=Value("Unknown"),
+                    ),
+                    default=F("highest_achieved_education_institution"),
+                    output_field=CharField(),
+                )
+            )
+            .values("inst")
+            .annotate(count=Count("id"))
+            .order_by("-count", "inst")[:10]
+        )
+        return [{"institution": r["inst"], "count": r["count"]} for r in qs]
 
     def get_top_locations(self, obj):
         """
-        Top 10 current_location (null/blank coalesced to 'Unknown').
+        Top 10 current_location (NULL/blank -> 'Unknown')
         """
-        qs = (self._qs(obj)
-              .annotate(loc=Case(
-                  When(Q(current_location__isnull=True) | Q(current_location=""), then=Coalesce(F("current_location"), "Unknown")),
-                  default=F("current_location"),
-                  output_field=IntegerField()  # output_field is ignored for str; keeps ORM happy.
-              ))
-              .values("loc")
-              .annotate(count=Count("id"))
-              .order_by("-count", "loc")[:10])
-        return [{ "location": r["loc"], "count": r["count"] } for r in qs]
+        qs = (
+            self._qs(obj)
+            .annotate(
+                loc=Case(
+                    When(Q(current_location__isnull=True) | Q(current_location=""),
+                        then=Value("Unknown")),
+                    default=F("current_location"),
+                    output_field=CharField(),
+                )
+            )
+            .values("loc")
+            .annotate(count=Count("id"))
+            .order_by("-count", "loc")[:10]
+        )
+        return [{"location": r["loc"], "count": r["count"]} for r in qs]
 
     # ---------- Compensation ----------
     def get_current_salary_stats(self, obj):
@@ -942,19 +959,22 @@ class JobCardsAnalyticsSerializer(serializers.ModelSerializer):
 
     def get_resume_format_distribution(self, obj):
         """
-        Counts by file extension of resume_or_cv: pdf/doc/docx (as validated).
+        Counts by file extension of resume_or_cv: pdf/doc/docx.
         """
-        qs = (self._qs(obj)
-              .exclude(resume_or_cv="")
-              .exclude(resume_or_cv__isnull=True)
-              .annotate(ext=Case(
-                  When(resume_or_cv__iendswith=".pdf", then="pdf"),
-                  When(resume_or_cv__iendswith=".doc", then="doc"),
-                  When(resume_or_cv__iendswith=".docx", then="docx"),
-                  default="other",
-                  output_field=IntegerField(),  # output_field ignored for str; safe.
-              ))
-              .values("ext")
-              .annotate(count=Count("id"))
-              .order_by("-count"))
+        qs = (
+            self._qs(obj)
+            .exclude(Q(resume_or_cv__isnull=True) | Q(resume_or_cv=""))
+            .annotate(
+                ext=Case(
+                    When(resume_or_cv__iendswith=".pdf", then=Value("pdf")),
+                    When(resume_or_cv__iendswith=".docx", then=Value("docx")),
+                    When(resume_or_cv__iendswith=".doc", then=Value("doc")),
+                    default=Value("other"),
+                    output_field=CharField(),
+                )
+            )
+            .values("ext")
+            .annotate(count=Count("id"))
+            .order_by("-count", "ext")
+        )
         return {r["ext"]: r["count"] for r in qs}

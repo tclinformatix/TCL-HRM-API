@@ -59,7 +59,7 @@ job_posting_routes = [
 ]
 
 recruiter_routes=[
-    path('fetch_jobs/',RecruiterSideViewsets.as_view({'get':'fetch_job_cards_with_stats'}),name="fetch_job_cards_with_stats"),
+    path('fetch_job_cards/',RecruiterSideViewsets.as_view({'get':'fetch_job_cards_with_stats'}),name="fetch_job_cards_with_stats"),
 ]
 
 urlpatterns = [
