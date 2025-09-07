@@ -34,7 +34,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_all(self, request):
         """Fetch all payroll records"""
         try:
-            queryset = self.get_queryset(request)
+            queryset = self.get_queryset(request).order_by('employee__employee_id')
 
             # Filter by payroll run if provided
             payroll_run_id = request.query_params.get('payroll_run_id')
@@ -942,30 +942,28 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 # CAPTURE ORIGINAL DEDUCTION AMOUNTS
                 original_regular_deduction_dict = {}
-                reg_deduction_types = DeductionType.objects.filter(company=payroll_settings.company)
-                for deduction_type in reg_deduction_types:
-                    original_regular_deduction_dict[deduction_type.deduction_name] = float(0)
                 for item in original_deduction_data['line_items']:
-                    if item['description'] in original_regular_deduction_dict:
-                        original_regular_deduction_dict[item['description']] += float(item['amount'])
+                    if item['description'] not in original_regular_deduction_dict:
+                        original_regular_deduction_dict[item['description']] = float(0)
+                    original_regular_deduction_dict[item['description']] += float(item['amount'])
 
                 original_loan_dict = {}
-                all_loan_types = LoanType.objects.filter(company=payroll_settings.company)
-                for loan_type in all_loan_types:
-                    original_loan_dict[f'{loan_type.loan_name}'] = float(0)
                 for item in original_loan_data['line_items']:
-                    if item['description'] in original_loan_dict:
-                        original_loan_dict[item['description']] += float(item['amount'])
+                    if item['description'] not in original_loan_dict:
+                        original_loan_dict[item['description']] = float(0)
+                    original_loan_dict[item['description']] += float(item['amount'])
 
                 original_advance_dict = {}
-                original_advance_dict['Advance Recovery'] = float(0)
                 for item in original_advance_data['line_items']:
+                    if 'Advance Recovery' not in original_advance_dict:
+                        original_advance_dict['Advance Recovery'] = float(0)
                     original_advance_dict['Advance Recovery'] += float(item['amount'])
 
                 original_attendance_dict = {}
-                original_attendance_dict['Attendance Deduction'] = float(0)
                 for item in monthly_salary_line_items:
                     if item['description'] == 'Attendance Deduction':
+                        if 'Attendance Deduction' not in original_attendance_dict:
+                            original_attendance_dict['Attendance Deduction'] = float(0)
                         original_attendance_dict['Attendance Deduction'] += float(item['amount'])
 
                 print("ORIGINAL DEDUCTION AMOUNTS:")
@@ -1159,29 +1157,28 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 # Build actually paid deduction dictionaries
                 paid_regular_deduction_dict = {}
-                for deduction_type in reg_deduction_types:
-                    paid_regular_deduction_dict[deduction_type.deduction_name] = float(0)
                 for item in deduction_line_items:
-                    if item['description'] in paid_regular_deduction_dict:
-                        paid_regular_deduction_dict[item['description']] += float(item['amount'])
+                    if item['description'] not in paid_regular_deduction_dict:
+                        paid_regular_deduction_dict[item['description']] = float(0)
+                    paid_regular_deduction_dict[item['description']] += float(item['amount'])
 
                 paid_loan_dict = {}
-                for loan_type in all_loan_types:
-                    paid_loan_dict[f'{loan_type.loan_name}'] = float(0)
                 for item in loan_line_items:
-                    if item['description'] in paid_loan_dict:
-                        paid_loan_dict[item['description']] += float(item['amount'])
+                    if item['description'] not in paid_loan_dict:
+                        paid_loan_dict[item['description']] = float(0)
+                    paid_loan_dict[item['description']] += float(item['amount'])
 
                 paid_advance_dict = {}
-                paid_advance_dict['Advance Recovery'] = float(0)
                 for item in advance_line_items:
+                    if 'Advance Recovery' not in paid_advance_dict:
+                        paid_advance_dict['Advance Recovery'] = float(0)
                     paid_advance_dict['Advance Recovery'] += float(item['amount'])
 
                 paid_attendance_dict = {}
-                paid_attendance_dict['Attendance Deduction'] = float(0)
                 for item in attendance_line_items:
-                    if item['description'] == 'Attendance Deduction':
-                        paid_attendance_dict['Attendance Deduction'] += float(item['amount'])
+                    if 'Attendance Deduction' not in paid_attendance_dict:
+                        paid_attendance_dict['Attendance Deduction'] = float(0)
+                    paid_attendance_dict['Attendance Deduction'] += float(item['amount'])
 
                 # ============================================================================
                 # STEP 6: HANDLE PREVIOUSLY OUTSTANDING DEDUCTIONS
