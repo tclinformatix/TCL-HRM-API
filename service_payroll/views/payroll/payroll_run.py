@@ -1183,9 +1183,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Generate filename
             timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
             if system_generated:
-                filename_base = f"{totals_data['company']}_Payroll_Run_System_Generated_{totals_data['payroll_name']}_export_{timestamp}"
+                filename_base = f"{totals_data['company'].replace(' ', '_')}_Payroll_Run_System_Generated_{totals_data['payroll_name']}_export_{timestamp}"
             else:
-                filename_base = f"{totals_data['company']}_Payroll_Run_{totals_data['payroll_name']}_export_{timestamp}"
+                filename_base = f"{totals_data['company'].replace(' ', '_')}_Payroll_Run_{totals_data['payroll_name']}_export_{timestamp}"
             
             # Log successful export
             self.log_action(
@@ -1857,9 +1857,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             }
             
             if system_generated:
-                filename_base = f"{comprehensive_data['company']}_Overall_Payroll_Run_System_Generated_{comprehensive_data['payroll_name']}_export_{timestamp}"
+                filename_base = f"{comprehensive_data['company'].replace(' ', '_')}_Overall_Payroll_Run_System_Generated_{comprehensive_data['payroll_name']}_export_{timestamp}"
             else:
-                filename_base = f"{comprehensive_data['company']}_Overall_Payroll_Run_{comprehensive_data['payroll_name']}_export_{timestamp}"
+                filename_base = f"{comprehensive_data['company'].replace(' ', '_')}_Overall_Payroll_Run_{comprehensive_data['payroll_name']}_export_{timestamp}"
 
             # Add location-wise analysis
             location_analysis = {}
