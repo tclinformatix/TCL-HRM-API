@@ -1498,8 +1498,8 @@ class OutstandingDeductionsSystemGenerated(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        verbose_name = 'Outstanding Deduction'
-        
+        verbose_name = 'Outstanding Deduction System Generated'
+
 
 class OutstandingDeductions(models.Model):
 

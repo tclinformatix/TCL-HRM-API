@@ -53,10 +53,11 @@ class Action(models.Model):
         ('preview', 'Preview'),
         ('reverse', 'Reverse'),
         ('return-item', 'Return Item'),
-        ('excel_export', 'Excel Export')
+        ('excel_export', 'Excel Export'),
+        ('export-system-generated','Export System Generated'),
     )
 
-    name = models.CharField(max_length=20, choices=CHOICE_LIST, null=False, blank=False, unique=True)
+    name = models.CharField(max_length=100, choices=CHOICE_LIST, null=False, blank=False, unique=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

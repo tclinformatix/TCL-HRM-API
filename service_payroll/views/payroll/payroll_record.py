@@ -34,7 +34,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_all(self, request):
         """Fetch all payroll records"""
         try:
-            queryset = self.get_queryset(request)
+            queryset = self.get_queryset(request).order_by('employee__employee_id')
 
             # Filter by payroll run if provided
             payroll_run_id = request.query_params.get('payroll_run_id')
@@ -166,9 +166,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         
     @action(detail=False, methods=['post'])
     def bulk_update_from_excel(self, request):
-        """
-        Bulk update payroll records from uploaded Excel file using the calculation helper
-        """
+
         try:
             if 'file' not in request.FILES:
                 return Response({"error": "No file provided"}, status=status.HTTP_400_BAD_REQUEST)
@@ -209,7 +207,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'Net Salary',
                 'Total Working Days',
                 'Attendance Deduction',
-                
+                'Overtime Hours',
             }
             
             results = {
@@ -223,6 +221,89 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             payroll_runs_to_recalculate = set()
             
             with transaction.atomic():
+                # Pre-fetch column category mapping for efficiency
+                column_category_cache = {}
+                try:
+                    # Get all unique payroll runs from the Excel data
+                    payroll_run_ids = set()
+                    for _, row in df.iterrows():
+                        try:
+                            record_id = str(row['PayRoll Record ID (!Do Not Delete This Column!)']).strip()
+                            temp_record = PayrollRecord.objects.get(id=record_id)
+                            payroll_run_ids.add(temp_record.payroll_run.id)
+                        except:
+                            continue
+                    
+                    # Fetch sample records from these payroll runs to build category mapping
+                    sample_records = PayrollRecord.objects.filter(
+                        payroll_run_id__in=payroll_run_ids
+                    )
+                    
+                    # Build the category mapping once
+                    for sample_record in sample_records:
+                        # Check allowances
+                        if sample_record.allowances:
+                            for col in sample_record.allowances.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'allowances'
+                        
+                        # Check regular_deductions  
+                        if sample_record.regular_deductions:
+                            for col in sample_record.regular_deductions.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'regular_deductions'
+                        
+                        # Check bonuses
+                        if sample_record.bonuses:
+                            for col in sample_record.bonuses.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'bonuses'
+                        
+                        # Check overtime
+                        if sample_record.overtime:
+                            for col in sample_record.overtime.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'overtime'
+                        
+                        # Check tax_deductions
+                        if sample_record.tax_deductions:
+                            for col in sample_record.tax_deductions.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'tax_deductions'
+                        
+                        # Check loan_deductions
+                        if sample_record.loan_deductions:
+                            for col in sample_record.loan_deductions.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'loan_deductions'
+                        
+                        # Check advance_deductions
+                        if sample_record.advance_deductions:
+                            for col in sample_record.advance_deductions.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'advance_deductions'
+                        
+                        # Check remaining_amount_after_company_tax_policy
+                        if sample_record.remaining_amount_after_company_tax_policy:
+                            for col in sample_record.remaining_amount_after_company_tax_policy.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'remaining_amount_after_company_tax_policy'
+                        
+                        # Check outstanding_deductions
+                        if sample_record.outstanding_deductions:
+                            for col in sample_record.outstanding_deductions.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'outstanding_deductions'
+                        
+                        # Check attendance_deductions
+                        if sample_record.attendance_deductions:
+                            for col in sample_record.attendance_deductions.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'attendance_deductions'
+
+                except Exception as e:
+                    print(f"Error building column category cache: {str(e)}")
+                
                 for index, row in df.iterrows():
                     try:
                         payroll_record_id = str(row['PayRoll Record ID (!Do Not Delete This Column!)']).strip()
@@ -265,7 +346,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                             'advance_deductions': current_advance_deductions.copy(),
                             'outstanding_deductions': current_outstanding_deductions.copy(),
                             'attendance_deductions': current_attendance_deductions.copy(),
-                            'overtime_hours': payroll_record.overtime_hours or Decimal('0.00'),
                             'total_days_in_the_month': payroll_record.total_days_in_the_month or 0,
                             'total_working_days': payroll_record.total_working_days or 0,
                             'days_worked': payroll_record.days_worked or 0,
@@ -281,8 +361,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         # Process all columns except ignored ones
                         for column in df.columns:
                             if (column in ignored_columns or 
-                                column.startswith('Paid Outstanding') or 
-                                pd.isna(row[column])):
+                                column.startswith('Paid Outstanding')):
                                 continue
                                 
                             try:
@@ -311,19 +390,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                     if old_value != new_value:
                                         record_data[field_name] = new_value
                                         updated_fields.append({'field': column, 'old_value': old_value, 'new_value': new_value})
-                                
-                                # Handle overtime hours
-                                elif column == 'Overtime Hours':
-                                    old_value = float(record_data['overtime_hours'])
-                                    try:
-                                        new_value = Decimal(str(new_value)) if pd.notna(new_value) else Decimal('0.00')
-                                    except (ValueError, TypeError, InvalidOperation):
-                                        results['errors'].append(f"Row {index + 2}: Invalid decimal value for {column}")
-                                        continue
-                                    
-                                    if old_value != float(new_value):
-                                        record_data['overtime_hours'] = new_value
-                                        updated_fields.append({'field': column, 'old_value': old_value, 'new_value': float(new_value)})
                                 
                                 # Map to appropriate dictionary based on existing structure
                                 else:
@@ -434,9 +500,29 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                             updated_fields.append({'field': column, 'old_value': old_value, 'new_value': new_value})
                                         dict_found = True
                                     
-                                    # If column not found in any dictionary, skip it
-                                    if not dict_found:
-                                        continue
+                                    # Handle new columns using cached category discovery
+                                    else:
+                                        # Use cached category or default to allowances
+                                        target_category = column_category_cache.get(column, 'allowances')
+                                        
+                                        # Process the column with discovered/default category
+                                        old_value = 0.0  # New columns default to 0
+                                        try:
+                                            new_value = float(new_value) if pd.notna(new_value) else 0.0
+                                        except (ValueError, TypeError):
+                                            results['errors'].append(f"Row {index + 2}: Invalid decimal value for {column}")
+                                            continue
+                                        
+                                        if old_value != new_value:
+                                            record_data[target_category][column] = new_value
+                                            updated_fields.append({
+                                                'field': column, 
+                                                'old_value': old_value, 
+                                                'new_value': new_value,
+                                                'discovered_category': target_category
+                                            })
+                                        
+                                        dict_found = True
                             
                             except Exception as e:
                                 results['errors'].append(f"Row {index + 2}: Error processing {column}: {str(e)}")
@@ -766,7 +852,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Generate filename
             timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
-            filename_base = f"Payroll_{payroll_run.run_name}_export_{timestamp}"
+            filename_base = f"Payroll_{payroll_run.run_name.replace(' ', '_')}_export_{timestamp}"
             
             # Log successful export
             self.log_action(
@@ -942,30 +1028,28 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 # CAPTURE ORIGINAL DEDUCTION AMOUNTS
                 original_regular_deduction_dict = {}
-                reg_deduction_types = DeductionType.objects.filter(company=payroll_settings.company)
-                for deduction_type in reg_deduction_types:
-                    original_regular_deduction_dict[deduction_type.deduction_name] = float(0)
                 for item in original_deduction_data['line_items']:
-                    if item['description'] in original_regular_deduction_dict:
-                        original_regular_deduction_dict[item['description']] += float(item['amount'])
+                    if item['description'] not in original_regular_deduction_dict:
+                        original_regular_deduction_dict[item['description']] = float(0)
+                    original_regular_deduction_dict[item['description']] += float(item['amount'])
 
                 original_loan_dict = {}
-                all_loan_types = LoanType.objects.filter(company=payroll_settings.company)
-                for loan_type in all_loan_types:
-                    original_loan_dict[f'{loan_type.loan_name}'] = float(0)
                 for item in original_loan_data['line_items']:
-                    if item['description'] in original_loan_dict:
-                        original_loan_dict[item['description']] += float(item['amount'])
+                    if item['description'] not in original_loan_dict:
+                        original_loan_dict[item['description']] = float(0)
+                    original_loan_dict[item['description']] += float(item['amount'])
 
                 original_advance_dict = {}
-                original_advance_dict['Advance Recovery'] = float(0)
                 for item in original_advance_data['line_items']:
+                    if 'Advance Recovery' not in original_advance_dict:
+                        original_advance_dict['Advance Recovery'] = float(0)
                     original_advance_dict['Advance Recovery'] += float(item['amount'])
 
                 original_attendance_dict = {}
-                original_attendance_dict['Attendance Deduction'] = float(0)
                 for item in monthly_salary_line_items:
                     if item['description'] == 'Attendance Deduction':
+                        if 'Attendance Deduction' not in original_attendance_dict:
+                            original_attendance_dict['Attendance Deduction'] = float(0)
                         original_attendance_dict['Attendance Deduction'] += float(item['amount'])
 
                 print("ORIGINAL DEDUCTION AMOUNTS:")
@@ -1039,7 +1123,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                             line_items.append({
                                 'description': desc,
                                 'amount': Decimal(str(amount)),
-                                'line_item_type': f'{line_item_type_prefix}-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}'
+                                'line_item_type': f'{line_item_type_prefix}-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                                'created_at':timezone.now()
                             })
                     return line_items
 
@@ -1159,29 +1244,28 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 # Build actually paid deduction dictionaries
                 paid_regular_deduction_dict = {}
-                for deduction_type in reg_deduction_types:
-                    paid_regular_deduction_dict[deduction_type.deduction_name] = float(0)
                 for item in deduction_line_items:
-                    if item['description'] in paid_regular_deduction_dict:
-                        paid_regular_deduction_dict[item['description']] += float(item['amount'])
+                    if item['description'] not in paid_regular_deduction_dict:
+                        paid_regular_deduction_dict[item['description']] = float(0)
+                    paid_regular_deduction_dict[item['description']] += float(item['amount'])
 
                 paid_loan_dict = {}
-                for loan_type in all_loan_types:
-                    paid_loan_dict[f'{loan_type.loan_name}'] = float(0)
                 for item in loan_line_items:
-                    if item['description'] in paid_loan_dict:
-                        paid_loan_dict[item['description']] += float(item['amount'])
+                    if item['description'] not in paid_loan_dict:
+                        paid_loan_dict[item['description']] = float(0)
+                    paid_loan_dict[item['description']] += float(item['amount'])
 
                 paid_advance_dict = {}
-                paid_advance_dict['Advance Recovery'] = float(0)
                 for item in advance_line_items:
+                    if 'Advance Recovery' not in paid_advance_dict:
+                        paid_advance_dict['Advance Recovery'] = float(0)
                     paid_advance_dict['Advance Recovery'] += float(item['amount'])
 
                 paid_attendance_dict = {}
-                paid_attendance_dict['Attendance Deduction'] = float(0)
                 for item in attendance_line_items:
-                    if item['description'] == 'Attendance Deduction':
-                        paid_attendance_dict['Attendance Deduction'] += float(item['amount'])
+                    if 'Attendance Deduction' not in paid_attendance_dict:
+                        paid_attendance_dict['Attendance Deduction'] = float(0)
+                    paid_attendance_dict['Attendance Deduction'] += float(item['amount'])
 
                 # ============================================================================
                 # STEP 6: HANDLE PREVIOUSLY OUTSTANDING DEDUCTIONS
@@ -1207,7 +1291,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                             'line_item_type': f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
                                             'description': key,
                                             'amount': amount_paid,
-                                            'explanation': f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(value - float(amount_paid))}'
+                                            'explanation': f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(value - float(amount_paid))}',
+                                            'created_at':timezone.now()
                                         })
                                         outstanding_record.payment_history.append({
                                             'payroll_run_id': payroll_run.pk,
@@ -1225,7 +1310,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                             'line_item_type': f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
                                             'description': key,
                                             'amount': amount_paid,
-                                            'explanation': f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(float(value - float(amount_paid)))}'
+                                            'explanation': f'Paid: {amount_paid} for the outstanding deduction: {key}. Remaining: {Decimal(float(value - float(amount_paid)))}',
+                                            'created_at':timezone.now()
                                         })
                                         outstanding_record.payment_history.append({
                                             'payroll_run_id': payroll_run.pk,
@@ -1267,7 +1353,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         allowance_data['line_items'].append({
                             'description': desc,
                             'amount': Decimal(str(amount)),
-                            'line_item_type': f'MONTHLY-ALLOWANCE-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}'
+                            'line_item_type': f'MONTHLY-ALLOWANCE-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                            'created_at':timezone.now()
                         })
 
                 overtime_data = {'line_items': [], 'overtime_hours': overtime_hours}
@@ -1276,7 +1363,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         overtime_data['line_items'].append({
                             'description': desc,
                             'amount': Decimal(str(amount)),
-                            'line_item_type': f'MONTHLY-OVERTIME-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}'
+                            'line_item_type': f'MONTHLY-OVERTIME-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                            'created_at':timezone.now()
                         })
 
                 bonus_data = {'line_items': []}
@@ -1285,7 +1373,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         bonus_data['line_items'].append({
                             'description': desc,
                             'amount': Decimal(str(amount)),
-                            'line_item_type': f'MONTHLY-BONUS-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}'
+                            'line_item_type': f'MONTHLY-BONUS-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                            'created_at':timezone.now()
                         })
 
                 tax_data = {'line_items': [], 'monthly_tax': monthly_tax, 'monthly_remaining_tax': remaining_tax}
@@ -1295,7 +1384,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                             tax_data['line_items'].append({
                                 'description': desc,
                                 'amount': Decimal(str(amount)),
-                                'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}'
+                                'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                                'created_at':timezone.now()
                             })
 
                 # Update payroll record with both original and paid amounts
