@@ -7509,3 +7509,450 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        
+    
+    @action(detail=False, methods=['GET'], url_path='employee-custom-range-excel')
+    def employee_custom_range_excel_report(self, request):
+        """Generate Excel report for a single employee's custom date range attendance."""
+        try:
+            # Get parameters
+            employee_id = request.query_params.get('employee_id')
+            start_date_str = request.query_params.get('start_date')  # Format: YYYY-MM-DD
+            end_date_str = request.query_params.get('end_date')      # Format: YYYY-MM-DD
+            company_id = request.query_params.get('company_id')
+            
+            # Validate required parameters
+            if not all([employee_id, start_date_str, end_date_str, company_id]):
+                return Response(
+                    {"detail": "employee_id, start_date, end_date, and company_id are required."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Parse dates
+            try:
+                start_date = datetime.strptime(start_date_str, '%Y-%m-%d').date()
+                end_date = datetime.strptime(end_date_str, '%Y-%m-%d').date()
+            except ValueError:
+                return Response(
+                    {"detail": "Invalid date format. Use YYYY-MM-DD."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Validate date range
+            if start_date > end_date:
+                return Response(
+                    {"detail": "start_date must be before or equal to end_date."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Limit date range to prevent excessive processing
+            date_diff = (end_date - start_date).days
+            if date_diff > 365:
+                return Response(
+                    {"detail": "Date range cannot exceed 365 days."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Verify company exists
+            try:
+                company = Company.objects.get(id=company_id)
+            except Company.DoesNotExist:
+                return Response(
+                    {"detail": f"Company with ID {company_id} not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Get employee with related data and validate they belong to the company
+            try:
+                employee = EmployeeBasicInformation.objects.select_related(
+                    'employee_department',
+                    'employee_company'
+                ).get(employee_id=employee_id, employee_company=company)
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response(
+                    {"detail": f"Employee with ID {employee_id} not found in company {company.name}."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Get attendance settings
+            attendance_settings = AttendanceSettings.objects.filter(company=company).first()
+            if not attendance_settings:
+                return Response(
+                    {"detail": "Attendance settings not found for this company."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            strict_attendance = attendance_settings.strict_attendance
+            
+            # Get attendance records for the date range
+            attendance_records = AttendanceRecord.objects.filter(
+                employee=employee,
+                date__range=[start_date, end_date]
+            ).order_by('date')
+            
+            # Initialize BiotimeService if strict_attendance is enabled
+            biotime_service = None
+            if strict_attendance:
+                try:
+                    biotime_service = BiotimeService(company.id)
+                    if not biotime_service.authenticate():
+                        strict_attendance = False
+                        biotime_service = None
+                except Exception as e:
+                    strict_attendance = False
+                    biotime_service = None
+            
+            # Get employee's work schedule
+            work_schedule = EmployeeWorkSchedule.objects.filter(
+                employee=employee,
+                is_current=True,
+                effective_from__lte=end_date,
+                effective_to__gte=start_date
+            ).first()
+            
+            # Calculate duty duration from work schedule
+            duty_duration_hours = 0
+            if work_schedule and work_schedule.workshift:
+                shift = work_schedule.workshift
+                shift_start = datetime.combine(date.today(), shift.start_time)
+                shift_end = datetime.combine(date.today(), shift.end_time)
+                
+                if shift.is_night_shift and shift.end_time <= shift.start_time:
+                    shift_end = shift_end + timedelta(days=1)
+                
+                duty_duration_seconds = (shift_end - shift_start).total_seconds()
+                duty_duration_hours = duty_duration_seconds / 3600
+            
+            # Process each day in the date range
+            detailed_records = []
+            total_worked_hours = 0
+            total_regular_hours = 0
+            total_overtime_hours = 0
+            total_late_hours = 0
+            
+            # Track different types of days
+            working_days_count = 0
+            holiday_days = []
+            weekend_days = []
+            
+            current_date = start_date
+            while current_date <= end_date:
+                # Find attendance record for this date
+                attendance_record = attendance_records.filter(date=current_date).first()
+                weekday = current_date.strftime('%A')
+                
+                # Check if it's a weekend
+                is_weekend = False
+                company_weekend_days = list(self.get_company_non_working_days(company))
+                for days in company_weekend_days:
+                    if current_date.weekday() == self.get_week_day_number(days):
+                        is_weekend = True
+                        break
+                
+                # Check if it's a company holiday
+                is_holiday = Holiday.is_date_off(company, current_date)
+                
+                # Get holiday details if it's a holiday
+                holiday_info = None
+                if is_holiday:
+                    from django.db.models import Q
+                    holiday_record = Holiday.objects.filter(
+                        company=company
+                    ).filter(
+                        Q(date=current_date, end_date__isnull=True) | 
+                        Q(date__lte=current_date, end_date__gte=current_date) |
+                        Q(is_recurring_monthly=True, date__day=current_date.day) |
+                        Q(is_recurring_yearly=True, date__day=current_date.day, date__month=current_date.month)
+                    ).first()
+                    
+                    if not holiday_record:
+                        day_name = current_date.strftime('%A').lower()
+                        holiday_record = Holiday.objects.filter(
+                            company=company,
+                            is_recurring_weekly=True,
+                            non_working_days__icontains=day_name
+                        ).first()
+                    
+                    if holiday_record:
+                        holiday_info = {
+                            'name': holiday_record.name,
+                            'description': holiday_record.description or ''
+                        }
+                
+                # Categorize the day
+                is_non_working_day = is_weekend or is_holiday
+                if not is_non_working_day:
+                    working_days_count += 1
+                
+                # Track holiday and weekend days
+                if is_holiday:
+                    holiday_days.append({
+                        'date': current_date.strftime('%Y-%m-%d'),
+                        'name': holiday_info['name'] if holiday_info else 'Holiday'
+                    })
+                if is_weekend:
+                    weekend_days.append(current_date.strftime('%Y-%m-%d'))
+                
+                if attendance_record:
+                    # Calculate worked hours
+                    worked_hours = attendance_record.workhours or 0
+                    overtime_hours = attendance_record.overtime_hours or 0
+                    regular_hours = max(0, worked_hours - overtime_hours)
+                    late_minutes = attendance_record.late_minutes or 0
+                    late_hours = late_minutes / 60
+                    
+                    # Add to totals
+                    total_worked_hours += worked_hours
+                    total_regular_hours += regular_hours
+                    total_overtime_hours += overtime_hours
+                    total_late_hours += late_hours
+                    
+                    # Fetch punch data if strict_attendance is enabled
+                    all_punches = []
+                    punch_fetch_error = None
+                    if strict_attendance and biotime_service:
+                        try:
+                            date_str = current_date.strftime('%Y-%m-%d')
+                            biotime_records = biotime_service.fetch_all_records(date_str)
+                            
+                            # Filter records for this specific employee
+                            emp_code = employee_id
+                            if company.employee_id_prefix:
+                                prefix = company.employee_id_prefix
+                                if emp_code.startswith(prefix):
+                                    emp_code = emp_code[len(prefix):]
+                            
+                            employee_punches = [
+                                record for record in biotime_records 
+                                if record.get('emp_code') == emp_code
+                            ]
+                            
+                            # Sort punches by time
+                            sorted_punches = sorted(employee_punches, key=lambda x: x['punch_time'])
+                            
+                            # Format punch times
+                            for punch in sorted_punches:
+                                punch_datetime = datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                                all_punches.append(f"{punch_datetime.strftime('%H:%M:%S')} ({punch.get('area_alias', 'Unknown')})")
+                                
+                        except Exception as e:
+                            punch_fetch_error = f"Error: {str(e)}"
+                    
+                    record_data = {
+                        'date': current_date.strftime('%Y-%m-%d'),
+                        'weekday': weekday,
+                        'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                        'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                        'total_worked_hours': f"{worked_hours:.2f}",
+                        'regular_hours': f"{regular_hours:.2f}",
+                        'overtime_hours': f"{overtime_hours:.2f}",
+                        'late_minutes': late_minutes,
+                        'late_hours': f"{late_hours:.2f}",
+                        'status': attendance_record.status,
+                        'is_weekend': is_weekend,
+                        'is_holiday': is_holiday,
+                        'notes': attendance_record.notes or '',
+                        'check_in_location': attendance_record.check_in_location or 'N/A',
+                        'check_out_location': attendance_record.check_out_location or 'N/A',
+                        'punch_data': ' | '.join(all_punches) if all_punches else (punch_fetch_error or 'No punch data'),
+                        'total_punches': len(all_punches)
+                    }
+                else:
+                    record_data = {
+                        'date': current_date.strftime('%Y-%m-%d'),
+                        'weekday': weekday,
+                        'clock_in': '--:--:--',
+                        'clock_out': '--:--:--',
+                        'total_worked_hours': '0.00',
+                        'regular_hours': '0.00',
+                        'overtime_hours': '0.00',
+                        'late_minutes': 0,
+                        'late_hours': '0.00',
+                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
+                        'is_weekend': is_weekend,
+                        'is_holiday': is_holiday,
+                        'notes': holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'No attendance record'),
+                        'check_in_location': 'N/A',
+                        'check_out_location': 'N/A',
+                        'punch_data': 'N/A',
+                        'total_punches': 0
+                    }
+                
+                detailed_records.append(record_data)
+                current_date += timedelta(days=1)
+            
+            # Calculate summary statistics
+            total_days = (end_date - start_date).days + 1
+            present_days = attendance_records.filter(Q(status='present')|Q(status='exchanged leave')).count()
+            absent_days = attendance_records.filter(status='absent').count()
+            late_days = attendance_records.filter(status='late').count()
+            half_days = attendance_records.filter(status='half day').count()
+            on_leave_days = attendance_records.filter(status='on leave').count()
+            attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
+            
+            # Create Excel workbook
+            wb = Workbook()
+            ws = wb.active
+            ws.title = f"Custom Range Report - {employee.employee_first_name}"
+            
+            # Define styles
+            header_font = Font(bold=True, color="FFFFFF")
+            header_fill = PatternFill(start_color="366092", end_color="366092", fill_type="solid")
+            info_font = Font(bold=True)
+            center_alignment = Alignment(horizontal="center", vertical="center")
+            border = Border(
+                left=Side(style='thin'),
+                right=Side(style='thin'),
+                top=Side(style='thin'),
+                bottom=Side(style='thin')
+            )
+            
+            # Employee Information Section
+            row = 1
+            columns_count = 16 if strict_attendance else 14  # Adjust based on punch data columns
+            ws.merge_cells(f'A{row}:{get_column_letter(columns_count)}{row}')
+            cell = ws[f'A{row}']
+            cell.value = f"CUSTOM RANGE ATTENDANCE REPORT - {company.name.upper()}"
+            cell.font = Font(bold=True, size=16)
+            cell.alignment = center_alignment
+            
+            row += 2
+            # Employee details
+            employee_info = [
+                ['Employee ID:', employee.employee_id, 'Department:', employee.employee_department.name if employee.employee_department else 'N/A'],
+                ['Employee Name:', employee.employee_full_name(), 'Date Range:', f"{start_date.strftime('%Y-%m-%d')} to {end_date.strftime('%Y-%m-%d')}"],
+                ['Designation:', employee.employee_designation.title if employee.employee_designation else 'N/A', 'Total Days:', total_days]
+            ]
+            
+            for info_row in employee_info:
+                for col, value in enumerate(info_row, 1):
+                    cell = ws.cell(row=row, column=col, value=value)
+                    if col % 2 == 1:  # Labels
+                        cell.font = info_font
+                row += 1
+            
+            # Summary Section
+            row += 1
+            ws.merge_cells(f'A{row}:{get_column_letter(columns_count)}{row}')
+            cell = ws[f'A{row}']
+            cell.value = "ATTENDANCE SUMMARY"
+            cell.font = Font(bold=True, size=14)
+            cell.alignment = center_alignment
+            
+            row += 1
+            summary_data = [
+                ['Total Days:', total_days, 'Working Days:', working_days_count],
+                ['Present Days:', present_days, 'Absent Days:', absent_days],
+                ['Late Days:', late_days, 'Half Days:', half_days],
+                ['Leave Days:', on_leave_days, 'Attendance %:', f"{attendance_percentage:.1f}%"],
+                ['Total Hours:', f"{total_worked_hours:.2f}", 'Overtime Hours:', f"{total_overtime_hours:.2f}"],
+                ['Regular Hours:', f"{total_regular_hours:.2f}", 'Total Late Hours:', f"{total_late_hours:.2f}"]
+            ]
+            
+            for summary_row in summary_data:
+                for col, value in enumerate(summary_row, 1):
+                    cell = ws.cell(row=row, column=col, value=value)
+                    if col % 2 == 1:  # Labels
+                        cell.font = info_font
+                row += 1
+            
+            # Daily Attendance Table
+            row += 2
+            headers = ['SL no.','Date', 'Day', 'Check In', 'Check Out', 'Work Hours', 'Regular Hours', 'Overtime', 'Late Mins', 'Late Hours', 'Status', 'In Location', 'Out Location', 'Notes']
+            
+            # Add punch data columns if strict attendance is enabled
+            if strict_attendance:
+                headers.extend(['Total Punches', 'All Punch Times'])
+            
+            for col, header in enumerate(headers, 1):
+                cell = ws.cell(row=row, column=col, value=header)
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.alignment = center_alignment
+                cell.border = border
+            
+            row += 1
+            
+            # Add daily records
+            for index, record in enumerate(detailed_records, start=1):
+                data = [
+                    index,
+                    record['date'],
+                    record['weekday'],
+                    record['clock_in'],
+                    record['clock_out'],
+                    record['total_worked_hours'],
+                    record['regular_hours'],
+                    record['overtime_hours'],
+                    record['late_minutes'],
+                    record['late_hours'],
+                    record['status'].upper(),
+                    record['check_in_location'],
+                    record['check_out_location'],
+                    record['notes']
+                ]
+                
+                # Add punch data if strict attendance is enabled
+                if strict_attendance:
+                    data.extend([
+                        record['total_punches'],
+                        record['punch_data']
+                    ])
+                
+                for col, value in enumerate(data, 1):
+                    cell = ws.cell(row=row, column=col, value=value)
+                    cell.border = border
+                    cell.alignment = center_alignment
+                    
+                    # Color coding for status
+                    if record['status'] == 'absent':
+                        cell.fill = PatternFill(start_color="F08181", end_color="F08181", fill_type="solid")
+                    elif record['status'] == 'late':
+                        cell.fill = PatternFill(start_color="F0F081", end_color="F0F081", fill_type="solid")
+                
+                row += 1
+            
+            # Auto-adjust column widths
+            for column in ws.columns:
+                max_length = 0
+                column_letter = get_column_letter(column[0].column)
+                for cell in column:
+                    try:
+                        if len(str(cell.value)) > max_length:
+                            max_length = len(str(cell.value))
+                    except:
+                        pass
+                adjusted_width = min(max_length + 2, 50)
+                ws.column_dimensions[column_letter].width = adjusted_width
+            
+            # Create HTTP response with Excel file
+            response = HttpResponse(
+                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            )
+            response['Content-Disposition'] = f'attachment; filename="{employee.employee_id}_{start_date.strftime("%Y_%m_%d")}_to_{end_date.strftime("%Y_%m_%d")}_Attendance_Report.xlsx"'
+            
+            # Save workbook to response
+            wb.save(response)
+            
+            # Log the report generation
+            self.create_log(
+                request=request,
+                action='EXCEL_REPORT',
+                model_name='AttendanceRecord',
+                changes={
+                    'report_type': 'employee_custom_range_excel',
+                    'employee_id': employee_id,
+                    'company_id': company_id,
+                    'start_date': start_date_str,
+                    'end_date': end_date_str,
+                    'total_days': total_days,
+                    'working_days': working_days_count,
+                    'strict_attendance': strict_attendance,
+                    'file_name': f"{employee.employee_id}_{start_date.strftime('%Y_%m_%d')}_to_{end_date.strftime('%Y_%m_%d')}_Attendance_Report.xlsx"
+                }
+            )
+            
+            return response
+            
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
