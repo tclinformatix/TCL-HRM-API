@@ -969,6 +969,8 @@ class PayrollRecordSystemGenerated(models.Model):
     # Working days information
     total_working_days = models.IntegerField(default=0)
     total_days_in_the_month = models.IntegerField(default=0)
+    weekly_holidays = models.IntegerField(default=0)
+    special_holidays = models.IntegerField(default=0)
     days_worked = models.IntegerField(default=0)
     days_present = models.IntegerField(default=0)
     days_absent = models.IntegerField(default=0)
@@ -1092,6 +1094,8 @@ class PayrollRecord(models.Model):
     # Working days information
     total_working_days = models.IntegerField(default=0)
     total_days_in_the_month = models.IntegerField(default=0)
+    weekly_holidays = models.IntegerField(default=0)
+    special_holidays = models.IntegerField(default=0)
     days_worked = models.IntegerField(default=0)
     days_present = models.IntegerField(default=0)
     days_absent = models.IntegerField(default=0)

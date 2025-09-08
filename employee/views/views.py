@@ -14,7 +14,8 @@ from ..models import (
     EmployeeContactInformation,
     EmployeeMedicalHistory,
     EmployeePoliceCaseInformation,
-    EmployeeBankInformation,EmployeeAdditionalDocuments
+    EmployeeBankInformation,EmployeeAdditionalDocuments,
+    EmployeeEmergencyContactInformation
 )
 from ..serializers import (
     EmployeeBasicInformationSerializer,
@@ -26,7 +27,8 @@ from ..serializers import (
     EmployeeMedicalHistorySerializer,
     EmployeePoliceCaseInformationSerializer,
     EmployeeBankInformationSerializer,
-    EmployeeDetailSerializer,EmployeeAdditionalDocumentsSerializer
+    EmployeeDetailSerializer,EmployeeAdditionalDocumentsSerializer,
+    EmployeeEmergencyContactInformationSerializer
 )
 from ..audit_utils import AuditLogMixin
 import json,os
@@ -1916,3 +1918,122 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Error processing file: {str(e)}"}, 
                 status=status.HTTP_400_BAD_REQUEST
             )
+        
+class EmployeeEmergencyContactInformationViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing employee emergency contact information.
+    """
+    permission_classes = [IsAuthenticated]
+    
+
+    @action(detail=True, methods=['get'])
+    def fetch_all(self, request,pk=None):
+        """Fetch all emergency contact information for a employee"""
+
+        try:
+            employee = EmployeeBasicInformation.objects.get(employee_id=pk)
+        except EmployeeBasicInformation.DoesNotExist:
+            return Response({'error': 'Employee not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+        queryset = EmployeeEmergencyContactInformation.objects.filter(employee_id=employee)
+        if queryset:
+            serializer = EmployeeEmergencyContactInformationSerializer(queryset, many=True)
+        else:
+            return Response({'error':f"No emergency contact information available for the employee {employee.employee_id} - {employee.employee_full_name()}"}, status=status.HTTP_404_NOT_FOUND)
+
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='EmployeeContactInformation',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['post'])
+    def create_emergency_contact(self, request, pk=None):
+        """Create emergency contact information for an employee"""
+        try:
+            employee = EmployeeBasicInformation.objects.get(employee_id=pk)
+        except EmployeeBasicInformation.DoesNotExist:
+            return Response({'error': 'Employee not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+        # Add employee_id to request data
+        data = request.data.copy()
+        data['employee_id'] = employee.employee_id
+        
+        serializer = EmployeeEmergencyContactInformationSerializer(data=data)
+        
+        if serializer.is_valid():
+            with transaction.atomic():
+                emergency_contact = serializer.save()
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='EmployeeEmergencyContactInformation',
+                    record_id=str(emergency_contact.id),
+                    changes=serializer.data
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_emergency_contact(self, request, pk=None):
+        """Update emergency contact information"""
+        try:
+            emergency_contact = get_object_or_404(EmployeeEmergencyContactInformation, id=pk)
+            
+            # Get old data for change tracking
+            old_data = EmployeeEmergencyContactInformationSerializer(emergency_contact).data
+            
+            serializer = EmployeeEmergencyContactInformationSerializer(emergency_contact, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='EmployeeEmergencyContactInformation',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+        
+    @action(detail=True, methods=['delete'])
+    def delete_emergency_contact(self, request, pk=None):
+        """Delete emergency contact information"""
+        try:
+            emergency_contact = get_object_or_404(EmployeeEmergencyContactInformation, id=pk)
+            
+            # Get data for logging before deleting
+            emergency_contact_data = EmployeeEmergencyContactInformationSerializer(emergency_contact).data
+            
+            with transaction.atomic():
+                emergency_contact.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='EmployeeEmergencyContactInformation',
+                    record_id=pk,
+                    changes=emergency_contact_data
+                )
+                
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)

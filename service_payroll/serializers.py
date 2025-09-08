@@ -2695,8 +2695,8 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'remaining_amount_after_company_tax_policy','allowances','overtime','bonuses',
             'attendance_deductions','regular_deductions','outstanding_items','outstanding_deductions',
             'original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions',
-            'days_worked','days_present','days_late','days_half_day','days_absent','days_on_leave','overtime_hours','is_paid',
-            'payment_date', 'remarks', 'line_items', 'created_at', 'updated_at'
+            'days_worked','weekly_holidays','special_holidays','days_present','days_late','days_half_day','days_absent','days_on_leave',
+            'overtime_hours','is_paid','payment_date', 'remarks', 'line_items', 'created_at', 'updated_at'
         ]
         read_only_fields = [
             'id', 'created_at', 'updated_at'
@@ -2741,17 +2741,6 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         if payroll_run and payroll_run.status in ['APPROVED','PAID', 'CANCELLED']:
             raise serializers.ValidationError(
                 "Cannot modify payroll records for approved, paid, or cancelled payroll runs."
-            )
-
-        # Validate working days
-        total_working_days = data.get('total_working_days', getattr(self.instance, 'total_working_days', 0))
-        days_worked = data.get('days_worked', getattr(self.instance, 'days_worked', 0))
-        days_absent = data.get('days_absent', getattr(self.instance, 'days_absent', 0))
-        days_on_leave = data.get('days_on_leave', getattr(self.instance, 'days_on_leave', 0))
-
-        if days_worked + days_absent + days_on_leave > total_working_days:
-            raise serializers.ValidationError(
-                "Sum of days worked, absent, and on leave cannot exceed total working days."
             )
 
         return data

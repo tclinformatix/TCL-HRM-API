@@ -311,6 +311,32 @@ class EmployeeContactInformation(models.Model):
     
     def __str__(self):
         return str(self.employee_id.employee_id)
+    
+
+class EmployeeEmergencyContactInformation(models.Model):
+    
+    RELATIONSHIP_CHOICE_LIST = (
+        ('Father', 'Father'),
+        ('Mother', 'Mother'),
+        ('Brother', 'Brother'),
+        ('Sister', 'Sister'),
+        ('Spouse', 'Spouse'),
+        ('Friend', 'Friend'),
+        ('Others', 'Others'),
+    )
+    
+    employee_id = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE)
+    employee_emergency_contact_name = models.CharField(max_length=100, null=False, blank=False, verbose_name="Emergency Contact Name")
+    employee_emergency_contact_relationship = models.CharField(max_length=20, choices=RELATIONSHIP_CHOICE_LIST, default='Others', null=False, blank=False, verbose_name="Emergency Contact Relationship")
+    employee_emergency_contact_no = models.CharField(max_length=20, null=False, blank=False, verbose_name="Emergency Contact Number")
+    employee_emergency_contact_address = models.TextField(null=True, blank=True, verbose_name="Emergency Contact Address")
+    
+    class Meta:
+        verbose_name = 'Employee Emergency Contact Information'
+        verbose_name_plural = 'Employee Emergency Contact Information'
+    
+    def __str__(self):
+        return str(self.employee_id.employee_id)
 
     
 class EmployeeMedicalHistory(models.Model):
