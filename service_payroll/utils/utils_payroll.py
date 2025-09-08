@@ -817,7 +817,7 @@ class PayrollUtils:
         )
 
         weekly_holidays = get_pay_period_holidays_count(settings,pay_period.start_date,pay_period.end_date)
-        special_holidays = get_other_holidays_count(settings,pay_period.start_date,pay_period.end_date)
+        special_holidays = get_other_holidays_count(employee.employee_company,pay_period.start_date,pay_period.end_date)
 
         return {
             'total_working_days': (pay_period.end_date - pay_period.start_date).days + 1,
