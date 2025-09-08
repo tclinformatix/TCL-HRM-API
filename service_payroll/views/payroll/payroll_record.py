@@ -208,6 +208,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'Total Working Days',
                 'Attendance Deduction',
                 'Overtime Hours',
+                'Weekly Holidays',
+                'Special Holidays',
             }
             
             results = {
@@ -348,6 +350,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                             'attendance_deductions': current_attendance_deductions.copy(),
                             'total_days_in_the_month': payroll_record.total_days_in_the_month or 0,
                             'total_working_days': payroll_record.total_working_days or 0,
+                            'weekly_holidays': payroll_record.weekly_holidays or 0,
+                            'special_holidays': payroll_record.special_holidays or 0,
                             'days_worked': payroll_record.days_worked or 0,
                             'days_absent': payroll_record.days_absent or 0,
                             'days_on_leave': payroll_record.days_on_leave or 0,
@@ -369,7 +373,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                 old_value = None
                                 
                                 # Handle working days fields
-                                if column in ['Days Worked', 'Days Absent','Days Present','Days Late','Days Half Day', 'Days on Leave', 'Total Days in Month']:
+                                if column in ['Days Worked', 'Days Absent','Days Present','Days Late','Days Half Day', 'Days on Leave','Weekly Holidays','Special Holidays','Total Days in Month']:
                                     field_map = {
                                         'Days Worked': 'days_worked',
                                         'Days Present': 'days_present',
@@ -377,6 +381,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                         'Days Half Day': 'days_half_day',
                                         'Days Absent': 'days_absent', 
                                         'Days on Leave': 'days_on_leave',
+                                        'Weekly Holidays': 'weekly_holidays',
+                                        'Special Holidays': 'special_holidays',
                                         'Total Days in Month': 'total_days_in_the_month'
                                     }
                                     field_name = field_map[column]
@@ -533,7 +539,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                             try:
                                 # Validate attendance days sum
                                 if ((record_data.get('days_present', 0) + record_data.get('days_late', 0) + record_data.get('days_half_day', 0) + record_data.get('days_absent', 0) + 
-                                    record_data.get('days_on_leave', 0)) > record_data.get('total_working_days', 0)):
+                                    record_data.get('days_on_leave', 0)) + (record_data.get('weekly_holidays', 0) + record_data.get('special_holidays', 0)) > record_data.get('total_working_days', 0)):
                                     results['errors'].append(
                                         f"Row {index + 2}: Attendance mismatch - sum of days exceeds total working days"
                                     )
@@ -840,6 +846,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data.update({
                     'Net Salary': max(0,float(record.net_salary or 0)),
                     'Total Working Days': total_working_days,
+                    'Weekly Holidays': record.weekly_holidays,
+                    'Special Holidays': record.special_holidays,
                     'Days Present':days_present,
                     'Days Half Day':days_half_day,
                     'Days Late':days_late,
@@ -966,6 +974,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 working_data = {
                     'total_days_in_the_month': payroll_record.total_days_in_the_month,
                     'total_working_days': payroll_record.total_working_days,
+                    'weekly_holidays': payroll_record.weekly_holidays,
+                    'special_holidays': payroll_record.special_holidays,
                     'days_worked': payroll_record.days_worked,
                     'days_present': record_data.get('days_present', 0),
                     'days_absent': record_data.get('days_absent', 0),
@@ -976,8 +986,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Validate working days
                 if (working_data['days_present'] + working_data['days_late'] + 
-                    working_data['days_half_day'] + working_data['days_absent'] + 
-                    working_data['days_on_leave']) > working_data['total_working_days']:
+                    working_data['days_half_day'] + working_data['days_absent'] + working_data['special_holidays'] +
+                    working_data['days_on_leave'] + working_data['weekly_holidays']) > working_data['total_working_days']:
                     raise serializers.ValidationError(
                         "Sum of all day types cannot exceed total working days."
                     )
