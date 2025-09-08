@@ -251,9 +251,7 @@ employee_emergency_contact = [
     path('<int:pk>/fetch-all/', EmployeeEmergencyContactInformationViewSet.as_view({'get': 'fetch_all'}), name='fetch-all'),
     path('create/', EmployeeEmergencyContactInformationViewSet.as_view({'post': 'create_emergency_contact'}), name='create-emergency-contact'),
     path('<int:pk>/update/', EmployeeEmergencyContactInformationViewSet.as_view({'put': 'update_emergency_contact'}), name='update-emergency-contact'),
-    path('<int:pk>/delete/', EmployeeEmergencyContactInformationViewSet.as_view({'delete': 'delete_emergency_contact'}), name='delete-emergency-contact'),
-    path('download-template/', EmployeeEmergencyContactInformationViewSet.as_view({'get': 'download_template'}), name='download-template'),
-    path('bulk-upload/', EmployeeEmergencyContactInformationViewSet.as_view({'post': 'bulk_upload'}), name='bulk-upload'),
+    path('<int:pk>/delete/', EmployeeEmergencyContactInformationViewSet.as_view({'delete': 'delete_emergency_contact'}), name='delete-emergency-contact')
 ]
 
 # Combine all routes under their respective paths
