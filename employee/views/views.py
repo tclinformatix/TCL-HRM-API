@@ -14,7 +14,8 @@ from ..models import (
     EmployeeContactInformation,
     EmployeeMedicalHistory,
     EmployeePoliceCaseInformation,
-    EmployeeBankInformation,EmployeeAdditionalDocuments
+    EmployeeBankInformation,EmployeeAdditionalDocuments,
+    EmployeeEmergencyContactInformation
 )
 from ..serializers import (
     EmployeeBasicInformationSerializer,
@@ -26,7 +27,8 @@ from ..serializers import (
     EmployeeMedicalHistorySerializer,
     EmployeePoliceCaseInformationSerializer,
     EmployeeBankInformationSerializer,
-    EmployeeDetailSerializer,EmployeeAdditionalDocumentsSerializer
+    EmployeeDetailSerializer,EmployeeAdditionalDocumentsSerializer,
+    EmployeeEmergencyContactInformationSerializer
 )
 from ..audit_utils import AuditLogMixin
 import json,os
@@ -1916,3 +1918,294 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Error processing file: {str(e)}"}, 
                 status=status.HTTP_400_BAD_REQUEST
             )
+        
+class EmployeeEmergencyContactInformationViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    ViewSet for managing employee emergency contact information.
+    """
+    permission_classes = [IsAuthenticated]
+    
+
+    @action(detail=True, methods=['get'])
+    def fetch_all(self, request,pk=None):
+        """Fetch all emergency contact information for a employee"""
+        
+        try:
+            employee = EmployeeBasicInformation.objects.get(employee_id=pk)
+        except EmployeeBasicInformation.DoesNotExist:
+            return Response({'error': 'Employee not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+        queryset = EmployeeEmergencyContactInformation.objects.filter(employee_id=employee)
+        if queryset:
+            serializer = EmployeeEmergencyContactInformationSerializer(queryset, many=True)
+        else:
+            return Response({'error':f"No emergency contact information available for the employee {employee.employee_id} - {employee.employee_full_name()}"}, status=status.HTTP_404_NOT_FOUND)
+
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='EmployeeContactInformation',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['post'])
+    def create_emergency_contact(self, request, pk=None):
+        """Create emergency contact information for an employee"""
+        try:
+            employee = EmployeeBasicInformation.objects.get(employee_id=pk)
+        except EmployeeBasicInformation.DoesNotExist:
+            return Response({'error': 'Employee not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+        # Add employee_id to request data
+        data = request.data.copy()
+        data['employee_id'] = employee.employee_id
+        
+        serializer = EmployeeEmergencyContactInformationSerializer(data=data)
+        
+        if serializer.is_valid():
+            with transaction.atomic():
+                emergency_contact = serializer.save()
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='EmployeeEmergencyContactInformation',
+                    record_id=str(emergency_contact.id),
+                    changes=serializer.data
+                )
+                
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True, methods=['put'])
+    def update_emergency_contact(self, request, pk=None):
+        """Update emergency contact information"""
+        try:
+            emergency_contact = get_object_or_404(EmployeeEmergencyContactInformation, id=pk)
+            
+            # Get old data for change tracking
+            old_data = EmployeeEmergencyContactInformationSerializer(emergency_contact).data
+            
+            serializer = EmployeeEmergencyContactInformationSerializer(emergency_contact, data=request.data)
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='EmployeeEmergencyContactInformation',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+        
+    @action(detail=True, methods=['delete'])
+    def delete_emergency_contact(self, request, pk=None):
+        """Delete emergency contact information"""
+        try:
+            emergency_contact = get_object_or_404(EmployeeEmergencyContactInformation, id=pk)
+            
+            # Get data for logging before deleting
+            emergency_contact_data = EmployeeEmergencyContactInformationSerializer(emergency_contact).data
+            
+            with transaction.atomic():
+                emergency_contact.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='EmployeeEmergencyContactInformation',
+                    record_id=pk,
+                    changes=emergency_contact_data
+                )
+                
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+        
+
+    @action(detail=False, methods=['get'])
+    def download_template(self, request):
+        """Download CSV template for bulk emergency contact upload"""
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="emergency_contact_template.csv"'
+        
+        writer = csv.writer(response)
+        
+        # Write headers
+        headers = [
+            'employee_id',
+            'employee_emergency_contact_name',
+            'employee_emergency_contact_relationship',
+            'employee_emergency_contact_no',
+            'employee_emergency_contact_address'
+        ]
+        writer.writerow(headers)
+        
+        # Write sample data row
+        writer.writerow([
+            'EMP001',
+            'John Doe Sr.',
+            'Father',
+            '+1234567890',
+            '123 Emergency Contact Street, City, State'
+        ])
+        
+        # Write relationship options as comments
+        writer.writerow(['# Relationship Options: Father, Mother, Brother, Sister, Spouse, Friend, Others'])
+        writer.writerow(['# Required fields: employee_id, employee_emergency_contact_name, employee_emergency_contact_relationship, employee_emergency_contact_no'])
+        writer.writerow(['# Optional fields: employee_emergency_contact_address'])
+        
+        # Log the template download
+        self.log_action(
+            request=request,
+            action='DOWNLOAD_TEMPLATE',
+            model_name='EmployeeEmergencyContactInformation',
+            record_id='template'
+        )
+        
+        return response
+
+    @action(detail=False, methods=['post'])
+    def bulk_upload(self, request):
+        """Bulk upload emergency contact information from CSV/Excel file"""
+        if 'file' not in request.FILES:
+            return Response({"error": "No file provided"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        company_id = request.query_params.get('company_id')
+        if not company_id:
+            return Response({'error': 'Company ID is required'}, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            company = Company.objects.get(pk=company_id)
+        except Company.DoesNotExist:
+            return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+        file = request.FILES['file']
+        
+        if not file.name.endswith(('.csv', '.xlsx', '.xls')):
+            return Response({"error": "File must be CSV or Excel format"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            # Read file based on format
+            if file.name.endswith('.csv'):
+                df = pd.read_csv(file)
+            else:
+                df = pd.read_excel(file)
+            
+            # Remove comment rows and empty rows
+            df = df[~df['employee_id'].astype(str).str.startswith('#')]
+            df = df.dropna(subset=['employee_id'])
+            
+            accessible_employees = EmployeeBasicInformation.objects.filter(
+                employee_company=company,
+                employee_status='Active'
+            )
+            
+            results = {
+                'total_rows': len(df),
+                'successful': 0,
+                'failed': 0,
+                'errors': []
+            }
+            
+            # Get choice options from model
+            relationship_choices = [choice[0] for choice in EmployeeEmergencyContactInformation.RELATIONSHIP_CHOICE_LIST]
+            
+            with transaction.atomic():
+                for index, row in df.iterrows():
+                    try:
+                        employee_id = str(row['employee_id']).strip()
+                        
+                        # Check if employee exists and is accessible
+                        try:
+                            employee = accessible_employees.get(employee_id=employee_id)
+                        except EmployeeBasicInformation.DoesNotExist:
+                            results['errors'].append(f"Row {index + 2}: Employee {employee_id} not found or not accessible")
+                            results['failed'] += 1
+                            continue
+                        
+                        # Validate required fields
+                        contact_name = str(row.get('employee_emergency_contact_name', '')).strip()
+                        relationship = str(row.get('employee_emergency_contact_relationship', '')).strip()
+                        contact_no = str(row.get('employee_emergency_contact_no', '')).strip()
+                        
+                        if not contact_name:
+                            results['errors'].append(f"Row {index + 2}: Emergency contact name is required for employee {employee_id}")
+                            results['failed'] += 1
+                            continue
+                        
+                        if not relationship:
+                            results['errors'].append(f"Row {index + 2}: Emergency contact relationship is required for employee {employee_id}")
+                            results['failed'] += 1
+                            continue
+                        
+                        if not contact_no:
+                            results['errors'].append(f"Row {index + 2}: Emergency contact number is required for employee {employee_id}")
+                            results['failed'] += 1
+                            continue
+                        
+                        # Validate relationship
+                        if relationship not in relationship_choices:
+                            results['errors'].append(f"Row {index + 2}: Invalid relationship '{relationship}' for employee {employee_id}")
+                            results['failed'] += 1
+                            continue
+                        
+                        # Get optional address
+                        address = str(row.get('employee_emergency_contact_address', '')).strip() or None
+                        
+                        # Prepare emergency contact data
+                        emergency_contact_data = {
+                            'employee_id': employee,
+                            'employee_emergency_contact_name': contact_name,
+                            'employee_emergency_contact_relationship': relationship,
+                            'employee_emergency_contact_no': contact_no,
+                            'employee_emergency_contact_address': address
+                        }
+                        
+                        # Create emergency contact record
+                        EmployeeEmergencyContactInformation.objects.create(**emergency_contact_data)
+                        
+                        results['successful'] += 1
+                        
+                    except Exception as e:
+                        results['errors'].append(f"Row {index + 2}: {str(e)}")
+                        results['failed'] += 1
+            
+            # Log the bulk upload action
+            self.log_action(
+                request=request,
+                action='BULK_UPLOAD',
+                model_name='EmployeeEmergencyContactInformation',
+                record_id='bulk',
+                changes={
+                    'total_rows': results['total_rows'],
+                    'successful': results['successful'], 
+                    'failed': results['failed']
+                }
+            )
+            
+            return Response(results, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Error processing file: {str(e)}"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        
