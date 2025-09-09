@@ -1952,11 +1952,13 @@ class EmployeeEmergencyContactInformationViewSet(AuditLogMixin, viewsets.ViewSet
         
         return Response(serializer.data)
     
-    @action(detail=True, methods=['post'])
-    def create_emergency_contact(self, request, pk=None):
+    @action(detail=False, methods=['post'])
+    def create_emergency_contact(self, request):
         """Create emergency contact information for an employee"""
+
+        employee_id = request.data.get('employee_id')
         try:
-            employee = EmployeeBasicInformation.objects.get(employee_id=pk)
+            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
         except EmployeeBasicInformation.DoesNotExist:
             return Response({'error': 'Employee not found'}, status=status.HTTP_404_NOT_FOUND)
         
