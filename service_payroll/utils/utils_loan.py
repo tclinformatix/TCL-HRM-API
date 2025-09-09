@@ -4,8 +4,8 @@ from datetime import date, timedelta
 from typing import Dict, List, Optional, Tuple
 from django.db.models import Sum, Count, Avg, Q
 from service_payroll.models import EmployeeLoan, LoanRepayment, LoanType
-from django.db.models import DateTimeField
 from django.db.models.functions import TruncMonth
+from dateutil.relativedelta import relativedelta
 
 
 class LoanCalculator:
@@ -76,7 +76,7 @@ class LoanCalculator:
         )
 
         for i in range(total_installments):
-            installment_date = start_date + timedelta(days=30 * i)
+            installment_date = start_date + relativedelta(months=i)
 
             if calculation_method == 'simple':
                 # Simple interest calculation

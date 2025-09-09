@@ -20,6 +20,10 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
     # Explicitly define these fields to handle MultiSelectField properly
     tracking_methods = serializers.MultipleChoiceField(choices=AttendanceSettings.TRACKING_METHOD_CHOICES)
     working_days = serializers.MultipleChoiceField(choices=AttendanceSettings.DAY_CHOICES)
+
+    WORKING_DAYS_ORDER = [
+        'saturday', 'sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday'
+    ]
     
     class Meta:
         model = AttendanceSettings
@@ -52,6 +56,15 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
         if 'tracking_methods' in data and not data['tracking_methods']:
             raise serializers.ValidationError("At least one tracking method must be selected.")
         return data
+    
+    def to_representation(self, instance):
+        rep = super().to_representation(instance)
+        working_days_keys = rep.get('working_days', [])
+
+        day_display_map = dict(AttendanceSettings.DAY_CHOICES)
+        ordered_days = [day_display_map[k] for k in self.WORKING_DAYS_ORDER if k in working_days_keys]
+        rep['working_days'] = ordered_days
+        return rep
     
 
 class WorkShiftSerializer(serializers.ModelSerializer):

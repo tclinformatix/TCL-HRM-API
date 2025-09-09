@@ -132,6 +132,34 @@ class EmployeeEducationalInformationAdmin(admin.ModelAdmin):
         'employee_highest_achieved_degree',
     )
 
+@admin.register(EmployeeEmergencyContactInformation)
+class EmployeeEmergencyContactInformationAdmin(admin.ModelAdmin):
+    list_display=(
+        'employee_id',
+        'employee_emergency_contact_name',
+        'employee_emergency_contact_relationship',
+        'employee_emergency_contact_no',
+        'employee_emergency_contact_address',
+    )
+    search_fields=(
+        'employee_id',
+        'employee_emergency_contact_name',
+        'employee_emergency_contact_relationship',
+        'employee_emergency_contact_no',
+    )
+    list_filter=(
+        'employee_emergency_contact_relationship',
+    )
+    ordering=('employee_id',)
+    list_per_page=20
+    list_display_links=('employee_id',)
+    list_editable=(
+        'employee_emergency_contact_name',
+        'employee_emergency_contact_relationship',
+        'employee_emergency_contact_no',
+        'employee_emergency_contact_address',
+    )
+
 @admin.register(EmployeeWorkExperience)
 class EmployeeWorkExperienceAdmin(admin.ModelAdmin):
     list_display=(

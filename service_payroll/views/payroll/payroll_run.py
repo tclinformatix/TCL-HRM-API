@@ -1077,6 +1077,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Net Salary': max(0,float(record.net_salary or 0)),
                     'Total Days in Month': total_days_in_month,
                     'Total Working Days': total_working_days,
+                    'Weekly Holidays': record.weekly_holidays,
+                    'Special Holidays': record.special_holidays,
                     'Days Worked': days_worked,
                     'Days Present':days_present,
                     'Days Late':days_late,
@@ -1662,6 +1664,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'attendance_info': {
                         'total_days_in_month': record.total_days_in_the_month or 0,
                         'total_working_days': record.total_working_days or 0,
+                        'weekly_holidays': record.weekly_holidays,
+                        'special_holidays': record.special_holidays,
                         'days_worked': record.days_worked or 0,
                         'days_present': record.days_present or 0,
                         'days_late': record.days_late or 0,
