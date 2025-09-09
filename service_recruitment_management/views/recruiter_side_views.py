@@ -26,24 +26,6 @@ class RecruiterSideViewsets(AuditLogMixin,viewsets.ViewSet):
         return JobPosting.objects.filter(
             company__in=companies
         ).exclude(status='draft').order_by('-created_at')
-    
-    
-    # def get_serializer_class(self):
-    #     '''Return appropriate serializer class based on action'''
-    #     action_serializers={
-    #         'fetch_job_cards_with_stats':JobCardsAnalyticsSerializer
-    #     }
-    
-    #     return action_serializers.get(self.action,JobPostingSerializer)
-    
-    # def get_serializer_context(self):
-    #     """Add additional context to serializer."""
-    #     context = super().get_serializer_context()
-    #     context.update({
-    #         'action': getattr(self, 'action', None),
-    #         'companies': PrivateUserData._get_user_company_and_location(self.request)[0] if hasattr(self, 'request') else []
-    #     })
-    #     return context
 
     @action(detail=False,methods=['get'])
     def fetch_job_cards_with_stats(self,request):
@@ -72,5 +54,34 @@ class RecruiterSideViewsets(AuditLogMixin,viewsets.ViewSet):
             return Response(
                 {'error':f"Failed to fetch jobs: {e}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )     
+            )
+    
+    @action(detail=False,methods=['get'])
+    def fetch_response_cards_by_job(self,request):
+        try:
+            try:
+                job=JobPosting.objects.get(id=request.query_params.get('job_id'))
+                
+            except JobPosting.DoesNotExist:
+                return Response(
+                    {'error':f"Job with id: {request.query_params.get('job_id')} was not found."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            applications=JobDefaultQuestionAnswer.objects.filter(
+                job_posting=job,
+            ).select_related("job_posting").order_by("-submitted_at", "-created_at")
+            serializer=JobResponseCardsSerializer(applications,many=True)
+            return Response(
+                {
+                        'count':applications.count(),
+                        'cards_data':serializer.data,
+                    },status=status.HTTP_200_OK
+            )
+        except Exception as e:
+            print(f"Error occured while fetching response for job: {e}")
+            traceback.print_exc()
+            return Response(
+                {'error':f"Failed to fetch job responses. {e}"}
+            )
         

@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 from datetime import date, timedelta
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Count, Avg, Min, Max, Q, F, Case, When, IntegerField,Value,CharField
@@ -526,7 +527,7 @@ class JobDefaultQuestionAnswerApplicantSerializer(serializers.ModelSerializer):
             'current_salary', 'linkedin_profile', 'github_profile', 
             'portfolio_website', 'current_location', 'expected_salary', 
             'resume_or_cv', 'cover_letter', 'date_of_birth', 'gender', 
-            'is_draft', 'submitted_at'
+            'is_draft', 'submitted_at','photo'
         ]
         read_only_fields = ['id', 'created_at']
         
@@ -858,7 +859,7 @@ class JobCardsAnalyticsSerializer(serializers.ModelSerializer):
 
     def get_top_institutions(self, obj):
         """
-        Top 10 institutions (NULL/blank -> 'Unknown')
+        Top 5 institutions (NULL/blank -> 'Unknown')
         """
         qs = (
             self._qs(obj)
@@ -875,7 +876,7 @@ class JobCardsAnalyticsSerializer(serializers.ModelSerializer):
             )
             .values("inst")
             .annotate(count=Count("id"))
-            .order_by("-count", "inst")[:10]
+            .order_by("-count", "inst")[:5]
         )
         return [{"institution": r["inst"], "count": r["count"]} for r in qs]
 
@@ -978,3 +979,160 @@ class JobCardsAnalyticsSerializer(serializers.ModelSerializer):
             .order_by("-count", "ext")
         )
         return {r["ext"]: r["count"] for r in qs}
+
+
+class SubmittedOnlyListSerializer(serializers.ListSerializer):
+    def to_representation(self, data):
+        if hasattr(data, "filter"):
+            data = data.filter(is_draft=False)
+        return super().to_representation(data)
+    
+class JobResponseCardsSerializer(serializers.ModelSerializer):
+    full_name=serializers.SerializerMethodField()
+    gender_label = serializers.CharField(source="get_gender_display", read_only=True)
+    education_label = serializers.CharField(source="get_highest_achieved_education_display", read_only=True)
+    status_label = serializers.CharField(source="get_application_status_display", read_only=True)
+    age_years = serializers.SerializerMethodField()
+    email_domain = serializers.SerializerMethodField()
+    
+    # ---- Lightweight analytics for the card ----
+    experience_bucket = serializers.SerializerMethodField()            # "0", "1-2", "3-5", "6-10", "11+"
+    salary_summary = serializers.SerializerMethodField()               # {current, expected, delta, delta_pct}
+    profile_links = serializers.SerializerMethodField()                # {has_linkedin, has_github, has_portfolio}
+    resume_meta = serializers.SerializerMethodField()                  # {name, ext, url}
+    cover_letter_meta = serializers.SerializerMethodField()            # {name, ext, url} or None
+    submitted_days_ago = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = JobDefaultQuestionAnswer
+        list_serializer_class = SubmittedOnlyListSerializer
+        
+        fields=[
+            "id", "job_posting", "created_at", "submitted_at",
+            
+            # applicant identity/contact
+            "first_name", "last_name", "full_name",
+            "email", "email_domain",
+            "phone", "alternative_phone",
+            "current_location",
+            "date_of_birth", "age_years",
+            "gender", "gender_label",
+            
+            # education/experience
+            "highest_achieved_education", "education_label",
+            "highest_achieved_education_institution",
+            "years_of_experience", "experience_bucket",
+            
+            # compensation
+            "current_salary", "expected_salary", "salary_summary",
+            # links/files
+            "linkedin_profile", "github_profile", "portfolio_website", "profile_links",
+            "resume_or_cv", "resume_meta",
+            "cover_letter", "cover_letter_meta",
+
+            # status/notes (submitted only via list serializer)
+            "application_status", "status_label", "hr_notes",
+            "submitted_days_ago",
+        ]
+        read_only_fields = fields  # cards are read-only views
+
+    def get_full_name(self, obj):
+        return f"{(obj.first_name or '').strip()} {(obj.last_name or '').strip()}".strip()
+
+    def get_age_years(self, obj):
+        if not obj.date_of_birth:
+            return None
+        today = date.today()
+        return today.year - obj.date_of_birth.year - (
+            (today.month, today.day) < (obj.date_of_birth.month, obj.date_of_birth.day)
+        )
+    
+    def get_email_domain(self, obj):
+        try:
+            return obj.email.split("@", 1)[1].lower()
+        except Exception:
+            return None
+    
+    def get_experience_bucket(self, obj):
+        y = obj.years_of_experience or 0
+        if y == 0:
+            return "0"
+        if 1 <= y <= 2:
+            return "1-2"
+        if 3 <= y <= 5:
+            return "3-5"
+        if 6 <= y <= 10:
+            return "6-10"
+        if 11<= y <= 15:
+            return "11-15"
+        return "15+"
+    
+    def get_salary_summary(self, obj):
+        cur = obj.current_salary
+        exp = obj.expected_salary
+        if cur is None and exp is None:
+            return None
+        delta = (exp - cur) if (cur is not None and exp is not None) else None
+        delta_pct = (float(delta) / float(cur) * 100.0) if (delta is not None and cur and float(cur) != 0.0) else None
+        return {
+            "current": cur,
+            "expected": exp,
+            "delta": delta,
+            "delta_pct": round(delta_pct, 2) if delta_pct is not None else None,
+        }
+        
+    def get_profile_links(self, obj):
+        return {
+            "has_linkedin": bool(obj.linkedin_profile),
+            "has_github": bool(obj.github_profile),
+            "has_portfolio": bool(obj.portfolio_website),
+        }
+    
+    def _file_meta(self, filefield):
+        if not filefield:
+            return None
+        try:
+            name = Path(filefield.name).name
+            ext = Path(filefield.name).suffix.lower().lstrip(".") or None
+            url = None
+            request = self.context.get("request")
+            if hasattr(filefield, "url"):
+                url = filefield.url
+                if request is not None:
+                    url = request.build_absolute_uri(url)
+            return {"name": name, "ext": ext, "url": url}
+        except Exception:
+            return None
+    
+    def get_resume_meta(self, obj):
+        return self._file_meta(obj.resume_or_cv)
+
+    def get_cover_letter_meta(self, obj):
+        return self._file_meta(obj.cover_letter)
+    
+    def get_profile_completeness(self, obj):
+        """
+        Simple % based on presence of optional-but-useful fields on a card.
+        Adjust the fields as your UI needs.
+        """
+        checks = {
+            "current_location": bool(obj.current_location),
+            "highest_achieved_education_institution": bool(obj.highest_achieved_education_institution),
+            "linkedin_profile": bool(obj.linkedin_profile),
+            "github_profile": bool(obj.github_profile),
+            "portfolio_website": bool(obj.portfolio_website),
+            "alternative_phone": bool(obj.alternative_phone),
+            "resume_or_cv": bool(obj.resume_or_cv),
+            # cover_letter optional; include if you want it to affect completeness:
+            "cover_letter": bool(obj.cover_letter),
+        }
+        total = len(checks)
+        have = sum(1 for v in checks.values() if v)
+        percent = int(round((have / total) * 100)) if total else 0
+        missing = [k for k, v in checks.items() if not v]
+        return {"percent": percent, "missing": missing}
+
+    def get_submitted_days_ago(self, obj):
+        if not obj.submitted_at:
+            return None
+        return (timezone.now().date() - obj.submitted_at.date()).days

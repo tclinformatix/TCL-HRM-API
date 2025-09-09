@@ -169,16 +169,16 @@ class JobPosting(models.Model):
 def get_cv_upload_path(instance, filename):
     return f"job_posting/questionnaire_responses/{_safe_job_dir(instance)}/cv/{filename}"
 
-
 def get_cover_letter_upload_path(instance, filename):
     return f"job_posting/questionnaire_responses/{_safe_job_dir(instance)}/cover_letters/{filename}"
 
+def get_applicant_photo_path(instance,filename):
+    return f"job_posting/questionnaire_responses/{_safe_job_dir(instance)}/applicant_photo/{filename}"
 
 phone_validator = RegexValidator(
     regex=r"^[0-9+\-() ]{6,25}$",
     message="Enter a valid phone number (digits, spaces, +, -, parentheses).",
 )
-
 
 class JobDefaultQuestionAnswer(models.Model):
     """
@@ -217,6 +217,14 @@ class JobDefaultQuestionAnswer(models.Model):
     first_name = models.CharField(max_length=150)
     last_name = models.CharField(max_length=150)
     email = models.EmailField(null=False,blank=False)
+    
+    photo=ResizedImageField(
+        upload_to=get_applicant_photo_path,
+        null=True, blank=True,              #This must be handled in frontend.
+                                            #It should stay required in frontend.
+        quality=85,
+        help_text="Applicant image."
+    )
 
     phone = models.CharField(max_length=25, validators=[phone_validator])
     alternative_phone = models.CharField(
