@@ -37,6 +37,82 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             return EmployeeLoan.objects.none()
         
     @action(detail=False, methods=['GET'])
+    def loan_eligibility(self, request):
+        
+        try:
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            
+            # Get current employee
+            employee_username = request.user.username
+            try:
+                employee = EmployeeBasicInformation.objects.get(
+                    employee_id=employee_username,
+                    employee_company__in=companies,
+                    employee_working_location__in=locations
+                )
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response(
+                    {"error": "No employee found with this Employee ID in your scope"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get loan type ID from query params
+            loan_type_id = request.query_params.get('loan_type_id')
+            if not loan_type_id:
+                return Response(
+                    {"error": "loan_type_id parameter is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get loan type
+            try:
+                loan_type = LoanType.objects.get(
+                    id=loan_type_id,
+                    company__in=companies,
+                    is_active=True
+                )
+            except LoanType.DoesNotExist:
+                return Response(
+                    {"error": "Invalid or inactive loan type"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Calculate maximum loan amount for this employee
+            max_loan_amount = loan_type.get_max_loan_amount_for_employee(employee)
+            
+            # Check if employee has active loans of the same type
+            has_active_loan = EmployeeLoan.objects.filter(
+                employee=employee,
+                loan_type=loan_type,
+                status__in=['APPROVED', 'ACTIVE']
+            ).exists()
+            
+            response_data = {
+                'loan_type_id': loan_type.id,
+                'loan_type_name': loan_type.loan_name,
+                'loan_type_code': loan_type.loan_code,
+                'calculation_type': loan_type.max_loan_calculation_type,
+                'max_eligible_amount': max_loan_amount,
+                'interest_rate': loan_type.interest_rate,
+                'max_repayment_months': loan_type.max_repayment_period_months,
+                'has_active_loan': has_active_loan,
+                'can_apply': not has_active_loan and max_loan_amount > 0
+            }
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanType',
+                record_id=f'eligibility_{loan_type_id}'
+            )
+            
+            return Response(response_data)
+            
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    @action(detail=False, methods=['GET'])
     def my_loans(self, request):
         """Fetch loans for the current employee or all loans if admin"""
         try:
@@ -165,9 +241,10 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     company__in=companies,
                     is_active=True
                 )
-                if loan_amount > loan_type.max_loan_amount:
+                max_allowed = loan_type.get_max_loan_amount_for_employee(employee)
+                if loan_amount > max_allowed:
                     return Response(
-                        {"error": f"Loan amount cannot exceed maximum limit of {loan_type.max_loan_amount}"},
+                        {"error": f"Loan amount cannot exceed maximum limit of {max_allowed}"},
                         status=status.HTTP_400_BAD_REQUEST
                     )
             except LoanType.DoesNotExist:
@@ -307,13 +384,13 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Use the new loan type if it was changed, otherwise use the current one
                 if loan_type_changed:
-                    max_amount = new_loan_type.max_loan_amount
+                    max_amount = new_loan_type.get_max_loan_amount_for_employee(loan.employee)
                 else:
-                    max_amount = loan.loan_type.max_loan_amount
+                    max_amount = loan.loan_type.get_max_loan_amount_for_employee(loan.employee)
                     
                 if loan_amount > max_amount:
                     return Response(
-                        {"error": f"Loan amount cannot exceed maximum limit of {max_amount}"},
+                        {"error": f"Loan amount cannot exceed maximum limit of {max_amount} for this employee"},
                         status=status.HTTP_400_BAD_REQUEST
                     )
 
