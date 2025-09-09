@@ -722,13 +722,21 @@ class LoanType(models.Model):
         ('LUMP_SUM', 'Lump Sum'),
         ('DEDUCTION', 'Salary Deduction'),
     ]
+
+    MAX_LOAN_CALCULATION_CHOICES = [
+        ('FIXED', 'Fixed Amount'),
+        ('PERCENTAGE', 'Percentage of Salary')
+    ]
     
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='loan_types')
     loan_name = models.CharField(max_length=100, help_text="e.g., 'Personal Loan', 'Emergency Loan'")
     loan_code = models.CharField(max_length=20)
     
-    max_loan_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
-    interest_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0, validators=[MinValueValidator(0)],  # type: ignore
+    max_loan_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)], null=True, blank=True)
+
+    max_loan_calculation_type = models.CharField(max_length=20, choices=MAX_LOAN_CALCULATION_CHOICES, default='FIXED')
+    max_loan_percentage = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True,validators=[MinValueValidator(0)],help_text="Percentage of employee salary (e.g., 200 for 200%)")
+    interest_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0, validators=[MinValueValidator(0)], 
                                       help_text="Annual interest rate as percentage")
     
     max_repayment_period_months = models.IntegerField(default=12, validators=[MinValueValidator(1)])
@@ -748,6 +756,34 @@ class LoanType(models.Model):
     
     def __str__(self):
         return f"{self.company.name} - {self.loan_name}"
+    
+    def clean(self):
+        super().clean()
+        
+        if self.max_loan_calculation_type == 'FIXED':
+            if not self.max_loan_amount:
+                raise ValidationError("Max loan amount is required when using fixed calculation type.")
+        elif self.max_loan_calculation_type == 'PERCENTAGE':
+            if not self.max_loan_percentage:
+                raise ValidationError("Max loan percentage is required when using percentage calculation type.")
+            
+    def get_max_loan_amount_for_employee(self, employee):
+        """Calculate maximum loan amount for a specific employee"""
+        if self.max_loan_calculation_type == 'FIXED':
+            return self.max_loan_amount
+        elif self.max_loan_calculation_type == 'PERCENTAGE':
+            try:
+                salary_assignment = EmployeeSalaryStructure.objects.filter(employee=employee,is_active=True).first()
+                if not salary_assignment:
+                    return Decimal('0')
+                
+                employee_salary = salary_assignment.salary_amount
+                return (employee_salary * self.max_loan_percentage / 100).quantize(Decimal('0.01'))
+                
+            except Exception:
+                return Decimal('0')
+        
+        return self.max_loan_amount or Decimal('0')
 
 class EmployeeLoan(models.Model):
     """Loans given to employees"""

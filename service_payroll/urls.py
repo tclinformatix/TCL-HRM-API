@@ -318,6 +318,8 @@ employee_loan_routes = [
 
     # Employee loan requests (My Loans)
     path('my-loans/', MyLoanViewSet.as_view({'get': 'my_loans'}), name='my-loans'),
+    path('loan-type-eligibility/', MyLoanViewSet.as_view({'get': 'loan_type_eligibility'}), name='loan-type-eligibility'),
+    path('loan-details-table/', MyLoanViewSet.as_view({'get': 'loan_details_table'}), name='loan-details-table'),
     path('my-pending-requests/', MyLoanViewSet.as_view({'get': 'pending_requests'}), name='my-pending-requests'),
     path('available-loan-types/', MyLoanViewSet.as_view({'get': 'available_loan_types'}), name='available-loan-types'),
     path('request-loan/', MyLoanViewSet.as_view({'post': 'request_loan'}), name='request-loan'),
@@ -388,6 +390,7 @@ salary_advance_routes = [
     path('create/', SalaryAdvanceViewSet.as_view({'post': 'create_advance'}), name='salary-advance-create'),
     path('<int:pk>/update/', SalaryAdvanceViewSet.as_view({'put': 'update_advance'}), name='salary-advance-update'),
     path('<int:pk>/delete/', SalaryAdvanceViewSet.as_view({'delete': 'delete_advance'}), name='salary-advance-delete'),
+    path('salary-table/', SalaryAdvanceViewSet.as_view({'get': 'advance_salary_table'}), name='advance_salary-table'),
 
     # Approval workflow operations
     path('<int:pk>/approve/', SalaryAdvanceViewSet.as_view({'post': 'approve_advance'}), name='salary-advance-approve'),

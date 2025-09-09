@@ -15,6 +15,7 @@ import os
 from notification.service import notification_service
 from manage_permissions.models import Permission
 from manage_permissions.utils import ManagePermission
+from datetime import timedelta
 
 class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -35,6 +36,82 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             ).select_related('loan_type', 'approved_by')
         except EmployeeBasicInformation.DoesNotExist:
             return EmployeeLoan.objects.none()
+        
+    @action(detail=False, methods=['GET'])
+    def loan_type_eligibility(self, request):
+        
+        try:
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            
+            # Get current employee
+            employee_username = request.user.username
+            try:
+                employee = EmployeeBasicInformation.objects.get(
+                    employee_id=employee_username,
+                    employee_company__in=companies,
+                    employee_working_location__in=locations
+                )
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response(
+                    {"error": "No employee found with this Employee ID in your scope"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get loan type ID from query params
+            loan_type_id = request.query_params.get('loan_type_id')
+            if not loan_type_id:
+                return Response(
+                    {"error": "loan_type_id parameter is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get loan type
+            try:
+                loan_type = LoanType.objects.get(
+                    id=loan_type_id,
+                    company__in=companies,
+                    is_active=True
+                )
+            except LoanType.DoesNotExist:
+                return Response(
+                    {"error": "Invalid or inactive loan type"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Calculate maximum loan amount for this employee
+            max_loan_amount = loan_type.get_max_loan_amount_for_employee(employee)
+            
+            # Check if employee has active loans of the same type
+            has_active_loan = EmployeeLoan.objects.filter(
+                employee=employee,
+                loan_type=loan_type,
+                status__in=['APPROVED', 'ACTIVE']
+            ).exists()
+            
+            response_data = {
+                'loan_type_id': loan_type.id,
+                'loan_type_name': loan_type.loan_name,
+                'loan_type_code': loan_type.loan_code,
+                'calculation_type': loan_type.max_loan_calculation_type,
+                'max_eligible_amount': max_loan_amount,
+                'interest_rate': loan_type.interest_rate,
+                'max_repayment_months': loan_type.max_repayment_period_months,
+                'has_active_loan': has_active_loan,
+                'can_apply': not has_active_loan and max_loan_amount > 0
+            }
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanType',
+                record_id=f'eligibility_{loan_type_id}'
+            )
+            
+            return Response(response_data)
+            
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
     @action(detail=False, methods=['GET'])
     def my_loans(self, request):
@@ -165,9 +242,10 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     company__in=companies,
                     is_active=True
                 )
-                if loan_amount > loan_type.max_loan_amount:
+                max_allowed = loan_type.get_max_loan_amount_for_employee(employee)
+                if loan_amount > max_allowed:
                     return Response(
-                        {"error": f"Loan amount cannot exceed maximum limit of {loan_type.max_loan_amount}"},
+                        {"error": f"Loan amount cannot exceed maximum limit of {max_allowed}"},
                         status=status.HTTP_400_BAD_REQUEST
                     )
             except LoanType.DoesNotExist:
@@ -307,13 +385,13 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Use the new loan type if it was changed, otherwise use the current one
                 if loan_type_changed:
-                    max_amount = new_loan_type.max_loan_amount
+                    max_amount = new_loan_type.get_max_loan_amount_for_employee(loan.employee)
                 else:
-                    max_amount = loan.loan_type.max_loan_amount
+                    max_amount = loan.loan_type.get_max_loan_amount_for_employee(loan.employee)
                     
                 if loan_amount > max_amount:
                     return Response(
-                        {"error": f"Loan amount cannot exceed maximum limit of {max_amount}"},
+                        {"error": f"Loan amount cannot exceed maximum limit of {max_amount} for this employee"},
                         status=status.HTTP_400_BAD_REQUEST
                     )
 
@@ -450,5 +528,92 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             )
 
             return Response(summary_data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    @action(detail=False, methods=['GET'])
+    def loan_details_table(self, request):
+
+        try:
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            
+            # Get current employee
+            employee_username = request.user.username
+            try:
+                employee = EmployeeBasicInformation.objects.get(
+                    employee_id=employee_username,
+                    employee_company__in=companies,
+                    employee_working_location__in=locations
+                )
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response(
+                    {"error": "No employee found with this Employee ID in your scope"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get all loans for this employee (current and past)
+            loans = EmployeeLoan.objects.filter(
+                employee=employee
+            ).select_related('loan_type').prefetch_related('repayments').order_by('-created_at')
+            
+            loan_details = []
+            
+            for loan in loans:
+                # Calculate next deduction date
+                last_repayment = loan.repayments.order_by('-repayment_date').first()
+                if last_repayment:
+                    next_deduction_date = last_repayment.repayment_date + timedelta(days=30)
+                elif loan.repayment_start_date:
+                    next_deduction_date = loan.repayment_start_date
+                else:
+                    next_deduction_date = None
+                
+                # Calculate total repayments made
+                repayments_made = loan.repayments.count()
+                remaining_installments = max(0, loan.total_installments - repayments_made)
+                
+                loan_detail = {
+                    'loan_id': loan.id,
+                    'loan_type_name': loan.loan_type.loan_name,
+                    'loan_type_code': loan.loan_type.loan_code,
+                    'loan_amount': loan.loan_amount,
+                    'remaining_balance': loan.remaining_balance,
+                    'monthly_installment': loan.installment_amount,
+                    'next_deduction_date': next_deduction_date,
+                    'loan_date': loan.loan_date,
+                    'repayment_start_date': loan.repayment_start_date,
+                    'status': loan.status,
+                    'status_display': loan.get_status_display(),
+                    'total_installments': loan.total_installments,
+                    'repayments_made': repayments_made,
+                    'remaining_installments': remaining_installments,
+                    'total_paid': loan.total_paid,
+                    'interest_rate': loan.interest_rate,
+                    'approved_at': loan.approved_at,
+                    'approved_by': loan.approved_by.employee_full_name() if loan.approved_by else None,
+                    'progress_percentage': round((loan.total_paid / loan.loan_amount * 100), 2) if loan.loan_amount > 0 else 0
+                }
+                
+                loan_details.append(loan_detail)
+            
+            response_data = {
+                'employee_id': employee.employee_id,
+                'employee_name': employee.employee_full_name(),
+                'total_loans': len(loan_details),
+                'active_loans_count': len([l for l in loan_details if l['status'] in ['APPROVED', 'ACTIVE']]),
+                'completed_loans_count': len([l for l in loan_details if l['status'] == 'COMPLETED']),
+                'loans': loan_details
+            }
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeLoan',
+                record_id='loan_details_table'
+            )
+            
+            return Response(response_data)
+            
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

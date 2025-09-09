@@ -1720,10 +1720,28 @@ class LoanTypeSerializer(serializers.ModelSerializer):
         model = LoanType
         fields = [
             'id', 'company', 'loan_name', 'loan_code', 'max_loan_amount',
+            'max_loan_calculation_type', 'max_loan_percentage',
             'interest_rate', 'max_repayment_period_months', 'repayment_type',
             'is_active', 'description', 'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
+    
+    def validate(self, data):
+        """Cross-field validation"""
+        calculation_type = data.get('max_loan_calculation_type')
+        max_loan_amount = data.get('max_loan_amount')
+        max_loan_percentage = data.get('max_loan_percentage')
+        
+        if calculation_type == 'FIXED':
+            if not max_loan_amount:
+                raise serializers.ValidationError("Max loan amount is required when using fixed calculation type.")
+        elif calculation_type == 'PERCENTAGE':
+            if not max_loan_percentage:
+                raise serializers.ValidationError("Max loan percentage is required when using percentage calculation type.")
+            if max_loan_percentage <= 0:
+                raise serializers.ValidationError("Max loan percentage must be greater than 0.")
+        
+        return data
     
     def validate_loan_code(self, value):
         """Validate that loan_code is unique within company"""
@@ -1745,8 +1763,17 @@ class LoanTypeSerializer(serializers.ModelSerializer):
     
     def validate_max_loan_amount(self, value):
         """Validate max loan amount"""
-        if value <= 0:
+        if value is not None and value <= 0:
             raise serializers.ValidationError("Maximum loan amount must be greater than 0.")
+        return value
+    
+    def validate_max_loan_percentage(self, value):
+        """Validate max loan percentage"""
+        if value is not None:
+            if value <= 0:
+                raise serializers.ValidationError("Maximum loan percentage must be greater than 0.")
+            if value > 1000:
+                raise serializers.ValidationError("Maximum loan percentage cannot exceed 1000%.")
         return value
     
     def validate_interest_rate(self, value):

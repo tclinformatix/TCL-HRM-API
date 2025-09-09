@@ -475,3 +475,129 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(serializer.data)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+
+    @action(detail=False, methods=['get'])
+    def advance_salary_table(self, request):
+
+        try:
+            company_id = request.query_params.get('company_id')
+            employee_id = request.query_params.get('employee_id')
+            
+            if not company_id:
+                return Response(
+                    {"error": "company_id parameter is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            queryset = SalaryAdvance.objects.filter(
+                employee__employee_company_id=company_id
+            ).select_related('employee', 'recovery_start_period')
+            
+            # Apply employee filter if provided
+            if employee_id:
+                queryset = queryset.filter(employee__employee_id=employee_id)
+            
+            # Check if any data exists
+            if not queryset.exists():
+                return Response({
+                    'message': 'No salary advance data found for the specified criteria',
+                    'company_id': company_id,
+                    'employee_id': employee_id,
+                    'advance_data': []
+                })
+            
+            # Build tabular data
+            advance_data = []
+            
+            for advance in queryset.order_by('-advance_date'):
+                # Determine repayment status based on amounts and status
+                if advance.status == 'RECOVERED':
+                    repayment_status = 'Fully Recovered'
+                elif advance.status == 'PAID' and advance.remaining_balance > 0:
+                    repayment_status = f'Partially Recovered ({advance.total_recovered}/{advance.advance_amount})'
+                elif advance.status == 'PAID' and advance.remaining_balance == 0:
+                    repayment_status = 'Fully Recovered'
+                elif advance.status == 'APPROVED':
+                    repayment_status = 'Approved - Not Paid'
+                elif advance.status == 'PENDING':
+                    repayment_status = 'Pending Approval'
+                elif advance.status == 'REJECTED':
+                    repayment_status = 'Rejected'
+                elif advance.status == 'CANCELLED':
+                    repayment_status = 'Cancelled'
+                else:
+                    repayment_status = advance.status
+                
+                # Calculate recovery percentage
+                recovery_percentage = (advance.total_recovered / advance.advance_amount * 100) if advance.advance_amount > 0 else 0
+                
+                advance_data.append({
+                    'advance_id': advance.id,
+                    'employee_id': advance.employee.employee_id,
+                    'employee_name': advance.employee.employee_full_name(),
+                    'department': advance.employee.employee_department.name if advance.employee.employee_department else None,
+                    'amount_taken': advance.advance_amount,
+                    'advance_date': advance.advance_date,
+                    'repayment_status': repayment_status,
+                    'status': advance.status,
+                    'status_display': advance.get_status_display(),
+                    'total_recovered': advance.total_recovered,
+                    'remaining_balance': advance.remaining_balance,
+                    'recovery_percentage': round(recovery_percentage, 2),
+                    'recovery_installments': advance.recovery_installments,
+                    'installment_amount': advance.installment_amount,
+                    'recovery_start_period': advance.recovery_start_period.period_name if advance.recovery_start_period else None,
+                    'approved_by': advance.approved_by.employee_full_name() if advance.approved_by else None,
+                    'approved_at': advance.approved_at,
+                    'reason': advance.reason
+                })
+            
+            # Calculate summary statistics
+            total_advances = queryset.count()
+            total_amount_taken = queryset.aggregate(Sum('advance_amount'))['advance_amount__sum'] or 0
+            total_recovered = queryset.aggregate(Sum('total_recovered'))['total_recovered__sum'] or 0
+            total_outstanding = queryset.aggregate(Sum('remaining_balance'))['remaining_balance__sum'] or 0
+            
+            # Status breakdown
+            status_breakdown = {}
+            for status_choice in SalaryAdvance.STATUS_CHOICES:
+                status_code = status_choice[0]
+                status_name = status_choice[1]
+                count = queryset.filter(status=status_code).count()
+                status_breakdown[status_code] = {
+                    'name': status_name,
+                    'count': count
+                }
+            
+            response_data = {
+                'filters': {
+                    'company_id': company_id,
+                    'employee_id': employee_id
+                },
+                'summary': {
+                    'total_advances': total_advances,
+                    'total_amount_taken': total_amount_taken,
+                    'total_recovered': total_recovered,
+                    'total_outstanding': total_outstanding,
+                    'recovery_rate': round((total_recovered / total_amount_taken * 100), 2) if total_amount_taken > 0 else 0,
+                    'status_breakdown': status_breakdown
+                },
+                'advance_data': advance_data
+            }
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryAdvance',
+                record_id=f'table_company_{company_id}_employee_{employee_id or "all"}'
+            )
+            
+            return Response(response_data)
+            
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )

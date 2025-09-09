@@ -248,7 +248,7 @@ employee_newcomer_routes=[
 
 employee_emergency_contact = [
 
-    path('<int:pk>/fetch-all/', EmployeeEmergencyContactInformationViewSet.as_view({'get': 'fetch_all'}), name='fetch-all'),
+    path('fetch-all/', EmployeeEmergencyContactInformationViewSet.as_view({'get': 'fetch_all'}), name='fetch-all'),
     path('create/', EmployeeEmergencyContactInformationViewSet.as_view({'post': 'create_emergency_contact'}), name='create-emergency-contact'),
     path('<int:pk>/update/', EmployeeEmergencyContactInformationViewSet.as_view({'put': 'update_emergency_contact'}), name='update-emergency-contact'),
     path('<int:pk>/delete/', EmployeeEmergencyContactInformationViewSet.as_view({'delete': 'delete_emergency_contact'}), name='delete-emergency-contact')
