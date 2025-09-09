@@ -9,7 +9,7 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from service_payroll.utils.utils_loan import LoanAnalytics
-
+from system_manager.utils import PrivateUserData
 
 class LoanAnalyticsViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -208,70 +208,154 @@ class LoanAnalyticsViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": str(e)},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-
+        
     @action(detail=False, methods=['get'])
     def employee_loan_summary(self, request):
-        """Get loan summary for a specific employee"""
+        
         try:
+            company_id = request.query_params.get('company_id')
             employee_id = request.query_params.get('employee_id')
-            if not employee_id:
+            
+            try:
+                company = Company.objects.get(id=company_id)
+            except Company.DoesNotExist:
                 return Response(
-                    {"error": "employee_id parameter is required"},
-                    status=status.HTTP_400_BAD_REQUEST
+                    {"error": "Company not found"},
+                    status=status.HTTP_404_NOT_FOUND
                 )
-
+            # Build base queryset with user's scope
+            employee_queryset = EmployeeBasicInformation.objects.filter(
+                employee_company=company
+            )
+            
+            if employee_id:
+                employee_queryset = employee_queryset.filter(employee_id=employee_id)
+            
+            # Get loans for filtered employees
             employee_loans = EmployeeLoan.objects.filter(
-                employee__employee_id=employee_id
-            ).select_related('loan_type')
-
+                employee__in=employee_queryset
+            ).select_related('loan_type', 'employee__employee_department')
+            
             if not employee_loans.exists():
                 return Response({
-                    'employee_id': employee_id,
-                    'total_loans': 0,
-                    'loans': []
+                    'message': 'No loans found for the specified criteria',
+                    'total_employees': employee_queryset.count(),
+                    'employees_with_loans': 0,
+                    'summary': {},
+                    'employee_details': []
                 })
-
-            # Calculate summary
-            total_loans = employee_loans.count()
-            total_borrowed = employee_loans.aggregate(Sum('loan_amount'))['loan_amount__sum'] or Decimal('0')
-            total_outstanding = employee_loans.aggregate(Sum('remaining_balance'))['remaining_balance__sum'] or Decimal(
-                '0')
-            total_paid = employee_loans.aggregate(Sum('total_paid'))['total_paid__sum'] or Decimal('0')
-
-            # Get loan details
-            loan_details = []
-            for loan in employee_loans:
-                loan_details.append({
-                    'id': loan.id,
-                    'loan_type': loan.loan_type.loan_name,
-                    'loan_amount': loan.loan_amount,
-                    'remaining_balance': loan.remaining_balance,
-                    'total_paid': loan.total_paid,
-                    'status': loan.status,
-                    'loan_date': loan.loan_date,
-                    'installment_amount': loan.installment_amount,
-                    'repayments_made': loan.repayments.count(),
-                    'total_installments': loan.total_installments
-                })
-
+            
+            # If specific employee requested, return individual summary
+            if employee_id:
+                employee = employee_queryset.first()
+                if not employee:
+                    return Response(
+                        {"error": "Employee not found in your scope"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+                
+                employee_specific_loans = employee_loans.filter(employee=employee)
+                
+                # Calculate summary for this employee
+                total_borrowed = employee_specific_loans.aggregate(Sum('loan_amount'))['loan_amount__sum'] or Decimal('0')
+                total_outstanding = employee_specific_loans.aggregate(Sum('remaining_balance'))['remaining_balance__sum'] or Decimal('0')
+                total_paid = employee_specific_loans.aggregate(Sum('total_paid'))['total_paid__sum'] or Decimal('0')
+                
+                # Get loan details
+                loan_details = []
+                for loan in employee_specific_loans:
+                    loan_details.append({
+                        'id': loan.id,
+                        'loan_type': loan.loan_type.loan_name,
+                        'loan_amount': loan.loan_amount,
+                        'remaining_balance': loan.remaining_balance,
+                        'total_paid': loan.total_paid,
+                        'status': loan.status,
+                        'loan_date': loan.loan_date,
+                        'installment_amount': loan.installment_amount,
+                        'repayments_made': loan.repayments.count(),
+                        'total_installments': loan.total_installments
+                    })
+                
+                response_data = {
+                    'employee_id': employee.employee_id,
+                    'employee_name': employee.employee_full_name(),
+                    'department': employee.employee_department.name if employee.employee_department else None,
+                    'location': employee.employee_working_location.name if employee.employee_working_location else None,
+                    'total_loans': employee_specific_loans.count(),
+                    'total_borrowed': total_borrowed,
+                    'total_outstanding': total_outstanding,
+                    'total_paid': total_paid,
+                    'active_loans': employee_specific_loans.filter(status='ACTIVE').count(),
+                    'completed_loans': employee_specific_loans.filter(status='COMPLETED').count(),
+                    'loans': loan_details
+                }
+            else:
+                # Return summary for all employees matching criteria
+                from django.db.models import Count
+                
+                # Overall summary
+                total_borrowed = employee_loans.aggregate(Sum('loan_amount'))['loan_amount__sum'] or Decimal('0')
+                total_outstanding = employee_loans.aggregate(Sum('remaining_balance'))['remaining_balance__sum'] or Decimal('0')
+                total_paid = employee_loans.aggregate(Sum('total_paid'))['total_paid__sum'] or Decimal('0')
+                
+                # Group by employee
+                employee_summaries = []
+                employees_with_loans = employee_loans.values('employee').distinct().count()
+                
+                for employee in employee_queryset.filter(loans__in=employee_loans).distinct():
+                    emp_loans = employee_loans.filter(employee=employee)
+                    
+                    emp_total_borrowed = emp_loans.aggregate(Sum('loan_amount'))['loan_amount__sum'] or Decimal('0')
+                    emp_total_outstanding = emp_loans.aggregate(Sum('remaining_balance'))['remaining_balance__sum'] or Decimal('0')
+                    emp_total_paid = emp_loans.aggregate(Sum('total_paid'))['total_paid__sum'] or Decimal('0')
+                    
+                    employee_summaries.append({
+                        'employee_id': employee.employee_id,
+                        'employee_name': employee.employee_full_name(),
+                        'department': employee.employee_department.name if employee.employee_department else None,
+                        'location': employee.employee_working_location.name if employee.employee_working_location else None,
+                        'total_loans': emp_loans.count(),
+                        'total_borrowed': emp_total_borrowed,
+                        'total_outstanding': emp_total_outstanding,
+                        'total_paid': emp_total_paid,
+                        'active_loans': emp_loans.filter(status='ACTIVE').count(),
+                        'completed_loans': emp_loans.filter(status='COMPLETED').count(),
+                        'pending_loans': emp_loans.filter(status='PENDING').count()
+                    })
+                
+                # Sort by total borrowed amount (descending)
+                employee_summaries.sort(key=lambda x: x['total_borrowed'], reverse=True)
+                
+                response_data = {
+                    'summary': {
+                        'total_employees_in_scope': employee_queryset.count(),
+                        'employees_with_loans': employees_with_loans,
+                        'total_loans': employee_loans.count(),
+                        'total_borrowed': total_borrowed,
+                        'total_outstanding': total_outstanding,
+                        'total_paid': total_paid,
+                        'total_active_loans': employee_loans.filter(status='ACTIVE').count(),
+                        'total_completed_loans': employee_loans.filter(status='COMPLETED').count(),
+                        'total_pending_loans': employee_loans.filter(status='PENDING').count()
+                    },
+                    'employee_details': employee_summaries,
+                    'filters_applied': {
+                        'employee_id': employee_id,
+                        'company_id': company_id
+                    }
+                }
+            
             # Log the read action
             self.log_action(
                 request=request,
                 action='READ',
                 model_name='LoanAnalytics',
-                record_id=f'employee_summary_{employee_id}'
+                record_id=f'employee_summary_filtered_{employee_id or "all"}'
             )
-
-            return Response({
-                'employee_id': employee_id,
-                'total_loans': total_loans,
-                'total_borrowed': total_borrowed,
-                'total_outstanding': total_outstanding,
-                'total_paid': total_paid,
-                'active_loans': employee_loans.filter(status='ACTIVE').count(),
-                'completed_loans': employee_loans.filter(status='COMPLETED').count(),
-                'loans': loan_details
-            })
+            
+            return Response(response_data)
+            
         except Exception as e:
             return Response(
                 {"error": str(e)},
