@@ -4898,7 +4898,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         summary_table = Table(summary_data, colWidths=[available_width * 0.4, available_width * 0.2, available_width * 0.4])
         summary_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.lightgreen),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.green),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 10),
@@ -4984,7 +4984,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             detail_table = Table(detail_data, colWidths=detail_col_widths, repeatRows=1)
             detail_table.setStyle(TableStyle([
-                ('BACKGROUND', (0, 0), (-1, 0), colors.lightgreen),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, 0), (-1, 0), 7),
@@ -6760,7 +6760,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             emp_table = Table(emp_data, colWidths=emp_col_widths, repeatRows=1)
             emp_table.setStyle(TableStyle([
                 # Header
-                ('BACKGROUND', (0, 0), (-1, 0), colors.lightgreen),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, 0), (-1, 0), 9),
@@ -7774,7 +7774,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             ('FONTSIZE', (0, 0), (-1, 0), 12),
             ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
             ('SPAN', (0, 0), (-1, 0)),
-            ('BACKGROUND', (0, 1), (-1, 1), colors.lightgreen),
+            ('BACKGROUND', (0, 1), (-1, 1), colors.green),
             ('TEXTCOLOR', (0, 1), (-1, 1), colors.white),
             ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 1), (-1, 1), 10),
@@ -7860,7 +7860,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             ('FONTSIZE', (0, 0), (-1, 0), 12),
             ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
             ('SPAN', (0, 0), (-1, 0)),
-            ('BACKGROUND', (0, 1), (-1, 1), colors.lightgreen),
+            ('BACKGROUND', (0, 1), (-1, 1), colors.green),
             ('TEXTCOLOR', (0, 1), (-1, 1), colors.white),
             ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 1), (-1, 1), 9),
