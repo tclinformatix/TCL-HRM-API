@@ -7108,10 +7108,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
         
         # Extract company name from data
-        company_name = "Company"
-        if data and len(data) > 0:
-            company_name = data[0].get('Location Address', '').split(',')[-1].strip() or "Company"
-
+        company_name = totals_data['company']
         company = Company.objects.get(name=company_name)
         if company.logo and os.path.exists(company.logo.path):
             logo = Image(company.logo.path, width=150, height=150)
