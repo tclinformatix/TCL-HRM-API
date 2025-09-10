@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 from datetime import date, timedelta
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Count, Avg, Min, Max, Q, F, Case, When, IntegerField,Value,CharField
+from django.db.models import Count, Avg, Min, Max, Q, F, Case, When, IntegerField,Value,CharField,Prefetch
 from django.db.models.functions import TruncDate, ExtractYear, Coalesce
 from rest_framework import serializers
 from .models import *
@@ -1136,3 +1136,203 @@ class JobResponseCardsSerializer(serializers.ModelSerializer):
         if not obj.submitted_at:
             return None
         return (timezone.now().date() - obj.submitted_at.date()).days
+
+class JobApplicationDetailWithQuestionnairesSerializer(serializers.ModelSerializer):
+    full_name = serializers.SerializerMethodField()
+    gender_label = serializers.CharField(source="get_gender_display", read_only=True)
+    education_label = serializers.CharField(source="get_highest_achieved_education_display", read_only=True)
+    
+    questionnaires = serializers.SerializerMethodField()
+    class Meta:
+        model = JobDefaultQuestionAnswer
+        list_serializer_class = SubmittedOnlyListSerializer
+        read_only_fields = (
+            "id", "job_posting", "created_at", "submitted_at",
+            "first_name", "last_name", "full_name",
+            "email", "phone", "alternative_phone", "current_location",
+            "date_of_birth", "gender", "gender_label",
+            "highest_achieved_education", "education_label",
+            "highest_achieved_education_institution",
+            "years_of_experience",
+            "current_salary", "expected_salary",
+            "linkedin_profile", "github_profile", "portfolio_website",
+            "resume_or_cv", "cover_letter",
+            "application_status", "hr_notes",
+        )
+        fields = read_only_fields + ("questionnaires",)
+    
+    def get_full_name(self, obj):
+        return f"{(obj.first_name or '').strip()} {(obj.last_name or '').strip()}".strip()
+
+    def _abs_url(self, request, filefield):
+        try:
+            url = filefield.url
+            return request.build_absolute_uri(url) if request is not None else url
+        except Exception:
+            return None
+
+    def _file_meta(self, request, ff):
+        if not ff:
+            return None
+        name = Path(ff.name).name
+        return {"name": name, "ext": Path(name).suffix.lower().lstrip(".") or None, "url": self._abs_url(request, ff)}
+    
+    def _normalize_answer(self, request, resp: QuestionResponse):
+        q = resp.question
+        qt = q.question_type
+
+        # TEXT-like
+        if qt in {"SHORT_TEXT", "LONG_TEXT", "EMAIL", "URL", "PHONE"}:
+            return resp.text_response or resp.other_text or None
+
+        # NUMBER
+        if qt == "NUMBER":
+            return resp.number_response
+
+        # SCALE
+        if qt == "LINEAR_SCALE":
+            return resp.scale_value
+
+        # DATE/TIME
+        if qt == "DATE":
+            return resp.date_response
+        if qt == "TIME":
+            return resp.time_response
+
+        # CHOICES
+        if qt in {"MULTIPLE_CHOICE", "DROPDOWN"}:
+            # single choice + optional other
+            opts = list(resp.selected_options.all().values("id", "option_text", "order"))
+            if resp.other_text:
+                return {"selected": opts[:1] if opts else [], "other": resp.other_text}
+            return opts[:1] if opts else []
+
+        if qt == "CHECKBOXES":
+            opts = list(resp.selected_options.all().values("id", "option_text", "order"))
+            if resp.other_text:
+                return {"selected": opts, "other": resp.other_text}
+            return opts
+
+        # GRIDS
+        if qt in {"MULTIPLE_CHOICE_GRID", "CHECKBOX_GRID"}:
+            return resp.grid_response  # already structured
+
+        # FILE UPLOAD
+        if qt == "FILE_UPLOAD":
+            files = []
+            for f in resp.uploaded_files.all():
+                files.append(self._file_meta(request, f.file))
+            return files
+
+        # fallback
+        return None
+
+    def get_questionnaires(self, obj):
+        """
+        For this application (email + job), list each questionnaire with the
+        latest submission by this applicant and all question responses.
+        """
+        request = self.context.get("request")
+
+        # All questionnaires for this job (order by created_at asc to be natural)
+        questionnaires = (
+            JobSpecificQuestionnaireSections.objects
+            .filter(job_posting=obj.job_posting)
+            .order_by("created_at")
+            .prefetch_related(
+                Prefetch(
+                    "questions",
+                    queryset=Question.objects.all().order_by("order").prefetch_related("options"),
+                )
+            )
+        )
+
+        # All submissions by this applicant for these questionnaires
+        subs = (
+            JobSpecificQuestionnaireResponse.objects
+            .filter(questionnaire__in=questionnaires, respondent_email=obj.email)
+            .select_related("questionnaire")
+            .prefetch_related(
+                Prefetch(
+                    "questionresponse_set",
+                    queryset=(
+                        QuestionResponse.objects
+                        .select_related("question")
+                        .prefetch_related("selected_options", "uploaded_files")
+                        .order_by("question__order", "answered_at")
+                    ),
+                )
+            )
+            .order_by("-submitted_at", "-last_updated_at")
+        )
+
+        # Keep the latest submission per questionnaire
+        latest_by_qnr = {}
+        for s in subs:
+            qid = s.questionnaire_id
+            if qid not in latest_by_qnr:
+                latest_by_qnr[qid] = s  # first hit is latest due to ordering
+
+        out = []
+        for qnr in questionnaires:
+            sub = latest_by_qnr.get(qnr.id)
+            if not sub:
+                # Skip questionnaires with no submission by this applicant
+                continue
+
+            # Build responses list
+            resp_items = []
+            for r in sub.questionresponse_set.all():
+                q = r.question
+                item = {
+                    "question": {
+                        "id": str(q.id),
+                        "order": q.order,
+                        "text": q.question_text,
+                        "type": q.question_type,
+                        "is_required": q.is_required,
+                        "help_text": q.help_text,
+                        "scale": {"min": q.scale_min, "max": q.scale_max,
+                                "min_label": q.scale_min_label, "max_label": q.scale_max_label}
+                        if q.question_type == "LINEAR_SCALE" else None,
+                        "options": list(q.options.all().values("id", "option_text", "order"))
+                        if q.question_type in {"MULTIPLE_CHOICE", "CHECKBOXES", "DROPDOWN",
+                                            "MULTIPLE_CHOICE_GRID", "CHECKBOX_GRID"} else None,
+                        "allowed_file_types": q.allowed_file_types if q.question_type == "FILE_UPLOAD" else None,
+                        "max_file_size_mb": q.max_file_size_mb if q.question_type == "FILE_UPLOAD" else None,
+                        "grid_rows": q.grid_rows if q.question_type in {"MULTIPLE_CHOICE_GRID", "CHECKBOX_GRID"} else None,
+                    },
+                    "answer": self._normalize_answer(request, r),
+                    "answered_at": r.answered_at,
+                }
+                # include raw fields sparsely (useful for auditing)
+                raw = {}
+                if r.text_response: raw["text_response"] = r.text_response
+                if r.number_response is not None: raw["number_response"] = r.number_response
+                if r.scale_value is not None: raw["scale_value"] = r.scale_value
+                if r.date_response is not None: raw["date_response"] = r.date_response
+                if r.time_response is not None: raw["time_response"] = r.time_response
+                if r.other_text: raw["other_text"] = r.other_text
+                if raw:
+                    item["raw"] = raw
+
+                resp_items.append(item)
+
+            out.append({
+                "questionnaire": {
+                    "id": str(qnr.id),
+                    "title": qnr.title,
+                    "description": qnr.description,
+                    "status": qnr.status,
+                    "total_questions": qnr.total_questions,
+                },
+                "submission": {
+                    "id": str(sub.id),
+                    "respondent_email": sub.respondent_email,
+                    "submitted_at": sub.submitted_at,
+                    "last_updated_at": sub.last_updated_at,
+                },
+                "responses": resp_items,
+            })
+
+        return out

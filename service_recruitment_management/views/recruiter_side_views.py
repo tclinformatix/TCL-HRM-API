@@ -84,4 +84,33 @@ class RecruiterSideViewsets(AuditLogMixin,viewsets.ViewSet):
             return Response(
                 {'error':f"Failed to fetch job responses. {e}"}
             )
+    
+    @action(detail=False,methods=['get'])
+    def get_response_details(self,request):
+        try:
+            try:
+                response_id=request.query_params.get('response_id')
+                if response_id is None:
+                    return Response(
+                        {'error':"response_id is required"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                response=JobDefaultQuestionAnswer.objects.get(id=response_id)
+                serializer=JobApplicationDetailWithQuestionnairesSerializer(response)
+                return Response(
+                    serializer.data,status=status.HTTP_200_OK
+                )
+            except JobDefaultQuestionAnswer.DoesNotExist:
+                return Response(
+                    {'error':"No response found with this id"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            
+        except Exception as e:
+            return Response(
+                {'error':"Error occured while fetching applicant response."},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
         
