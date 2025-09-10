@@ -1964,7 +1964,7 @@ class EmployeeEmergencyContactInformationViewSet(AuditLogMixin, viewsets.ViewSet
         
         # Add employee_id to request data
         data = request.data.copy()
-        data['employee_id'] = employee.employee_id
+        data['employee_id'] = employee
         
         serializer = EmployeeEmergencyContactInformationSerializer(data=data)
         
