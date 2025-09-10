@@ -1992,6 +1992,10 @@ class EmployeeEmergencyContactInformationViewSet(AuditLogMixin, viewsets.ViewSet
             
             # Get old data for change tracking
             old_data = EmployeeEmergencyContactInformationSerializer(emergency_contact).data
+
+            data = request.data.copy()
+            employee = EmployeeBasicInformation.objects.get(employee_id=request.data.get('employee_id'))
+            data['employee_id'] = employee
             
             serializer = EmployeeEmergencyContactInformationSerializer(emergency_contact, data=request.data)
             if serializer.is_valid():
