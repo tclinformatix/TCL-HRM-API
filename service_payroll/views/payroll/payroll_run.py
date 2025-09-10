@@ -3788,7 +3788,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
         header_table = Table(
             [[logo, title, '']],
-            colWidths=[90, available_width - 180, 90] 
+            colWidths=[90, doc.width - 180, 90] 
         )
 
         header_table.setStyle(TableStyle([
