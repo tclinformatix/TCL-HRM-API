@@ -15,6 +15,7 @@ from django.db.models import Q
 from ...utils.utils_payroll import PayrollUtils
 from system_manager.utils import PrivateUserData
 from django.http import HttpResponse
+from reportlab.platypus import Image
 import pandas as pd
 import io,os
 from reportlab.lib import colors
@@ -3018,11 +3019,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             print(filename_base)
             
             if export_format == 'excel':
-                return self._export_tax_report_excel(data, filename_base)
+                return self._export_tax_report_excel(data, filename_base[:50])
             # elif export_format == 'csv':
             #     return self._export_comparison_csv(data, filename_base)  # Keep existing CSV logic
             elif export_format == 'pdf':
-                return self._export_tax_report_pdf(data, filename_base)
+                return self._export_tax_report_pdf(data, filename_base[:50])
                 
         except Exception as e:
             return Response(
@@ -3083,7 +3084,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
             # Styles
             header_font = Font(bold=True)
-            header_fill = PatternFill(start_color='366092', end_color='366092', fill_type='solid')
+            header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
             total_fill = PatternFill(start_color='FFE6CC', end_color='FFE6CC', fill_type='solid')
             center_align = Alignment(horizontal='center', vertical='center', wrap_text=True)
             thin_border = Border(
@@ -3264,7 +3265,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 df.to_excel(writer, sheet_name='Summary', index=False)
                 worksheet = writer.sheets['Summary']
                 
-                header_fill = PatternFill(start_color='366092', end_color='366092', fill_type='solid')
+                header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
                 header_font = Font(color='FFFFFF', bold=True)
                 
                 for cell in worksheet[1]:
@@ -3647,7 +3648,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 workbook = writer.book
                 worksheet = writer.sheets['Payroll Data']
                 
-                header_fill = PatternFill(start_color='366092', end_color='366092', fill_type='solid')
+                header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
                 header_font = Font(color='FFFFFF', bold=True)
                 
                 for cell in worksheet[1]:
@@ -3746,10 +3747,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         title_style = ParagraphStyle(
             'CustomTitle',
             parent=styles['Heading1'],
-            fontSize=16,  # Smaller title
-            spaceAfter=10,
+            fontSize=16,
+            spaceAfter=0,
             alignment=TA_CENTER,
-            textColor=colors.Color(0.212, 0.376, 0.573),
+            textColor=colors.black,
             fontName='Helvetica-Bold'
         )
         
@@ -3759,7 +3760,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=12,  # Smaller section headers
             spaceAfter=8,
             alignment=TA_CENTER,
-            textColor=colors.Color(0.1, 0.3, 0.7),
+            textColor=colors.black,
             fontName='Helvetica-Bold'
         )
 
@@ -3772,13 +3773,35 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             textColor=colors.grey,
             fontName='Helvetica'
         )
-        
+
+        company = Company.objects.get(name=totals_data['company'])
+        if company.logo and os.path.exists(company.logo.path):
+            logo = Image(company.logo.path, width=150, height=150)
+            logo.hAlign = 'LEFT'
+        else:
+            logo = Spacer(1, 60)
+
         # Title and metadata
-        title = Paragraph("Payroll Export Report", title_style)
-        elements.append(title)
-        subtitle = Paragraph(str(totals_data['company']), subtitle_style)
-        elements.append(subtitle)
-        info = Paragraph(str(totals_data['payroll_name']), subtitle_style)
+        title = Paragraph(f"{totals_data['company'].upper()}", title_style)
+        sub_heading = Paragraph(f"Payroll Export Report - {str(totals_data['payroll_name'])}", subtitle_style)
+        info = Paragraph(f"Generated on: {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}", subtitle_style)
+
+        header_table = Table(
+            [[logo, title, '']],
+            colWidths=[90, doc.width - 180, 90] 
+        )
+
+        header_table.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 0),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+        ]))
+        elements.append(header_table)
+        elements.append(Spacer(1, 5))
+        elements.append(sub_heading)
         elements.append(info)
         elements.append(Spacer(1, 15))
         
@@ -3828,7 +3851,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             summary_table = Table(summary_totals_data, colWidths=summary_col_widths)
             summary_table.setStyle(TableStyle([
-                ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, 0), (-1, 0), 10),
@@ -3887,7 +3910,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 deduction_table = Table(deduction_data, colWidths=deduction_col_widths)
                 deduction_table.setStyle(TableStyle([
-                    ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.green),
                     ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                     ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                     ('FONTSIZE', (0, 0), (-1, 0), 9),
@@ -3989,7 +4012,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             detail_table = Table(table_data, colWidths=col_widths, repeatRows=1)
             detail_table.setStyle(TableStyle([
                 # Header row styling
-                ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, 0), (-1, 0), 8),  # Smaller header font
@@ -4682,7 +4705,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=18,
             spaceAfter=15,
             alignment=TA_CENTER,
-            textColor=colors.Color(0.212, 0.376, 0.573),
+            textColor=colors.black,
             fontName='Helvetica-Bold'
         )
         
@@ -4692,16 +4715,52 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=14,
             spaceAfter=10,
             alignment=TA_CENTER,
-            textColor=colors.Color(0.1, 0.3, 0.7),
+            textColor=colors.black,
             fontName='Helvetica-Bold'
+        )
+
+        subtitle_style = ParagraphStyle(
+            'CustomSubtitle',
+            parent=styles['Normal'],
+            fontSize=12,
+            leading=14,
+            alignment=TA_CENTER,
+            textColor=colors.grey,
+            fontName='Helvetica'
         )
         
         # Title
         company_name = data['metadata']['company']['name']
-        title = Paragraph(f"Payroll Comparison Analysis - {company_name}", title_style)
-        elements.append(title)
-        elements.append(Spacer(1, 10))
+
+        company = Company.objects.get(name=company_name)
+        if company.logo and os.path.exists(company.logo.path):
+            logo = Image(company.logo.path, width=150, height=150)
+            logo.hAlign = 'LEFT'
+        else:
+            logo = Spacer(1, 60)
+
+        title = Paragraph(f"{company_name.upper()}", title_style)
+        sub_heading = Paragraph(f"Payroll Comparison Analysis - {company_name}", subtitle_style)
         
+        header_table = Table(
+            [[logo, title, '']],
+            colWidths=[90, doc.width - 180, 90] 
+        )
+
+        header_table.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 0),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+        ]))
+
+        elements.append(header_table)
+        elements.append(Spacer(1, 5))
+        elements.append(sub_heading)
+        elements.append(Spacer(1, 10))
+
         # Metadata
         metadata_text = f"""
         <b>Generated:</b> {data['metadata']['generated_at']}<br/>
@@ -4790,7 +4849,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         overview_table = Table(overview_data, colWidths=overview_col_widths, repeatRows=1)
         overview_table.setStyle(TableStyle([
             # Header
-            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.green),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 8),
@@ -4839,7 +4898,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         summary_table = Table(summary_data, colWidths=[available_width * 0.4, available_width * 0.2, available_width * 0.4])
         summary_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.3, 0.5, 0.8)),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.green),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 10),
@@ -4925,7 +4984,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             detail_table = Table(detail_data, colWidths=detail_col_widths, repeatRows=1)
             detail_table.setStyle(TableStyle([
-                ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.3, 0.5, 0.8)),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, 0), (-1, 0), 7),
@@ -4998,12 +5057,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             from openpyxl.utils import get_column_letter
             
             # Define consistent styling
-            header_fill = PatternFill(start_color='366092', end_color='366092', fill_type='solid')
+            header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
             section_fill = PatternFill(start_color='D9E2F3', end_color='D9E2F3', fill_type='solid')
             new_employee_fill = PatternFill(start_color='E8F5E8', end_color='E8F5E8', fill_type='solid')
             departed_employee_fill = PatternFill(start_color='FFE8E8', end_color='FFE8E8', fill_type='solid')
             header_font = Font(color='FFFFFF', bold=True, size=12)
-            section_font = Font(bold=True, size=14, color='366092')
+            section_font = Font(bold=True, size=14, color='00B050')
             bold_font = Font(bold=True, size=11)
             normal_font = Font(size=10)
             center_align = Alignment(horizontal='center', vertical='center')
@@ -5689,7 +5748,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 header_table.setStyle(TableStyle([
                     ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
                     ('FONTSIZE', (0, 0), (-1, -1), 16),
-                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.212, 0.376, 0.573)),  # Blue like image
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.green),  # Blue like image
                     ('TEXTCOLOR', (0, 0), (-1, -1), colors.white),
                     ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
@@ -6472,7 +6531,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=20,
             spaceAfter=20,
             alignment=TA_CENTER,
-            textColor=colors.Color(0.212, 0.376, 0.573),
+            textColor=colors.black,
             fontName='Helvetica-Bold'
         )
         
@@ -6482,7 +6541,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=16,
             spaceAfter=15,
             alignment=TA_CENTER,
-            textColor=colors.Color(0.1, 0.3, 0.7),
+            textColor=colors.black,
             fontName='Helvetica-Bold'
         )
 
@@ -6498,14 +6557,37 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         # Title
         company_name = data['metadata']['company']['name']
-        title = Paragraph(f"Tax Deduction Report by Location",title_style)
-        elements.append(title)
-        subtitle = Paragraph(str(data['company']), subtitle_style)
-        elements.append(subtitle)
-        info = Paragraph(str(data['payroll_name']), subtitle_style)
-        elements.append(info)
-        elements.append(Spacer(1, 15))
+        company = Company.objects.get(name=company_name)
+        if company.logo and os.path.exists(company.logo.path):
+            logo = Image(company.logo.path, width=150, height=150)
+            logo.hAlign = 'LEFT'
+        else:
+            logo = Spacer(1, 60)
         
+        title = Paragraph(f"{company_name.upper()}", title_style)
+        sub_heading = Paragraph("Tax Deduction Report by Location", subtitle_style)
+        info = Paragraph(str(data['payroll_name']), subtitle_style)
+
+        header_table = Table(
+            [[logo, title, '']],
+            colWidths=[90, doc.width - 180, 90] 
+        )
+
+        header_table.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 0),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+        ]))
+
+        elements.append(header_table)
+        elements.append(Spacer(1, 5))
+        elements.append(sub_heading)
+        elements.append(info)
+        elements.append(Spacer(1, 10))
+
         # Report metadata
         metadata_text = f"""
         <b>Generated:</b> {data['metadata']['generated_at']}<br/>
@@ -6535,7 +6617,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         company_summary_table = Table(company_summary_data, colWidths=[available_width * 0.7, available_width * 0.3])
         company_summary_table.setStyle(TableStyle([
             # Header
-            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.green),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 14),
@@ -6595,7 +6677,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         location_summary_table = Table(location_summary_data, colWidths=location_col_widths, repeatRows=1)
         location_summary_table.setStyle(TableStyle([
             # Header row
-            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.green),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 10),
@@ -6678,7 +6760,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             emp_table = Table(emp_data, colWidths=emp_col_widths, repeatRows=1)
             emp_table.setStyle(TableStyle([
                 # Header
-                ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.3, 0.5, 0.8)),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, 0), (-1, 0), 9),
@@ -6769,7 +6851,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             worksheet = writer.sheets['Location Summary']
             
             # Header styling
-            header_fill = PatternFill(start_color='1F4E79', end_color='1F4E79', fill_type='solid')
+            header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
             header_font = Font(color='FFFFFF', bold=True, size=12)
             center_align = Alignment(horizontal='center', vertical='center', wrap_text=True)
             thin_border = Border(
@@ -6804,7 +6886,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Company totals section
                 worksheet[f'A{start_row}'] = 'COMPANY TOTALS'
-                worksheet[f'A{start_row}'].font = Font(bold=True, size=14, color='1F4E79')
+                worksheet[f'A{start_row}'].font = Font(bold=True, size=14, color='000000')
                 worksheet[f'A{start_row}'].fill = PatternFill(start_color='E8F1FF', end_color='E8F1FF', fill_type='solid')
                 start_row += 2
                 
@@ -6928,7 +7010,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Enhanced styling for breakdown sheet
                 for cell in breakdown_ws[1]:
-                    cell.fill = PatternFill(start_color='1F4E79', end_color='1F4E79', fill_type='solid')
+                    cell.fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
                     cell.font = Font(color='FFFFFF', bold=True, size=11)
                     cell.alignment = center_align
                     cell.border = thin_border
@@ -7000,7 +7082,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=18,
             spaceAfter=15,
             alignment=TA_CENTER,
-            textColor=colors.Color(0.12, 0.31, 0.59),
+            textColor=colors.black,
             fontName='Helvetica-Bold'
         )
         
@@ -7010,7 +7092,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=14,
             spaceAfter=10,
             alignment=TA_CENTER,
-            textColor=colors.Color(0.2, 0.4, 0.6),
+            textColor=colors.black,
             fontName='Helvetica-Bold'
         )
 
@@ -7026,19 +7108,37 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
         
         # Extract company name from data
-        company_name = "Company"
-        if data and len(data) > 0:
-            company_name = data[0].get('Location Address', '').split(',')[-1].strip() or "Company"
-        
-        # Title
-        title = Paragraph(f"Location-wise Payroll Report - {company_name}", title_style)
-        elements.append(title)
-        subtitle = Paragraph(str(totals_data['company']), subtitle_style)
-        elements.append(subtitle)
+        company_name = totals_data['company']
+        company = Company.objects.get(name=company_name)
+        if company.logo and os.path.exists(company.logo.path):
+            logo = Image(company.logo.path, width=150, height=150)
+            logo.hAlign = 'LEFT'
+        else:
+            logo = Spacer(1, 60)
+
+        title = Paragraph(f"{company_name.upper()}", title_style)
+        sub_heading = Paragraph("Location-wise Payroll Report", subtitle_style)
         info = Paragraph(str(totals_data['payroll_name']), subtitle_style)
-        elements.append(info)
-        elements.append(Spacer(1, 15))
+
+        header_table = Table(
+            [[logo, title, '']],
+            colWidths=[90, doc.width - 180, 90] 
+        )
+
+        header_table.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 0),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+        ]))
         
+        elements.append(header_table)
+        elements.append(Spacer(1, 5))
+        elements.append(sub_heading)
+        elements.append(info)
+        elements.append(Spacer(1, 10))
         # Calculate available width
         available_width = page_size[0] - 20
         
@@ -7089,7 +7189,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             summary_table = Table(summary_data, colWidths=summary_col_widths)
             summary_table.setStyle(TableStyle([
                 # Header row
-                ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.12, 0.31, 0.59)),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, 0), (-1, 0), 10),
@@ -7181,7 +7281,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             detail_table = Table(table_data, colWidths=col_widths, repeatRows=1)
             detail_table.setStyle(TableStyle([
                 # Header styling
-                ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.12, 0.31, 0.59)),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, 0), (-1, 0), 9),
@@ -7393,10 +7493,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             worksheet = writer.sheets['Comprehensive Report']
             
             # Define styles
-            header_fill = PatternFill(start_color='366092', end_color='366092', fill_type='solid')
+            header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
             section_fill = PatternFill(start_color='D9E2F3', end_color='D9E2F3', fill_type='solid')
             header_font = Font(color='FFFFFF', bold=True, size=12)
-            section_font = Font(bold=True, size=14, color='366092')
+            section_font = Font(bold=True, size=14, color='00B050')
             bold_font = Font(bold=True, size=11)
             normal_font = Font(size=10)
             center_align = Alignment(horizontal='center', vertical='center')
@@ -7547,7 +7647,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=18,
             spaceAfter=15,
             alignment=TA_CENTER,
-            textColor=colors.Color(0.212, 0.376, 0.573),
+            textColor=colors.black,
             fontName='Helvetica-Bold'
         )
 
@@ -7561,15 +7661,36 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontName='Helvetica'
         )
 
-        
-        # Title
-        title = Paragraph("Comprehensive Payroll Report", title_style)
-        elements.append(title)
-        subtitle = Paragraph(str(comprehensive_data['company']), subtitle_style)
-        elements.append(subtitle)
+        company = Company.objects.get(name=comprehensive_data['company'])
+        if company.logo and os.path.exists(company.logo.path):
+            logo = Image(company.logo.path, width=150, height=150)
+            logo.hAlign = 'LEFT'
+        else:
+            logo = Spacer(1, 60)
+
+        title = Paragraph(f"{comprehensive_data['company'].upper()}", title_style)
+        sub_heading = Paragraph("Comprehensive Payroll Report", subtitle_style)
         info = Paragraph(str(comprehensive_data['payroll_name']), subtitle_style)
+
+        header_table = Table(
+            [[logo, title, '']],
+            colWidths=[90, doc.width - 180, 90] 
+        )
+
+        header_table.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 0),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+        ]))
+
+        elements.append(header_table)
+        elements.append(Spacer(1, 5))
+        elements.append(sub_heading)
         elements.append(info)
-        elements.append(Spacer(1, 15))
+        elements.append(Spacer(1, 10))
         
         # Get data
         summary_totals = comprehensive_data['summary_totals']
@@ -7601,7 +7722,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         summary_table = Table(summary_data, colWidths=[available_width * 0.5, available_width * 0.5])
         summary_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.green),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 12),
@@ -7647,13 +7768,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         location_table = Table(location_data, colWidths=location_col_widths, repeatRows=2)
         location_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.green),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 12),
             ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
             ('SPAN', (0, 0), (-1, 0)),
-            ('BACKGROUND', (0, 1), (-1, 1), colors.Color(0.3, 0.5, 0.8)),
+            ('BACKGROUND', (0, 1), (-1, 1), colors.green),
             ('TEXTCOLOR', (0, 1), (-1, 1), colors.white),
             ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 1), (-1, 1), 10),
@@ -7733,13 +7854,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         employee_table = Table(employee_data, colWidths=employee_col_widths, repeatRows=2)
         employee_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.212, 0.376, 0.573)),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.green),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 12),
             ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
             ('SPAN', (0, 0), (-1, 0)),
-            ('BACKGROUND', (0, 1), (-1, 1), colors.Color(0.3, 0.5, 0.8)),
+            ('BACKGROUND', (0, 1), (-1, 1), colors.green),
             ('TEXTCOLOR', (0, 1), (-1, 1), colors.white),
             ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 1), (-1, 1), 9),
