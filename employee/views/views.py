@@ -1927,11 +1927,12 @@ class EmployeeEmergencyContactInformationViewSet(AuditLogMixin, viewsets.ViewSet
     
 
     @action(detail=True, methods=['get'])
-    def fetch_all(self, request,pk=None):
+    def fetch_all(self, request):
         """Fetch all emergency contact information for a employee"""
 
+        employee_id = request.query_params.get('employee_id')
         try:
-            employee = EmployeeBasicInformation.objects.get(employee_id=pk)
+            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
         except EmployeeBasicInformation.DoesNotExist:
             return Response({'error': 'Employee not found'}, status=status.HTTP_404_NOT_FOUND)
         
@@ -1939,7 +1940,7 @@ class EmployeeEmergencyContactInformationViewSet(AuditLogMixin, viewsets.ViewSet
         if queryset:
             serializer = EmployeeEmergencyContactInformationSerializer(queryset, many=True)
         else:
-            return Response({'error':f"No emergency contact information available for the employee {employee.employee_id} - {employee.employee_full_name()}"}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'error':f"No emergency contact information available for the employee {employee.employee_id} - {employee.employee_full_name()}"}, status=status.HTTP_200_OK)
 
         # Log the read action
         self.log_action(
@@ -1951,11 +1952,13 @@ class EmployeeEmergencyContactInformationViewSet(AuditLogMixin, viewsets.ViewSet
         
         return Response(serializer.data)
     
-    @action(detail=True, methods=['post'])
-    def create_emergency_contact(self, request, pk=None):
+    @action(detail=False, methods=['post'])
+    def create_emergency_contact(self, request):
         """Create emergency contact information for an employee"""
+
+        employee_id = request.data.get('employee_id')
         try:
-            employee = EmployeeBasicInformation.objects.get(employee_id=pk)
+            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
         except EmployeeBasicInformation.DoesNotExist:
             return Response({'error': 'Employee not found'}, status=status.HTTP_404_NOT_FOUND)
         

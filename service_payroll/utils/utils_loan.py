@@ -377,11 +377,12 @@ class LoanEligibilityChecker:
             })
 
         # 2. Loan amount check
-        if requested_amount > loan_type.max_loan_amount:
+        max_allowed_amount = loan_type.get_max_loan_amount_for_employee(employee)
+        if requested_amount > max_allowed_amount:
             eligibility_checks.append({
                 'check': 'Loan Amount',
                 'passed': False,
-                'message': f'Requested amount exceeds maximum of {loan_type.max_loan_amount}'
+                'message': f'Requested amount exceeds maximum of {max_allowed_amount} for this employee'
             })
         else:
             eligibility_checks.append({
@@ -464,14 +465,14 @@ class LoanEligibilityChecker:
         return {
             'eligible': all_passed,
             'checks': eligibility_checks,
-            'recommended_amount': min(requested_amount, loan_type.max_loan_amount),
+            'recommended_amount': min(requested_amount, max_allowed_amount),
             'estimated_installment': new_installment,
             'total_monthly_obligations': total_obligations,
             'details': {
                 'employee_id': employee_id,
                 'loan_type': loan_type.loan_name,
                 'requested_amount': requested_amount,
-                'max_loan_amount': loan_type.max_loan_amount,
+                'max_loan_amount': max_allowed_amount,
                 'active_loans_count': active_loans,
                 'employment_days': employment_days
             }
