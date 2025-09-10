@@ -3084,7 +3084,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
             # Styles
             header_font = Font(bold=True)
-            header_fill = PatternFill(start_color='#00B050', end_color='#00B050', fill_type='solid')
+            header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
             total_fill = PatternFill(start_color='FFE6CC', end_color='FFE6CC', fill_type='solid')
             center_align = Alignment(horizontal='center', vertical='center', wrap_text=True)
             thin_border = Border(
@@ -3265,7 +3265,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 df.to_excel(writer, sheet_name='Summary', index=False)
                 worksheet = writer.sheets['Summary']
                 
-                header_fill = PatternFill(start_color='#00B050', end_color='#00B050', fill_type='solid')
+                header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
                 header_font = Font(color='FFFFFF', bold=True)
                 
                 for cell in worksheet[1]:
@@ -3648,7 +3648,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 workbook = writer.book
                 worksheet = writer.sheets['Payroll Data']
                 
-                header_fill = PatternFill(start_color='#00B050', end_color='#00B050', fill_type='solid')
+                header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
                 header_font = Font(color='FFFFFF', bold=True)
                 
                 for cell in worksheet[1]:
@@ -5057,12 +5057,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             from openpyxl.utils import get_column_letter
             
             # Define consistent styling
-            header_fill = PatternFill(start_color='#00B050', end_color='#00B050', fill_type='solid')
+            header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
             section_fill = PatternFill(start_color='D9E2F3', end_color='D9E2F3', fill_type='solid')
             new_employee_fill = PatternFill(start_color='E8F5E8', end_color='E8F5E8', fill_type='solid')
             departed_employee_fill = PatternFill(start_color='FFE8E8', end_color='FFE8E8', fill_type='solid')
             header_font = Font(color='FFFFFF', bold=True, size=12)
-            section_font = Font(bold=True, size=14, color='#00B050')
+            section_font = Font(bold=True, size=14, color='00B050')
             bold_font = Font(bold=True, size=11)
             normal_font = Font(size=10)
             center_align = Alignment(horizontal='center', vertical='center')
@@ -7452,10 +7452,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             worksheet = writer.sheets['Comprehensive Report']
             
             # Define styles
-            header_fill = PatternFill(start_color='#00B050', end_color='#00B050', fill_type='solid')
+            header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
             section_fill = PatternFill(start_color='D9E2F3', end_color='D9E2F3', fill_type='solid')
             header_font = Font(color='FFFFFF', bold=True, size=12)
-            section_font = Font(bold=True, size=14, color='#00B050')
+            section_font = Font(bold=True, size=14, color='00B050')
             bold_font = Font(bold=True, size=11)
             normal_font = Font(size=10)
             center_align = Alignment(horizontal='center', vertical='center')
