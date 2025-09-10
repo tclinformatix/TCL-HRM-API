@@ -6557,14 +6557,37 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         # Title
         company_name = data['metadata']['company']['name']
-        title = Paragraph(f"Tax Deduction Report by Location",title_style)
-        elements.append(title)
-        subtitle = Paragraph(str(data['company']), subtitle_style)
-        elements.append(subtitle)
-        info = Paragraph(str(data['payroll_name']), subtitle_style)
-        elements.append(info)
-        elements.append(Spacer(1, 15))
+        company = Company.objects.get(name=company_name)
+        if company.logo and os.path.exists(company.logo.path):
+            logo = Image(company.logo.path, width=80, height=80)
+            logo.hAlign = 'LEFT'
+        else:
+            logo = Spacer(1, 60)
         
+        title = Paragraph(f"{company_name.upper()}", title_style)
+        sub_heading = Paragraph("Tax Deduction Report by Location", subtitle_style)
+        info = Paragraph(str(data['payroll_name']), subtitle_style)
+
+        header_table = Table(
+            [[logo, title, '']],
+            colWidths=[90, doc.width - 180, 90] 
+        )
+
+        header_table.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 0),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+        ]))
+
+        elements.append(header_table)
+        elements.append(Spacer(1, 5))
+        elements.append(sub_heading)
+        elements.append(info)
+        elements.append(Spacer(1, 10))
+
         # Report metadata
         metadata_text = f"""
         <b>Generated:</b> {data['metadata']['generated_at']}<br/>
@@ -7088,16 +7111,37 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         company_name = "Company"
         if data and len(data) > 0:
             company_name = data[0].get('Location Address', '').split(',')[-1].strip() or "Company"
-        
-        # Title
-        title = Paragraph(f"Location-wise Payroll Report - {company_name}", title_style)
-        elements.append(title)
-        subtitle = Paragraph(str(totals_data['company']), subtitle_style)
-        elements.append(subtitle)
+
+        company = Company.objects.get(name=company_name)
+        if company.logo and os.path.exists(company.logo.path):
+            logo = Image(company.logo.path, width=80, height=80)
+            logo.hAlign = 'LEFT'
+        else:
+            logo = Spacer(1, 60)
+
+        title = Paragraph(f"{company_name.upper()}", title_style)
+        sub_heading = Paragraph("Location-wise Payroll Report", subtitle_style)
         info = Paragraph(str(totals_data['payroll_name']), subtitle_style)
-        elements.append(info)
-        elements.append(Spacer(1, 15))
+
+        header_table = Table(
+            [[logo, title, '']],
+            colWidths=[90, doc.width - 180, 90] 
+        )
+
+        header_table.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 0),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+        ]))
         
+        elements.append(header_table)
+        elements.append(Spacer(1, 5))
+        elements.append(sub_heading)
+        elements.append(info)
+        elements.append(Spacer(1, 10))
         # Calculate available width
         available_width = page_size[0] - 20
         
@@ -7620,15 +7664,36 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontName='Helvetica'
         )
 
-        
-        # Title
-        title = Paragraph("Comprehensive Payroll Report", title_style)
-        elements.append(title)
-        subtitle = Paragraph(str(comprehensive_data['company']), subtitle_style)
-        elements.append(subtitle)
+        company = Company.objects.get(name=comprehensive_data['company'])
+        if company.logo and os.path.exists(company.logo.path):
+            logo = Image(company.logo.path, width=80, height=80)
+            logo.hAlign = 'LEFT'
+        else:
+            logo = Spacer(1, 60)
+
+        title = Paragraph(f"{comprehensive_data['company'].upper()}", title_style)
+        sub_heading = Paragraph("Comprehensive Payroll Report", subtitle_style)
         info = Paragraph(str(comprehensive_data['payroll_name']), subtitle_style)
+
+        header_table = Table(
+            [[logo, title, '']],
+            colWidths=[90, doc.width - 180, 90] 
+        )
+
+        header_table.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 0),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+        ]))
+
+        elements.append(header_table)
+        elements.append(Spacer(1, 5))
+        elements.append(sub_heading)
         elements.append(info)
-        elements.append(Spacer(1, 15))
+        elements.append(Spacer(1, 10))
         
         # Get data
         summary_totals = comprehensive_data['summary_totals']
