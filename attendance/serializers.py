@@ -325,6 +325,8 @@ class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
     approval_status = serializers.SerializerMethodField(read_only=True)
     check_in_time = serializers.SerializerMethodField(read_only=True)
     check_out_time = serializers.SerializerMethodField(read_only=True)
+    requested_leave_type = serializers.SerializerMethodField(read_only=True)
+    attendance_record = serializers.SerializerMethodField(read_only=True)
     
     class Meta:
         model = AttendanceRegularizationRequest
@@ -395,6 +397,27 @@ class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
             return "Reviewed"
         return "Pending"
     
+    def get_attendance_record(self, obj):
+        """
+        Return attendance record details needed by frontend.
+        """
+        return {
+            'id': obj.attendance_record.id,
+            'status': obj.attendance_record.status,
+            'check_in_time': obj.attendance_record.check_in_time.isoformat() if obj.attendance_record.check_in_time else None,
+            'check_out_time': obj.attendance_record.check_out_time.isoformat() if obj.attendance_record.check_out_time else None
+        }
+    def get_requested_leave_type(self, obj):
+        """
+        Return complete leave policy information if requested_leave_type exists.
+        """
+        if obj.requested_leave_type:
+            return {
+                'id': obj.requested_leave_type.id,
+                'leave_type': obj.requested_leave_type.leave_type,
+                'leave_days_per_year': getattr(obj.requested_leave_type, 'leave_days_per_year', 0)
+            }
+        return None
     def validate(self, data):
         """
         Validate the regularization request data.

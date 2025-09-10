@@ -268,18 +268,18 @@ class AttendanceRegularizationRequest(models.Model):
     ]
     attendance_record=models.OneToOneField(AttendanceRecord,on_delete=models.CASCADE,related_name='attendance_regularization_request')
     # new field
-    requested_status=models.CharField(max_length=50,choices=ATTENDANCE_STATUS,default='absent',null=True,blank=True)
+    requested_status=models.CharField(max_length=50,choices=ATTENDANCE_STATUS,default='',null=True,blank=True)
     employee=models.ForeignKey('employee.EmployeeBasicInformation',on_delete=models.CASCADE)
     date=models.DateField(auto_now=False,auto_now_add=False)
-    requested_check_in_time=models.DateTimeField(auto_now=False,auto_now_add=False)
-    requested_check_out_time=models.DateTimeField(auto_now=False,auto_now_add=False)
+    requested_check_in_time=models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)
+    requested_check_out_time=models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)
     status=models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
     requested_leave_type=models.ForeignKey('service_leave_management.CompanyLeavePolicy',null=True,blank=True,on_delete=models.CASCADE, related_name='attendance_regularization_requests')
 
     # HR Approvaal
     approved_check_in_time=models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)
     approved_check_out_time=models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)
-    approved_requested_status=models.CharField(max_length=50,choices=ATTENDANCE_STATUS,default='absent',null=True,blank=True)
+    approved_requested_status=models.CharField(max_length=50,choices=ATTENDANCE_STATUS,default='',null=True,blank=True)
 
     reason=models.TextField()
     reviewed_by = models.ForeignKey(User,on_delete=models.DO_NOTHING,related_name='attendance_regularization_request',null=True,blank=True)

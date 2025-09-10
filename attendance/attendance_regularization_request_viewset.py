@@ -235,6 +235,13 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                             leave_balance=leave_policy.leave_days_per_year
                         )
                 
+                if requested_status=='on leave':
+                    requested_check_in=None
+                    requested_check_out=None
+                    requested_check_in_str=None
+                    requested_check_out_str=None
+
+                
                 # Get and validate attendance record
                 try:
                     attendance_record = AttendanceRecord.objects.get(
@@ -505,6 +512,11 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                             total_used_days=0,
                             leave_balance=leave_policy.leave_days_per_year
                         )
+                if requested_status == 'on leave':
+                    regularization_request.requested_check_in_time = None
+                    regularization_request.requested_check_out_time = None
+                    updated_fields['requested_check_in_time'] = None
+                    updated_fields['requested_check_out_time'] = None
                 
                 # Update requested_check_in_time if provided
                 if requested_check_in_str is not None:
@@ -978,6 +990,9 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                             
                             print(f"Created new balance record and deducted 1 day from {regularization_request.employee.employee_id}'s {leave_policy.leave_type} balance")
                     
+                    if final_approved_status == 'on leave':
+                        final_approved_check_in = None
+                        final_approved_check_out = None
                     # Add regularization note
                     existing_notes = attendance_record.notes or ''
                     regularization_note = f"Regularized on {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}"
