@@ -5671,10 +5671,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             img_buffer = io.BytesIO(response.content)
                             
                             # Use the buffer for ReportLab Image
-                            logo = Image(img_buffer, width=2*inch, height=1*inch)
+                            logo = Image(img_buffer, width=2*inch, height=2*inch)
                         else:
                             # Local file path
-                            logo = Image(logo_path, width=2*inch, height=1*inch)
+                            logo = Image(logo_path, width=2*inch, height=2*inch)
                             
                         logo.hAlign = 'CENTER'
                         elements.append(logo)
