@@ -3019,11 +3019,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             print(filename_base)
             
             if export_format == 'excel':
-                return self._export_tax_report_excel(data, filename_base)
+                return self._export_tax_report_excel(data, filename_base[:50])
             # elif export_format == 'csv':
             #     return self._export_comparison_csv(data, filename_base)  # Keep existing CSV logic
             elif export_format == 'pdf':
-                return self._export_tax_report_pdf(data, filename_base)
+                return self._export_tax_report_pdf(data, filename_base[:50])
                 
         except Exception as e:
             return Response(
@@ -6886,7 +6886,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Company totals section
                 worksheet[f'A{start_row}'] = 'COMPANY TOTALS'
-                worksheet[f'A{start_row}'].font = Font(bold=True, size=14, color='00B050')
+                worksheet[f'A{start_row}'].font = Font(bold=True, size=14, color='000000')
                 worksheet[f'A{start_row}'].fill = PatternFill(start_color='E8F1FF', end_color='E8F1FF', fill_type='solid')
                 start_row += 2
                 
