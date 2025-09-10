@@ -3545,6 +3545,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             if not location:
                 employee_queryset = employee_queryset.filter(employee_working_location__in=locations)
 
+            if status_filter:
+                    employees_with_status = AttendanceRecord.objects.filter(
+                        date=target_date,
+                        status=status_filter,
+                        employee__in=employee_queryset
+                    ).values_list('employee', flat=True)
+                    
+                    employee_queryset = employee_queryset.filter(pk__in=employees_with_status)
             # Order by employee_id
             employee_queryset = employee_queryset.order_by('employee_id')
             
@@ -4054,10 +4062,23 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Apply filters
             if location:
                 employee_queryset = employee_queryset.filter(employee_working_location=location)
+            if department:
+                employee_queryset = employee_queryset.filter(employee_department=department)
 
             companies, locations = PrivateUserData._get_user_company_and_location(request)
             if not location:
                 employee_queryset = employee_queryset.filter(employee_working_location__in=locations)
+
+            if status_filter:
+                    employees_with_status = AttendanceRecord.objects.filter(
+                        date=target_date,
+                        status=status_filter,
+                        employee__in=employee_queryset
+                    ).values_list('employee', flat=True)
+                    
+                    employee_queryset = employee_queryset.filter(pk__in=employees_with_status)
+
+            
 
             # Order by employee_id
             employee_queryset = employee_queryset.order_by('employee_id')
@@ -7392,7 +7413,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             total_days = (end_date - start_date).days + 1
             info_data = [
                 ['Period',   ':', f"{start_date.strftime('%Y-%m-%d')} to {end_date.strftime('%Y-%m-%d')}", '', '', ''],
-                ['Location',  ':', location.name if location else 'All Locations', 'Total Days', ':', str(total_days)],
+                ['Total Days', ':', str(total_days)],
+                ['Location',  ':', location.name if location else 'All Locations'],
                 ['Department',':', department.name if department else 'All Departments', '', '', '']
             ]
             
