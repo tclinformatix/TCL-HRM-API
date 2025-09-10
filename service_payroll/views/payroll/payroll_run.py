@@ -6851,7 +6851,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             worksheet = writer.sheets['Location Summary']
             
             # Header styling
-            header_fill = PatternFill(start_color='1F4E79', end_color='1F4E79', fill_type='solid')
+            header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
             header_font = Font(color='FFFFFF', bold=True, size=12)
             center_align = Alignment(horizontal='center', vertical='center', wrap_text=True)
             thin_border = Border(
@@ -6886,7 +6886,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Company totals section
                 worksheet[f'A{start_row}'] = 'COMPANY TOTALS'
-                worksheet[f'A{start_row}'].font = Font(bold=True, size=14, color='1F4E79')
+                worksheet[f'A{start_row}'].font = Font(bold=True, size=14, color='00B050')
                 worksheet[f'A{start_row}'].fill = PatternFill(start_color='E8F1FF', end_color='E8F1FF', fill_type='solid')
                 start_row += 2
                 
@@ -7010,7 +7010,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Enhanced styling for breakdown sheet
                 for cell in breakdown_ws[1]:
-                    cell.fill = PatternFill(start_color='1F4E79', end_color='1F4E79', fill_type='solid')
+                    cell.fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
                     cell.font = Font(color='FFFFFF', bold=True, size=11)
                     cell.alignment = center_align
                     cell.border = thin_border
