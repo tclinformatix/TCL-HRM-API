@@ -7189,7 +7189,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             summary_table = Table(summary_data, colWidths=summary_col_widths)
             summary_table.setStyle(TableStyle([
                 # Header row
-                ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.12, 0.31, 0.59)),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, 0), (-1, 0), 10),
@@ -7281,7 +7281,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             detail_table = Table(table_data, colWidths=col_widths, repeatRows=1)
             detail_table.setStyle(TableStyle([
                 # Header styling
-                ('BACKGROUND', (0, 0), (-1, 0), colors.Color(0.12, 0.31, 0.59)),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, 0), (-1, 0), 9),
