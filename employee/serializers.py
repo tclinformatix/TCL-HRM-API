@@ -1453,25 +1453,12 @@ class InvestmentSignatoryApprovalSerializer(serializers.ModelSerializer):
         return data
     
 class EmployeeEmergencyContactInformationSerializer(serializers.ModelSerializer):
-
-    employee_name = serializers.SerializerMethodField()
-    employee_id = serializers.SerializerMethodField()
     
     class Meta:
         model = EmployeeEmergencyContactInformation
         fields = [
-            'id','employee_id','employee_name','employee_emergency_contact_name',
+            'id','employee_id','employee_emergency_contact_name',
             'employee_emergency_contact_relationship','employee_emergency_contact_no',
             'employee_emergency_contact_address'
         ]
-
-    def get_employee_id(self, obj):
-        if obj.employee_id:
-            return obj.employee_id.employee_id
-        return None
-
-    def get_employee_name(self, obj):
-        if obj.employee_id:
-            return obj.employee_id.employee_full_name()
-        return None
     
