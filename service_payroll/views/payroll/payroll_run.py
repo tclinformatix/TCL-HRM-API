@@ -7496,7 +7496,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
             section_fill = PatternFill(start_color='D9E2F3', end_color='D9E2F3', fill_type='solid')
             header_font = Font(color='FFFFFF', bold=True, size=12)
-            section_font = Font(bold=True, size=14, color='00B050')
+            section_font = Font(bold=True, size=14, color='000000')
             bold_font = Font(bold=True, size=11)
             normal_font = Font(size=10)
             center_align = Alignment(horizontal='center', vertical='center')
@@ -7550,6 +7550,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 for col in range(1, 8):
                     cell = worksheet[f'{get_column_letter(col)}{current_row}']
                     cell.font = normal_font
+                    cell.fill = PatternFill(fill_type=None)
                     cell.alignment = right_align
                     if col > 2:  # Numeric columns
                         cell.number_format = '#,##0'
