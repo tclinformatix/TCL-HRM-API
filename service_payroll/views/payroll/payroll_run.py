@@ -3760,7 +3760,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=12,  # Smaller section headers
             spaceAfter=8,
             alignment=TA_CENTER,
-            textColor=colors.Color(0.1, 0.3, 0.7),
+            textColor=colors.black,
             fontName='Helvetica-Bold'
         )
 
@@ -4705,7 +4705,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=18,
             spaceAfter=15,
             alignment=TA_CENTER,
-            textColor=colors.green,
+            textColor=colors.black,
             fontName='Helvetica-Bold'
         )
         
@@ -4715,7 +4715,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=14,
             spaceAfter=10,
             alignment=TA_CENTER,
-            textColor=colors.Color(0.1, 0.3, 0.7),
+            textColor=colors.black,
             fontName='Helvetica-Bold'
         )
 
@@ -6531,7 +6531,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=20,
             spaceAfter=20,
             alignment=TA_CENTER,
-            textColor=colors.green,
+            textColor=colors.black,
             fontName='Helvetica-Bold'
         )
         
@@ -6541,7 +6541,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=16,
             spaceAfter=15,
             alignment=TA_CENTER,
-            textColor=colors.Color(0.1, 0.3, 0.7),
+            textColor=colors.black,
             fontName='Helvetica-Bold'
         )
 
@@ -7082,7 +7082,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=18,
             spaceAfter=15,
             alignment=TA_CENTER,
-            textColor=colors.Color(0.12, 0.31, 0.59),
+            textColor=colors.black,
             fontName='Helvetica-Bold'
         )
         
@@ -7092,7 +7092,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=14,
             spaceAfter=10,
             alignment=TA_CENTER,
-            textColor=colors.Color(0.2, 0.4, 0.6),
+            textColor=colors.black,
             fontName='Helvetica-Bold'
         )
 
@@ -7650,7 +7650,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontSize=18,
             spaceAfter=15,
             alignment=TA_CENTER,
-            textColor=colors.green,
+            textColor=colors.black,
             fontName='Helvetica-Bold'
         )
 
