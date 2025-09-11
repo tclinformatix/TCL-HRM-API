@@ -827,9 +827,9 @@ class InvestmentSignatoryLayer(models.Model):
     class Meta:
         verbose_name = "Investment Signatory Layer"
         verbose_name_plural = "Investment Signatory Layers"
-        # constraints = [
-        #     models.UniqueConstraint(fields=['company', 'signatory_layer'], name='unique_company_signatory_layer')
-        # ]
+        constraints = [
+            models.UniqueConstraint(fields=['company', 'signatory_layer'], name='unique_company_signatory_layer')
+        ]
         
     def get_all_signatory_people(self):
         employees = self.signatory_employee.all()
