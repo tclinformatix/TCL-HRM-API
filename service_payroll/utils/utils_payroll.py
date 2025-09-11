@@ -1333,7 +1333,7 @@ class PayrollUtils:
                 bonus_date__range=[fiscal_start_year,fiscal_end_year],
                 status='APPROVED',
                 bonus_type__is_taxable = True
-            ).exclude(bonues_type__bonus_name__icontains='eid').select_related('bonus_type')
+            ).exclude(bonus_type__bonus_name__icontains='eid').select_related('bonus_type')
                 
             for bonus in regular_bonus_records:
                 if bonus.get_bonus_amount() > Decimal('0.00'):
