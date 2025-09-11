@@ -741,7 +741,7 @@ class BonusType(models.Model):
     def amount_display(self):
 
         if self.calculation_type == 'PERCENTAGE' and self.percentage:
-            return f"{self.percentage}%"
+            return f"{self.percentage}"
         elif self.calculation_type == 'FIXED' and self.default_amount:
             return f"{self.default_amount:,.2f}"
         elif self.calculation_type == 'PERFORMANCE' and self.default_amount:

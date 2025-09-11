@@ -527,7 +527,6 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             self.log_action(
                 request=request,
                 action='CREATE',
-                operation='DOWNLOAD',
                 model_name='BonusRecord',
                 record_id=company_pk
             )

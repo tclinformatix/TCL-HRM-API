@@ -1636,21 +1636,21 @@ class BonusTypeSerializer(serializers.ModelSerializer):
             )
         return value.strip()
 
-    def to_representation(self, instance):
-        """
-        Customize the representation of the data
-        """
-        data = super().to_representation(instance)
+    # def to_representation(self, instance):
+    #     """
+    #     Customize the representation of the data
+    #     """
+    #     data = super().to_representation(instance)
         
-        # Add helpful information based on calculation type
-        if instance.calculation_type == 'PERCENTAGE' and instance.default_amount:
-            data['default_amount_display'] = f"{instance.default_amount}"
-        elif instance.calculation_type == 'FIXED' and instance.default_amount:
-            data['default_amount_display'] = f"{instance.default_amount:,.2f}"
-        else:
-            data['default_amount_display'] = "Variable"
+    #     # Add helpful information based on calculation type
+    #     if instance.calculation_type == 'PERCENTAGE' and instance.default_amount:
+    #         data['default_amount_display'] = f"{instance.default_amount}"
+    #     elif instance.calculation_type == 'FIXED' and instance.default_amount:
+    #         data['default_amount_display'] = f"{instance.default_amount:,.2f}"
+    #     else:
+    #         data['default_amount_display'] = "Variable"
             
-        return data
+    #     return data
 
 class BonusRecordSerializer(serializers.ModelSerializer):
     """Serializer for BonusRecord model"""
