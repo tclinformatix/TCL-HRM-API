@@ -486,15 +486,6 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             ws.append([f'{company_prefix}001', 'ANNUAL', '5000.00', '2024-12-15', 'Dec-2024', 'Fixed amount bonus'])
             ws.append([f'{company_prefix}002', 'PERF', '', '2024-12-20', 'Dec-2024', 'Percentage-based bonus (calculated from salary)'])
             ws.append([f'{company_prefix}003', 'VARIABLE', '2000.00', '2024-12-25', '', 'Performance bonus with base amount'])
-
-            # 2) Employees sheet
-            ws_emp = wb.create_sheet('Employees')
-            ws_emp.append(['Employee ID', 'First Name', 'Middle Name', 'Last Name'])
-            for emp in all_company_employees:
-                ws_emp.append([
-                    emp['employee_id'], emp['employee_first_name'], 
-                    emp['employee_middle_name'], emp['employee_last_name']
-                ])
             
             # 3) Bonus Types sheet
             ws_bonus = wb.create_sheet('Bonus Types')
@@ -504,12 +495,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     bt['bonus_code'], bt['bonus_name'], bt['calculation_type'],
                     bt['default_amount'], bt['percentage']
                 ])
-            
-            # 4) Pay Periods sheet
-            ws_period = wb.create_sheet('Pay Periods')
-            ws_period.append(['Period Name', 'Start Date', 'End Date'])
-            for pp in all_company_pay_periods:
-                ws_period.append([pp['period_name'], pp['start_date'], pp['end_date']])
+        
             
             # Save in-memory buffer
             output = io.BytesIO()
@@ -649,7 +635,6 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             self.log_action(
                 request=request,
                 action='CREATE',
-                operation='Created Bulk Bonus Records Using Excel File',
                 model_name='BonusRecord',
                 record_id=[str(record.id) for record in created_records]
             )
