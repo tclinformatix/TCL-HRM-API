@@ -1099,8 +1099,8 @@ class PayrollUtils:
 
         line_items.append({
                 'line_item_type': 'EXEMPTION AMOUNT',
-                'description': f"Exemption amount: Min({Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP)}, {exemption_amount}) i.e Min (annual_net_salary/3,{exemption_amount})",
-                'amount': exemption_amount,
+                'description': f"Exemption amount: Min({Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP)}, {exemption_amount}) i.e Min ((annual_net_salary/3) ,{exemption_amount})",
+                'amount': Decimal('0.00'),
                 'created_at':timezone.now()
             })
         exemption_amount = min(Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP),exemption_amount)
@@ -1122,6 +1122,14 @@ class PayrollUtils:
                 'amount': exemption_amount,
                 'created_at':timezone.now()
             })
+        
+        line_items.append({
+                'line_item_type': 'EXEMPTION AMOUNT',
+                'description': 'Annual net salary after exemption amount deducted',
+                'amount': annual_net_salary,
+                'created_at':timezone.now()
+            })
+        
         if annual_net_salary <= 0:
             line_items.append({
                 'line_item_type': 'EXEMPTION AMOUNT MORE',
@@ -1156,7 +1164,7 @@ class PayrollUtils:
         investments = False
         employee_investments = EmployeeInvestments.objects.filter(employee=employee)
         for _ in employee_investments:
-            if int(_.fiscal_year[0]) <= fiscal_start_year and _.declaration_status == 'Approved':
+            if int(_.fiscal_year) <= int(fiscal_start_year) and _.declaration_status == 'Approved':
                 investments = True
                 break
         

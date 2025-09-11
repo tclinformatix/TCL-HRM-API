@@ -1214,23 +1214,7 @@ class EmployeeInvestmentsSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Investment date cannot be in the future.")
         
         return value
-    
-    def validate_fiscal_year(self, value):
-        """Validate fiscal year format"""
-        if not value:
-            raise serializers.ValidationError("Fiscal year is required.")
-        
-        if '-' not in value:
-            raise serializers.ValidationError("Fiscal year must be in format 'YYYY-YYYY'.")
-        
-        # Validate against available fiscal year choices
-        from .models import get_fiscal_year_choices 
-        valid_fiscal_years = [choice[0] for choice in get_fiscal_year_choices()]
-        
-        if value not in valid_fiscal_years:
-            raise serializers.ValidationError("Invalid fiscal year. Please select from available options.")
-        
-        return value
+
     
     
     def validate(self, data):
@@ -1259,7 +1243,7 @@ class EmployeeInvestmentsSerializer(serializers.ModelSerializer):
         if investment_date and fiscal_year:
             try:
                 # Extract start year from fiscal year (assuming format like "2023-24")
-                start_year = int(fiscal_year.split('-')[0])
+                start_year = int(fiscal_year)
                 investment_year = investment_date.year
                 
                 # Investment year should be within the fiscal year range
