@@ -1644,9 +1644,9 @@ class BonusTypeSerializer(serializers.ModelSerializer):
         
         # Add helpful information based on calculation type
         if instance.calculation_type == 'PERCENTAGE' and instance.default_amount:
-            data['default_amount_display'] = f"{instance.default_amount}%"
+            data['default_amount_display'] = f"{instance.default_amount}"
         elif instance.calculation_type == 'FIXED' and instance.default_amount:
-            data['default_amount_display'] = f"${instance.default_amount:,.2f}"
+            data['default_amount_display'] = f"{instance.default_amount:,.2f}"
         else:
             data['default_amount_display'] = "Variable"
             
