@@ -799,7 +799,7 @@ class EmployeeInvestments(models.Model):
     
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='investments')
     
-    fiscal_year = models.CharField(max_length=15, null=False, blank=False,choices=get_fiscal_year_choices(), verbose_name="Fiscal Year")
+    fiscal_year = models.CharField(max_length=15, null=False, blank=False, verbose_name="Fiscal Year")
     investment_type = models.CharField(max_length=50,choices=INVESTMENT_TYPE_CHOICES, null=False, blank=False, verbose_name="Investment Type")
     investment_amount = models.DecimalField(max_digits=10, decimal_places=2, null=False, blank=False, verbose_name="Investment Amount")
     investment_description = models.TextField(null=True, blank=True, verbose_name="Investment Description")
