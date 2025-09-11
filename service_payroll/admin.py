@@ -1438,7 +1438,7 @@ class BonusTypeAdmin(admin.ModelAdmin):
     
     list_display = [
         'bonus_name', 'company', 'bonus_code', 'calculation_type', 
-        'default_amount', 'is_taxable', 'is_active_display', 'bonus_records_count'
+        'default_amount', 'is_taxable', 'is_active_display','percentage'
     ]
     list_filter = [
         'company', 'calculation_type', 'is_taxable', 'is_active', 'created_at'
@@ -1477,17 +1477,6 @@ class BonusTypeAdmin(admin.ModelAdmin):
             )
     is_active_display.short_description = 'Status'
     
-    def bonus_records_count(self, obj):
-        """Display count of bonus records using this type"""
-        count = obj.bonusrecord_set.count()
-        if count > 0:
-            url = reverse('admin:payroll_bonusrecord_changelist')
-            return format_html(
-                '<a href="{}?bonus_type__id__exact={}">{} records</a>',
-                url, obj.id, count
-            )
-        return "0 records"
-    bonus_records_count.short_description = 'Bonus Records'
     
     def activate_bonus_types(self, request, queryset):
         """Bulk action to activate bonus types"""
