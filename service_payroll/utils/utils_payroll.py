@@ -1164,7 +1164,7 @@ class PayrollUtils:
         investments = False
         employee_investments = EmployeeInvestments.objects.filter(employee=employee)
         for _ in employee_investments:
-            if int(_.fiscal_year[0]) <= fiscal_start_year and _.declaration_status == 'Approved':
+            if int(_.fiscal_year) <= fiscal_start_year and _.declaration_status == 'Approved':
                 investments = True
                 break
         

@@ -125,7 +125,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'error': str(e)
             }, status=status.HTTP_400_BAD_REQUEST)
         
-        
+
     @action(detail=False, methods=['get'])
     def fetch_by_employee(self, request):
         """Fetch bonus records by employee"""
@@ -481,7 +481,12 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'Bonus Date (YYYY-MM-DD)', 'Pay Period Name (Optional)', 'Remarks (Optional)'
             ]
             ws.append(headers)
-            
+
+            company_prefix = company_obj.employee_id_prefix or ''
+            ws.append([f'{company_prefix}001', 'ANNUAL', '5000.00', '2024-12-15', 'Dec-2024', 'Fixed amount bonus'])
+            ws.append([f'{company_prefix}002', 'PERF', '', '2024-12-20', 'Dec-2024', 'Percentage-based bonus (calculated from salary)'])
+            ws.append([f'{company_prefix}003', 'VARIABLE', '2000.00', '2024-12-25', '', 'Performance bonus with base amount'])
+
             # 2) Employees sheet
             ws_emp = wb.create_sheet('Employees')
             ws_emp.append(['Employee ID', 'First Name', 'Middle Name', 'Last Name'])
