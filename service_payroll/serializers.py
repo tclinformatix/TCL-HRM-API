@@ -1742,11 +1742,13 @@ class BonusRecordListSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     bonus_type_name = serializers.CharField(source='bonus_type.bonus_name', read_only=True)
     company_name = serializers.CharField(source='bonus_type.company.name', read_only=True)
+    pay_period_name = serializers.SerializerMethodField()
+
     
     class Meta:
         model = BonusRecord
         fields = [
-            'id', 'employee_id', 'employee_name', 'bonus_type_name', 
+            'id', 'employee_id', 'employee_name', 'bonus_type_name', 'pay_period','pay_period_name'
             'company_name', 'bonus_amount', 'bonus_date', 'status', 'created_at'
         ]
     
@@ -1754,6 +1756,9 @@ class BonusRecordListSerializer(serializers.ModelSerializer):
         """Get full employee name"""
         employee = obj.employee
         return employee.employee_full_name()
+    
+    def get_pay_period_name(self,obj):
+        return obj.pay_period.period_name
 
 class BonusRecordApprovalSerializer(serializers.ModelSerializer):
     """Serializer for bonus record approval operations"""
