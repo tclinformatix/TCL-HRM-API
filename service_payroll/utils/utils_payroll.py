@@ -1095,6 +1095,7 @@ class PayrollUtils:
         print()
 
         line_items = []
+        line_items = line_items + allowance_data['line_items'] + overtime_data['line_items'] + bonus_data['line_items']
         exemption_amount = TaxCalculationService.calculate_exemption_amount(company=payroll_run.company,net_salary=annual_net_salary)
 
         line_items.append({
