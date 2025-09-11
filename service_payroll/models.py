@@ -639,12 +639,11 @@ class OvertimeRecord(models.Model):
         return f"{self.employee.employee_id} - {self.overtime_type.overtime_name} - {self.overtime_date}"
 
 class BonusType(models.Model):
-    """Types of bonuses that can be given"""
+
     CALCULATION_TYPE_CHOICES = [
         ('FIXED', 'Fixed Amount'),
         ('PERCENTAGE', 'Percentage of Salary'),
-        ('PERFORMANCE', 'Performance Based'),
-        ('VARIABLE', 'Variable Amount'),
+        ('PERFORMANCE', 'Performance Based')
     ]
     
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='bonus_types')
@@ -652,11 +651,29 @@ class BonusType(models.Model):
     bonus_code = models.CharField(max_length=20)
     
     calculation_type = models.CharField(max_length=20, choices=CALCULATION_TYPE_CHOICES, default='FIXED')
-    default_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)]) # type: ignore
+    
+    default_amount = models.DecimalField(
+        max_digits=15, 
+        decimal_places=2, 
+        null=True, 
+        blank=True,
+        validators=[MinValueValidator(Decimal('0.00'))],
+        help_text="For FIXED: Required amount. For PERFORMANCE: Optional base amount."
+    )
+    
+    # For PERCENTAGE type
+    percentage = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal('0.00')), MaxValueValidator(Decimal('100.00'))],
+        help_text="Percentage of salary (0-100). Only used for PERCENTAGE calculation type."
+    )
     
     is_taxable = models.BooleanField(default=True)
     is_active = models.BooleanField(default=True)
-    is_recurring = models.BooleanField(default=False) #whether this bonus will be given every year.
+    is_recurring = models.BooleanField(default=False, help_text="Whether this bonus will be given every year")
     description = models.TextField(blank=True)
     
     created_at = models.DateTimeField(auto_now_add=True)
@@ -668,8 +685,79 @@ class BonusType(models.Model):
         unique_together = ('company', 'bonus_code')
         ordering = ['bonus_name']
     
+    def clean(self):
+        super().clean()
+        
+        if self.calculation_type == 'FIXED':
+            if self.default_amount is None:
+                raise ValidationError({
+                    'default_amount': 'Default amount is required for FIXED calculation type.'
+                })
+            if self.default_amount <= 0:
+                raise ValidationError({
+                    'default_amount': 'Default amount must be greater than 0 for FIXED calculation type.'
+                })
+            # Clear percentage field for FIXED type
+            if self.percentage is not None:
+                raise ValidationError({
+                    'percentage': 'Percentage should not be set for FIXED calculation type.'
+                })
+                
+        elif self.calculation_type == 'PERCENTAGE':
+            if self.percentage is None:
+                raise ValidationError({
+                    'percentage': 'Percentage is required for PERCENTAGE calculation type.'
+                })
+            if self.percentage <= 0:
+                raise ValidationError({
+                    'percentage': 'Percentage must be greater than 0 for PERCENTAGE calculation type.'
+                })
+            # Clear default_amount field for PERCENTAGE type
+            if self.default_amount is not None:
+                raise ValidationError({
+                    'default_amount': 'Default amount should not be set for PERCENTAGE calculation type.'
+                })
+                    
+        elif self.calculation_type == 'PERFORMANCE':
+            if self.default_amount is not None and self.default_amount < 0:
+                raise ValidationError({
+                    'default_amount': 'Default amount cannot be negative for PERFORMANCE calculation type.'
+                })
+            # Clear percentage field for PERFORMANCE type
+            if self.percentage is not None:
+                raise ValidationError({
+                    'percentage': 'Percentage should not be set for PERFORMANCE calculation type.'
+                })
+
+    def save(self, *args, **kwargs):
+
+        self.full_clean()
+        super().save(*args, **kwargs)
+    
     def __str__(self):
         return f"{self.company.name} - {self.bonus_name}"
+        
+    @property
+    def amount_display(self):
+
+        if self.calculation_type == 'PERCENTAGE' and self.percentage:
+            return f"{self.percentage}"
+        elif self.calculation_type == 'FIXED' and self.default_amount:
+            return f"{self.default_amount:,.2f}"
+        elif self.calculation_type == 'PERFORMANCE' and self.default_amount:
+            return f"{self.default_amount:,.2f}"
+        else:
+            return "Variable"
+            
+    @property
+    def calculation_value(self):
+        """
+        Get the relevant calculation value based on type
+        """
+        if self.calculation_type == 'PERCENTAGE':
+            return self.percentage
+        else:
+            return self.default_amount
 
 class BonusRecord(models.Model):
     """Records of bonuses given to employees"""
@@ -684,7 +772,7 @@ class BonusRecord(models.Model):
     bonus_type = models.ForeignKey(BonusType, on_delete=models.CASCADE)
     pay_period = models.ForeignKey(PayPeriod, on_delete=models.SET_NULL, null=True, blank=True)
     
-    bonus_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    bonus_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)], null=True, blank=True)
     bonus_date = models.DateField()
     
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
@@ -703,15 +791,36 @@ class BonusRecord(models.Model):
         verbose_name_plural = "Bonus Records"
         ordering = ['-bonus_date']
 
-    def get_bonus_amount(self):
-
+    def calculate_bonus_amount(self, employee_salary=None):
+        """Calculate bonus amount based on bonus type"""
         if self.bonus_amount:
-            return Decimal(self.bonus_amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-        else:
-            return Decimal(self.bonus_type.default_amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            return Decimal(self.bonus_amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        
+        if self.bonus_type.calculation_type == 'FIXED':
+            return Decimal(self.bonus_type.default_amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        
+        elif self.bonus_type.calculation_type == 'PERCENTAGE':
+            if employee_salary is None:
+                # Try to get from employee's salary record
+                try:
+                    employee_salary = EmployeeSalaryStructure.objects.filter(employee=self.employee,is_active=True).first().salary_amount
+                except:
+                    raise ValueError("Employee salary required for percentage-based bonus calculation")
+            
+            percentage_amount = (Decimal(employee_salary) * Decimal(self.bonus_type.percentage)) / 100
+            return percentage_amount.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        
+        elif self.bonus_type.calculation_type == 'PERFORMANCE':
+            if self.bonus_type.default_amount:
+                return Decimal(self.bonus_type.default_amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+            return Decimal('0.00')
+
+    def get_bonus_amount(self):
+        """Get the final bonus amount"""
+        return self.calculate_bonus_amount()
     
     def __str__(self):
-        return f"{self.employee.employee_id} - {self.bonus_type.bonus_name} - {self.bonus_amount}"
+        return f"{self.employee.employee_id} - {self.bonus_type.bonus_name} - {self.get_bonus_amount()}"
 
 
 class LoanType(models.Model):

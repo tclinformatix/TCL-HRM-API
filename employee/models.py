@@ -799,7 +799,7 @@ class EmployeeInvestments(models.Model):
     
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='investments')
     
-    fiscal_year = models.CharField(max_length=15, null=False, blank=False,choices=get_fiscal_year_choices(), verbose_name="Fiscal Year")
+    fiscal_year = models.CharField(max_length=15, null=False, blank=False, verbose_name="Fiscal Year")
     investment_type = models.CharField(max_length=50,choices=INVESTMENT_TYPE_CHOICES, null=False, blank=False, verbose_name="Investment Type")
     investment_amount = models.DecimalField(max_digits=10, decimal_places=2, null=False, blank=False, verbose_name="Investment Amount")
     investment_description = models.TextField(null=True, blank=True, verbose_name="Investment Description")
@@ -830,11 +830,11 @@ class InvestmentSignatoryLayer(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['company', 'signatory_layer'], name='unique_company_signatory_layer')
         ]
-
+        
     def get_all_signatory_people(self):
         employees = self.signatory_employee.all()
         if employees.exists():
-            names = ", ".join([e.employee_full_name() for e in employees])
+            names = ", ".join([e.employee_full_name() for e in employees if e is not None])
         else:
             names = "No Signatory"
         return names
@@ -960,7 +960,7 @@ class InvestmentSignatoryApproval(models.Model):
 
     @staticmethod
     def get_current_approval_layer(investment):
-        return InvestmentSignatoryApproval.objects.filter(investment=investment, status='Pending').order_by('signatory_layer__signatory_layer').first()
+        return InvestmentSignatoryApproval.objects.filter(investment=investment, approval_status='Pending').order_by('signatory_layer__signatory_layer').first()
     
     @staticmethod
     def get_current_approval_layer_people(investment):
@@ -990,5 +990,5 @@ class InvestmentSignatoryApproval(models.Model):
             return True
     
     def __str__(self):
-        approved_by = self.approved_by.employee_full_name() if self.approved_by else "N/A"
+        approved_by = self.action_by.employee_full_name() if self.action_by else "N/A"
         return f"{self.investment.employee.employee_id} - {self.investment.investment_type} - {self.approval_status} -> Signatories: {self.signatory_layer.get_all_signatory_people()} on Layer {self.signatory_layer.signatory_layer}, Approved By: {approved_by}"

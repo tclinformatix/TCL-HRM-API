@@ -1214,23 +1214,7 @@ class EmployeeInvestmentsSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Investment date cannot be in the future.")
         
         return value
-    
-    def validate_fiscal_year(self, value):
-        """Validate fiscal year format"""
-        if not value:
-            raise serializers.ValidationError("Fiscal year is required.")
-        
-        if '-' not in value:
-            raise serializers.ValidationError("Fiscal year must be in format 'YYYY-YYYY'.")
-        
-        # Validate against available fiscal year choices
-        from .models import get_fiscal_year_choices 
-        valid_fiscal_years = [choice[0] for choice in get_fiscal_year_choices()]
-        
-        if value not in valid_fiscal_years:
-            raise serializers.ValidationError("Invalid fiscal year. Please select from available options.")
-        
-        return value
+
     
     
     def validate(self, data):
@@ -1259,7 +1243,7 @@ class EmployeeInvestmentsSerializer(serializers.ModelSerializer):
         if investment_date and fiscal_year:
             try:
                 # Extract start year from fiscal year (assuming format like "2023-24")
-                start_year = int(fiscal_year.split('-')[0])
+                start_year = int(fiscal_year)
                 investment_year = investment_date.year
                 
                 # Investment year should be within the fiscal year range
@@ -1313,17 +1297,12 @@ class EmployeeInvestmentsSerializer(serializers.ModelSerializer):
         return super().update(instance, validated_data)
 
 class InvestmentSignatoryLayerSerializer(serializers.ModelSerializer):
-    signatory_name = serializers.SerializerMethodField()
     company_name = serializers.SerializerMethodField()
     
     class Meta:
         model = InvestmentSignatoryLayer
         fields = '__all__'
-    
-    def get_signatory_name(self, obj):
-        if obj.signatory_employee:
-            return obj.signatory_employee.employee_full_name()
-        return None
+
     
     def get_company_name(self, obj):
         if obj.company:
@@ -1368,10 +1347,12 @@ class InvestmentSignatoryLayerSerializer(serializers.ModelSerializer):
         
         # Validate that signatory employee belongs to the same company
         if signatory_employee and company:
-            if signatory_employee.employee_company != company:
-                raise serializers.ValidationError({
-                    'signatory_employee': 'Signatory employee must belong to the same company.'
-                })
+            for employee in signatory_employee:
+                print(f"Employee: {employee}")
+                if employee.employee_company != company:
+                    raise serializers.ValidationError({
+                        'signatory_employee': 'Signatory employee must belong to the same company.'
+                    })
         
         return data
     
@@ -1385,7 +1366,7 @@ class InvestmentSignatoryApprovalSerializer(serializers.ModelSerializer):
     class Meta:
         model = InvestmentSignatoryApproval
         fields = '__all__'
-        read_only_fields = ('approval_date')
+        read_only_fields = ('approval_date',)
     
     def get_signatory_layer_number(self, obj):
         """Get the signatory layer number"""
@@ -1394,9 +1375,11 @@ class InvestmentSignatoryApprovalSerializer(serializers.ModelSerializer):
         return None
     
     def get_signatory_name(self, obj):
-        """Get the name of the person who needs to approve"""
-        if obj.signatory_layer and obj.signatory_layer.signatory_employee:
-            return obj.signatory_layer.signatory_employee.employee_full_name()
+        """Get the names of people who need to approve"""
+        if obj.signatory_layer and obj.signatory_layer.signatory_employee.exists():
+            employees = obj.signatory_layer.signatory_employee.all()
+            names = [emp.employee_full_name() for emp in employees]
+            return ", ".join(names)  # Return comma-separated names
         return None
     
     def get_investment_details(self, obj):

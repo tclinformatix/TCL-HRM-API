@@ -214,7 +214,6 @@ employee_investments = [
     path('<int:pk>/update-request/',EmployeeInvestmentsViewSet.as_view({'put': 'update_employee_investment'}), name='update-employee-investment'),
     path('<int:pk>/delete-request/',EmployeeInvestmentsViewSet.as_view({'put': 'delete_employee_investment'}), name='delete-employee-investment'),
 
-
 ]
 
 

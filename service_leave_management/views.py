@@ -8,7 +8,8 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated,AllowAny
 from django.db.models import Q,Max
 from employee.models import EmployeeBasicInformation
-
+from openpyxl import Workbook,load_workbook
+from django.http import HttpResponse
 from .models import (
     CompanyLeavePolicy, 
     CompanyLeaveSignatoryLayer, 
@@ -27,7 +28,9 @@ from .serializers import (
 from .audit_utils import AuditLogMixin
 from system_manager.utils import PrivateUserData
 from notification.service import notification_service
-import os
+import os,io
+from datetime import datetime
+from business_company.models import Company
 
 class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -1423,6 +1426,406 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
                 
                 return Response({"message": f"Carried forward {len(results)} leave balances", "details": results})
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        
+    @action(detail=False, methods=['get'])
+    def download_leave_request_template(self, request):
+
+        try:
+            company_id = request.query_params.get('company_id')
+            year = request.query_params.get('year', timezone.now().year)
+            
+            if not company_id:
+                return Response(
+                    {"error": "Company ID is required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            try:
+                company = Company.objects.get(pk=company_id)
+            except Company.DoesNotExist:
+                return Response(
+                    {"error": "Company not found"}, 
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Get company employees with their current leave balances
+            employees = EmployeeBasicInformation.objects.filter(
+                employee_company=company
+            ).prefetch_related('leave_balances')
+            
+            # Get company leave policies
+            leave_policies = CompanyLeavePolicy.objects.filter(company=company)
+            
+            # Create workbook
+            wb = Workbook()
+            
+            # 1) Template sheet
+            ws = wb.active
+            ws.title = 'Template - Bulk Leave Requests'
+            headers = [
+                'Employee ID', 'Leave Policy ID', 'Leave Start Date', 'Leave End Date',
+                'Leave Days', 'Leave Reason', 'Available Balance'
+            ]
+            ws.append(headers)
+            
+            # Add sample data with real employee and policy data
+            if employees and leave_policies:
+                sample_employee = employees.first()
+                sample_policy = leave_policies.first()
+                
+                # Get available balance for sample
+                try:
+                    balance = EmployeeLeaveBalance.objects.get(
+                        employee=sample_employee,
+                        leave_policy=sample_policy,
+                        year=year
+                    )
+                    available_balance = balance.get_available_balance()
+                except EmployeeLeaveBalance.DoesNotExist:
+                    available_balance = sample_policy.leave_days_per_year
+                
+                # Add sample rows
+                ws.append([
+                    sample_employee.employee_id,
+                    sample_policy.id,
+                    '2024-12-01',
+                    '2024-12-03',
+                    3,
+                    'Personal work',
+                    available_balance
+                ])
+                ws.append([
+                    sample_employee.employee_id,
+                    sample_policy.id,
+                    '2024-12-15',
+                    '2024-12-15',
+                    1,
+                    'Medical appointment',
+                    available_balance - 3
+                ])
+            
+            # 2) Employee Leave Balances sheet
+            ws_balance = wb.create_sheet('Employee Leave Balances')
+            ws_balance.append([
+                'Employee ID', 'Employee Name', 'Leave Policy ID', 'Leave Type', 
+                'Total Allowed', 'Used Days', 'Carry Forward', 'Available Balance'
+            ])
+            
+            for employee in employees:
+                for policy in leave_policies:
+                    try:
+                        balance = EmployeeLeaveBalance.objects.get(
+                            employee=employee,
+                            leave_policy=policy,
+                            year=year
+                        )
+                        available = balance.get_available_balance()
+                        used_days = balance.total_used_days
+                        carry_forward = balance.carry_forward_balance
+                    except EmployeeLeaveBalance.DoesNotExist:
+                        # Create default balance if doesn't exist
+                        available = policy.leave_days_per_year
+                        used_days = 0
+                        carry_forward = 0
+                    
+                    ws_balance.append([
+                        employee.employee_id,
+                        employee.employee_full_name(),
+                        policy.id,
+                        policy.leave_type,
+                        policy.leave_days_per_year,
+                        used_days,
+                        carry_forward,
+                        available
+                    ])
+            
+            # 3) Leave Policies sheet
+            ws_policy = wb.create_sheet('Leave Policies')
+            ws_policy.append([
+                'Policy ID', 'Leave Type', 'Days Per Year', 'Is Paid', 
+                'Requires Approval', 'Include Holidays'
+            ])
+            for policy in leave_policies:
+                ws_policy.append([
+                    policy.id,
+                    policy.leave_type,
+                    policy.leave_days_per_year,
+                    'Yes' if policy.is_paid else 'No',
+                    'Yes' if policy.requires_approval else 'No',
+                    'Yes' if policy.include_holidays else 'No'
+                ])
+            
+            # 5) Instructions sheet
+            ws_inst = wb.create_sheet('Instructions')
+            instructions = [
+                ['Field', 'Description', 'Required', 'Format/Example'],
+                ['Employee ID', 'Must match existing employee ID', 'Yes', 'EMP001'],
+                ['Leave Policy ID', 'Must match existing leave policy ID (See Leave Policy Reference sheet)', 'Yes', '1'],
+                ['Leave Start Date', 'Start date of leave', 'Yes', 'YYYY-MM-DD (2024-12-01)'],
+                ['Leave End Date', 'End date of leave', 'Yes', 'YYYY-MM-DD (2024-12-03)'],
+                ['Leave Days', 'Number of leave days (auto-calculated if empty)', 'No', '3'],
+                ['Leave Reason', 'Reason for leave', 'No', 'Personal work'],
+                ['Available Balance', 'Current available balance (for reference)', 'No', '15'],
+                ['', '', '', ''],
+                ['QUICK REFERENCE - LEAVE POLICY IDs:', '', '', ''],
+            ]
+            
+            # Add leave policy IDs to instructions for quick reference
+            for policy in leave_policies:
+                instructions.append([f'ID {policy.id}', policy.leave_type, f'{policy.leave_days_per_year} days/year', ''])
+            
+            instructions.extend([
+                ['', '', '', ''],
+                ['IMPORTANT NOTES:', '', '', ''],
+                ['- All leave requests will be automatically APPROVED upon upload', '', '', ''],
+                ['- Leave balances will be automatically updated', '', '', ''],
+                ['- Check Employee Leave Balances sheet for available days', '', '', ''],
+                ['- Check Leave Policy Reference sheet for ID to name mapping', '', '', ''],
+                ['- Cannot exceed available balance for each leave type', '', '', ''],
+                ['- Leave Days will be calculated from dates if not provided', '', '', ''],
+                ['- Overlapping leave dates for same employee not allowed', '', '', ''],
+                ['- End date must be same or after start date', '', '', ''],
+                ['- Company holidays may be excluded based on policy settings', '', '', '']
+            ])
+            
+            for instruction in instructions:
+                ws_inst.append(instruction)
+            
+            # Save to buffer
+            output = io.BytesIO()
+            wb.save(output)
+            output.seek(0)
+            
+            filename = f"{company.name.replace(' ', '_')}_bulk_leave_requests_template_{year}.xlsx"
+            response = HttpResponse(
+                output, 
+                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            )
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            
+            # Log the action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LeaveRequest',
+                record_id=f'template-{company_id}-{year}'
+            )
+            
+            return response
+            
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        
+    @action(detail=False, methods=['post'])
+    def bulk_create_leave_requests(self, request):
+        """Bulk create approved leave requests from Excel file"""
+        try:
+            company_id = request.data.get('company_id')
+            file_obj = request.FILES.get('file')
+            year = request.data.get('year', timezone.now().year)
+            
+            if not company_id:
+                return Response(
+                    {"error": "Company ID is required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            if not file_obj:
+                return Response(
+                    {"error": "Excel file is required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            try:
+                company = Company.objects.get(pk=company_id)
+            except Company.DoesNotExist:
+                return Response(
+                    {"error": "Company not found"}, 
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Load workbook
+            wb = load_workbook(filename=io.BytesIO(file_obj.read()), data_only=True)
+            
+            try:
+                ws = wb['Template - Bulk Leave Requests']
+            except KeyError:
+                return Response(
+                    {"error": "Template sheet not found in uploaded file"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            leave_requests_to_create = []
+            errors = []
+            success_count = 0
+            
+            # Process rows (skip header)
+            for index, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+                if not any(row):  # Skip empty rows
+                    continue
+                    
+                employee_id, leave_policy_id, leave_start_date, leave_end_date, leave_days, leave_reason, available_balance = row[:7]
+                
+                # Validate required fields
+                if not all([employee_id, leave_policy_id, leave_start_date, leave_end_date]):
+                    errors.append(f"Row {index}: Employee ID, Leave Policy ID, Start Date, and End Date are required")
+                    continue
+                
+                # Parse dates
+                try:
+                    if isinstance(leave_start_date, str):
+                        leave_start_date = datetime.strptime(leave_start_date, '%Y-%m-%d').date()
+                    if isinstance(leave_end_date, str):
+                        leave_end_date = datetime.strptime(leave_end_date, '%Y-%m-%d').date()
+                        
+                    if leave_end_date < leave_start_date:
+                        errors.append(f"Row {index}: End date cannot be before start date")
+                        continue
+                        
+                except (ValueError, TypeError):
+                    errors.append(f"Row {index}: Invalid date format. Use YYYY-MM-DD")
+                    continue
+                
+                # Look up related objects
+                try:
+                    employee = EmployeeBasicInformation.objects.get(
+                        employee_id=employee_id, 
+                        employee_company=company
+                    )
+                    leave_policy = CompanyLeavePolicy.objects.get(
+                        id=int(leave_policy_id), 
+                        company=company
+                    )
+                except EmployeeBasicInformation.DoesNotExist:
+                    errors.append(f"Row {index}: Employee '{employee_id}' not found in company")
+                    continue
+                except (CompanyLeavePolicy.DoesNotExist, ValueError):
+                    errors.append(f"Row {index}: Leave policy with ID '{leave_policy_id}' not found")
+                    continue
+                
+                # Check for overlapping leave requests
+                overlapping_requests = LeaveRequest.objects.filter(
+                    employee=employee,
+                    status__in=['Pending', 'Approved'],
+                    leave_start_date__lte=leave_end_date,
+                    leave_end_date__gte=leave_start_date
+                )
+                
+                if overlapping_requests.exists():
+                    errors.append(f"Row {index}: Overlapping leave request found for employee {employee_id}")
+                    continue
+                
+                # Create temporary leave request to calculate days and validate
+                temp_request = LeaveRequest(
+                    employee=employee,
+                    leave_policy=leave_policy,
+                    leave_start_date=leave_start_date,
+                    leave_end_date=leave_end_date,
+                    leave_reason=leave_reason or "Bulk upload",
+                    status='Approved',
+                    created_by_hr=True
+                )
+                
+                # Calculate working days
+                try:
+                    calculated_days = temp_request._calculate_working_days(leave_policy.include_holidays)
+                    
+                    # Use provided leave_days or calculated days
+                    if leave_days:
+                        try:
+                            leave_days = int(leave_days)
+                            if leave_days != calculated_days:
+                                errors.append(f"Row {index}: Provided leave days ({leave_days}) doesn't match calculated days ({calculated_days})")
+                                continue
+                        except (ValueError, TypeError):
+                            errors.append(f"Row {index}: Invalid leave days format")
+                            continue
+                    else:
+                        leave_days = calculated_days
+                    
+                    temp_request.leave_days = leave_days
+                    
+                except Exception as e:
+                    errors.append(f"Row {index}: Error calculating leave days: {str(e)}")
+                    continue
+                
+                # Check leave balance
+                try:
+                    balance = EmployeeLeaveBalance.objects.get(
+                        employee=employee,
+                        leave_policy=leave_policy,
+                        year=year
+                    )
+                    available = balance.get_available_balance()
+                except EmployeeLeaveBalance.DoesNotExist:
+                    # Create balance record if doesn't exist
+                    balance = EmployeeLeaveBalance.objects.create(
+                        employee=employee,
+                        leave_policy=leave_policy,
+                        year=year,
+                        total_used_days=0,
+                        carry_forward_balance=0
+                    )
+                    available = balance.get_available_balance()
+                
+                if leave_days > available:
+                    errors.append(f"Row {index}: Insufficient leave balance. Requested: {leave_days}, Available: {available}")
+                    continue
+                
+                # Add to creation list
+                leave_requests_to_create.append(temp_request)
+                success_count += 1
+            
+            # Create leave requests in transaction
+            with transaction.atomic():
+                created_requests = []
+                
+                for leave_request in leave_requests_to_create:
+                    # Save with skip_custom_logic to avoid duplicate approval workflow
+                    leave_request.save(skip_custom_logic=True)
+                    
+                    # Manually update leave balance
+                    try:
+                        balance = EmployeeLeaveBalance.objects.get(
+                            employee=leave_request.employee,
+                            leave_policy=leave_request.leave_policy,
+                            year=year
+                        )
+                        balance.total_used_days += leave_request.leave_days
+                        balance.save()
+                    except EmployeeLeaveBalance.DoesNotExist:
+                        EmployeeLeaveBalance.objects.create(
+                            employee=leave_request.employee,
+                            leave_policy=leave_request.leave_policy,
+                            year=year,
+                            total_used_days=leave_request.leave_days,
+                            carry_forward_balance=0
+                        )
+                    
+                    created_requests.append(leave_request)
+            
+            # Log the action
+            self.log_action(
+                request=request,
+                action='CREATE',
+                model_name='LeaveRequest',
+                record_id=f'bulk-create-{company_id}',
+                changes={
+                    "created": len(created_requests),
+                    "errors": len(errors),
+                    "year": year
+                }
+            )
+            
+            return Response({
+                "message": f"Bulk leave request creation completed. Created: {len(created_requests)} approved leave requests",
+                "created_count": len(created_requests),
+                "success_count": success_count,
+                "error_count": len(errors),
+                "errors": errors
+            }, status=status.HTTP_201_CREATED if not errors else status.HTTP_207_MULTI_STATUS)
+            
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 

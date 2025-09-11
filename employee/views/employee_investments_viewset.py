@@ -100,21 +100,16 @@ class EmployeeInvestmentsViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+
     @action(detail=False, methods=['post'])
     def create_employee_investment(self, request):
-
         try:
-           
             employee_id = request.data.get('employee_id')
             if not employee_id:
                 return Response(
                     {'error': 'Employee ID is required'}, 
                     status=status.HTTP_400_BAD_REQUEST
                 )
-            
-            signatory_layers = InvestmentSignatoryLayer.objects.filter(company=employee.employee_company).order_by('signatory_layer')
-            if not signatory_layers.exists():
-                return Response({'error':"No Investment signatory records found."},status=status.HTTP_400_BAD_REQUEST)
             
             companies, locations = PrivateUserData._get_user_company_and_location(request)
             try:
@@ -128,17 +123,26 @@ class EmployeeInvestmentsViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
+            signatory_layers = InvestmentSignatoryLayer.objects.filter(
+                company=employee.employee_company
+            ).order_by('signatory_layer')
+            
+            if not signatory_layers.exists():
+                return Response(
+                    {'error': "No Investment signatory records found."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
             # Prepare data for serializer
             investment_data = request.data.copy()
-            investment_data['employee'] = employee.id
+            investment_data['employee'] = employee.employee_id
             
-            serializer = EmployeeInvestmentsSerializer(data=investment_data,context={'request': request})
+            serializer = EmployeeInvestmentsSerializer(data=investment_data, context={'request': request})
             
             if serializer.is_valid():
                 investment = serializer.save()
 
                 with transaction.atomic():
-                    
                     for layer in signatory_layers:
                         investment_approval_layer = InvestmentSignatoryApproval.objects.create(
                             investment=investment,
@@ -147,7 +151,7 @@ class EmployeeInvestmentsViewSet(AuditLogMixin, viewsets.ViewSet):
                         investment_approval_layer.approval_status = 'Pending'
                         investment_approval_layer.save()
                             
-                        #notify all people in lowest layer
+                        # Notify all people in lowest layer
                         if layer._get_lowest_layer() == layer:
                             if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
                                 link = ''
@@ -165,7 +169,6 @@ class EmployeeInvestmentsViewSet(AuditLogMixin, viewsets.ViewSet):
                                 )
                                 notification_service.send_to_user(notification, people.employee_id)
 
-                
                     self.log_action(
                         request=request,
                         action='CREATE',
@@ -206,7 +209,7 @@ class EmployeeInvestmentsViewSet(AuditLogMixin, viewsets.ViewSet):
                         status=status.HTTP_404_NOT_FOUND
                     )
             else:
-                request.data['employee'] = investment.employee.id
+                request.data['employee'] = investment.employee.employee_id
             
             serializer = EmployeeInvestmentsSerializer(investment,data=request.data,partial=True,context={'request': request})
             

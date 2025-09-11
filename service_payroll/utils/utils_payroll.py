@@ -1099,8 +1099,8 @@ class PayrollUtils:
 
         line_items.append({
                 'line_item_type': 'EXEMPTION AMOUNT',
-                'description': f"Exemption amount: Min({Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP)}, {exemption_amount}) i.e Min (annual_net_salary/3,{exemption_amount})",
-                'amount': exemption_amount,
+                'description': f"Exemption amount: Min({Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP)}, {exemption_amount}) i.e Min ((annual_net_salary/3) ,{exemption_amount})",
+                'amount': Decimal('0.00'),
                 'created_at':timezone.now()
             })
         exemption_amount = min(Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP),exemption_amount)
@@ -1122,6 +1122,14 @@ class PayrollUtils:
                 'amount': exemption_amount,
                 'created_at':timezone.now()
             })
+        
+        line_items.append({
+                'line_item_type': 'EXEMPTION AMOUNT',
+                'description': 'Annual net salary after exemption amount deducted',
+                'amount': annual_net_salary,
+                'created_at':timezone.now()
+            })
+        
         if annual_net_salary <= 0:
             line_items.append({
                 'line_item_type': 'EXEMPTION AMOUNT MORE',
@@ -1156,7 +1164,7 @@ class PayrollUtils:
         investments = False
         employee_investments = EmployeeInvestments.objects.filter(employee=employee)
         for _ in employee_investments:
-            if int(_.fiscal_year[0]) <= fiscal_start_year and _.declaration_status == 'Approved':
+            if int(_.fiscal_year) <= int(fiscal_start_year) and _.declaration_status == 'Approved':
                 investments = True
                 break
         
@@ -1320,14 +1328,14 @@ class PayrollUtils:
         line_items = []
         
         if annual:
-            bonus_records = BonusRecord.objects.filter(
+            regular_bonus_records = BonusRecord.objects.filter(
                 employee=employee,
                 bonus_date__range=[fiscal_start_year,fiscal_end_year],
                 status='APPROVED',
                 bonus_type__is_taxable = True
-            ).select_related('bonus_type')
+            ).exclude(bonues_type__bonus_name__icontains='eid').select_related('bonus_type')
                 
-            for bonus in bonus_records:
+            for bonus in regular_bonus_records:
                 if bonus.get_bonus_amount() > Decimal('0.00'):
                     total_bonuses += bonus.get_bonus_amount()
                     line_items.append({
@@ -1337,13 +1345,35 @@ class PayrollUtils:
                         'bonus_record': bonus,
                         'created_at':timezone.now()
                     })
+
+            employee_salary = EmployeeSalaryStructure.objects.filter(employee=employee).first().salary_amount
+            #two annual bonuses getting added to the tax calculation bonus
+            line_items.append({
+                        'line_item_type': f'YEARLY-BONUS-{fiscal_start_year.year}-{fiscal_end_year.year}',
+                        'description': "Eid-Ul-Fitr",
+                        'amount': employee_salary//2,
+                        'created_at':timezone.now()
+                    })
+            line_items.append({
+                        'line_item_type': f'YEARLY-BONUS-{fiscal_start_year.year}-{fiscal_end_year.year}',
+                        'description': "Eid-Ul-Adha",
+                        'amount': employee_salary//2,
+                        'created_at':timezone.now()
+                    })
+            
+            total_bonuses += employee_salary
         else:
+            # bonus_records = BonusRecord.objects.filter(
+            #     employee=employee,
+            #     status='APPROVED'
+            # ).filter(
+            #     Q(pay_period= pay_period) |
+            #     Q(pay_period__isnull=True, bonus_date__range=[pay_period.start_date,pay_period.end_date])
+            # ).filter(tax_filter).select_related('bonus_type')
             bonus_records = BonusRecord.objects.filter(
                 employee=employee,
-                status='APPROVED'
-            ).filter(
-                Q(pay_period= pay_period) |
-                Q(pay_period__isnull=True, bonus_date__range=[pay_period.start_date,pay_period.end_date])
+                status='APPROVED',
+                bonus_date__range=[pay_period.start_date,pay_period.end_date]
             ).filter(tax_filter).select_related('bonus_type')
 
             for bonus in bonus_records:
