@@ -1564,11 +1564,7 @@ class BonusTypeSerializer(serializers.ModelSerializer):
     
     class Meta:
         model = BonusType
-        fields = [
-            'id', 'company', 'company_name', 'bonus_name', 'bonus_code',
-            'calculation_type', 'default_amount', 'is_taxable', 'is_active',
-            'is_recurring', 'description', 'created_at', 'updated_at'
-        ]
+        fields = '__all__'
         read_only_fields = ['id', 'created_at', 'updated_at', 'company_name']
 
     def validate(self, data):
@@ -1763,8 +1759,7 @@ class BonusRecordListSerializer(serializers.ModelSerializer):
     def get_employee_name(self, obj):
         """Get full employee name"""
         employee = obj.employee
-        names = [employee.employee_first_name, employee.employee_middle_name, employee.employee_last_name]
-        return ' '.join([name for name in names if name])
+        return employee.employee_full_nam()
 
 class BonusRecordApprovalSerializer(serializers.ModelSerializer):
     """Serializer for bonus record approval operations"""
