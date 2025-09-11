@@ -520,7 +520,7 @@ class EmployeeReportingHierarchyAdmin(admin.ModelAdmin):
 
 @admin.register(EmployeeInvestments)
 class EmployeeInvestmentsAdmin(admin.ModelAdmin):
-    list_display = ('employee', 'investment_type', 'investment_amount', 'investment_date','declaration_status', 'declaration_date')
+    list_display = ('id','employee', 'investment_type', 'investment_amount', 'investment_date','declaration_status', 'declaration_date')
     list_filter = ('investment_type', 'investment_date', 'declaration_status')
     search_fields = ('employee__employee_id', 'employee__employee_first_name', 'investment_type')
     ordering = ('employee__employee_id', 'investment_date')

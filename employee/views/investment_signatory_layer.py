@@ -1,3 +1,4 @@
+import traceback
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -52,7 +53,6 @@ class InvestmentSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         
     @action(detail=False,methods=['post'])
     def create_investment_signatory_layer(self,request):
-
         try:
 
             company_id = request.data.get('company_id')
@@ -69,25 +69,31 @@ class InvestmentSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
 
             employee_list = EmployeeBasicInformation.objects.filter(employee_id__in=employee_ids)
             company = Company.objects.get(id=company_id)
-            created_signatory_layer = InvestmentSignatoryLayer.objects.create(
-                company = company,
-                signatory_layer = signatory_layer
-            )
+            
+            serializer_data = {
+                'company': company.id,   
+                'signatory_layer': signatory_layer,
+                'signatory_employee': list(employee_list.values_list('employee_id', flat=True))
+            }
 
-            created_signatory_layer.set_signatories(employee_list)
-            created_signatory_layer.save()
 
-            serializer = InvestmentSignatoryLayerSerializer(created_signatory_layer)
-
+            serializer = InvestmentSignatoryLayerSerializer(data=serializer_data)
+            if serializer.is_valid():
+                instance=serializer.save()
+            else:
+                print("errors: ",serializer.errors)
+            
             self.log_action(
                 request=request,
                 action='CREATE',
                 model_name='InvestmentSignatoryLayer',
-                record_id=created_signatory_layer.pk
+                record_id=instance.pk
             )
             return Response(serializer.data,status=status.HTTP_201_CREATED)
         
         except Exception as e:
+            print(e)
+            traceback.print_exc()
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
 

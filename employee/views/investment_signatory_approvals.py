@@ -21,7 +21,7 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return InvestmentSignatoryApproval.objects.filter(signatory_layer__company__in = companies,status__in = ['Pending','Approved','Rejected'])
+        return InvestmentSignatoryApproval.objects.filter(signatory_layer__company__in = companies,approval_status__in = ['Pending','Approved','Rejected'])
     
     @action(detail=False, methods=['get'])
     def fetch_all_investment_approval_status(self,request):
@@ -111,7 +111,7 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             comments = request.data.get('comments', '')
 
 
-            if approval.status != 'Pending':
+            if approval.approval_status != 'Pending':
                 return Response({"error": "Cannot approve as not in Pending status"}, status=status.HTTP_400_BAD_REQUEST)
 
             # Get current employee
@@ -129,14 +129,14 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({"error": "Previous layer approval is still pending. You cannot approve now."}, status=status.HTTP_400_BAD_REQUEST)
             
             top_most_layer = InvestmentSignatoryApproval.objects.filter(investment = approval.investment).order_by('-signatory_layer__signatory_layer').first()
-            if top_most_layer.status == 'Approved':
+            if top_most_layer.approval_status == 'Approved':
                 return Response({"error": "Cannot approve now, top layer has approved the request"}, status=status.HTTP_400_BAD_REQUEST)
             
             with transaction.atomic():
 
                 approval = InvestmentSignatoryApproval.objects.select_for_update().get(pk=pk)
                 
-                if approval.status != 'Pending':
+                if approval.approval_status != 'Pending':
                     return Response({"error": "This layer has already been processed"}, status=status.HTTP_400_BAD_REQUEST)
                 
                 # Approve this layer
@@ -191,7 +191,7 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             reject_layer = get_object_or_404(InvestmentSignatoryApproval, pk=pk)
             comments = request.data.get('comments', '')
 
-            if reject_layer.status != 'Pending':
+            if reject_layer.approval_status != 'Pending':
                 return Response({"error": "Cannot reject as not in Pending status"}, status=status.HTTP_400_BAD_REQUEST)
             
             try:
@@ -207,18 +207,18 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({"error": "Previous layer approval is still pending. You cannot reject now."}, status=status.HTTP_400_BAD_REQUEST)
             
             top_most_layer = InvestmentSignatoryApproval.objects.filter(investment=reject_layer.investment).order_by('-signatory_layer__signatory_layer').first()
-            if top_most_layer.status == 'Rejected':
+            if top_most_layer.approval_status == 'Rejected':
                 return Response({"error": "Cannot approve now, top layer has rejected the request"}, status=status.HTTP_400_BAD_REQUEST)
             
             with transaction.atomic():
 
                 reject_layer = InvestmentSignatoryApproval.objects.select_for_update().get(pk=pk)
 
-                if reject_layer.status != 'Pending':
+                if reject_layer.approval_status != 'Pending':
                     return Response({"error": "This layer has already been processed"}, status=status.HTTP_400_BAD_REQUEST)
                 
                 # Reject this layer, and mark all layers and pending and notify
-                reject_layer.status = 'Rejected'
+                reject_layer.approval_status = 'Rejected'
                 if comments:
                     reject_layer.comments = comments
                 reject_layer.action_by = current_employee
