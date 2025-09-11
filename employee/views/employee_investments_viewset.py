@@ -209,7 +209,7 @@ class EmployeeInvestmentsViewSet(AuditLogMixin, viewsets.ViewSet):
                         status=status.HTTP_404_NOT_FOUND
                     )
             else:
-                request.data['employee'] = investment.employee.id
+                request.data['employee'] = investment.employee.employee_id
             
             serializer = EmployeeInvestmentsSerializer(investment,data=request.data,partial=True,context={'request': request})
             

@@ -957,7 +957,7 @@ class InvestmentSignatoryApproval(models.Model):
 
     @staticmethod
     def get_current_approval_layer(investment):
-        return InvestmentSignatoryApproval.objects.filter(investment=investment, status='Pending').order_by('signatory_layer__signatory_layer').first()
+        return InvestmentSignatoryApproval.objects.filter(investment=investment, approval_status='Pending').order_by('signatory_layer__signatory_layer').first()
     
     @staticmethod
     def get_current_approval_layer_people(investment):
@@ -987,5 +987,5 @@ class InvestmentSignatoryApproval(models.Model):
             return True
     
     def __str__(self):
-        approved_by = self.approved_by.employee_full_name() if self.approved_by else "N/A"
+        approved_by = self.action_by.employee_full_name() if self.action_by else "N/A"
         return f"{self.investment.employee.employee_id} - {self.investment.investment_type} - {self.approval_status} -> Signatories: {self.signatory_layer.get_all_signatory_people()} on Layer {self.signatory_layer.signatory_layer}, Approved By: {approved_by}"

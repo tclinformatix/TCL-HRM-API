@@ -1366,7 +1366,7 @@ class InvestmentSignatoryApprovalSerializer(serializers.ModelSerializer):
     class Meta:
         model = InvestmentSignatoryApproval
         fields = '__all__'
-        read_only_fields = ('approval_date')
+        read_only_fields = ('approval_date',)
     
     def get_signatory_layer_number(self, obj):
         """Get the signatory layer number"""
@@ -1375,9 +1375,11 @@ class InvestmentSignatoryApprovalSerializer(serializers.ModelSerializer):
         return None
     
     def get_signatory_name(self, obj):
-        """Get the name of the person who needs to approve"""
-        if obj.signatory_layer and obj.signatory_layer.signatory_employee:
-            return obj.signatory_layer.signatory_employee.employee_full_name()
+        """Get the names of people who need to approve"""
+        if obj.signatory_layer and obj.signatory_layer.signatory_employee.exists():
+            employees = obj.signatory_layer.signatory_employee.all()
+            names = [emp.employee_full_name() for emp in employees]
+            return ", ".join(names)  # Return comma-separated names
         return None
     
     def get_investment_details(self, obj):
