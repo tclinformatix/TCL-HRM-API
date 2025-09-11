@@ -60,6 +60,9 @@ leave_balance_routes = [
     path('<int:pk>/update/', EmployeeLeaveBalanceViewSet.as_view({'put': 'update_balance'}), name='leave-balance-update'),
     path('<int:pk>/carry-forward/', EmployeeLeaveBalanceViewSet.as_view({'post': 'carry_forward'}), name='leave-balance-carry-forward'),
     path('bulk-carry-forward/', EmployeeLeaveBalanceViewSet.as_view({'post': 'bulk_carry_forward'}), name='leave-balance-bulk-carry-forward'),
+
+    path('download-template/',EmployeeLeaveBalanceViewSet.as_view({'get':'download_leave_request_template'}),name='download-leave-request-template'),
+    path('bulk-create/',EmployeeLeaveBalanceViewSet.as_view({'post':'bulk_create_leave_requests'}),name='bulk-create-leave-requests')
 ]
 
 # Employee Leave Self-Service routes
