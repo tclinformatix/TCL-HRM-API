@@ -1759,7 +1759,7 @@ class BonusRecordListSerializer(serializers.ModelSerializer):
     def get_employee_name(self, obj):
         """Get full employee name"""
         employee = obj.employee
-        return employee.employee_full_nam()
+        return employee.employee_full_name()
 
 class BonusRecordApprovalSerializer(serializers.ModelSerializer):
     """Serializer for bonus record approval operations"""
