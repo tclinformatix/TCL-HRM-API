@@ -1313,17 +1313,12 @@ class EmployeeInvestmentsSerializer(serializers.ModelSerializer):
         return super().update(instance, validated_data)
 
 class InvestmentSignatoryLayerSerializer(serializers.ModelSerializer):
-    signatory_name = serializers.SerializerMethodField()
     company_name = serializers.SerializerMethodField()
     
     class Meta:
         model = InvestmentSignatoryLayer
         fields = '__all__'
-    
-    def get_signatory_name(self, obj):
-        if obj.signatory_employee:
-            return obj.signatory_employee.employee_full_name()
-        return None
+
     
     def get_company_name(self, obj):
         if obj.company:
@@ -1368,10 +1363,12 @@ class InvestmentSignatoryLayerSerializer(serializers.ModelSerializer):
         
         # Validate that signatory employee belongs to the same company
         if signatory_employee and company:
-            if signatory_employee.employee_company != company:
-                raise serializers.ValidationError({
-                    'signatory_employee': 'Signatory employee must belong to the same company.'
-                })
+            for employee in signatory_employee:
+                print(f"Employee: {employee}")
+                if employee.employee_company != company:
+                    raise serializers.ValidationError({
+                        'signatory_employee': 'Signatory employee must belong to the same company.'
+                    })
         
         return data
     
