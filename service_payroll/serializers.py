@@ -1713,12 +1713,6 @@ class BonusRecordSerializer(serializers.ModelSerializer):
                     "Pay period must belong to the same company as the bonus type."
                 )
         
-        # Validate bonus amount for percentage-based bonuses
-        bonus_amount = data.get('bonus_amount')
-        if bonus_type and bonus_type.calculation_type == 'PERCENTAGE' and bonus_amount is not None:
-            raise serializers.ValidationError(
-                "Bonus amount should not be manually set for percentage-based bonus types."
-            )
         
         # Validate status transitions
         if self.instance:
