@@ -8,7 +8,11 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
-
+from django.http import HttpResponse
+from openpyxl import Workbook,load_workbook
+import io
+from utils.date_conversion import DateConversion
+from decimal import Decimal, InvalidOperation
 
 class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -55,6 +59,73 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": "Bonus record not found"}, status=status.HTTP_404_NOT_FOUND)
 
+
+    @action(detail=False, methods=['get'])
+    def fetch_bonus_amount(self, request):
+        """Fetch calculated bonus amount for employee and bonus type"""
+        employee_id = request.query_params.get('employee_id')
+        bonus_type_id = request.query_params.get('bonus_type_id')
+        
+        if not employee_id or not bonus_type_id:
+            return Response({
+                'error': 'employee_id and bonus_type_id parameters are required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            bonus_type = BonusType.objects.get(id=bonus_type_id, is_active=True)
+            
+            # Validate cross-company relationship
+            if employee.employee_company != bonus_type.company:
+                return Response({
+                    'error': 'Employee and bonus type must belong to the same company'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Create temporary bonus record to calculate amount
+            temp_bonus_record = BonusRecord(
+                employee=employee,
+                bonus_type=bonus_type
+            )
+            
+            try:
+                calculated_amount = temp_bonus_record.calculate_bonus_amount()
+                
+                return Response({
+                    'employee_id': employee_id,
+                    'bonus_type_id': bonus_type_id,
+                    'bonus_type_name': bonus_type.bonus_name,
+                    'calculation_type': bonus_type.calculation_type,
+                    'calculated_amount': str(calculated_amount),
+                    'message': 'This amount can be overridden in the bonus record'
+                })
+                
+            except ValueError as e:
+                return Response({
+                    'employee_id': employee_id,
+                    'bonus_type_id': bonus_type_id,
+                    'bonus_type_name': bonus_type.bonus_name,
+                    'calculation_type': bonus_type.calculation_type,
+                    'calculated_amount': '0.00',
+                    'error': str(e),
+                    'message': 'Please set bonus amount manually'
+                })
+                
+        except EmployeeBasicInformation.DoesNotExist:
+            return Response({
+                'error': f'Employee with ID {employee_id} not found'
+            }, status=status.HTTP_404_NOT_FOUND)
+            
+        except BonusType.DoesNotExist:
+            return Response({
+                'error': f'Bonus type with ID {bonus_type_id} not found or inactive'
+            }, status=status.HTTP_404_NOT_FOUND)
+            
+        except Exception as e:
+            return Response({
+                'error': str(e)
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        
     @action(detail=False, methods=['get'])
     def fetch_by_employee(self, request):
         """Fetch bonus records by employee"""
@@ -155,9 +226,9 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             bonus_record = get_object_or_404(BonusRecord, pk=pk)
 
             # Check if record can be updated
-            if bonus_record.status in ['PAID']:
+            if bonus_record.status in ['PAID', 'APPROVED', 'REJECTED']:
                 return Response(
-                    {"error": "Cannot update bonus record that has been paid"},
+                    {"error": "Cannot update bonus record that has been paid, approved, or rejected"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
@@ -368,3 +439,223 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(status=status.HTTP_204_NO_CONTENT)
         except Exception as e:
             return Response({"error": "Bonus record not found"}, status=status.HTTP_404_NOT_FOUND)
+        
+
+    @action(detail=False, methods=['get'])
+    def download_template_file(self, request):
+        """Download template file for bulk bonus record creation"""
+        try:
+            company_pk = request.query_params.get('company_pk')
+            if company_pk is None:
+                return Response(
+                    data={'error': "Company information is missing in the request!"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Fetch the Company Object
+            company_obj = Company.objects.get(pk=company_pk)
+            
+            # Fetch active employees of the company
+            all_company_employees = EmployeeBasicInformation.objects.filter(
+                employee_company=company_obj, employee_status='Active'
+            ).values('employee_id', 'employee_first_name', 'employee_middle_name', 'employee_last_name')
+            
+            # Fetch active bonus types of the company
+            all_company_bonus_types = BonusType.objects.filter(
+                company=company_obj, is_active=True
+            ).values('bonus_code', 'bonus_name', 'calculation_type', 'default_amount', 'percentage')
+            
+            # Fetch pay periods of the company
+            all_company_pay_periods = PayPeriod.objects.filter(
+                company=company_obj
+            ).values('period_name', 'start_date', 'end_date')
+            
+            # Create workbook
+            wb = Workbook()
+            
+            # 1) Template sheet
+            ws = wb.active
+            ws.title = 'Template - Bulk Bonus Record'
+            headers = [
+                'Employee ID', 'Bonus Type Code', 'Bonus Amount (Optional)', 
+                'Bonus Date (YYYY-MM-DD)', 'Pay Period Name (Optional)', 'Remarks (Optional)'
+            ]
+            ws.append(headers)
+            
+            # 2) Employees sheet
+            ws_emp = wb.create_sheet('Employees')
+            ws_emp.append(['Employee ID', 'First Name', 'Middle Name', 'Last Name'])
+            for emp in all_company_employees:
+                ws_emp.append([
+                    emp['employee_id'], emp['employee_first_name'], 
+                    emp['employee_middle_name'], emp['employee_last_name']
+                ])
+            
+            # 3) Bonus Types sheet
+            ws_bonus = wb.create_sheet('Bonus Types')
+            ws_bonus.append(['Bonus Code', 'Bonus Name', 'Calculation Type', 'Default Amount', 'Percentage'])
+            for bt in all_company_bonus_types:
+                ws_bonus.append([
+                    bt['bonus_code'], bt['bonus_name'], bt['calculation_type'],
+                    bt['default_amount'], bt['percentage']
+                ])
+            
+            # 4) Pay Periods sheet
+            ws_period = wb.create_sheet('Pay Periods')
+            ws_period.append(['Period Name', 'Start Date', 'End Date'])
+            for pp in all_company_pay_periods:
+                ws_period.append([pp['period_name'], pp['start_date'], pp['end_date']])
+            
+            # Save in-memory buffer
+            output = io.BytesIO()
+            wb.save(output)
+            output.seek(0)
+            
+            filename = f"{company_obj.name.replace(' ', '_')}_bulk_bonus_record_template.xlsx"
+            
+            response = HttpResponse(
+                output, 
+                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            )
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            
+            self.log_action(
+                request=request,
+                action='CREATE',
+                operation='DOWNLOAD',
+                model_name='BonusRecord',
+                record_id=company_pk
+            )
+            
+            return response
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['post'])
+    def bulk_add_bonus_records(self, request):
+        """Bulk add bonus records from Excel file"""
+        try:
+            company_pk = request.data.get('company_pk')
+            file_obj = request.FILES.get('file')
+
+            if not company_pk:
+                return Response({'error': 'company_pk is required'}, status=status.HTTP_400_BAD_REQUEST)
+            if not file_obj:
+                return Response({'error': 'Excel file is required'}, status=status.HTTP_400_BAD_REQUEST)
+
+            try:
+                company = Company.objects.get(pk=company_pk)
+            except Company.DoesNotExist:
+                return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
+
+            # Load workbook from the uploaded file
+            wb = load_workbook(filename=io.BytesIO(file_obj.read()), data_only=True)
+            
+            try:
+                ws = wb['Template - Bulk Bonus Record']
+            except KeyError:
+                return Response(
+                    data={'error': "Template sheet not found in the uploaded file!"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            bonus_records_to_create = []
+            errors = []
+            
+            # Skip the header row
+            for index, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+                (
+                    employee_id, bonus_type_code, bonus_amount,
+                    bonus_date, pay_period_name, remarks
+                ) = row
+                
+                # Validate required fields
+                if not employee_id or not bonus_type_code or not bonus_date:
+                    errors.append(f"Row {index}: employee_id, bonus_type_code, and bonus_date are required.")
+                    continue
+                
+                # Look up related objects
+                try:
+                    employee = EmployeeBasicInformation.objects.get(
+                        employee_id=employee_id, employee_company=company
+                    )
+                    bonus_type = BonusType.objects.get(
+                        company=company, bonus_code=bonus_type_code, is_active=True
+                    )
+                    
+                    pay_period = None
+                    if pay_period_name:
+                        pay_period = PayPeriod.objects.get(
+                            company=company, period_name=pay_period_name
+                        )
+                        
+                except EmployeeBasicInformation.DoesNotExist:
+                    errors.append(f"Row {index}: Employee '{employee_id}' not found")
+                    continue
+                except BonusType.DoesNotExist:
+                    errors.append(f"Row {index}: Bonus type '{bonus_type_code}' not found")
+                    continue
+                except PayPeriod.DoesNotExist:
+                    errors.append(f"Row {index}: Pay period '{pay_period_name}' not found")
+                    continue
+                
+                # Parse bonus date
+                try:
+                    bonus_date = DateConversion.convert_to_date(bonus_date)
+                except ValueError:
+                    errors.append(f"Row {index}: Invalid date format, the correct format is YYYY-MM-DD")
+                    continue
+                
+                # Validate bonus amount if provided
+                if bonus_amount is not None:
+                    try:
+                        bonus_amount = Decimal(str(bonus_amount))
+                        if bonus_amount <= 0:
+                            errors.append(f"Row {index}: Bonus amount must be greater than zero")
+                            continue
+                    except (ValueError, InvalidOperation):
+                        errors.append(f"Row {index}: Invalid bonus amount format")
+                        continue
+                
+                # Validate cross-company relationships
+                if employee.employee_company != bonus_type.company:
+                    errors.append(f"Row {index}: Employee and bonus type must belong to the same company")
+                    continue
+                
+                if pay_period and pay_period.company != bonus_type.company:
+                    errors.append(f"Row {index}: Pay period must belong to the same company as bonus type")
+                    continue
+                
+                # Prepare Instance to create bonus record
+                bonus_record = BonusRecord(
+                    employee=employee,
+                    bonus_type=bonus_type,
+                    pay_period=pay_period,
+                    bonus_amount=bonus_amount,
+                    bonus_date=bonus_date,
+                    remarks=remarks or '',
+                    status='APPROVED'
+                )
+                
+                bonus_records_to_create.append(bonus_record)
+                
+            # Bulk Create Bonus Records
+            created_records = BonusRecord.objects.bulk_create(bonus_records_to_create)
+            
+            self.log_action(
+                request=request,
+                action='CREATE',
+                operation='Created Bulk Bonus Records Using Excel File',
+                model_name='BonusRecord',
+                record_id=[str(record.id) for record in created_records]
+            )
+            
+            return Response(
+                data={
+                    'msg': f"Successfully created {len(created_records)} bonus records.",
+                    'errors': errors
+                },
+                status=status.HTTP_201_CREATED if not errors else status.HTTP_207_MULTI_STATUS
+            )
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)

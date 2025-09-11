@@ -9,16 +9,12 @@ from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
 
-
-
 class BonusTypeViewSet(AuditLogMixin, viewsets.ViewSet):
-    """
-    ViewSet for managing bonus types.
-    """
+
     permission_classes = [IsAuthenticated]
 
-    def get_queryset(self,request):
-        companies,locations = PrivateUserData._get_user_company_and_location(request)
+    def get_queryset(self, request):
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
         return BonusType.objects.filter(company__in=companies)
 
     @action(detail=False, methods=['get'])
@@ -81,7 +77,7 @@ class BonusTypeViewSet(AuditLogMixin, viewsets.ViewSet):
 
     @action(detail=False, methods=['post'])
     def create_bonus_type(self, request):
-        """Create a new bonus type"""
+
         serializer = BonusTypeSerializer(data=request.data)
 
         if serializer.is_valid():
@@ -99,18 +95,25 @@ class BonusTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                     )
 
                     return Response(serializer.data, status=status.HTTP_201_CREATED)
+                    
+            except ValidationError as e:
+                # Handle model-level validation errors
+                error_dict = {}
+                if hasattr(e, 'error_dict'):
+                    for field, errors in e.error_dict.items():
+                        error_dict[field] = [str(error) for error in errors]
+                else:
+                    error_dict['non_field_errors'] = [str(e)]
+                return Response({"error": error_dict}, status=status.HTTP_400_BAD_REQUEST)
+                
             except Exception as e:
                 return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-        # Check for specific error types
-        if 'bonus_code' in serializer.errors:
-            return Response({"error": "Duplicate bonus code for this company"}, status=status.HTTP_400_BAD_REQUEST)
-
+            
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     @action(detail=True, methods=['put'])
     def update_bonus_type(self, request, pk=None):
-        """Update a bonus type"""
+        """Update a bonus type with enhanced validation"""
         try:
             bonus_type = get_object_or_404(BonusType, pk=pk)
 
@@ -119,29 +122,35 @@ class BonusTypeViewSet(AuditLogMixin, viewsets.ViewSet):
 
             serializer = BonusTypeSerializer(bonus_type, data=request.data)
             if serializer.is_valid():
-                with transaction.atomic():
-                    serializer.save()
+                try:
+                    with transaction.atomic():
+                        serializer.save()
 
-                    # Get new data and compare for changes
-                    new_data = serializer.data
-                    changes = self._get_changes(old_data, new_data)
+                        # Get new data and compare for changes
+                        new_data = serializer.data
+                        changes = self._get_changes(old_data, new_data)
 
-                    # Log the update action
-                    self.log_action(
-                        request=request,
-                        action='UPDATE',
-                        model_name='BonusType',
-                        record_id=str(pk),
-                        changes=changes
-                    )
+                        # Log the update action
+                        self.log_action(
+                            request=request,
+                            action='UPDATE',
+                            model_name='BonusType',
+                            record_id=str(pk),
+                            changes=changes
+                        )
 
-                    return Response(serializer.data)
-
-            # Check for specific error types
-            if 'bonus_code' in serializer.errors:
-                return Response({"error": "Duplicate bonus code for this company"}, status=status.HTTP_400_BAD_REQUEST)
-
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                        return Response(serializer.data)
+                        
+                except ValidationError as e:
+                    # Handle model-level validation errors
+                    error_dict = {}
+                    if hasattr(e, 'error_dict'):
+                        for field, errors in e.error_dict.items():
+                            error_dict[field] = [str(error) for error in errors]
+                    else:
+                        error_dict['non_field_errors'] = [str(e)]
+                    return Response({"error": error_dict}, status=status.HTTP_400_BAD_REQUEST)
+            
         except Exception as e:
             return Response({"error": "Bonus type not found"}, status=status.HTTP_404_NOT_FOUND)
 
