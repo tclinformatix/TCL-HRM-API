@@ -276,6 +276,7 @@ bonus_type_routes = [
 from service_payroll.views.bonus.bonus_record import BonusRecordViewSet
 bonus_record_routes = [
     path('fetch-all/', BonusRecordViewSet.as_view({'get': 'fetch_all'}), name='bonus-record-fetch-all'),
+    path('fetch-bonus-amount/', BonusRecordViewSet.as_view({'get': 'fetch_bonus_amount'}), name='bonus-record-fetch-bonus-amount'),
     path('<int:pk>/fetch-bonus-record/', BonusRecordViewSet.as_view({'get': 'fetch_bonus_record'}), name='bonus-record-fetch'),
     path('fetch-by-employee/', BonusRecordViewSet.as_view({'get': 'fetch_by_employee'}), name='bonus-record-fetch-by-employee'),
     path('fetch-by-status/', BonusRecordViewSet.as_view({'get': 'fetch_by_status'}), name='bonus-record-fetch-by-status'),
@@ -286,6 +287,8 @@ bonus_record_routes = [
     path('<int:pk>/reject/', BonusRecordViewSet.as_view({'patch': 'reject_bonus'}), name='bonus-record-reject'),
     path('<int:pk>/mark-as-paid/', BonusRecordViewSet.as_view({'patch': 'mark_as_paid'}), name='bonus-record-mark-paid'),
     path('<int:pk>/delete/', BonusRecordViewSet.as_view({'delete': 'delete_bonus_record'}), name='bonus-record-delete'),
+    path('download-template/', BonusRecordViewSet.as_view({'get': 'download_template_file'}), name='bonus-record-download-template'),
+    path('bulk-add-bonus-records/', BonusRecordViewSet.as_view({'post': 'bulk_add_bonus_records'}), name='bonus-record-bulk-add'),
 ]
 
 # Loan Type routes
