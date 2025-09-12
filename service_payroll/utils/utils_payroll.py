@@ -888,6 +888,7 @@ class PayrollUtils:
                         'amount': amount,
                         'allowance_type': allowance.allowance_type,
                         'calculation_type':allowance.allowance_type.calculation_type,
+                        'explanation':f"Annual Allowance of Categpry - {allowance.allowance_type.allowance_name}, Calculated For Tax",
                         'created_at':timezone.now()
                     })
 
@@ -900,6 +901,7 @@ class PayrollUtils:
                         'description': allowance.allowance_name,
                         'amount': amount,
                         'calculation_type':allowance.calculation_type,
+                        'explanation':f"Annual Allowance of Categpry - {allowance.allowance_name}, Calculated For Tax",
                         'created_at':timezone.now()
                     })
         else:
@@ -1102,6 +1104,7 @@ class PayrollUtils:
                 'line_item_type': 'EXEMPTION AMOUNT',
                 'description': f"Exemption amount: Min({Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP)}, {exemption_amount}) i.e Min ((annual_net_salary/3) ,{exemption_amount})",
                 'amount': Decimal('0.00'),
+                'explanation':"For Tax Calculation",
                 'created_at':timezone.now()
             })
         exemption_amount = min(Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP),exemption_amount)
@@ -1112,6 +1115,7 @@ class PayrollUtils:
                 'line_item_type': 'EXEMPTION AMOUNT',
                 'description': 'Exemption amount calculated',
                 'amount': exemption_amount,
+                'explanation':"For Tax Calculation",
                 'created_at':timezone.now()
             })
         
@@ -1121,6 +1125,7 @@ class PayrollUtils:
                 'line_item_type': 'EXEMPTION AMOUNT',
                 'description': 'Exemption amount deducted from annual net salary',
                 'amount': exemption_amount,
+                'explanation':"For Tax Calculation",
                 'created_at':timezone.now()
             })
         
@@ -1128,6 +1133,7 @@ class PayrollUtils:
                 'line_item_type': 'EXEMPTION AMOUNT',
                 'description': 'Annual net salary after exemption amount deducted',
                 'amount': annual_net_salary,
+                'explanation':"For Tax Calculation",
                 'created_at':timezone.now()
             })
         
@@ -1157,6 +1163,7 @@ class PayrollUtils:
                 'line_item_type': 'PROGRESSIVE TAX',
                 'description': f'calculated total tax\nTotal breakdown : {bracket_breakdowns}',
                 'amount': total_tax,
+                'explanation':"For Tax Calculation",
                 'created_at':timezone.now()
             })
 
@@ -1286,6 +1293,7 @@ class PayrollUtils:
                         'amount': overtime.total_amount,
                         'overtime_record': overtime,
                         'overtime_paid':True,
+                        'explanation':f"Annual Overtime of Category - {overtime.overtime_type.overtime_name}, Calculated For Tax",
                         'created_at':timezone.now()
                     })
         else:
@@ -1344,6 +1352,7 @@ class PayrollUtils:
                         'description': f"{bonus.bonus_type.bonus_name}",
                         'amount': bonus.get_bonus_amount(),
                         'bonus_record': bonus,
+                        'explanation':f"Annual Bonus of Category - {bonus.bonus_type.bonus_name}, Calculated For Tax",
                         'created_at':timezone.now()
                     })
 
@@ -1353,12 +1362,14 @@ class PayrollUtils:
                         'line_item_type': f'YEARLY-BONUS-{fiscal_start_year.year}-{fiscal_end_year.year}',
                         'description': "Eid-Ul-Fitr",
                         'amount': employee_salary//2,
+                        'explanation':f"Annual Bonus of Category - Eid-Ul-Fitr, Calculated For Tax",
                         'created_at':timezone.now()
                     })
             line_items.append({
                         'line_item_type': f'YEARLY-BONUS-{fiscal_start_year.year}-{fiscal_end_year.year}',
                         'description': "Eid-Ul-Adha",
                         'amount': employee_salary//2,
+                        'explanation':f"Annual Bonus of Category - Eid-Ul-Adha, Calculated For Tax",
                         'created_at':timezone.now()
                     })
             
