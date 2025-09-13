@@ -112,5 +112,46 @@ class RecruiterSideViewsets(AuditLogMixin,viewsets.ViewSet):
                 {'error':"Error occured while fetching applicant response."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-    
+    @action(detail=False,methods=['post'])
+    def shortlist_applicants(self,request):
+        '''Shortlist applicants for a job posting (bulk or single operation)'''
+        try:
+            application_ids=request.data.get('application_ids',[])
+            if not application_ids:
+                return Response(
+                    {'error':"application_ids is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            with transaction.atomic():
+                applications=JobDefaultQuestionAnswer.objects.filter(
+                    id__in=application_ids
+                ).select_for_update()
+                if applications.count()!=len(application_ids):
+                    return Response(
+                        {'error':"One or more application_ids are invalid."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                updated_count=applications.update(
+                    status='SHORTLISTED'
+                )
+                # Log the update action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name="JobDefaultQuestionAnswer",
+                    record_id=",".join(map(str, applications.values_list("id", flat=True))),
+                    operation=f"Shortlisted {updated_count} applicants."
+                )
+                return Response(
+                    {'message':f"Successfully shortlisted {updated_count} applicants."},
+                    status=status.HTTP_200_OK
+                )
+        except Exception as e:
+            print(e)
+            traceback.print_exc()
+            return Response(
+                {'error':"Shortlisting applicants failed."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
         
