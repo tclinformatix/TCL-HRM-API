@@ -194,7 +194,7 @@ employee_allowance_routes = [
     path('bulk-create/', EmployeeAllowanceViewSet.as_view({'post': 'bulk_create_allowances'}), name='employee-allowance-bulk-create'),
     path('allowance-types/', EmployeeAllowanceViewSet.as_view({'get': 'get_allowance_types'}), name='employee-allowance-types'),
     path('download-template/', EmployeeAllowanceViewSet.as_view({'get': 'download_template_file'}), name='download-template-file'),
-    path('bulk-create-from-excel/', EmployeeAllowanceViewSet.as_view({'get': 'bulk_add_allowances'}), name='bulk-add-allowances'),
+    path('bulk-create-from-excel/', EmployeeAllowanceViewSet.as_view({'post': 'bulk_add_allowances'}), name='bulk-add-allowances'),
 ]
 
 # Employee Deduction routes
@@ -209,7 +209,7 @@ employee_deduction_routes = [
     path('bulk-create/', EmployeeDeductionViewSet.as_view({'post': 'bulk_create_deductions'}), name='employee-deduction-bulk-create'),
     path('deduction-types/', EmployeeDeductionViewSet.as_view({'get': 'get_deduction_types'}), name='employee-deduction-types'),
     path('download-template/', EmployeeDeductionViewSet.as_view({'get': 'download_template_file'}), name='download-template-file'),
-    path('bulk-create-from-excel/', EmployeeDeductionViewSet.as_view({'get': 'bulk_add_deductions'}), name='bulk-add-deductions'),
+    path('bulk-create-from-excel/', EmployeeDeductionViewSet.as_view({'post': 'bulk_add_deductions'}), name='bulk-add-deductions'),
 ]
 
 # Employee Salary Management routes (Advanced operations)
