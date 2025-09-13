@@ -1466,25 +1466,14 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
             ws.title = 'Template - Bulk Leave Requests'
             headers = [
                 'Employee ID', 'Leave Policy ID', 'Leave Start Date', 'Leave End Date',
-                'Leave Days', 'Leave Reason', 'Available Balance'
+                'Leave Days', 'Leave Reason'
             ]
             ws.append(headers)
             
             # Add sample data with real employee and policy data
             if employees and leave_policies:
                 sample_employee = employees.first()
-                sample_policy = leave_policies.first()
-                
-                # Get available balance for sample
-                try:
-                    balance = EmployeeLeaveBalance.objects.get(
-                        employee=sample_employee,
-                        leave_policy=sample_policy,
-                        year=year
-                    )
-                    available_balance = balance.get_available_balance()
-                except EmployeeLeaveBalance.DoesNotExist:
-                    available_balance = sample_policy.leave_days_per_year
+                sample_policy = leave_policies.first()  
                 
                 # Add sample rows
                 ws.append([
@@ -1493,8 +1482,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                     '2024-12-01',
                     '2024-12-03',
                     3,
-                    'Personal work',
-                    available_balance
+                    'Personal work'
                 ])
                 ws.append([
                     sample_employee.employee_id,
@@ -1502,8 +1490,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                     '2024-12-15',
                     '2024-12-15',
                     1,
-                    'Medical appointment',
-                    available_balance - 3
+                    'Medical appointment'
                 ])
             
             # 2) Employee Leave Balances sheet
@@ -1665,7 +1652,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 if not any(row):  # Skip empty rows
                     continue
                     
-                employee_id, leave_policy_id, leave_start_date, leave_end_date, leave_days, leave_reason, available_balance = row[:7]
+                employee_id, leave_policy_id, leave_start_date, leave_end_date, leave_days, leave_reason = row[:6]
                 
                 # Validate required fields
                 if not all([employee_id, leave_policy_id, leave_start_date, leave_end_date]):
@@ -1736,7 +1723,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                         try:
                             leave_days = int(leave_days)
                             if leave_days != calculated_days:
-                                errors.append(f"Row {index}: Provided leave days ({leave_days}) doesn't match calculated days ({calculated_days})")
+                                errors.append(f"Row {index}: Provided leave days ({leave_days}) doesn't match calculated days ({calculated_days}). If leave policy also includes weekly/government holiday as leave days, then include those.")
                                 continue
                         except (ValueError, TypeError):
                             errors.append(f"Row {index}: Invalid leave days format")
