@@ -573,7 +573,9 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             response_data = {
                 'filters': {
                     'company_id': company_id,
-                    'employee_id': employee_id
+                    'company_name':Company.objects.get(pk=company_id).name,
+                    'employee_id': employee_id,
+                    'employee_name': EmployeeBasicInformation.objects.get(employee_id=employee_id).employee_full_name()
                 },
                 'summary': {
                     'total_advances': total_advances,
