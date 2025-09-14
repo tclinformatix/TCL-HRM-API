@@ -176,8 +176,26 @@ class BiotimeService:
         except:
             date_part = date
         
+        attendance_date = datetime.datetime.strptime(date_part, '%Y-%m-%d').date()
+    
+        # Check if any employees have night shifts for this date
+        has_night_shift = EmployeeWorkSchedule.objects.filter(
+            employee__employee_company=self.company,
+            workshift__is_night_shift=True,
+            is_current=True,
+            effective_from__lte=attendance_date,
+            effective_to__gte=attendance_date
+        ).exists()
+        
         start_time = f"{date_part} 00:00:00"
-        end_time = f"{date_part} 23:59:59"
+        
+        if has_night_shift:
+            # For night shifts, fetch until next day to capture checkout punches
+            next_date = attendance_date + datetime.timedelta(days=1)
+            end_time = f"{next_date.strftime('%Y-%m-%d')} 23:59:59"
+            self.logger.info(f"Night shift detected - fetching records until {end_time}")
+        else:
+            end_time = f"{date_part} 23:59:59"
         
         self.logger.info(f"Fetching all records for date: {date_part}")
         
@@ -264,18 +282,70 @@ class BiotimeService:
         for record in biotime_records:
             emp_code = record.get('emp_code')
             if emp_code:
-                # Create a unique identifier for this punch record
-                punch_identifier = (
-                    emp_code,
-                    record.get('punch_time'),
-                    record.get('punch_state'),
-                    record.get('area_alias', '')
-                )
-                
-                # Skip if we've already seen this exact punch
-                if punch_identifier not in seen_punches:
-                    seen_punches.add(punch_identifier)
-                    employee_punches[emp_code].append(record)
+                try:
+                    employee = self._find_employee_by_numeric_id(emp_code)
+                    if employee:
+                        # Get work schedule to check if night shift
+                        work_schedule = EmployeeWorkSchedule.objects.filter(
+                            employee=employee,
+                            is_current=True,
+                            effective_from__lte=attendance_date,
+                            effective_to__gte=attendance_date
+                        ).first()
+                        
+                        # Filter punches based on shift type
+                        punch_time = datetime.datetime.strptime(record['punch_time'], '%Y-%m-%d %H:%M:%S')
+                        if timezone.is_naive(punch_time):
+                            punch_time = timezone.make_aware(punch_time)
+                        
+                        should_include = False
+                        
+                        if work_schedule and work_schedule.workshift and work_schedule.workshift.is_night_shift:
+                            # Night shift logic: include punches within the shift period
+                            shift_start_datetime = timezone.make_aware(
+                                datetime.datetime.combine(attendance_date, work_schedule.workshift.start_time)
+                            )
+                            shift_end_datetime = shift_start_datetime + datetime.timedelta(days=1)
+                            shift_end_datetime = shift_end_datetime.replace(
+                                hour=work_schedule.workshift.end_time.hour,
+                                minute=work_schedule.workshift.end_time.minute,
+                                second=0, microsecond=0
+                            )
+                            
+                            # Include if punch is within night shift period
+                            if shift_start_datetime <= punch_time <= shift_end_datetime:
+                                should_include = True
+                        else:
+                            # Regular day shift: include if punch is on the same date
+                            if punch_time.date() == attendance_date:
+                                should_include = True
+                        
+                        if should_include:
+                            # Create a unique identifier for this punch record
+                            punch_identifier = (
+                                emp_code,
+                                record.get('punch_time'),
+                                record.get('punch_state'),
+                                record.get('area_alias', '')
+                            )
+                            
+                            # Skip if we've already seen this exact punch
+                            if punch_identifier not in seen_punches:
+                                seen_punches.add(punch_identifier)
+                                employee_punches[emp_code].append(record)
+                                
+                except Exception as e:
+                    # If employee lookup fails, include the record for error handling
+                    punch_identifier = (
+                        emp_code,
+                        record.get('punch_time'),
+                        record.get('punch_state'),
+                        record.get('area_alias', '')
+                    )
+                    
+                    if punch_identifier not in seen_punches:
+                        seen_punches.add(punch_identifier)
+                        employee_punches[emp_code].append(record)
         print("PRINTING PUNCH IDENTIFIERS")
         print(seen_punches)
         all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
@@ -353,16 +423,6 @@ class BiotimeService:
                         is_night_shift = False
                         grace_period_minutes = 15  # Default grace period
                         break_duration_minutes = 60  # Default break duration
-
-                    relevant_punches = self._filter_employee_punches_for_attendance_date(
-                        punches, employee, attendance_date, is_night_shift, shift_start_time, shift_end_time
-                    )
-
-                    if not relevant_punches:
-                        self.logger.info(f"No relevant punches found for employee {emp_code} on {attendance_date}")
-                        continue
-                    
-                    sorted_punches = sorted(relevant_punches, key=lambda x: x['punch_time'])
 
                     # Create shift datetime objects for the attendance date
                     shift_start_datetime = timezone.make_aware(datetime.datetime.combine(attendance_date, shift_start_time))
@@ -516,8 +576,6 @@ class BiotimeService:
 
                         notes = f"Auto-imported from BioTime. Sessions: {', '.join(session_details) if session_details else 'None'}. "
                         notes += f"Total punches: {len(sorted_punches)} (IN: {len(check_ins)}, OUT: {len(check_outs)}). "
-                        if is_night_shift:
-                            notes += f"Night shift. "
 
                         if attendance_date == current_date and check_out_time is None:
                             notes += f"Still working (live calculation)"
@@ -593,8 +651,6 @@ class BiotimeService:
                             else:
                                 checkout_status = check_out_time.strftime('%I:%M:%S %p')
                             notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)} (IN: {check_in_time.strftime('%I:%M:%S %p')}, OUT: {checkout_status}).\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime]}"
-                            if is_night_shift:
-                                notes += f" Night shift."
                             print(notes)
 
                     # Handle half-day detection
@@ -751,53 +807,6 @@ class BiotimeService:
             'errors': errors,
             'attendance_record_serilizer': attendance_record_serilizer
         }
-    
-    def _filter_employee_punches_for_attendance_date(self, punches, employee, attendance_date, is_night_shift, shift_start_time, shift_end_time):
-
-        if not is_night_shift:
-            # For regular day shifts, only include punches on the attendance date
-            relevant_punches = []
-            for punch in punches:
-                try:
-                    punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
-                    if punch_time.date() == attendance_date:
-                        relevant_punches.append(punch)
-                except:
-                    continue
-            return relevant_punches
-        
-        # For night shifts, we need to be more sophisticated
-        relevant_punches = []
-        
-        # Create the shift window for this attendance date
-        shift_start_datetime = datetime.datetime.combine(attendance_date, shift_start_time)
-        
-        if shift_end_time <= shift_start_time:
-            # Shift crosses midnight
-            shift_end_datetime = datetime.datetime.combine(attendance_date + datetime.timedelta(days=1), shift_end_time)
-        else:
-            shift_end_datetime = datetime.datetime.combine(attendance_date, shift_end_time)
-        
-        for punch in punches:
-            try:
-                punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
-                
-                # Include punch if it falls within the shift window for this attendance date
-                if shift_start_datetime <= punch_time <= shift_end_datetime:
-                    relevant_punches.append(punch)
-                # Also check if this could be a checkout from the previous day's night shift
-                # that should be attributed to this attendance date
-                elif (punch_time.date() == attendance_date and 
-                    punch_time.time() <= shift_end_time and 
-                    shift_end_time <= shift_start_time):  # Only for night shifts that cross midnight
-                    # This might be the end of the previous night's shift
-                    # We include it but the calling function should handle it appropriately
-                    relevant_punches.append(punch)
-                    
-            except:
-                continue
-        
-        return relevant_punches
     
     def determine_attendance_status_with_shift(self, employee, date, check_in_time, shift_start_datetime, grace_time, is_holiday, workshift=None):
         """Determine attendance status based on work shift and check-in time."""
