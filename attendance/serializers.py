@@ -97,9 +97,10 @@ class WorkShiftSerializer(serializers.ModelSerializer):
         start_time = validated_data.get('start_time')
         end_time = validated_data.get('end_time')
         break_minutes = validated_data.get('break_duration_minutes')
+        night_shift = validated_data.get('is_night_shift')
         name = validated_data.get('name')
 
-        if start_time and end_time and start_time >= end_time:
+        if start_time and end_time and start_time >= end_time and not night_shift:
             raise serializers.ValidationError("End time must be after start time")
         if break_minutes is not None and break_minutes < 0:
             raise serializers.ValidationError("Break duration cannot be negative")
