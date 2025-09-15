@@ -281,71 +281,19 @@ class BiotimeService:
         seen_punches = set()
         for record in biotime_records:
             emp_code = record.get('emp_code')
-            if emp_code:
-                try:
-                    employee = self._find_employee_by_numeric_id(emp_code)
-                    if employee:
-                        # Get work schedule to check if night shift
-                        work_schedule = EmployeeWorkSchedule.objects.filter(
-                            employee=employee,
-                            is_current=True,
-                            effective_from__lte=attendance_date,
-                            effective_to__gte=attendance_date
-                        ).first()
-                        
-                        # Filter punches based on shift type
-                        punch_time = datetime.datetime.strptime(record['punch_time'], '%Y-%m-%d %H:%M:%S')
-                        if timezone.is_naive(punch_time):
-                            punch_time = timezone.make_aware(punch_time)
-                        
-                        should_include = False
-                        
-                        if work_schedule and work_schedule.workshift and work_schedule.workshift.is_night_shift:
-                            # Night shift logic: include punches within the shift period
-                            shift_start_datetime = timezone.make_aware(
-                                datetime.datetime.combine(attendance_date, work_schedule.workshift.start_time)
-                            )
-                            shift_end_datetime = shift_start_datetime + datetime.timedelta(days=1)
-                            shift_end_datetime = shift_end_datetime.replace(
-                                hour=work_schedule.workshift.end_time.hour,
-                                minute=work_schedule.workshift.end_time.minute,
-                                second=0, microsecond=0
-                            )
-                            
-                            # Include if punch is within night shift period
-                            if shift_start_datetime <= punch_time <= shift_end_datetime:
-                                should_include = True
-                        else:
-                            # Regular day shift: include if punch is on the same date
-                            if punch_time.date() == attendance_date:
-                                should_include = True
-                        
-                        if should_include:
-                            # Create a unique identifier for this punch record
-                            punch_identifier = (
-                                emp_code,
-                                record.get('punch_time'),
-                                record.get('punch_state'),
-                                record.get('area_alias', '')
-                            )
-                            
-                            # Skip if we've already seen this exact punch
-                            if punch_identifier not in seen_punches:
-                                seen_punches.add(punch_identifier)
-                                employee_punches[emp_code].append(record)
-                                
-                except Exception as e:
-                    # If employee lookup fails, include the record for error handling
-                    punch_identifier = (
-                        emp_code,
-                        record.get('punch_time'),
-                        record.get('punch_state'),
-                        record.get('area_alias', '')
-                    )
-                    
-                    if punch_identifier not in seen_punches:
-                        seen_punches.add(punch_identifier)
-                        employee_punches[emp_code].append(record)
+            if emp_code and emp_code == "60009" or emp_code == 60009:
+                # Create a unique identifier for this punch record
+                punch_identifier = (
+                    emp_code,
+                    record.get('punch_time'),
+                    record.get('punch_state'),
+                    record.get('area_alias', '')
+                )
+                
+                # Skip if we've already seen this exact punch
+                if punch_identifier not in seen_punches:
+                    seen_punches.add(punch_identifier)
+                    employee_punches[emp_code].append(record)
         print("PRINTING PUNCH IDENTIFIERS")
         print(seen_punches)
         all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
@@ -434,6 +382,20 @@ class BiotimeService:
                     
                     # Calculate grace time
                     grace_time = shift_start_datetime + datetime.timedelta(minutes=grace_period_minutes)
+
+                    if is_night_shift:
+                        filtered_punches = []
+                        for punch in sorted_punches:
+                            punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                            if timezone.is_naive(punch_time):
+                                punch_time = timezone.make_aware(punch_time)
+                            
+                            # For night shifts, include punches within the shift window
+                            if (punch_time >= shift_start_datetime and punch_time <= shift_end_datetime):
+                                filtered_punches.append(punch)
+                        
+                        sorted_punches = filtered_punches
+                        print(f"Night shift: Filtered {len(filtered_punches)} relevant punches from original {len(punches)}")
                     
                     
                     if strict_attendance:
@@ -589,11 +551,12 @@ class BiotimeService:
                     else:
                         # NON-STRICT ATTENDANCE MODE - Simple first IN, last OUT logic
                         punches_datetime = []
-                        for punch in sorted_punches:
-                            punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
-                            if timezone.is_naive(punch_time):
-                                punch_time = timezone.make_aware(punch_time)
-                            punches_datetime.append(punch_time)
+                        if len(sorted_punches) > 0:
+                            for punch in sorted_punches:
+                                punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                                if timezone.is_naive(punch_time):
+                                    punch_time = timezone.make_aware(punch_time)
+                                punches_datetime.append(punch_time)
 
                         check_in_time = punches_datetime[0] if len(punches_datetime) > 0 else None
 
