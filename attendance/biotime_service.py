@@ -377,7 +377,6 @@ class BiotimeService:
                                 filtered_punches.append(punch)
                         
                         sorted_punches = filtered_punches
-                        print(f"Night shift: Filtered {len(filtered_punches)} relevant punches using expanded window ({expanded_start} to {expanded_end})")
 
                     
                     
