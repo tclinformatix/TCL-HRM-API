@@ -551,7 +551,11 @@ class BiotimeService:
                                                 print(f"Last Session: CheckIn {session_in.strftime('%H:%M:%S')} -> No checkout available, skipping session")
                                                 continue
                                 
-                                if session_out and session_out > session_in:
+                                if session_out:
+                                    if session_out <= session_in:
+                                        # Night shift adjustment: checkout happened next day
+                                        session_out = session_out + datetime.timedelta(days=1)
+
                                     session_minutes = ((session_out - session_in).total_seconds() / 60)
                                     total_working_minutes += session_minutes
                                     work_sessions.append({
@@ -610,7 +614,7 @@ class BiotimeService:
                         if check_in_time:
                             late_minutes = self.calculate_late_minutes(employee, check_in_time, attendance_date)
                         else:
-                                late_minutes = 0
+                            late_minutes = 0
 
                         # Determine attendance status based on work shift
                         status = self.determine_attendance_status_with_shift(
@@ -640,6 +644,10 @@ class BiotimeService:
                             
                             # Calculate total working time
                             if check_out_time:
+                                if check_out_time <= check_in_time:
+                                    # Night shift adjustment: checkout happened next day
+                                    check_out_time = check_out_time + datetime.timedelta(days=1)
+
                                 total_working_minutes = ((check_out_time - check_in_time).total_seconds() / 60)
                             elif attendance_date == current_date:
                                 # Still working today - calculate up to current time
