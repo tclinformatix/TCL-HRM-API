@@ -305,12 +305,17 @@ class BiotimeService:
                             shift_start_datetime = timezone.make_aware(
                                 datetime.datetime.combine(attendance_date, work_schedule.workshift.start_time)
                             )
-                            shift_end_datetime = shift_start_datetime + datetime.timedelta(days=1)
-                            shift_end_datetime = shift_end_datetime.replace(
-                                hour=work_schedule.workshift.end_time.hour,
-                                minute=work_schedule.workshift.end_time.minute,
-                                second=0, microsecond=0
-                            )
+                            if work_schedule.workshift.end_time <= work_schedule.workshift.start_time:
+                                # Night shift crosses midnight
+                                next_day = attendance_date + datetime.timedelta(days=1)
+                                shift_end_datetime = timezone.make_aware(
+                                    datetime.datetime.combine(next_day, work_schedule.workshift.end_time)
+                                )
+                            else:
+                                # Same day shift
+                                shift_end_datetime = timezone.make_aware(
+                                    datetime.datetime.combine(attendance_date, work_schedule.workshift.end_time)
+                                )
                             
                             # Include if punch is within night shift period
                             if shift_start_datetime <= punch_time <= shift_end_datetime:
@@ -426,11 +431,16 @@ class BiotimeService:
 
                     # Create shift datetime objects for the attendance date
                     shift_start_datetime = timezone.make_aware(datetime.datetime.combine(attendance_date, shift_start_time))
-                    shift_end_datetime = timezone.make_aware(datetime.datetime.combine(attendance_date, shift_end_time))
+                    
                     
                     # Handle night shifts that cross midnight
                     if is_night_shift and shift_end_time <= shift_start_time:
-                        shift_end_datetime = shift_end_datetime + datetime.timedelta(days=1)
+                        # Night shift crosses midnight - end time is on next day
+                        next_day = attendance_date + datetime.timedelta(days=1)
+                        shift_end_datetime = timezone.make_aware(datetime.datetime.combine(next_day, shift_end_time))
+                    else:
+                        # Same day shift (or night shift that doesn't cross midnight)
+                        shift_end_datetime = timezone.make_aware(datetime.datetime.combine(attendance_date, shift_end_time))
                     
                     # Calculate grace time
                     grace_time = shift_start_datetime + datetime.timedelta(minutes=grace_period_minutes)
