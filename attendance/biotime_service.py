@@ -627,8 +627,8 @@ class BiotimeService:
                                 attendance_record.check_out_time = check_out_time
                                 attendance_record.check_in_method = 'biometric'
                                 attendance_record.check_out_method = 'biometric' if check_out_time else ''
-                                attendance_record.check_in_location = sorted_punches[0].get('area_alias','Unknown') 
-                                attendance_record.check_out_location = sorted_punches[-1].get('area_alias','Unknown')
+                                attendance_record.check_in_location = sorted_punches[0].get('area_alias','Unknown') if len(sorted_punches) > 0 else 'Unknown'
+                                attendance_record.check_out_location = sorted_punches[-1].get('area_alias','Unknown') if len(sorted_punches) > 0 else 'Unknown'
                                 attendance_record.is_regularized = False
                                 attendance_record.workhours = working_hours
                                 attendance_record.overtime_hours = overtime_hours
@@ -645,8 +645,8 @@ class BiotimeService:
                                     status=status,
                                     check_in_method='biometric',
                                     check_out_method='biometric' if check_out_time else '',
-                                    check_in_location=sorted_punches[0].get('area_alias','Unknown'),
-                                    check_out_location=sorted_punches[-1].get('area_alias','Unknown'),
+                                    check_in_location=sorted_punches[0].get('area_alias','Unknown') if len(sorted_punches) > 0 else 'Unknown',
+                                    check_out_location=sorted_punches[-1].get('area_alias','Unknown') if len(sorted_punches) > 0 else 'Unknown',
                                     is_regularized=False,
                                     workhours=working_hours,
                                     overtime_hours=overtime_hours,
