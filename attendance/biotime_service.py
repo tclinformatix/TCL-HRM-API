@@ -365,6 +365,8 @@ class BiotimeService:
                     # Calculate grace time
                     grace_time = shift_start_datetime + datetime.timedelta(minutes=grace_period_minutes)
 
+                    copy_sorted_punches = sorted_punches
+
                     if is_night_shift:
                         filtered_punches = []
                         
@@ -376,9 +378,7 @@ class BiotimeService:
                             if (punch_time >= shift_start_datetime and punch_time <= shift_end_datetime):
                                 filtered_punches.append(punch)
                         
-                        sorted_punches = filtered_punches
-
-                    
+                        sorted_punches = filtered_punches      
                     
                     if strict_attendance:
                         # STRICT ATTENDANCE MODE - Handle multiple check-ins/outs with sessions
@@ -609,6 +609,11 @@ class BiotimeService:
                             status = "half day"
                             if is_holiday:
                                 status = "present"
+
+                    if is_night_shift and len(sorted_punches) == 0:
+                        check_in_time = copy_sorted_punches[0]
+                        check_out_time = copy_sorted_punches[-1]
+                        notes = 'Marked Absent, as employee failed to punch after his workschedule starts, and before it ends'
 
                     # Create or update attendance record
                     try:
