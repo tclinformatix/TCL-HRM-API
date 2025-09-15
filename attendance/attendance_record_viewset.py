@@ -5535,11 +5535,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     str(late_days),  # Late
                     str(half_days),  # Half Day
                     str(on_leave_days),  # Leave
-                    f"{total_worked_hours:.1f}",  # Total Hrs
-                    f"{total_overtime_hours:.1f}",  # OT Hrs
+                    self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hours 0 minutes", # Total Hrs
+                    self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hours 0 minutes",
                     f"{attendance_percentage:.1f}%",  # Attend %
                     str(status_text),  # Status
-                    f"{total_late_hours:.2f}"  # Late Hours
+                    self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hours 0 minutes",
                 ]
                 employee_data.append(employee_row)
             
