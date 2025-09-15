@@ -374,16 +374,11 @@ class BiotimeService:
 
                     # Create shift datetime objects for the attendance date
                     shift_start_datetime = timezone.make_aware(datetime.datetime.combine(attendance_date, shift_start_time))
-                    
+                    shift_end_datetime = timezone.make_aware(datetime.datetime.combine(attendance_date, shift_end_time))
                     
                     # Handle night shifts that cross midnight
                     if is_night_shift and shift_end_time <= shift_start_time:
-                        # Night shift crosses midnight - end time is on next day
-                        next_day = attendance_date + datetime.timedelta(days=1)
-                        shift_end_datetime = timezone.make_aware(datetime.datetime.combine(next_day, shift_end_time))
-                    else:
-                        # Same day shift (or night shift that doesn't cross midnight)
-                        shift_end_datetime = timezone.make_aware(datetime.datetime.combine(attendance_date, shift_end_time))
+                        shift_end_datetime = shift_end_datetime + datetime.timedelta(days=1)
                     
                     # Calculate grace time
                     grace_time = shift_start_datetime + datetime.timedelta(minutes=grace_period_minutes)
@@ -494,11 +489,7 @@ class BiotimeService:
                                                 print(f"Last Session: CheckIn {session_in.strftime('%H:%M:%S')} -> No checkout available, skipping session")
                                                 continue
                                 
-                                if session_out:
-                                    if session_out <= session_in:
-                                        # Night shift adjustment: checkout happened next day
-                                        session_out = session_out + datetime.timedelta(days=1)
-
+                                if session_out and session_out > session_in:
                                     session_minutes = ((session_out - session_in).total_seconds() / 60)
                                     total_working_minutes += session_minutes
                                     work_sessions.append({
@@ -557,7 +548,7 @@ class BiotimeService:
                         if check_in_time:
                             late_minutes = self.calculate_late_minutes(employee, check_in_time, attendance_date)
                         else:
-                            late_minutes = 0
+                                late_minutes = 0
 
                         # Determine attendance status based on work shift
                         status = self.determine_attendance_status_with_shift(
@@ -587,10 +578,6 @@ class BiotimeService:
                             
                             # Calculate total working time
                             if check_out_time:
-                                if check_out_time <= check_in_time:
-                                    # Night shift adjustment: checkout happened next day
-                                    check_out_time = check_out_time + datetime.timedelta(days=1)
-
                                 total_working_minutes = ((check_out_time - check_in_time).total_seconds() / 60)
                             elif attendance_date == current_date:
                                 # Still working today - calculate up to current time
@@ -612,13 +599,7 @@ class BiotimeService:
                             else:
                                 checkout_status = check_out_time.strftime('%I:%M:%S %p')
                             notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)} (IN: {check_in_time.strftime('%I:%M:%S %p')}, OUT: {checkout_status}).\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime]}"
-                            print(notes)    
-                    
-                    print("PRINTING CHECK IN OUT AND WORKING MINTUES")
-
-                    print(check_in_time)
-                    print(check_out_time)
-                    print(total_working_minutes)
+                            print(notes)
 
                     # Handle half-day detection
                     if working_hours > 0:
@@ -676,9 +657,7 @@ class BiotimeService:
                                     notes=notes
                                 )
                                 created = True
-                        print("AFTER SAVING")
-                        print(attendance_record.workhours)
-                        print(attendance_record.overtime_hours)
+
                         attendance_record_serilizer = AttendanceRecordSerializer(attendance_record).data
                         processed_count += 1
                         self.logger.info(f"{'Created' if created else 'Updated'} attendance for {emp_code}")
