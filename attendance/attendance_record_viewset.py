@@ -2794,8 +2794,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'weekday': current_date.strftime('%A'),
                     'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record and attendance_record.check_in_time else '--:--:--',
                     'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record and attendance_record.check_out_time else '--:--:--',
-                    'total_worked_hours': self.format_hours_minutes(daily_hours) if daily_hours else "0 hours 0 minutes",
-                    'late_hours':self.format_hours_minutes(late_hours) if late_hours else "0 hours 0 minutes",
+                    'total_worked_hours': self.format_hours_minutes(daily_hours) if daily_hours else "0 hrs 0 mints",
+                    'late_hours':self.format_hours_minutes(late_hours) if late_hours else "0 hrs 0 mints",
                     'status': attendance_record.status if attendance_record else ('holiday' if is_holiday else ('weekend' if is_weekend else 'no_record')),
                     'is_weekend': is_weekend,
                     'is_holiday': is_holiday,
@@ -3190,8 +3190,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'weekday': current_date.strftime('%a'),
                         'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M') if attendance_record.check_in_time else '--:--',
                         'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M') if attendance_record.check_out_time else '--:--',
-                        'total_worked_hours': self.format_hours_minutes(worked_hours) if worked_hours else "0 hours 0 minutes",
-                        'late_hours': self.format_hours_minutes(late_hours) if late_hours else "0 hours 0 minutes",
+                        'total_worked_hours': self.format_hours_minutes(worked_hours) if worked_hours else "0 hrs 0 mints",
+                        'late_hours': self.format_hours_minutes(late_hours) if late_hours else "0 hrs 0 mints",
                         'status': attendance_record.status,
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
@@ -3202,8 +3202,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'weekday': current_date.strftime('%a'),
                         'clock_in': '--:--',
                         'clock_out': '--:--',
-                        'total_worked_hours': '0 hours 0 minutes',
-                        'late_hours': '0 hours 0 minutes',
+                        'total_worked_hours': '0 hrs 0 mints',
+                        'late_hours': '0 hrs 0 mints',
                         'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'absent'),
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
@@ -3693,7 +3693,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ['Location:', location.name if location else 'All Locations', 'Holiday:', holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'N/A')],
                 ['Department:', department.name if department else 'All Departments', 'Status Filter:', status_filter.upper() if status_filter else 'All Statuses'],
                 ['Total Employees:', len(employee_queryset), 'Filtered Results:', len(filtered_employees) if status_filter else 'N/A'],
-                ['Total Late Hours:', self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hours 0 minutes", 'Late Days Count:', late_days_count]
+                ['Total Late Hours:', self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints", 'Late Days Count:', late_days_count]
             ]
             
             for info_row in report_info:
@@ -3797,9 +3797,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     employee_data.extend([
                         attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
                         attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
-                        self.format_hours_minutes(attendance_record.workhours) if attendance_record.workhours else "0 hours 0 minutes",
-                        self.format_hours_minutes(attendance_record.overtime_hours) if attendance_record.overtime_hours else "0 hours 0 minutes",
-                        self.format_hours_minutes(employee_late_hours) if employee_late_hours else "0 hours 0 minutes",
+                        self.format_hours_minutes(attendance_record.workhours) if attendance_record.workhours else "0 hrs 0 mints",
+                        self.format_hours_minutes(attendance_record.overtime_hours) if attendance_record.overtime_hours else "0 hrs 0 mints",
+                        self.format_hours_minutes(employee_late_hours) if employee_late_hours else "0 hrs 0 mints",
                         status_display  # Status
                     ])
                     
@@ -3853,9 +3853,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     employee_data.extend([
                         '--:--:--',      # Check In
                         '--:--:--',      # Check Out
-                        '0 hours 0 minutes',          # Work Hours
-                        '0 hours 0 minutes',          # Overtime
-                        '0 hours 0 minutes',          # Late Hours
+                        '0 hrs 0 mints',          # Work Hours
+                        '0 hrs 0 mints',          # Overtime
+                        '0 hrs 0 mints',          # Late Hours
                         status_display   # Status
                     ])
                     
@@ -4294,9 +4294,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     row_data.extend([
                         check_in,
                         check_out,
-                        self.format_hours_minutes(attendance_record.workhours) if attendance_record.workhours else "0 hours 0 minutes",
-                        self.format_hours_minutes(late_hours) if late_hours else "0 hours 0 minutes",
-                        self.format_hours_minutes(attendance_record.overtime_hours) if attendance_record.overtime_hours else "0 hours 0 minutes",
+                        self.format_hours_minutes(attendance_record.workhours) if attendance_record.workhours else "0 hrs 0 mints",
+                        self.format_hours_minutes(late_hours) if late_hours else "0 hrs 0 mints",
+                        self.format_hours_minutes(attendance_record.overtime_hours) if attendance_record.overtime_hours else "0 hrs 0 mints",
                         status_display
                     ])
                     
@@ -4630,11 +4630,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'weekday': weekday,
                         'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
                         'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
-                        'total_worked_hours': self.format_hours_minutes(worked_hours) if worked_hours else "0 hours 0 minutes",
-                        'regular_hours': self.format_hours_minutes(regular_hours) if regular_hours else "0 hours 0 minutes",
-                        'overtime_hours': self.format_hours_minutes(overtime_hours) if overtime_hours else "0 hours 0 minutes",
-                        'late_minutes': self.format_hours_minutes(late_minutes) if late_minutes else "0 hours 0 minutes",
-                        'late_hours': self.format_hours_minutes(late_hours) if late_hours else "0 hours 0 minutes",
+                        'total_worked_hours': self.format_hours_minutes(worked_hours) if worked_hours else "0 hrs 0 mints",
+                        'regular_hours': self.format_hours_minutes(regular_hours) if regular_hours else "0 hrs 0 mints",
+                        'overtime_hours': self.format_hours_minutes(overtime_hours) if overtime_hours else "0 hrs 0 mints",
+                        'late_minutes': self.format_hours_minutes(late_minutes) if late_minutes else "0 hrs 0 mints",
+                        'late_hours': self.format_hours_minutes(late_hours) if late_hours else "0 hrs 0 mints",
                         'status': attendance_status,
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
@@ -4648,11 +4648,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'weekday': weekday,
                         'clock_in': '--:--:--',
                         'clock_out': '--:--:--',
-                        'total_worked_hours': '0 hours 0 minutes',
-                        'regular_hours': '0 hours 0 minutes',
-                        'overtime_hours': '0 hours 0 minutes',
+                        'total_worked_hours': '0 hrs 0 mints',
+                        'regular_hours': '0 hrs 0 mints',
+                        'overtime_hours': '0 hrs 0 mints',
                         'late_minutes': 0,
-                        'late_hours': '0 hours 0 minutes',
+                        'late_hours': '0 hrs 0 mints',
                         'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
@@ -4726,7 +4726,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ['Present Days:', present_days, 'Absent Days:', absent_days],
                 ['Late Days:', late_days, 'Half Days:', half_days],
                 ['Leave Days:', on_leave_days, 'Attendance %:', f"{attendance_percentage:.1f}%"],
-                ['Total Hours:', self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hours 0 minutes", 'Overtime Hours:', self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hours 0 minutes"],
+                ['Total Hours:', self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints", 'Overtime Hours:', self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints"],
                 ['Total Late Minutes:', total_late_minutes, 'Total Late Hours:', f"{total_late_hours:.2f}"]
             ]
             
@@ -5085,9 +5085,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     late_days,
                     half_days,
                     on_leave_days,
-                    self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hours 0 minutes",
-                    self.format_hours_minutes(total_regular_hours) if total_regular_hours else "0 hours 0 minutes",
-                    self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hours 0 minutes",
+                    self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints",
+                    self.format_hours_minutes(total_regular_hours) if total_regular_hours else "0 hrs 0 mints",
+                    self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints",
                     f"{attendance_percentage:.1f}%",
                     status
                 ]
@@ -5120,9 +5120,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 company_totals['late'],
                 company_totals['half_day'],
                 company_totals['on_leave'],
-                self.format_hours_minutes(company_totals['total_hours']) if company_totals['total_hours'] else "0 hours 0 minutes",
-                self.format_hours_minutes(company_totals['regular_hours']) if company_totals['regular_hours'] else "0 hours 0 minutes",
-                self.format_hours_minutes(company_totals['overtime_hours']) if company_totals['overtime_hours'] else "0 hours 0 minutes",
+                self.format_hours_minutes(company_totals['total_hours']) if company_totals['total_hours'] else "0 hrs 0 mints",
+                self.format_hours_minutes(company_totals['regular_hours']) if company_totals['regular_hours'] else "0 hrs 0 mints",
+                self.format_hours_minutes(company_totals['overtime_hours']) if company_totals['overtime_hours'] else "0 hrs 0 mints",
                 f"{(company_totals['present'] / company_totals['working_days'] * 100) if company_totals['working_days'] > 0 else 0:.1f}%",
                 ''
             ]
@@ -5535,11 +5535,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     str(late_days),  # Late
                     str(half_days),  # Half Day
                     str(on_leave_days),  # Leave
-                    self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hours 0 minutes", # Total Hrs
-                    self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hours 0 minutes",
+                    self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints", # Total Hrs
+                    self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints",
                     f"{attendance_percentage:.1f}%",  # Attend %
                     str(status_text),  # Status
-                    self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hours 0 minutes",
+                    self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints",
                 ]
                 employee_data.append(employee_row)
             
@@ -5554,11 +5554,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 str(company_totals['late']),
                 str(company_totals['half_day']),
                 str(company_totals['on_leave']),
-                self.format_hours_minutes(company_totals['total_hours']) if company_totals['total_hours'] else "0 hours 0 minutes",
-                self.format_hours_minutes(company_totals['overtime_hours']) if company_totals['overtime_hours'] else "0 hours 0 minutes",
+                self.format_hours_minutes(company_totals['total_hours']) if company_totals['total_hours'] else "0 hrs 0 mints",
+                self.format_hours_minutes(company_totals['overtime_hours']) if company_totals['overtime_hours'] else "0 hrs 0 mints",
                 f"{total_attendance_percentage:.1f}%",
                 '',
-                self.format_hours_minutes(company_totals['late_hours']) if company_totals['late_hours'] else "0 hours 0 minutes"
+                self.format_hours_minutes(company_totals['late_hours']) if company_totals['late_hours'] else "0 hrs 0 mints"
             ]
             employee_data.append(total_row)
             
@@ -6094,10 +6094,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             'weekday': weekday,
                             'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
                             'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
-                            'duty_duration_hours': self.format_hours_minutes(duty_duration_hours) if duty_duration_hours else "0 hours 0 minutes",
-                            'total_worked_hours': self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hours 0 minutes",
-                            'regular_hours': self.format_hours_minutes(regular_hours) if regular_hours else "0 hours 0 minutes",
-                            'overtime_hours': self.format_hours_minutes(overtime_hours) if overtime_hours else "0 hours 0 minutes",
+                            'duty_duration_hours': self.format_hours_minutes(duty_duration_hours) if duty_duration_hours else "0 hrs 0 mints",
+                            'total_worked_hours': self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints",
+                            'regular_hours': self.format_hours_minutes(regular_hours) if regular_hours else "0 hrs 0 mints",
+                            'overtime_hours': self.format_hours_minutes(overtime_hours) if overtime_hours else "0 hrs 0 mints",
                             'status': attendance_record.status,
                             'late_hours':attendance_record.late_minutes or 0,
                             'is_weekend': is_weekend,
@@ -6126,10 +6126,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             'weekday': weekday,
                             'clock_in': '--:--:--',
                             'clock_out': '--:--:--',
-                            'duty_duration_hours': self.format_hours_minutes(duty_duration_hours) if duty_duration_hours else "0 hours 0 minutes",
-                            'total_worked_hours': '0 hours 0 minutes',
-                            'regular_hours': '0 hours 0 minutes',
-                            'overtime_hours': '0 hours 0 minutes',
+                            'duty_duration_hours': self.format_hours_minutes(duty_duration_hours) if duty_duration_hours else "0 hrs 0 mints",
+                            'total_worked_hours': '0 hrs 0 mints',
+                            'regular_hours': '0 hrs 0 mints',
+                            'overtime_hours': '0 hrs 0 mints',
                             'late_hours':0,
                             'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
                             'is_weekend': is_weekend,
@@ -6183,7 +6183,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'designation': employee.employee_designation.title if employee.employee_designation else 'N/A',
                     'location': employee.employee_working_location.name if employee.employee_working_location else 'N/A',
                     'work_schedule': {
-                        'duty_duration_hours': self.format_hours_minutes(duty_duration_hours) if duty_duration_hours else "0 hours 0 minutes",
+                        'duty_duration_hours': self.format_hours_minutes(duty_duration_hours) if duty_duration_hours else "0 hrs 0 mints",
                         'shift_start': work_schedule.workshift.start_time.strftime('%H:%M:%S') if work_schedule and work_schedule.workshift else 'N/A',
                         'shift_end': work_schedule.workshift.end_time.strftime('%H:%M:%S') if work_schedule and work_schedule.workshift else 'N/A',
                         'is_night_shift': work_schedule.workshift.is_night_shift if work_schedule and work_schedule.workshift else False
@@ -6196,10 +6196,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'half_days': half_days,
                         'on_leave_days': on_leave_days,
                         'attendance_percentage': f"{attendance_percentage:.1f}%",
-                        'total_worked_hours': self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hours 0 minutes",
-                        'total_regular_hours': self.format_hours_minutes(total_regular_hours) if total_regular_hours else "0 hours 0 minutes",
-                        'total_overtime_hours': self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hours 0 minutes",
-                        'total_late_hours':self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hours 0 minutes",
+                        'total_worked_hours': self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints",
+                        'total_regular_hours': self.format_hours_minutes(total_regular_hours) if total_regular_hours else "0 hrs 0 mints",
+                        'total_overtime_hours': self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints",
+                        'total_late_hours':self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints",
                         'average_daily_hours': f"{total_worked_hours / working_days_count:.2f}" if working_days_count > 0 else "0.00"
                     },
                     'daily_attendance': daily_attendance_records
@@ -6264,9 +6264,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'total_half_day_records': company_totals['total_half_day'],
                     'total_on_leave_records': company_totals['total_on_leave'],
                     'company_attendance_percentage': f"{avg_attendance_percentage:.1f}%",
-                    'total_worked_hours': self.format_hours_minutes(company_totals['total_worked_hours']) if company_totals['total_worked_hours'] else "0 hours 0 minutes",
-                    'total_regular_hours': self.format_hours_minutes(company_totals['total_regular_hours']) if company_totals['total_regular_hours'] else "0 hours 0 minutes",
-                    'total_overtime_hours': self.format_hours_minutes(company_totals['total_overtime_hours']) if company_totals['total_overtime_hours'] else "0 hours 0 minutes",
+                    'total_worked_hours': self.format_hours_minutes(company_totals['total_worked_hours']) if company_totals['total_worked_hours'] else "0 hrs 0 mints",
+                    'total_regular_hours': self.format_hours_minutes(company_totals['total_regular_hours']) if company_totals['total_regular_hours'] else "0 hrs 0 mints",
+                    'total_overtime_hours': self.format_hours_minutes(company_totals['total_overtime_hours']) if company_totals['total_overtime_hours'] else "0 hrs 0 mints",
                     'average_hours_per_employee': f"{company_totals['total_worked_hours'] / company_totals['total_employees']:.2f}" if company_totals['total_employees'] > 0 else "0.00"
                 },
                 'employees_summary': employees_summary
@@ -6532,10 +6532,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
                         'clock_in_full_datetime': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%Y-%m-%d %H:%M:%S') if attendance_record.check_in_time else None,
                         'clock_out_full_datetime': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%Y-%m-%d %H:%M:%S') if attendance_record.check_out_time else None,
-                        'duty_duration_hours': self.format_hours_minutes(duty_duration_hours) if duty_duration_hours else "0 hours 0 minutes",
-                        'total_worked_hours': self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hours 0 minutes",
-                        'regular_hours': self.format_hours_minutes(regular_hours) if regular_hours else "0 hours 0 minutes",
-                        'overtime_hours': self.format_hours_minutes(overtime_hours) if overtime_hours else "0 hours 0 minutes",
+                        'duty_duration_hours': self.format_hours_minutes(duty_duration_hours) if duty_duration_hours else "0 hrs 0 mints",
+                        'total_worked_hours': self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints",
+                        'regular_hours': self.format_hours_minutes(regular_hours) if regular_hours else "0 hrs 0 mints",
+                        'overtime_hours': self.format_hours_minutes(overtime_hours) if overtime_hours else "0 hrs 0 mints",
                         'late_hours': round((attendance_record.late_minutes or 0) / 60, 2),
                         'status': attendance_record.status,
                         'is_weekend': is_weekend,
@@ -6585,9 +6585,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'clock_in_full_datetime': None,
                         'clock_out_full_datetime': None,
                         'duty_duration_hours': f"{duty_duration_hours:.2f}",
-                        'total_worked_hours': '0 hours 0 minutes',
-                        'regular_hours': '0 hours 0 minutes',
-                        'overtime_hours': '0 hours 0 minutes',
+                        'total_worked_hours': '0 hrs 0 mints',
+                        'regular_hours': '0 hrs 0 mints',
+                        'overtime_hours': '0 hrs 0 mints',
                         'late_hours': 0,
                         'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
                         'is_weekend': is_weekend,
@@ -6669,7 +6669,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'holiday_days': holiday_days_count
                 },
                 'work_schedule': {
-                    'duty_duration_hours': self.format_hours_minutes(duty_duration_hours) if duty_duration_hours else "0 hours 0 minutes",
+                    'duty_duration_hours': self.format_hours_minutes(duty_duration_hours) if duty_duration_hours else "0 hrs 0 mints",
                     'shift_start': work_schedule.workshift.start_time.strftime('%H:%M:%S') if work_schedule and work_schedule.workshift else 'N/A',
                     'shift_end': work_schedule.workshift.end_time.strftime('%H:%M:%S') if work_schedule and work_schedule.workshift else 'N/A',
                     'is_night_shift': work_schedule.workshift.is_night_shift if work_schedule and work_schedule.workshift else False
@@ -6688,10 +6688,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'attendance_percentage': f"{attendance_percentage:.1f}%"
                 },
                 'time_summary': {
-                    'total_worked_hours': self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hours 0 minutes",
-                    'total_regular_hours': self.format_hours_minutes(total_regular_hours) if total_regular_hours else "0 hours 0 minutes",
-                    'total_overtime_hours': self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hours 0 minutes",
-                    'total_late_hours':self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hours 0 minutes",
+                    'total_worked_hours': self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints",
+                    'total_regular_hours': self.format_hours_minutes(total_regular_hours) if total_regular_hours else "0 hrs 0 mints",
+                    'total_overtime_hours': self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints",
+                    'total_late_hours':self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints",
                     'average_daily_hours': f"{total_worked_hours / working_days_count:.2f}" if working_days_count > 0 else "0.00"
                 },
                 'period_breakdown': {
@@ -6990,12 +6990,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     present_days,
                     absent_days,
                     late_days,
-                    self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hours 0 minutes",
+                    self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints",
                     half_days,
                     on_leave_days,
-                    self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hours 0 minutes",
-                    self.format_hours_minutes(total_regular_hours) if total_regular_hours else "0 hours 0 minutes",
-                    self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hours 0 minutes",
+                    self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints",
+                    self.format_hours_minutes(total_regular_hours) if total_regular_hours else "0 hrs 0 mints",
+                    self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints",
                     f"{attendance_percentage:.1f}%",
                     status
                 ]
@@ -7030,12 +7030,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 company_totals['total_present'],
                 company_totals['total_absent'],
                 company_totals['total_late'],
-                self.format_hours_minutes(company_totals['total_late_hours']) if company_totals['total_late_hours'] else "0 hours 0 minutes",
+                self.format_hours_minutes(company_totals['total_late_hours']) if company_totals['total_late_hours'] else "0 hrs 0 mints",
                 company_totals['total_half_day'],
                 company_totals['total_on_leave'],
-                self.format_hours_minutes(company_totals['total_worked_hours']) if company_totals['total_worked_hours'] else "0 hours 0 minutes",
-                self.format_hours_minutes(company_totals['total_regular_hours']) if company_totals['total_regular_hours'] else "0 hours 0 minutes",
-                self.format_hours_minutes(company_totals['total_overtime_hours']) if company_totals['total_overtime_hours'] else "0 hours 0 minutes",
+                self.format_hours_minutes(company_totals['total_worked_hours']) if company_totals['total_worked_hours'] else "0 hrs 0 mints",
+                self.format_hours_minutes(company_totals['total_regular_hours']) if company_totals['total_regular_hours'] else "0 hrs 0 mints",
+                self.format_hours_minutes(company_totals['total_overtime_hours']) if company_totals['total_overtime_hours'] else "0 hrs 0 mints",
                 f"{company_attendance_percentage:.1f}%",
                 ''
             ]
@@ -7101,10 +7101,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             weekday,
                             attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
                             attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
-                            self.format_hours_minutes(worked_hours) if worked_hours else "0 hours 0 minutes",
-                            self.format_hours_minutes(regular_hours) if regular_hours else "0 hours 0 minutes",
-                            self.format_hours_minutes(overtime_hours) if overtime_hours else "0 hours 0 minutes",
-                            self.format_hours_minutes(late_hours) if late_hours else "0 hours 0 minutes",
+                            self.format_hours_minutes(worked_hours) if worked_hours else "0 hrs 0 mints",
+                            self.format_hours_minutes(regular_hours) if regular_hours else "0 hrs 0 mints",
+                            self.format_hours_minutes(overtime_hours) if overtime_hours else "0 hrs 0 mints",
+                            self.format_hours_minutes(late_hours) if late_hours else "0 hrs 0 mints",
                             attendance_record.status,
                             attendance_record.notes or '',
                             attendance_record.check_in_location or 'N/A',
@@ -7537,11 +7537,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     str(present_days),
                     str(absent_days),
                     str(late_days),
-                    self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hours 0 minutes",
+                    self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints",
                     str(half_days),
                     str(on_leave_days),
-                    self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hours 0 minutes",
-                    self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hours 0 minutes",
+                    self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints",
+                    self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints",
                     f"{attendance_percentage:.1f}%",
                     attendance_status
                 ]
@@ -7562,8 +7562,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 '',  # Late Hrs - empty for total row
                 str(company_totals['total_half_day']),
                 str(company_totals['total_on_leave']),
-                self.format_hours_minutes(company_totals['total_worked_hours']) if company_totals['total_worked_hours'] else "0 hours 0 minutes",
-                self.format_hours_minutes(company_totals['total_overtime_hours']) if company_totals['total_overtime_hours'] else "0 hours 0 minutes",
+                self.format_hours_minutes(company_totals['total_worked_hours']) if company_totals['total_worked_hours'] else "0 hrs 0 mints",
+                self.format_hours_minutes(company_totals['total_overtime_hours']) if company_totals['total_overtime_hours'] else "0 hrs 0 mints",
                 f"{company_attendance_percentage:.1f}%",
                 ''
             ]
@@ -7868,13 +7868,13 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         pytz.timezone(attendance_settings.time_zone)
                     ).strftime('%H:%M') if attendance_record.check_out_time else '--:--'
                     
-                    hours = self.format_hours_minutes(attendance_record.workhours) if attendance_record.workhours else "0 hours 0 minutes",
+                    hours = self.format_hours_minutes(attendance_record.workhours) if attendance_record.workhours else "0 hrs 0 mints",
                     late_hours = f"{(attendance_record.late_minutes or 0) / 60:.2f}"
                     status_text = attendance_record.status
                 else:
                     check_in = '--:--'
                     check_out = '--:--'
-                    hours = "0 hours 0 minutes"
+                    hours = "0 hrs 0 mints"
                     late_hours = "0.00"
                     status_text = 'No Record'
                 
@@ -8198,11 +8198,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'weekday': weekday,
                         'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
                         'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
-                        'total_worked_hours': self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hours 0 minutes",
-                        'regular_hours': self.format_hours_minutes(regular_hours) if regular_hours else "0 hours 0 minutes",
-                        'overtime_hours': self.format_hours_minutes(overtime_hours) if overtime_hours else "0 hours 0 minutes",
+                        'total_worked_hours': self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints",
+                        'regular_hours': self.format_hours_minutes(regular_hours) if regular_hours else "0 hrs 0 mints",
+                        'overtime_hours': self.format_hours_minutes(overtime_hours) if overtime_hours else "0 hrs 0 mints",
                         'late_minutes': late_minutes,
-                        'late_hours': self.format_hours_minutes(late_hours) if late_hours else "0 hours 0 minutes",
+                        'late_hours': self.format_hours_minutes(late_hours) if late_hours else "0 hrs 0 mints",
                         'status': attendance_record.status,
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
@@ -8218,9 +8218,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'weekday': weekday,
                         'clock_in': '--:--:--',
                         'clock_out': '--:--:--',
-                        'total_worked_hours': '0 hours 0 minutes',
-                        'regular_hours': '0 hours 0 minutes',
-                        'overtime_hours': '0 hours 0 minutes',
+                        'total_worked_hours': '0 hrs 0 mints',
+                        'regular_hours': '0 hrs 0 mints',
+                        'overtime_hours': '0 hrs 0 mints',
                         'late_minutes': 0,
                         'late_hours': '0.00',
                         'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
@@ -8300,8 +8300,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ['Present Days:', present_days, 'Absent Days:', absent_days],
                 ['Late Days:', late_days, 'Half Days:', half_days],
                 ['Leave Days:', on_leave_days, 'Attendance %:', f"{attendance_percentage:.1f}%"],
-                ['Total Hours:', self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hours 0 minutes", 'Overtime Hours:', self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hours 0 minutes"],
-                ['Regular Hours:', self.format_hours_minutes(total_regular_hours) if total_regular_hours else "0 hours 0 minutes", 'Total Late Hours:', self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hours 0 minutes",]
+                ['Total Hours:', self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints", 'Overtime Hours:', self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints"],
+                ['Regular Hours:', self.format_hours_minutes(total_regular_hours) if total_regular_hours else "0 hrs 0 mints", 'Total Late Hours:', self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints",]
             ]
             
             for summary_row in summary_data:
@@ -8336,9 +8336,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     record['weekday'],
                     record['clock_in'],
                     record['clock_out'],
-                    self.format_hours_minutes(record['total_worked_hours']) if record['total_worked_hours'] else "0 hours 0 minutes",
-                    self.format_hours_minutes(record['regular_hours']) if record['regular_hours'] else "0 hours 0 minutes",
-                    self.format_hours_minutes(record['overtime_hours']) if record['overtime_hours'] else "0 hours 0 minutes",
+                    self.format_hours_minutes(record['total_worked_hours']) if record['total_worked_hours'] else "0 hrs 0 mints",
+                    self.format_hours_minutes(record['regular_hours']) if record['regular_hours'] else "0 hrs 0 mints",
+                    self.format_hours_minutes(record['overtime_hours']) if record['overtime_hours'] else "0 hrs 0 mints",
                     record['late_minutes'],
                     record['late_hours'],
                     record['status'].upper(),
@@ -8415,14 +8415,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
     def format_hours_minutes(self, decimal_hours):
 
         if not decimal_hours or decimal_hours == 0:
-            return "0 hours 0 minutes"
+            return "0 hr 0 mint"
         
         hours = int(decimal_hours)
         minutes = int((decimal_hours - hours) * 60)
         
         # Handle singular/plural
-        hour_text = "hour" if hours == 1 else "hours"
-        minute_text = "minute" if minutes == 1 else "minutes"
+        hour_text = "hr" if hours == 1 else "hrs"
+        minute_text = "min" if minutes == 1 else "mints"
         
         if hours == 0:
             return f"{minutes} {minute_text}"
