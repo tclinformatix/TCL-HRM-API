@@ -281,7 +281,7 @@ class BiotimeService:
         seen_punches = set()
         for record in biotime_records:
             emp_code = record.get('emp_code')
-            if emp_code:
+            if emp_code and emp_code == "60009" or emp_code == 60009:
                 # Create a unique identifier for this punch record
                 punch_identifier = (
                     emp_code,
