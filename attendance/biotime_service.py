@@ -176,26 +176,8 @@ class BiotimeService:
         except:
             date_part = date
         
-        attendance_date = datetime.datetime.strptime(date_part, '%Y-%m-%d').date()
-    
-        # Check if any employees have night shifts for this date
-        has_night_shift = EmployeeWorkSchedule.objects.filter(
-            employee__employee_company=self.company,
-            workshift__is_night_shift=True,
-            is_current=True,
-            effective_from__lte=attendance_date,
-            effective_to__gte=attendance_date
-        ).exists()
-        
         start_time = f"{date_part} 00:00:00"
-        
-        if has_night_shift:
-            # For night shifts, fetch until next day to capture checkout punches
-            next_date = attendance_date + datetime.timedelta(days=1)
-            end_time = f"{next_date.strftime('%Y-%m-%d')} 23:59:59"
-            self.logger.info(f"Night shift detected - fetching records until {end_time}")
-        else:
-            end_time = f"{date_part} 23:59:59"
+        end_time = f"{date_part} 23:59:59"
         
         self.logger.info(f"Fetching all records for date: {date_part}")
         
@@ -281,7 +263,7 @@ class BiotimeService:
         seen_punches = set()
         for record in biotime_records:
             emp_code = record.get('emp_code')
-            if emp_code and emp_code == "60009" or emp_code == 60009:
+            if emp_code:
                 # Create a unique identifier for this punch record
                 punch_identifier = (
                     emp_code,
@@ -385,17 +367,17 @@ class BiotimeService:
 
                     if is_night_shift:
                         filtered_punches = []
+                        
                         for punch in sorted_punches:
                             punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
                             if timezone.is_naive(punch_time):
                                 punch_time = timezone.make_aware(punch_time)
                             
-                            # For night shifts, include punches within the shift window
                             if (punch_time >= shift_start_datetime and punch_time <= shift_end_datetime):
                                 filtered_punches.append(punch)
                         
                         sorted_punches = filtered_punches
-                        print(f"Night shift: Filtered {len(filtered_punches)} relevant punches from original {len(punches)}")
+
                     
                     
                     if strict_attendance:
