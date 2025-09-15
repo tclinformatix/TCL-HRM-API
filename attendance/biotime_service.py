@@ -282,75 +282,18 @@ class BiotimeService:
         for record in biotime_records:
             emp_code = record.get('emp_code')
             if emp_code:
-                try:
-                    employee = self._find_employee_by_numeric_id(emp_code)
-                    if employee:
-                        # Get work schedule to check if night shift
-                        work_schedule = EmployeeWorkSchedule.objects.filter(
-                            employee=employee,
-                            is_current=True,
-                            effective_from__lte=attendance_date,
-                            effective_to__gte=attendance_date
-                        ).first()
-                        
-                        # Filter punches based on shift type
-                        punch_time = datetime.datetime.strptime(record['punch_time'], '%Y-%m-%d %H:%M:%S')
-                        if timezone.is_naive(punch_time):
-                            punch_time = timezone.make_aware(punch_time)
-                        
-                        should_include = False
-                        
-                        if work_schedule and work_schedule.workshift and work_schedule.workshift.is_night_shift:
-                            # Night shift logic: include punches within the shift period
-                            shift_start_datetime = timezone.make_aware(
-                                datetime.datetime.combine(attendance_date, work_schedule.workshift.start_time)
-                            )
-                            if work_schedule.workshift.end_time <= work_schedule.workshift.start_time:
-                                # Night shift crosses midnight
-                                next_day = attendance_date + datetime.timedelta(days=1)
-                                shift_end_datetime = timezone.make_aware(
-                                    datetime.datetime.combine(next_day, work_schedule.workshift.end_time)
-                                )
-                            else:
-                                # Same day shift
-                                shift_end_datetime = timezone.make_aware(
-                                    datetime.datetime.combine(attendance_date, work_schedule.workshift.end_time)
-                                )
-                            
-                            # Include if punch is within night shift period
-                            if shift_start_datetime <= punch_time <= shift_end_datetime:
-                                should_include = True
-                        else:
-                            # Regular day shift: include if punch is on the same date
-                            if punch_time.date() == attendance_date:
-                                should_include = True
-                        
-                        if should_include:
-                            # Create a unique identifier for this punch record
-                            punch_identifier = (
-                                emp_code,
-                                record.get('punch_time'),
-                                record.get('punch_state'),
-                                record.get('area_alias', '')
-                            )
-                            
-                            # Skip if we've already seen this exact punch
-                            if punch_identifier not in seen_punches:
-                                seen_punches.add(punch_identifier)
-                                employee_punches[emp_code].append(record)
-                                
-                except Exception as e:
-                    # If employee lookup fails, include the record for error handling
-                    punch_identifier = (
-                        emp_code,
-                        record.get('punch_time'),
-                        record.get('punch_state'),
-                        record.get('area_alias', '')
-                    )
-                    
-                    if punch_identifier not in seen_punches:
-                        seen_punches.add(punch_identifier)
-                        employee_punches[emp_code].append(record)
+                # Create a unique identifier for this punch record
+                punch_identifier = (
+                    emp_code,
+                    record.get('punch_time'),
+                    record.get('punch_state'),
+                    record.get('area_alias', '')
+                )
+                
+                # Skip if we've already seen this exact punch
+                if punch_identifier not in seen_punches:
+                    seen_punches.add(punch_identifier)
+                    employee_punches[emp_code].append(record)
         print("PRINTING PUNCH IDENTIFIERS")
         print(seen_punches)
         all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
@@ -669,7 +612,13 @@ class BiotimeService:
                             else:
                                 checkout_status = check_out_time.strftime('%I:%M:%S %p')
                             notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)} (IN: {check_in_time.strftime('%I:%M:%S %p')}, OUT: {checkout_status}).\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime]}"
-                            print(notes)
+                            print(notes)    
+                    
+                    print("PRINTING CHECK IN OUT AND WORKING MINTUES")
+
+                    print(check_in_time)
+                    print(check_out_time)
+                    print(total_working_minutes)
 
                     # Handle half-day detection
                     if working_hours > 0:
@@ -727,7 +676,9 @@ class BiotimeService:
                                     notes=notes
                                 )
                                 created = True
-
+                        print("AFTER SAVING")
+                        print(attendance_record.workhours)
+                        print(attendance_record.overtime_hours)
                         attendance_record_serilizer = AttendanceRecordSerializer(attendance_record).data
                         processed_count += 1
                         self.logger.info(f"{'Created' if created else 'Updated'} attendance for {emp_code}")
