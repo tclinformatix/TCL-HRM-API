@@ -491,8 +491,11 @@ payroll_approval = [
 
 from service_payroll.views.tax.tax_viewset import TaxViewSet
 tax_routes=[
-    path('fetch-all/',TaxViewSet.as_view({'get':'fetch_all'}),name='fetch_all'),
-
+    path('fetch-all/',TaxViewSet.as_view({'get':'fetch_all'}),name='fetch-all'),
+    path('fiscal-year-summary/',TaxViewSet.as_view({'get':'fiscal_year_summary'}),name='fiscal-year-summary'),
+    path('<int:pk>/payroll-run-summary/',TaxViewSet.as_view({'get':'payroll_run_summary'}),name='payroll-run-summary'),
+    path('employee-with-tax/',TaxViewSet.as_view({'get':'employees_with_tax'}),name='employees-with-tax'),
+    path('employee-tax-details/',TaxViewSet.as_view({'get':'employee_tax_details'}),name='employee-tax-details')
 ]
 
 # Main URL patterns

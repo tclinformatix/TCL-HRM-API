@@ -95,7 +95,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
             payroll_runs = queryset.filter(
                 fiscal_start_year__gte=start_date,
                 fiscal_end_year__lte=end_date
-            )
+            ).distinct()
 
             # Calculate totals from PayrollRecord
             total_net_salary = Decimal('0.00')
@@ -147,7 +147,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                 response_data['payroll_runs'].append({
                     'id': payroll_run.id,
                     'run_name': payroll_run.run_name,
-                    'pay_period': payroll_run.pay_period.name if payroll_run.pay_period else None,
+                    'pay_period': payroll_run.pay_period.period_name if payroll_run.pay_period else None,
                     'total_net_salary': run_net_salary,
                     'total_tax_deducted': run_tax_deducted,
                     'employees_count': payroll_records.count()
@@ -165,14 +165,13 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
     def payroll_run_summary(self, request, pk=None):
         """Get total tax and net salary for a specific payroll run"""
         try:
-            queryset = self.get_queryset(request)
-            payroll_run = get_object_or_404(queryset, pk=pk)
+            payroll_run = get_object_or_404(PayrollRun, pk=pk)
 
             payroll_records = PayrollRecord.objects.filter(payroll_run=payroll_run)
 
             total_net_salary = Decimal('0.00')
             total_tax_deducted = Decimal('0.00')
-            employees_data = []
+            # employees_data = []
 
             for record in payroll_records:
                 employee_net_salary = record.net_salary or Decimal('0.00')
@@ -192,28 +191,27 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                 total_net_salary += employee_net_salary
                 total_tax_deducted += employee_tax_deducted
 
-                employees_data.append({
-                    'employee_id': record.employee.employee_id,
-                    'employee_name': f"{record.employee.first_name} {record.employee.last_name}",
-                    'net_salary': employee_net_salary,
-                    'tax_deducted': employee_tax_deducted,
-                    'tax_breakdown': tax_breakdown
-                })
+                # employees_data.append({
+                #     'employee_id': record.employee.employee_id,
+                #     'employee_name': record.employee.employee_full_name(),
+                #     'net_salary': employee_net_salary,
+                #     'tax_deducted': employee_tax_deducted,
+                #     'tax_breakdown': tax_breakdown
+                # })
 
             response_data = {
                 'payroll_run': {
                     'id': payroll_run.id,
                     'run_name': payroll_run.run_name,
                     'company': payroll_run.company.name,
-                    'pay_period': payroll_run.pay_period.name if payroll_run.pay_period else None,
+                    'pay_period': payroll_run.pay_period.period_name if payroll_run.pay_period else None,
                     'fiscal_start_year': payroll_run.fiscal_start_year,
                     'fiscal_end_year': payroll_run.fiscal_end_year,
-                    'status': payroll_run.status
                 },
                 'total_net_salary': total_net_salary,
                 'total_tax_deducted': total_tax_deducted,
                 'employees_count': payroll_records.count(),
-                'employees': employees_data
+                # 'employees': employees_data
             }
 
             return Response(response_data, status=status.HTTP_200_OK)
@@ -221,6 +219,72 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response(
                 {'error': f'Failed to fetch payroll run summary: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+        
+    @action(detail=False, methods=['GET'])
+    def employees_with_tax(self, request):
+        """Get list of employees who have tax deductions in a specific payroll run"""
+        try:
+            payroll_run_id = request.query_params.get('payroll_run_id')
+
+            if not payroll_run_id:
+                return Response(
+                    {'error': "payroll_run_id is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Validate payroll run access
+            payroll_run = get_object_or_404(PayrollRun, pk=payroll_run_id)
+
+            # Get all payroll records for this run
+            payroll_records = PayrollRecord.objects.filter(payroll_run=payroll_run)
+
+            employees_with_tax = []
+            
+            for record in payroll_records:
+                # Check if employee has any tax deductions
+                total_tax_deducted = Decimal('0.00')
+                tax_breakdown = {}
+                
+                if record.tax_deductions:
+                    has_tax = False
+                    for key, value in record.tax_deductions.items():
+                        try:
+                            tax_amount = Decimal(str(value))
+                            if tax_amount > 0:
+                                has_tax = True
+                                total_tax_deducted += tax_amount
+                                tax_breakdown[key] = tax_amount
+                        except (ValueError, TypeError):
+                            continue
+                    
+                    # Only include employees who have tax deductions greater than 0
+                    if has_tax:
+                        employees_with_tax.append({
+                            'employee_id': record.employee.employee_id,
+                            'employee_name': record.employee.employee_full_name(),
+                            'net_salary': record.net_salary,
+                            'total_tax_deducted': total_tax_deducted,
+                            'tax_breakdown': tax_breakdown
+                        })
+
+            response_data = {
+                'payroll_run': {
+                    'id': payroll_run.id,
+                    'run_name': payroll_run.run_name,
+                    'pay_period': payroll_run.pay_period.period_name if payroll_run.pay_period else None
+                },
+                'total_employees_with_tax': len(employees_with_tax),
+                'total_tax_deducted': sum(emp['total_tax_deducted'] for emp in employees_with_tax),
+                'employees': employees_with_tax
+            }
+
+            return Response(response_data, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response(
+                {'error': f'Failed to fetch employees with tax: {str(e)}'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
@@ -244,8 +308,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
 
             # Validate payroll run access
-            queryset = self.get_queryset(request)
-            payroll_run = get_object_or_404(queryset, pk=payroll_run_id)
+            payroll_run = get_object_or_404(PayrollRun, pk=payroll_run_id)
 
             # Get employee
             try:
@@ -295,7 +358,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                 'payroll_run': {
                     'id': payroll_run.id,
                     'run_name': payroll_run.run_name,
-                    'pay_period': payroll_run.pay_period.name if payroll_run.pay_period else None
+                    'pay_period': payroll_run.pay_period.period_name if payroll_run.pay_period else None
                 },
                 'employee': {
                     'employee_id': employee.employee_id,
