@@ -178,8 +178,7 @@ class BiotimeService:
 
         has_night_shifts = WorkShift.objects.filter(
             company=self.company,
-            is_night_shift=True,
-            is_active=True
+            is_night_shift=True
         ).exists()
         
         start_time = f"{date_part} 00:00:00"
