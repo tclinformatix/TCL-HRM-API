@@ -324,7 +324,6 @@ class BiotimeService:
                             'employee_id': emp_code,
                             'error': f'Attendance Date: {attendance_date} is locked. Cannot change now'
                         })
-                        print(f'Attendance Date: {attendance_date} is locked. Cannot change now')
                         error_count += 1
                         continue
                     
@@ -340,7 +339,6 @@ class BiotimeService:
                         continue
                     
                     lock_acquired = True
-                    # Sort punches by time
                     sorted_punches = sorted(punches, key=lambda x: x['punch_time'])
                     
                     # Get work schedule and shift information
@@ -553,7 +551,8 @@ class BiotimeService:
                                 punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
                                 if timezone.is_naive(punch_time):
                                     punch_time = timezone.make_aware(punch_time)
-                                punches_datetime.append(punch_time)
+                                if punch_time.date() == attendance_date:
+                                    punches_datetime.append(punch_time)
 
                         if is_night_shift:
                             punches_datetime_nightshift = []
