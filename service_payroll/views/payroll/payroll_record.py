@@ -1402,10 +1402,14 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                 'explanation':f'User Modified',
                                 'created_at':timezone.now()
                             })
+                    temp_line_items = tax_data['line_items']
+                    for item in temp_line_items:
+                        item['amount'] = str(item['amount'])
+                        item['created_at'] = str(item['created_at'])
                     TaxDetails.objects.create(
                         payroll_run=payroll_run,
                         employee=employee,
-                        tax_details=tax_data['line_items']
+                        tax_details=temp_line_items
                     )
 
                 # if payroll_settings.tax_calculation_enabled:
