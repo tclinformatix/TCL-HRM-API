@@ -64,7 +64,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Get all payroll runs that overlap the given range
                 queryset = queryset.filter(
                     Q(fiscal_start_year__gte=start_date, fiscal_end_year__lte=end_date)
-                )
+                ).distinct()
 
             serializer = PayrollRunSerializer(queryset, many=True)
             return Response(serializer.data, status=status.HTTP_200_OK)
