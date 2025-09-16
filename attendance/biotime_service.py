@@ -556,6 +556,14 @@ class BiotimeService:
                                     punch_time = timezone.make_aware(punch_time)
                                 punches_datetime.append(punch_time)
 
+                        if is_night_shift:
+                            punches_datetime_nightshift = []
+                            for punch in copy_sorted_punches:
+                                punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                                if timezone.is_naive(punch_time):
+                                    punch_time = timezone.make_aware(punch_time)
+                                punches_datetime_nightshift.append(punch_time)
+
                         check_in_time = punches_datetime[0] if len(punches_datetime) > 0 else None
 
                         if check_in_time:
@@ -629,7 +637,8 @@ class BiotimeService:
                     if is_night_shift and len(sorted_punches) == 0:
                         check_in_time = copy_sorted_punches[0]
                         check_out_time = copy_sorted_punches[-1]
-                        notes = 'Marked Absent, as employee failed to punch after his workschedule starts, and before it ends'
+                        notes = f"Auto-imported from BioTime. Total punches: {len(copy_sorted_punches)} (IN: {check_in_time.strftime('%I:%M:%S %p')}, OUT: {checkout_status}).\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime_nightshift]}"
+                        print(notes)
 
                     # Create or update attendance record
                     try:
