@@ -627,7 +627,7 @@ class BiotimeService:
                                 status = "present"
 
                     #no punch record according to shift time. So just populating notes with all records found from biotime
-                    if len(punches_datetime) == 0:
+                    if len(punches_datetime) == 0 and is_night_shift:
                         for punch in sorted_punches:
                             punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
                             if timezone.is_naive(punch_time):
