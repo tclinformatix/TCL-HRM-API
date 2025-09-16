@@ -611,7 +611,7 @@ class BiotimeService:
                                 checkout_status = 'Missing - assumed shift end'
                             else:
                                 checkout_status = check_out_time.strftime('%I:%M:%S %p')
-                            notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)} (IN: {check_in_time.strftime('%I:%M:%S %p')}, OUT: {checkout_status}).\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime]}"
+                            notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)} (IN: {check_in_time.strftime('%I:%M:%S %p')}, OUT: {checkout_status}).\n\nShift Starts - {shift_start_datetime.strftime("%Y-%m-%d %I:%M %p %Z")}, Shift Ends - {shift_end_datetime.strftime("%Y-%m-%d %I:%M %p %Z")}.\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime]}"
                             print(notes)
 
                     # Handle half-day detection
@@ -633,7 +633,7 @@ class BiotimeService:
                             if timezone.is_naive(punch_time):
                                 punch_time = timezone.make_aware(punch_time)
                             punches_datetime.append(punch_time)
-                        notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)}. No CheckIN and CheckOUT record as no punches found according to shift time.\nShift Starts - {shift_start_datetime.strftime("%Y-%m-%d %I:%M %p %Z")}, Shift Ends - {shift_end_datetime.strftime("%Y-%m-%d %I:%M %p %Z")}\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime]}."
+                        notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)}. No CheckIN and CheckOUT record as no punches found according to shift time.\n\nShift Starts - {shift_start_datetime.strftime("%Y-%m-%d %I:%M %p %Z")}, Shift Ends - {shift_end_datetime.strftime("%Y-%m-%d %I:%M %p %Z")}.\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime]}."
 
                     # Create or update attendance record
                     try:
