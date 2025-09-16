@@ -1667,3 +1667,15 @@ class OutstandingDeductions(models.Model):
 
     class Meta:
         verbose_name = 'Outstanding Deduction'
+
+class TaxDetails(models.Model):
+
+    payroll_run = models.ForeignKey(PayrollRun,on_delete=models.CASCADE)
+    employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
+    tax_details = models.JSONField(default=list,null=True,blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Tax Details'
