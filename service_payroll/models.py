@@ -1034,6 +1034,8 @@ class PayrollRun(models.Model):
     location = models.ManyToManyField(CompanyLocation)
     
     pay_period = models.ForeignKey(PayPeriod, on_delete=models.CASCADE)
+    fiscal_start_year = models.CharField(max_length=100,null=True,blank=True,default="")
+    fiscal_end_year = models.CharField(max_length=100,null=True,blank=True,default="")
     
     run_name = models.CharField(max_length=100, help_text="e.g., 'Regular Payroll - Jan 2025'")
     

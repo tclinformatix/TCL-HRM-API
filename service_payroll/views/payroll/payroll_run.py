@@ -394,9 +394,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'calculation_errors': []
                 }
 
+                fiscal_start_year = ""
+                fiscal_end_year = ""
                 # Calculate payroll for each employee
                 for employee in employees:
                     payroll_settings = PayrollSettings.objects.get(company=employee.employee_company)
+                    fiscal_start_year = payroll_settings.fiscal_start
+                    fiscal_end_year = payroll_settings.fiscal_end
                     try:
                         payroll_record= PayrollUtils._calculate_employee_payroll(
                             payroll_settings,payroll_run, employee, include_overtime, include_bonuses,
@@ -419,7 +423,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         calculation_summary['calculation_errors'].append(
                             f"Error calculating payroll for employee {employee.employee_id}: {str(e)}"
                         )
-
+                #fiscal year
+                payroll_run.fiscal_start_year = fiscal_start_year
+                payroll_run.fiscal_end_year = fiscal_end_year
                 # Update payroll run totals
                 payroll_run.total_employees = calculation_summary['total_employees']
                 payroll_run.total_gross_pay = calculation_summary['total_gross_pay']

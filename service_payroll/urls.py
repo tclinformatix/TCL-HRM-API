@@ -489,6 +489,12 @@ payroll_approval = [
     path('<int:pk>/reject/',PayrollApprovalViewSet.as_view({'post':'reject'}),name='reject')
 ]
 
+from service_payroll.views.tax.tax_viewset import TaxViewSet
+tax_routes=[
+    path('fetch-all/',TaxViewSet.as_view({'get':'fetch_all'}),name='fetch_all'),
+
+]
+
 # Main URL patterns
 urlpatterns = [
     path('payroll-settings/', include(payroll_settings_routes)),
@@ -530,5 +536,8 @@ urlpatterns = [
 
     # Payment Method URLs
     path('payment-methods/', include(payment_method_routes)),
+
+    #Tax Management
+    path('tax/',include(tax_routes)),
     
 ]+salary_structure_management_routes+salary_structure_advanced_routes
