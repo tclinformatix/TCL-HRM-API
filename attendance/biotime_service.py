@@ -626,6 +626,15 @@ class BiotimeService:
                             if is_holiday:
                                 status = "present"
 
+                    #no punch record according to shift time. So just populating notes with all records found from biotime
+                    if len(punches_datetime) == 0:
+                        for punch in sorted_punches:
+                            punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                            if timezone.is_naive(punch_time):
+                                punch_time = timezone.make_aware(punch_time)
+                            punches_datetime.append(punch_time)
+                        notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)}. No CheckIN and CheckOUT record as no puncches found according to shift time.\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime]}.\nCheckin and Checkout are just "
+
                     # Create or update attendance record
                     try:
                         with transaction.atomic():
