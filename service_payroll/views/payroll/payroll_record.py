@@ -1447,10 +1447,13 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         remaining_tax = tax_data['monthly_remaining_tax']
 
                     # Create new tax details record
+                    temp_line_items = tax_data['line_items']
+                    for item in temp_line_items:
+                        item['amount'] = str(item['amount'])
                     TaxDetails.objects.create(
                         payroll_run=payroll_run,
                         employee=employee,
-                        tax_details=tax_data['line_items']
+                        tax_details=temp_line_items
                     )
                 else:
                     tax_data = {'monthly_tax': Decimal('0.00'), 'monthly_remaining_tax': Decimal('0.00'), 'line_items': []}
