@@ -376,22 +376,18 @@ class BiotimeService:
                     # Calculate grace time
                     grace_time = shift_start_datetime + datetime.timedelta(minutes=grace_period_minutes)
 
-                    copy_sorted_punches = sorted_punches
+                    nightshift_punches = []
 
                     if is_night_shift:
-                        filtered_punches = []
-                        
                         for punch in sorted_punches:
                             punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
                             if timezone.is_naive(punch_time):
                                 punch_time = timezone.make_aware(punch_time)
                             
                             if shift_start_datetime <= punch_time <= shift_end_datetime:
-                                filtered_punches.append(punch)
+                                nightshift_punches.append(punch)
                             elif punch_time >= shift_start_datetime - datetime.timedelta(hours=2) and punch_time <= shift_end_datetime:
-                                filtered_punches.append(punch)
-                        
-                        sorted_punches = filtered_punches      
+                                nightshift_punches.append(punch)     
                     
                     if strict_attendance:
                         # STRICT ATTENDANCE MODE - Handle multiple check-ins/outs with sessions
@@ -546,22 +542,20 @@ class BiotimeService:
                     else:
                         # NON-STRICT ATTENDANCE MODE - Simple first IN, last OUT logic
                         punches_datetime = []
-                        if len(sorted_punches) > 0:
+                        if is_night_shift:
+                            for punch in nightshift_punches:
+                                punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                                if timezone.is_naive(punch_time):
+                                    punch_time = timezone.make_aware(punch_time)
+                                punches_datetime.append(punch_time)
+                        else:
                             for punch in sorted_punches:
                                 punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
                                 if timezone.is_naive(punch_time):
                                     punch_time = timezone.make_aware(punch_time)
                                 if punch_time.date() == attendance_date:
                                     punches_datetime.append(punch_time)
-
-                        if is_night_shift:
-                            punches_datetime_nightshift = []
-                            for punch in copy_sorted_punches:
-                                punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
-                                if timezone.is_naive(punch_time):
-                                    punch_time = timezone.make_aware(punch_time)
-                                punches_datetime_nightshift.append(punch_time)
-
+                                
                         check_in_time = punches_datetime[0] if len(punches_datetime) > 0 else None
 
                         if check_in_time:
@@ -631,12 +625,6 @@ class BiotimeService:
                             status = "half day"
                             if is_holiday:
                                 status = "present"
-
-                    if is_night_shift and len(sorted_punches) == 0:
-                        check_in_time = copy_sorted_punches[0]
-                        check_out_time = copy_sorted_punches[-1]
-                        notes = f"Auto-imported from BioTime. Total punches: {len(copy_sorted_punches)} (IN: {check_in_time.strftime('%I:%M:%S %p')}, OUT: {checkout_status}).\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime_nightshift]}"
-                        print(notes)
 
                     # Create or update attendance record
                     try:
