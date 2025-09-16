@@ -35,6 +35,7 @@ from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from collections import OrderedDict
 import json
+from service_leave_management.models import EmployeeLeaveBalance
 
 class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -1242,7 +1243,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Export failed: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-        
+            
     @staticmethod
     def generate_dictionary(record):
 
@@ -3717,7 +3718,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     def _export_pdf(data, filename_base, totals_data=None):
         import io
         from reportlab.lib import colors
-        from reportlab.lib.pagesizes import letter, landscape, A4
+        from reportlab.lib.pagesizes import letter, landscape, A4, A3,legal
         from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
         from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
         from reportlab.lib.units import inch
@@ -3729,16 +3730,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         buffer = io.BytesIO()
         
         # Use A3 landscape for more space
-        from reportlab.lib.pagesizes import A3
-        page_size = landscape(A3)
+        page_size = landscape(legal)
         
         doc = SimpleDocTemplate(
             buffer, 
             pagesize=page_size, 
-            rightMargin=10,  # Reduced margins
-            leftMargin=10, 
-            topMargin=15, 
-            bottomMargin=15
+            rightMargin=2,
+            leftMargin=2, 
+            topMargin=10, 
+            bottomMargin=10
         )
         
         elements = []
@@ -3754,16 +3754,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontName='Helvetica-Bold'
         )
         
-        section_header_style = ParagraphStyle(
-            'SectionHeader',
-            parent=styles['Heading2'],
-            fontSize=12,  # Smaller section headers
-            spaceAfter=8,
-            alignment=TA_CENTER,
-            textColor=colors.black,
-            fontName='Helvetica-Bold'
-        )
-
         subtitle_style = ParagraphStyle(
             'CustomSubtitle',
             parent=styles['Normal'],
@@ -3774,6 +3764,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontName='Helvetica'
         )
 
+        # Company logo and header
         company = Company.objects.get(name=totals_data['company'])
         if company.logo and os.path.exists(company.logo.path):
             logo = Image(company.logo.path, width=150, height=150)
@@ -3805,250 +3796,466 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         elements.append(info)
         elements.append(Spacer(1, 15))
         
-        total_records = len(data)
-        export_date = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
-        
-        metadata_text = f"""
-        <b>Export Summary</b><br/>
-        <b>Total Records:</b> {total_records}<br/>
-        <b>Export Date:</b> {export_date}<br/>
-        """
-        
-        metadata = Paragraph(metadata_text, styles['Normal'])
-        elements.append(metadata)
-        elements.append(Spacer(1, 15))
-        
-        # Calculate available width
-        available_width = page_size[0] - 20  # Account for margins
-        
-        # Section 1: Summary Totals
-        if totals_data:
-            section_title = Paragraph("Summary Totals", section_header_style)
-            elements.append(section_title)
-            elements.append(Spacer(1, 8))
-
-            export_settings = totals_data.get('export_settings', {}) if totals_data else {}
-            
-            summary_totals_data = [
-                ['Particulars', 'Amount'],
-                ['Total Employees', str(totals_data['total_employees'])],
-                ['Total Gross Salary', f"{totals_data['total_gross_salary']:,.0f}"],
-                ['Total Deductions', f"{totals_data['total_deductions']:,.0f}"],
-                ['Total Net Salary', f"{totals_data['total_net_salary']:,.0f}"],
-            ]
-
-            if export_settings.get('tax_calculation_enabled', True):
-                summary_totals_data.append(['Total Tax Deductions', f"{totals_data['total_tax_deductions']:,.0f}"])
-            
-            if export_settings.get('include_overtime', True):
-                summary_totals_data.extend([
-                    ['Total Overtime Hours', f"{totals_data['total_overtime_hours']:,.1f}"],
-                    ['Total Overtime Amount', f"{totals_data['total_overtime_amount']:,.0f}"],
-                ])
-            
-            # Fixed column widths for summary
-            summary_col_widths = [available_width * 0.6, available_width * 0.4]
-            
-            summary_table = Table(summary_totals_data, colWidths=summary_col_widths)
-            summary_table.setStyle(TableStyle([
-                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
-                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, 0), 10),
-                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
-                ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-                ('FONTSIZE', (0, 1), (-1, -1), 8),  # Smaller font for data
-                ('ALIGN', (0, 1), (0, -1), 'LEFT'),
-                ('ALIGN', (1, 1), (1, -1), 'RIGHT'),
-                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
-                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('TOPPADDING', (0, 0), (-1, -1), 4),  # Reduced padding
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
-                ('LEFTPADDING', (0, 0), (-1, -1), 4),
-                ('RIGHTPADDING', (0, 0), (-1, -1), 4),
-            ]))
-            elements.append(summary_table)
-            elements.append(Spacer(1, 15))
-            
-            # Deduction totals in a more compact format
-            if totals_data.get('deduction_totals'):
-                deduction_title = Paragraph("Deduction Breakdown", section_header_style)
-                elements.append(deduction_title)
-                
-                # Split deductions into multiple columns if too many
-                deduction_items = list(totals_data['deduction_totals'].items())
-                
-                # Create a 2-column layout for deductions
-                deduction_data = [['Deduction Type', 'Amount', 'Deduction Type', 'Amount']]
-                
-                for i in range(0, len(deduction_items), 2):
-                    row = []
-                    # First deduction
-                    if i < len(deduction_items):
-                        deduction_type, amount = deduction_items[i]
-                        row.extend([deduction_type, 
-                                f"{float(amount):,.0f}"])
-                    else:
-                        row.extend(['', ''])
-                    
-                    # Second deduction
-                    if i + 1 < len(deduction_items):
-                        deduction_type, amount = deduction_items[i + 1]
-                        row.extend([deduction_type, 
-                                f"{float(amount):,.0f}"])
-                    else:
-                        row.extend(['', ''])
-                    
-                    deduction_data.append(row)
-                
-                deduction_col_widths = [
-                    available_width * 0.3,   # First deduction type
-                    available_width * 0.2,   # First amount
-                    available_width * 0.3,   # Second deduction type
-                    available_width * 0.2    # Second amount
-                ]
-                
-                deduction_table = Table(deduction_data, colWidths=deduction_col_widths)
-                deduction_table.setStyle(TableStyle([
-                    ('BACKGROUND', (0, 0), (-1, 0), colors.green),
-                    ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 0), (-1, 0), 9),
-                    ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
-                    ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-                    ('FONTSIZE', (0, 1), (-1, -1), 7),  # Very small font for deductions
-                    ('ALIGN', (0, 1), (0, -1), 'LEFT'),
-                    ('ALIGN', (1, 1), (1, -1), 'RIGHT'),
-                    ('ALIGN', (2, 1), (2, -1), 'LEFT'),
-                    ('ALIGN', (3, 1), (3, -1), 'RIGHT'),
-                    ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
-                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                    ('TOPPADDING', (0, 0), (-1, -1), 3),
-                    ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
-                    ('LEFTPADDING', (0, 0), (-1, -1), 3),
-                    ('RIGHTPADDING', (0, 0), (-1, -1), 3),
-                ]))
-                elements.append(deduction_table)
-                elements.append(PageBreak())
-        
-        # Employee Details Section with better column management
+        # Employee Details Section with improved layout
         if data:
-            section_title = Paragraph("Employee Details", section_header_style)
-            elements.append(section_title)
-            elements.append(Spacer(1, 10))
-            
             df = pd.DataFrame(data)
+            # Calculate available width more accurately - use almost full page width
+            available_width = page_size[0] - 4  # Account for minimal left/right margins
+            
+            # Define column structure with better organization
+            general_info_cols = ['S/N', 'EMP.ID', 'Name', 'Designation', 'J.Date']
+            gross_salary = ['Gross Salary']  # Independent column
+            attendance_cols = ['Work Days', 'Absent', 'Holidays', 'Late']
+            leave_cols = ['CL', 'AL', 'SL']
+            benefit_cols = ['Benefits']
+            gross_pay_cols = ['Gross Pay']
+            absent_deduction_cols = ['Absent', 'Late']
+            total_income_cols = ['Total Income']
+            other_deduction_cols = ['Adv', 'Loan', 'Food', 'AIT', 'Adjust', 'Total']
+            final_cols = ['Net Wages', 'Remarks']
+            
+            # Create header rows
+            header_row_1 = (
+                ['General Information'] * len(general_info_cols) +
+                [''] * len(gross_salary) +  # Independent column - no group header
+                ['Attendance'] * len(attendance_cols) +
+                ['Leave'] * len(leave_cols) +
+                [''] * len(benefit_cols) +
+                [''] * len(gross_pay_cols) +
+                ['Deductions'] * len(absent_deduction_cols) +
+                [''] * len(total_income_cols) +
+                ['Other Deductions'] * len(other_deduction_cols) +
+                [''] * len(final_cols)
+            )
+            
+            header_row_2 = (
+                general_info_cols +
+                gross_salary +
+                attendance_cols +
+                leave_cols +
+                benefit_cols +
+                gross_pay_cols +
+                absent_deduction_cols +
+                total_income_cols +
+                other_deduction_cols +
+                final_cols
+            )
+            
+            # Calculate optimal column widths
+            total_cols = len(header_row_2)
+            
+            # Define minimum and preferred widths for different column types
+            width_config = {
+                'S/N': {'min': 20, 'pref': 25},
+                'EMP.ID': {'min': 35, 'pref': 45},
+                'Name': {'min': 60, 'pref': 80},
+                'Designation': {'min': 50, 'pref': 70},
+                'J.Date': {'min': 30, 'pref': 40},
+                'Gross Salary': {'min': 35, 'pref': 45},  # Added width config for Gross Salary
+                'Work Days': {'min': 30, 'pref': 35},
+                'Absent': {'min': 22, 'pref': 27},
+                'Holidays': {'min': 25, 'pref': 30},
+                'Late': {'min': 22, 'pref': 27},
+                'CL': {'min': 18, 'pref': 22},
+                'AL': {'min': 18, 'pref': 22},
+                'SL': {'min': 18, 'pref': 22},
+                'Benefits': {'min': 30, 'pref': 40},
+                'Gross Pay': {'min': 35, 'pref': 45},
+                'Absent': {'min': 25, 'pref': 32},
+                'Late': {'min': 25, 'pref': 32},
+                'Total Income': {'min': 35, 'pref': 45},
+                'Adv': {'min': 22, 'pref': 28},
+                'Loan': {'min': 22, 'pref': 28},
+                'Food': {'min': 22, 'pref': 28},
+                'AIT': {'min': 22, 'pref': 28},
+                'Adjust': {'min': 22, 'pref': 28},
+                'Total': {'min': 30, 'pref': 35},
+                'Net Wages': {'min': 35, 'pref': 45},
+                'Remarks': {'min': 30, 'pref': 50}
+            }
+            
+            # Calculate column widths
+            col_widths = []
+            total_min_width = 0
+            total_pref_width = 0
+            
+            for col in header_row_2:
+                config = width_config.get(col, {'min': 20, 'pref': 25})
+                col_widths.append(config)
+                total_min_width += config['min']
+                total_pref_width += config['pref']
+            
+            # Determine if we can use preferred widths or need to scale down
+            if total_pref_width <= available_width:
+                # Use preferred widths
+                final_widths = [config['pref'] for config in col_widths]
+            elif total_min_width <= available_width:
+                # Scale between min and preferred based on available space
+                scale_factor = (available_width - total_min_width) / (total_pref_width - total_min_width)
+                final_widths = [
+                    config['min'] + (config['pref'] - config['min']) * scale_factor 
+                    for config in col_widths
+                ]
+            else:
+                # Use minimum widths and scale proportionally
+                scale_factor = available_width / total_min_width
+                final_widths = [config['min'] * scale_factor for config in col_widths]
+            
+            # Ensure final widths use the full available width
+            current_total = sum(final_widths)
+            if current_total < available_width:
+                # Distribute extra space proportionally
+                extra_space = available_width - current_total
+                final_widths = [w + (w / current_total) * extra_space for w in final_widths]
+            
+            # Prepare table data
+            table_data = [header_row_1, header_row_2]
+            
+            for idx, record_data in enumerate(data, 1):
+                employee_id = str(record_data.get('Employee ID', ''))
 
-            export_settings = totals_data.get('export_settings', {}) if totals_data else {}
-            
-            # Carefully selected columns that fit in landscape A3
-            essential_columns = [
-                'Employee ID', 'Employee Name', 'Location', 'Department', 
-                'Gross Salary', 'Total Deductions', 'Net Salary', 'Bank Name'
-            ]
-            if export_settings.get('include_overtime', True):
-                essential_columns.insert(-1, 'Overtime Hours')
-            available_columns = [col for col in essential_columns if col in df.columns]
-            
-            # Calculate precise column widths based on content
-            def calculate_column_width(column_name, data_series, base_width):
-                if column_name in ['Employee ID']:
-                    return base_width * 0.08
-                elif column_name in ['Employee Name']:
-                    return base_width * 0.15
-                elif column_name in ['Location', 'Department']:
-                    return base_width * 0.12
-                elif column_name in ['Gross Salary', 'Total Deductions', 'Net Salary']:
-                    return base_width * 0.11
-                elif column_name in ['Bank Name']:
-                    return base_width * 0.14
-                else:
-                    return base_width * 0.1
-            
-            col_widths = [calculate_column_width(col, df[col] if col in df.columns else None, available_width) 
-                        for col in available_columns]
-            
-            # Ensure total width doesn't exceed available width
-            total_width = sum(col_widths)
-            if total_width > available_width:
-                scale_factor = available_width / total_width
-                col_widths = [w * scale_factor for w in col_widths]
-            
-            # Prepare table data with text truncation
-            table_data = [available_columns]  # Header
-            
-            for _, row in df.iterrows():
-                row_data = []
-                for col in available_columns:
-                    value = row[col]
-                    if pd.isna(value):
-                        row_data.append('')
-                    elif col in ['Gross Salary', 'Total Deductions', 'Net Salary']:
-                        # Format numbers with proper truncation if too long
-                        formatted_value = f"{value:,.0f}" if value != 0 else '0'
-                        if len(formatted_value) > 12:
-                            formatted_value = f"{value/1000:.0f}K"
-                        row_data.append(formatted_value)
-                    elif col in ['Location']:
-                        text = str(value)
-                        max_length = {
-                            # 'Employee ID': 12,
-                            # 'Employee Name': 15,
-                            'Location': 12,
-                            # 'Department': 12,
-                            # 'Bank Name': 15
-                        }.get(col, 10)
-                        
-                        if len(text) > max_length:
-                            text = text[:max_length-3] + "..."
-                        row_data.append(text)
-                    else:
-                        # Truncate text to prevent overlap
-                        text = str(value)
-                        row_data.append(text)
+                employee_name_style = ParagraphStyle(
+                    'EmployeeNameStyle',
+                    fontSize=6,         # Match your table font size
+                    leading=7,          # Slightly larger than font size for line spacing
+                    fontName='Helvetica',
+                    alignment=TA_LEFT,  # Keep left-aligned
+                    wordWrap='CJK'      # Enables wrapping for long words
+                )
+
+                # Inside loop:
+                employee_text = str(record_data.get('Employee Name', ''))
+                employee = Paragraph(employee_text, employee_name_style) 
+
+                designation_style = ParagraphStyle(
+                    'DesignationWrap',
+                    fontSize=6,         # Match your table font size
+                    leading=7,          # Slightly larger than font size for line spacing
+                    fontName='Helvetica',
+                    alignment=TA_LEFT,  # Keep left-aligned
+                    wordWrap='CJK'      # Enables wrapping for long words
+                )
+
+                # Inside loop:
+                designation_text = str(record_data.get('Designation', ''))
+                designation = Paragraph(designation_text, designation_style) 
+
+                joining_date = str(record_data.get('Joining Date', ''))[:10]  # Date format
+                
+                # Add Gross Salary data
+                gross_salary_value = f"{record_data.get('Gross Salary', 0):,.0f}"
+
+                working_days = str(record_data.get('Working Days', 0))
+                absent_days = str(record_data.get('Absent', 0))
+                holidays = str(record_data.get('Holidays', 0))
+                late_days = str(record_data.get('Late Days', 0))
+
+                cl_days = str(record_data.get('CL', 0))
+                al_days = str(record_data.get('AL', 0))
+                sl_days = str(record_data.get('SL', 0))
+
+                benefits = f"{record_data.get('Other Benefits', 0):,.0f}"
+                gross_pay = f"{record_data.get('Gross Pay', 0):,.0f}"
+
+                absent_deduction = f"{record_data.get('Absent Deduction', 0):,.0f}"
+                late_deduction = f"{record_data.get('Late Deduction', 0):,.0f}"
+
+                total_income = f"{record_data.get('Total Income', 0):,.0f}"
+
+                adv = f"{record_data.get('Adv', 0):,.0f}"
+                loan = f"{record_data.get('Loan', 0):,.0f}"
+                food = f"{record_data.get('Food', 0):,.0f}"
+                ait = f"{record_data.get('AIT', 0)}"
+                adjust = f"{record_data.get('Adjust', 0)}"
+                total_deduction = f"{record_data.get('Total', 0)}"
+
+                net_wages = f"{record_data.get('Net Wages', 0):,.0f}"
+                remarks = str(record_data.get('Remarks', ''))  # Show full remarks
+
+                row_data = [
+                    str(idx), employee_id, employee, designation, joining_date,
+                    gross_salary_value,  # Added gross salary data
+                    working_days, absent_days, holidays, late_days,
+                    cl_days, al_days, sl_days,
+                    benefits, gross_pay,
+                    absent_deduction, late_deduction,
+                    total_income,
+                    adv, loan, food, ait, adjust, total_deduction,
+                    net_wages, remarks
+                ]
                 table_data.append(row_data)
             
-            # Create employee details table
-            detail_table = Table(table_data, colWidths=col_widths, repeatRows=1)
-            detail_table.setStyle(TableStyle([
-                # Header row styling
-                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
+            # Calculate totals for specified columns
+            totals = {
+                'gross_salary': 0,
+                'benefits': 0,
+                'gross_pay': 0,
+                'absent_deduction': 0,
+                'late_deduction': 0,
+                'total_income': 0,
+                'adv': 0,
+                'loan': 0,
+                'food': 0,
+                'ait': 0,
+                'adjust': 0,
+                'total_deduction': 0,
+                'net_wages': 0
+            }
+            
+            # Sum up all the values
+            for record_data in data:
+                totals['gross_salary'] += record_data.get('Gross Salary', 0)
+                totals['benefits'] += record_data.get('Other Benefits', 0)
+                totals['gross_pay'] += record_data.get('Gross Pay', 0)
+                totals['absent_deduction'] += record_data.get('Absent Deduction', 0)
+                totals['late_deduction'] += record_data.get('Late Deduction', 0)
+                totals['total_income'] += record_data.get('Total Income', 0)
+                totals['adv'] += record_data.get('Adv', 0)
+                totals['loan'] += record_data.get('Loan', 0)
+                totals['food'] += record_data.get('Food', 0)
+                totals['ait'] += record_data.get('AIT', 0)
+                totals['adjust'] += record_data.get('Adjust', 0)
+                totals['total_deduction'] += record_data.get('Total', 0)
+                totals['net_wages'] += record_data.get('Net Wages', 0)
+            
+            # Create total row
+            total_row = [
+                'TOTAL',  # S/N column
+                '',       # EMP.ID
+                '',       # Name
+                '',       # Designation
+                '',       # J.Date
+                f"{totals['gross_salary']:,.0f}",     # Gross Salary
+                '',       # Work Days
+                '',       # Absent
+                '',       # Holidays
+                '',       # Late
+                '',       # CL
+                '',       # AL
+                '',       # SL
+                f"{totals['benefits']:,.0f}",         # Benefits
+                f"{totals['gross_pay']:,.0f}",        # Gross Pay
+                f"{totals['absent_deduction']:,.0f}", # Absent Deduction
+                f"{totals['late_deduction']:,.0f}",   # Late Deduction
+                f"{totals['total_income']:,.0f}",     # Total Income
+                f"{totals['adv']:,.0f}",              # Adv
+                f"{totals['loan']:,.0f}",             # Loan
+                f"{totals['food']:,.0f}",             # Food
+                f"{totals['ait']:,.0f}",              # AIT
+                f"{totals['adjust']:,.0f}",           # Adjust
+                f"{totals['total_deduction']:,.0f}",  # Total
+                f"{totals['net_wages']:,.0f}",        # Net Wages
+                ''        # Remarks
+            ]
+            
+            # Add the total row to table data
+            table_data.append(total_row)
+            
+            # Create the main table
+            main_table = Table(table_data, colWidths=final_widths, repeatRows=2)
+            
+            # Style the table
+            table_style = [
+                # Header row 1 (group headers)
+                ('BACKGROUND', (0, 0), (-1, 0), colors.darkgreen),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, 0), 8),  # Smaller header font
+                ('FONTSIZE', (0, 0), (-1, 0), 8),
                 ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
                 
-                # Data rows styling
-                ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-                ('FONTSIZE', (0, 1), (-1, -1), 6),  # Very small font for data
-                ('ALIGN', (0, 1), (3, -1), 'LEFT'),  # Text columns left
-                ('ALIGN', (4, 1), (-1, -1), 'RIGHT'),  # Number columns right
+                # Header row 2 (column headers)
+                ('BACKGROUND', (0, 1), (-1, 1), colors.lightgreen),
+                ('TEXTCOLOR', (0, 1), (-1, 1), colors.black),
+                ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 1), (-1, 1), 7),
+                ('ALIGN', (0, 1), (-1, 1), 'CENTER'),
+                
+                # Data rows
+                ('FONTNAME', (0, 2), (-1, -2), 'Helvetica'),  # Exclude total row
+                ('FONTSIZE', (0, 2), (-1, -2), 6),            # Exclude total row
+                ('ALIGN', (0, 2), (4, -2), 'LEFT'),           # General info columns left-aligned (exclude total)
+                ('ALIGN', (5, 2), (-1, -2), 'CENTER'),        # All other columns center-aligned (exclude total)
+                
+                # Total row styling
+                ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
+                ('TEXTCOLOR', (0, -1), (-1, -1), colors.black),
+                ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, -1), (-1, -1), 7),
+                ('ALIGN', (0, -1), (-1, -1), 'CENTER'),
                 
                 # Grid lines
-                ('GRID', (0, 0), (-1, -1), 0.25, colors.Color(0.7, 0.7, 0.7)),
+                ('GRID', (0, 0), (-1, -1), 0.25, colors.black),
                 
-                # Minimal padding to maximize space
+                # Padding - optimized for full width usage
                 ('TOPPADDING', (0, 0), (-1, -1), 2),
                 ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
                 ('LEFTPADDING', (0, 0), (-1, -1), 2),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 2),
                 
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ]))
+            ]
             
-            # Add alternating row colors for better readability
-            for i in range(1, len(table_data)):
+            # Add group header spans - FIXED LOGIC
+            col_idx = 0
+            
+            # General Information span
+            if len(general_info_cols) > 1:
+                table_style.append(('SPAN', (col_idx, 0), (col_idx + len(general_info_cols) - 1, 0)))
+            col_idx += len(general_info_cols)
+            
+            # Skip Gross Salary (independent column - no spanning)
+            col_idx += len(gross_salary)
+            
+            # Attendance span
+            if len(attendance_cols) > 1:
+                table_style.append(('SPAN', (col_idx, 0), (col_idx + len(attendance_cols) - 1, 0)))
+            col_idx += len(attendance_cols)
+            
+            # Leave span
+            if len(leave_cols) > 1:
+                table_style.append(('SPAN', (col_idx, 0), (col_idx + len(leave_cols) - 1, 0)))
+            col_idx += len(leave_cols)
+            
+            # Skip Benefits and Gross Pay (independent columns)
+            col_idx += len(benefit_cols) + len(gross_pay_cols)
+            
+            # Deductions span
+            if len(absent_deduction_cols) > 1:
+                table_style.append(('SPAN', (col_idx, 0), (col_idx + len(absent_deduction_cols) - 1, 0)))
+            col_idx += len(absent_deduction_cols)
+            
+            # Skip Total Income (independent column)
+            col_idx += len(total_income_cols)
+            
+            # Other Deductions span
+            if len(other_deduction_cols) > 1:
+                table_style.append(('SPAN', (col_idx, 0), (col_idx + len(other_deduction_cols) - 1, 0)))
+            
+            # Add alternating row colors for data rows only (exclude headers and total)
+            for i in range(2, len(table_data) - 1):  # Exclude total row from alternating colors
                 if i % 2 == 0:
-                    detail_table.setStyle(TableStyle([
-                        ('BACKGROUND', (0, i), (-1, i), colors.Color(0.98, 0.98, 0.98))
-                    ]))
+                    table_style.append(('BACKGROUND', (0, i), (-1, i), colors.Color(0.98, 0.98, 0.98)))
             
-            elements.append(detail_table)
+            main_table.setStyle(TableStyle(table_style))
+            elements.append(main_table)
+            
+            # Add signatory information
+            elements.append(Spacer(1, 20))
+            
+            # Get signatory layers
+        try:
+            company_obj = Company.objects.get(name=totals_data['company'])
+            signatory_layers = PayrollSignatoryLayer.objects.filter(
+                company=company_obj
+            ).order_by('signatory_layer')
+            
+            if signatory_layers.exists():
+                signatory_title = Paragraph(
+                    "Authorized Signatories",
+                    ParagraphStyle(
+                        'SignatoryTitle',
+                        parent=styles['Heading2'],
+                        fontSize=12,
+                        spaceAfter=10,
+                        alignment=TA_CENTER,
+                        textColor=colors.black,
+                        fontName='Helvetica-Bold'
+                    )
+                )
+                elements.append(signatory_title)
+                
+                # Collect all signatories
+                signatory_names = []
+                for layer in signatory_layers:
+                    for sig in layer.signatory.all():
+                        signatory_names.append(sig.employee_full_name())
+                
+                # Arrange in rows (2 per row)
+                row_size = 2
+                table_data = []
+                
+                # Create table with underlines and names in separate rows
+                for i in range(0, len(signatory_names), row_size):
+                    row_names = signatory_names[i:i+row_size]
+                    
+                    # Create underline row
+                    underline_row = []
+                    name_row = []
+                    
+                    for name in row_names:
+                        # Create underline that matches name length
+                        underline = "_" * max(len(name), 15)  # Minimum 15 characters
+                        
+                        underline_cell = Paragraph(
+                            underline,
+                            ParagraphStyle(
+                                'SignLine',
+                                fontSize=10,
+                                alignment=TA_CENTER,
+                                fontName='Helvetica',
+                                spaceAfter=2,  # Minimal space after underline
+                                spaceBefore=0
+                            )
+                        )
+                        
+                        name_cell = Paragraph(
+                            name,
+                            ParagraphStyle(
+                                'SignName',
+                                fontSize=10,
+                                alignment=TA_CENTER,
+                                fontName='Helvetica',
+                                spaceAfter=0,
+                                spaceBefore=0
+                            )
+                        )
+                        
+                        underline_row.append(underline_cell)
+                        name_row.append(name_cell)
+                    
+                    # Fill remaining cells if row is incomplete
+                    while len(underline_row) < row_size:
+                        underline_row.append("")
+                        name_row.append("")
+                    
+                    # Add both rows to table data
+                    table_data.append(underline_row)
+                    table_data.append(name_row)
+                
+                # Calculate dynamic column widths based on content
+                # Set a reasonable width per signature (adjust as needed)
+                signature_width = 120  # Points (about 1.7 inches per signature)
+                total_signatures_width = signature_width * row_size
+                
+                # If total width exceeds document width, adjust proportionally
+                if total_signatures_width > doc.width:
+                    signature_width = doc.width / row_size
+                
+                col_widths = [signature_width] * row_size
+                
+                # Create table with tighter spacing
+                signatory_table = Table(table_data, colWidths=col_widths)
+                signatory_table.setStyle(TableStyle([
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                    ('VALIGN', (0, 0), (-1, -1), 'BOTTOM'),  # Align to bottom for underlines
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 0),  # No bottom padding
+                    ('TOPPADDING', (0, 0), (-1, -1), 0),     # No top padding
+                    ('LEFTPADDING', (0, 0), (-1, -1), 5),    # Minimal left padding
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 5),   # Minimal right padding
+                    ('SPACINGAFTER', (0, 0), (-1, -1), 0),   # No spacing after
+                ]))
+                
+                elements.append(signatory_table)
+                
+        except Exception as e:
+            print(f"Error adding signatory information: {e}")
+
         
         # Footer
         elements.append(Spacer(1, 20))
         footer_text = f"""
-        <i>Report generated on {export_date}. Numbers may be abbreviated (K=thousands) to fit display.</i>
+        <i>Report generated on {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}. 
+        This document contains confidential payroll information.</i>
         """
         footer = Paragraph(footer_text, ParagraphStyle(
             'Footer',
