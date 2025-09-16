@@ -175,9 +175,23 @@ class BiotimeService:
                 date_part = date
         except:
             date_part = date
+
+        has_night_shifts = WorkShift.objects.filter(
+            company=self.company,
+            is_night_shift=True,
+            is_active=True
+        ).exists()
         
         start_time = f"{date_part} 00:00:00"
-        end_time = f"{date_part} 23:59:59"
+    
+        if has_night_shifts:
+            # For night shifts, extend to next day to capture complete shift data
+            next_date = (datetime.datetime.strptime(date_part, '%Y-%m-%d') + datetime.timedelta(days=1)).strftime('%Y-%m-%d')
+            # Extend to next day noon to capture night shift punches
+            end_time = f"{next_date} 12:00:00"
+            self.logger.info(f"Night shift detected - extending fetch range to {end_time}")
+        else:
+            end_time = f"{date_part} 23:59:59"
         
         self.logger.info(f"Fetching all records for date: {date_part}")
         
@@ -375,7 +389,9 @@ class BiotimeService:
                             if timezone.is_naive(punch_time):
                                 punch_time = timezone.make_aware(punch_time)
                             
-                            if (punch_time >= shift_start_datetime and punch_time <= shift_end_datetime):
+                            if shift_start_datetime <= punch_time <= shift_end_datetime:
+                                filtered_punches.append(punch)
+                            elif punch_time >= shift_start_datetime - datetime.timedelta(hours=2) and punch_time <= shift_end_datetime:
                                 filtered_punches.append(punch)
                         
                         sorted_punches = filtered_punches      
@@ -540,6 +556,14 @@ class BiotimeService:
                                     punch_time = timezone.make_aware(punch_time)
                                 punches_datetime.append(punch_time)
 
+                        if is_night_shift:
+                            punches_datetime_nightshift = []
+                            for punch in copy_sorted_punches:
+                                punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                                if timezone.is_naive(punch_time):
+                                    punch_time = timezone.make_aware(punch_time)
+                                punches_datetime_nightshift.append(punch_time)
+
                         check_in_time = punches_datetime[0] if len(punches_datetime) > 0 else None
 
                         if check_in_time:
@@ -613,7 +637,8 @@ class BiotimeService:
                     if is_night_shift and len(sorted_punches) == 0:
                         check_in_time = copy_sorted_punches[0]
                         check_out_time = copy_sorted_punches[-1]
-                        notes = 'Marked Absent, as employee failed to punch after his workschedule starts, and before it ends'
+                        notes = f"Auto-imported from BioTime. Total punches: {len(copy_sorted_punches)} (IN: {check_in_time.strftime('%I:%M:%S %p')}, OUT: {checkout_status}).\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime_nightshift]}"
+                        print(notes)
 
                     # Create or update attendance record
                     try:
