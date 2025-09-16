@@ -517,7 +517,7 @@ class PayrollRecordInline(admin.TabularInline):
 @admin.register(PayrollRun)
 class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
-        'run_name', 'company', 'pay_period', 'total_employees',
+        'run_name', 'company', 'pay_period', 'total_employees','fiscal_year',
         'total_gross_pay', 'total_net_pay', 'status', 'created_at',
         'total_employees_system_generated','total_gross_pay_system_generated',
         'total_deductions_system_generated','total_net_pay_system_generated'
@@ -529,7 +529,8 @@ class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
         'calculation_started_at', 'calculation_completed_at', 'approved_at',
         'finalized_at', 'created_at', 'updated_at',
         'total_employees_system_generated','total_gross_pay_system_generated',
-        'total_deductions_system_generated','total_net_pay_system_generated'
+        'total_deductions_system_generated','total_net_pay_system_generated',
+        'fiscal_year'
     ]
     list_per_page = 50
     inlines = [PayrollRecordInline]
