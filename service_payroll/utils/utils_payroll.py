@@ -245,6 +245,7 @@ class PayrollUtils:
                     temp_line_items = tax_data['line_items']
                     for item in temp_line_items:
                         item['amount'] = str(item['amount'])
+                        item['created_at'] = str(item['created_at'])
                     TaxDetails.objects.create(
                         payroll_run = payroll_run,
                         employee = employee,
