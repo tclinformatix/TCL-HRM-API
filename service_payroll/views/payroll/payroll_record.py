@@ -1431,7 +1431,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     # Override with user-specified amounts if provided
                     if tax_deductions_dict:
-                        monthly_tax = Decimal(str(tax_deductions_dict.get('Monthly Tax', tax_data['monthly_tax'])))
+                        monthly_tax = Decimal(str(tax_deductions_dict.get('Monthly Tax')))
                         remaining_tax = Decimal(str(remaining_tax_dict.get('Remaining Tax After Company Policy', tax_data['monthly_remaining_tax'])))
                         
                         # Update the final tax line items with user amounts
