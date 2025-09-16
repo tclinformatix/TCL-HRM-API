@@ -3298,7 +3298,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     if export_settings.get('include_overtime', True):
                         totals_data_rows.extend([
-                            ('Total Overtime Hours:', totals_data['total_overtime_hours']),
+                            ('Total Overtime Hours:', PayrollRunViewSet.format_hours_minutes(totals_data['total_overtime_hours'])),
                             ('Total Overtime Amount:', totals_data['total_overtime_amount']),
                         ])
                     
@@ -3561,7 +3561,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         'total_gross_salary': sum(row.get('Gross Salary', 0) for row in location_data),
                         'total_deductions': sum(row.get('Total Deductions', 0) for row in location_data),
                         'total_tax_deductions': tax,
-                        'total_overtime_hours': sum(row.get('Overtime Hours', 0) for row in location_data),
+                        'total_overtime_hours': PayrollRunViewSet.format_hours_minutes(sum(row.get('Overtime Hours', 0) for row in location_data)),
                         'total_overtime_amount': overtime_sum,
                     }
                     
@@ -3681,7 +3681,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     if export_settings.get('include_overtime', True):
                         totals_data_rows.extend([
-                            ('Total Overtime Hours:', totals_data['total_overtime_hours']),
+                            ('Total Overtime Hours:', PayrollRunViewSet.format_hours_minutes(totals_data['total_overtime_hours'])),
                             ('Total Overtime Amount:', totals_data['total_overtime_amount']),
                         ])
                     
@@ -3848,7 +3848,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             if export_settings.get('include_overtime', True):
                 summary_totals_data.extend([
-                    ['Total Overtime Hours', f"{totals_data['total_overtime_hours']:,.1f}"],
+                    ['Total Overtime Hours', f"{PayrollRunViewSet.format_hours_minutes(totals_data['total_overtime_hours'])}"],
                     ['Total Overtime Amount', f"{totals_data['total_overtime_amount']:,.0f}"],
                 ])
             
@@ -6911,7 +6911,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     financial_summary.append(('Total Tax Deductions:', f"{totals_data.get('total_tax_deductions', 0):,.0f}"))
                 if export_settings.get('include_overtime', True):
                     financial_summary.extend([
-                        ('Total Overtime Hours:', f"{totals_data.get('total_overtime_hours', 0):,.1f}"),
+                        ('Total Overtime Hours:', f"{PayrollRunViewSet.format_hours_minutes(totals_data.get('total_overtime_hours', 0))}"),
                         ('Total Overtime Amount:', f"{totals_data.get('total_overtime_amount', 0):,.0f}")
                     ])
                 if export_settings.get('include_bonuses', True):
@@ -7181,7 +7181,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 summary_data.append(['Total Tax Deductions', f"{totals_data.get('total_tax_deductions', 0):,.0f}", '', ''])
             if export_settings.get('include_overtime', True):
                 summary_data.append(['Total Overtime Amount', f"{totals_data.get('total_overtime_amount', 0):,.0f}", 
-                                'Total Overtime Hours', f"{totals_data.get('total_overtime_hours', 0):,.1f}"])
+                                'Total Overtime Hours', f"{PayrollRunViewSet.format_hours_minutes(totals_data.get('total_overtime_hours', 0))}"])
             if export_settings.get('include_bonuses', True):
                 summary_data.append(['Total Bonuses', f"{totals_data.get('total_bonuses', 0):,.0f}", '', ''])
             
@@ -7383,7 +7383,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 summary_data.append(['Total Tax Deductions', summary_totals.get('total_tax_deductions', 0), '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''])
             if export_settings.get('include_overtime', True):
                 summary_data.extend([
-                    ['Total Overtime Hours', summary_totals.get('total_overtime_hours', 0), '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+                    ['Total Overtime Hours', PayrollRunViewSet.format_hours_minutes(summary_totals.get('total_overtime_hours', 0)), '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
                     ['Total Overtime Amount', summary_totals.get('total_overtime_amount', 0), '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '']
                 ])
             if export_settings.get('include_bonuses', True):
@@ -7721,7 +7721,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             summary_data.append(['Total Tax Deductions', f"{summary_totals.get('total_tax_deductions', 0):,.0f}"])
         if export_settings.get('include_overtime', True):
             summary_data.extend([
-                ['Total Overtime Hours', f"{summary_totals.get('total_overtime_hours', 0):,.1f}"],
+                ['Total Overtime Hours', f"{PayrollRunViewSet.format_hours_minutes(summary_totals.get('total_overtime_hours', 0))}"],
                 ['Total Overtime Amount', f"{summary_totals.get('total_overtime_amount', 0):,.0f}"]
             ])
         if export_settings.get('include_bonuses', True):
@@ -7900,3 +7900,22 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return response
     
+    @staticmethod
+    def format_hours_minutes(decimal_hours):
+
+        if not decimal_hours or decimal_hours == 0:
+            return "0 hr 0 mint"
+        
+        hours = int(decimal_hours)
+        minutes = int((decimal_hours - hours) * 60)
+        
+        # Handle singular/plural
+        hour_text = "hr" if hours == 1 else "hrs"
+        minute_text = "min" if minutes == 1 else "mints"
+        
+        if hours == 0:
+            return f"{minutes} {minute_text}"
+        elif minutes == 0:
+            return f"{hours} {hour_text}"
+        else:
+            return f"{hours} {hour_text} {minutes} {minute_text}"
