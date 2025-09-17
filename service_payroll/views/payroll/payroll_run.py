@@ -4003,7 +4003,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 _style = ParagraphStyle(
                     'deduction_header',
                     fontSize=8,             # match header size
-                    leading=9,              # slightly > fontSize
+                    leading=8,              # slightly > fontSize
                     fontName='Helvetica-Bold',  # match bold font
                     alignment=TA_CENTER,
                     wordWrap='CJK',
