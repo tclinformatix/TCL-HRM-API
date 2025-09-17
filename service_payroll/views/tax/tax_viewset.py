@@ -360,7 +360,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
 
             detailed_tax_info = []
             if tax_details_obj and tax_details_obj.tax_details:
-                detailed_tax_info = tax_details_obj.tax_details[::-1]
+                detailed_tax_info = tax_details_obj.tax_details
 
             response_data = {
                 'payroll_run': {
