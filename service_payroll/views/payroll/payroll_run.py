@@ -3942,13 +3942,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
         ]))
 
-        second_table = Table(
-            [[locations, sub_heading, '']],
-            colWidths=[90, doc.width - 180, 90] 
-        )
         elements.append(header_table)
         elements.append(Spacer(1, 5))
-        elements.append(second_table)
+        elements.append(locations)
+        elements.append(sub_heading)
         elements.append(info)
         elements.append(Spacer(1, 15))
         
