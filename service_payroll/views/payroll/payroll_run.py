@@ -3974,7 +3974,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Define column structure with dynamic columns
             general_info_cols = ['S/N', 'EMP.ID', 'Name', 'Designation', 'J.Date']
             gross_salary = ['Gross Salary']  # Independent column
-            attendance_cols = ['Work<br/>Days', 'Absent', 'Holidays', 'Late']
+            attendance_cols = ['Work Days', 'Absent', 'Holidays', 'Late']
             # leave_cols is now dynamic
             benefit_cols = ['Benefits']
             gross_pay_cols = ['Gross Pay']
