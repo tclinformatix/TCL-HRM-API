@@ -3299,7 +3299,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     if export_settings.get('include_overtime', True):
                         totals_data_rows.extend([
-                            ('Total Overtime Hours:', totals_data['total_overtime_hours']),
+                            ('Total Overtime Hours:', PayrollRunViewSet.format_hours_minutes(totals_data['total_overtime_hours'])),
                             ('Total Overtime Amount:', totals_data['total_overtime_amount']),
                         ])
                     
@@ -3562,7 +3562,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         'total_gross_salary': sum(row.get('Gross Salary', 0) for row in location_data),
                         'total_deductions': sum(row.get('Total Deductions', 0) for row in location_data),
                         'total_tax_deductions': tax,
-                        'total_overtime_hours': sum(row.get('Overtime Hours', 0) for row in location_data),
+                        'total_overtime_hours': PayrollRunViewSet.format_hours_minutes(sum(row.get('Overtime Hours', 0) for row in location_data)),
                         'total_overtime_amount': overtime_sum,
                     }
                     
@@ -3682,7 +3682,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     if export_settings.get('include_overtime', True):
                         totals_data_rows.extend([
-                            ('Total Overtime Hours:', totals_data['total_overtime_hours']),
+                            ('Total Overtime Hours:', PayrollRunViewSet.format_hours_minutes(totals_data['total_overtime_hours'])),
                             ('Total Overtime Amount:', totals_data['total_overtime_amount']),
                         ])
                     
@@ -3802,7 +3802,137 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         elements.append(info)
         elements.append(Spacer(1, 15))
         
+<<<<<<< HEAD
         # Employee Details Section with improved layout
+=======
+        total_records = len(data)
+        export_date = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
+        
+        metadata_text = f"""
+        <b>Export Summary</b><br/>
+        <b>Total Records:</b> {total_records}<br/>
+        <b>Export Date:</b> {export_date}<br/>
+        """
+        
+        metadata = Paragraph(metadata_text, styles['Normal'])
+        elements.append(metadata)
+        elements.append(Spacer(1, 15))
+        
+        # Calculate available width
+        available_width = page_size[0] - 20  # Account for margins
+        
+        # Section 1: Summary Totals
+        if totals_data:
+            section_title = Paragraph("Summary Totals", section_header_style)
+            elements.append(section_title)
+            elements.append(Spacer(1, 8))
+
+            export_settings = totals_data.get('export_settings', {}) if totals_data else {}
+            
+            summary_totals_data = [
+                ['Particulars', 'Amount'],
+                ['Total Employees', str(totals_data['total_employees'])],
+                ['Total Gross Salary', f"{totals_data['total_gross_salary']:,.0f}"],
+                ['Total Deductions', f"{totals_data['total_deductions']:,.0f}"],
+                ['Total Net Salary', f"{totals_data['total_net_salary']:,.0f}"],
+            ]
+
+            if export_settings.get('tax_calculation_enabled', True):
+                summary_totals_data.append(['Total Tax Deductions', f"{totals_data['total_tax_deductions']:,.0f}"])
+            
+            if export_settings.get('include_overtime', True):
+                summary_totals_data.extend([
+                    ['Total Overtime Hours', f"{PayrollRunViewSet.format_hours_minutes(totals_data['total_overtime_hours'])}"],
+                    ['Total Overtime Amount', f"{totals_data['total_overtime_amount']:,.0f}"],
+                ])
+            
+            # Fixed column widths for summary
+            summary_col_widths = [available_width * 0.6, available_width * 0.4]
+            
+            summary_table = Table(summary_totals_data, colWidths=summary_col_widths)
+            summary_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, 0), 10),
+                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+                ('FONTSIZE', (0, 1), (-1, -1), 8),  # Smaller font for data
+                ('ALIGN', (0, 1), (0, -1), 'LEFT'),
+                ('ALIGN', (1, 1), (1, -1), 'RIGHT'),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('TOPPADDING', (0, 0), (-1, -1), 4),  # Reduced padding
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                ('LEFTPADDING', (0, 0), (-1, -1), 4),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+            ]))
+            elements.append(summary_table)
+            elements.append(Spacer(1, 15))
+            
+            # Deduction totals in a more compact format
+            if totals_data.get('deduction_totals'):
+                deduction_title = Paragraph("Deduction Breakdown", section_header_style)
+                elements.append(deduction_title)
+                
+                # Split deductions into multiple columns if too many
+                deduction_items = list(totals_data['deduction_totals'].items())
+                
+                # Create a 2-column layout for deductions
+                deduction_data = [['Deduction Type', 'Amount', 'Deduction Type', 'Amount']]
+                
+                for i in range(0, len(deduction_items), 2):
+                    row = []
+                    # First deduction
+                    if i < len(deduction_items):
+                        deduction_type, amount = deduction_items[i]
+                        row.extend([deduction_type, 
+                                f"{float(amount):,.0f}"])
+                    else:
+                        row.extend(['', ''])
+                    
+                    # Second deduction
+                    if i + 1 < len(deduction_items):
+                        deduction_type, amount = deduction_items[i + 1]
+                        row.extend([deduction_type, 
+                                f"{float(amount):,.0f}"])
+                    else:
+                        row.extend(['', ''])
+                    
+                    deduction_data.append(row)
+                
+                deduction_col_widths = [
+                    available_width * 0.3,   # First deduction type
+                    available_width * 0.2,   # First amount
+                    available_width * 0.3,   # Second deduction type
+                    available_width * 0.2    # Second amount
+                ]
+                
+                deduction_table = Table(deduction_data, colWidths=deduction_col_widths)
+                deduction_table.setStyle(TableStyle([
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.green),
+                    ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, 0), 9),
+                    ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                    ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+                    ('FONTSIZE', (0, 1), (-1, -1), 7),  # Very small font for deductions
+                    ('ALIGN', (0, 1), (0, -1), 'LEFT'),
+                    ('ALIGN', (1, 1), (1, -1), 'RIGHT'),
+                    ('ALIGN', (2, 1), (2, -1), 'LEFT'),
+                    ('ALIGN', (3, 1), (3, -1), 'RIGHT'),
+                    ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('TOPPADDING', (0, 0), (-1, -1), 3),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 3),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+                ]))
+                elements.append(deduction_table)
+                elements.append(PageBreak())
+        
+        # Employee Details Section with better column management
+>>>>>>> 1cf970dd1b9a4df9f3cf4e97736e95402e35f6ab
         if data:
             df = pd.DataFrame(data)
             # Calculate available width more accurately - use almost full page width
@@ -7118,7 +7248,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     financial_summary.append(('Total Tax Deductions:', f"{totals_data.get('total_tax_deductions', 0):,.0f}"))
                 if export_settings.get('include_overtime', True):
                     financial_summary.extend([
-                        ('Total Overtime Hours:', f"{totals_data.get('total_overtime_hours', 0):,.1f}"),
+                        ('Total Overtime Hours:', f"{PayrollRunViewSet.format_hours_minutes(totals_data.get('total_overtime_hours', 0))}"),
                         ('Total Overtime Amount:', f"{totals_data.get('total_overtime_amount', 0):,.0f}")
                     ])
                 if export_settings.get('include_bonuses', True):
@@ -7388,7 +7518,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 summary_data.append(['Total Tax Deductions', f"{totals_data.get('total_tax_deductions', 0):,.0f}", '', ''])
             if export_settings.get('include_overtime', True):
                 summary_data.append(['Total Overtime Amount', f"{totals_data.get('total_overtime_amount', 0):,.0f}", 
-                                'Total Overtime Hours', f"{totals_data.get('total_overtime_hours', 0):,.1f}"])
+                                'Total Overtime Hours', f"{PayrollRunViewSet.format_hours_minutes(totals_data.get('total_overtime_hours', 0))}"])
             if export_settings.get('include_bonuses', True):
                 summary_data.append(['Total Bonuses', f"{totals_data.get('total_bonuses', 0):,.0f}", '', ''])
             
@@ -7590,7 +7720,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 summary_data.append(['Total Tax Deductions', summary_totals.get('total_tax_deductions', 0), '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''])
             if export_settings.get('include_overtime', True):
                 summary_data.extend([
-                    ['Total Overtime Hours', summary_totals.get('total_overtime_hours', 0), '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+                    ['Total Overtime Hours', PayrollRunViewSet.format_hours_minutes(summary_totals.get('total_overtime_hours', 0)), '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
                     ['Total Overtime Amount', summary_totals.get('total_overtime_amount', 0), '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '']
                 ])
             if export_settings.get('include_bonuses', True):
@@ -7928,7 +8058,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             summary_data.append(['Total Tax Deductions', f"{summary_totals.get('total_tax_deductions', 0):,.0f}"])
         if export_settings.get('include_overtime', True):
             summary_data.extend([
-                ['Total Overtime Hours', f"{summary_totals.get('total_overtime_hours', 0):,.1f}"],
+                ['Total Overtime Hours', f"{PayrollRunViewSet.format_hours_minutes(summary_totals.get('total_overtime_hours', 0))}"],
                 ['Total Overtime Amount', f"{summary_totals.get('total_overtime_amount', 0):,.0f}"]
             ])
         if export_settings.get('include_bonuses', True):
@@ -8107,3 +8237,22 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return response
     
+    @staticmethod
+    def format_hours_minutes(decimal_hours):
+
+        if not decimal_hours or decimal_hours == 0:
+            return "0 hr 0 mint"
+        
+        hours = int(decimal_hours)
+        minutes = int((decimal_hours - hours) * 60)
+        
+        # Handle singular/plural
+        hour_text = "hr" if hours == 1 else "hrs"
+        minute_text = "min" if minutes == 1 else "mints"
+        
+        if hours == 0:
+            return f"{minutes} {minute_text}"
+        elif minutes == 0:
+            return f"{hours} {hour_text}"
+        else:
+            return f"{hours} {hour_text} {minutes} {minute_text}"

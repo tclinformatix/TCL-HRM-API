@@ -10,7 +10,8 @@ from service_payroll.models import (
     PayPeriod, EmployeeLoan, SalaryAdvance, TaxBracket,EmployeeSalaryStructure,EmployeeAllowance,
     EmployeeDeduction,OvertimeRecord,BonusRecord,PayrollSettings,OvertimeType,BonusType,
     AllowanceType, DeductionType, LoanType, OutstandingDeductions,
-    PayrollRecordSystemGenerated,PayrollLineItemSystemGenerated,OutstandingDeductionsSystemGenerated
+    PayrollRecordSystemGenerated,PayrollLineItemSystemGenerated,OutstandingDeductionsSystemGenerated,
+    TaxDetails
 )
 from business_company.models import Holiday
 from datetime import timedelta
@@ -240,6 +241,16 @@ class PayrollUtils:
                     print("tax_data")
                     print(tax_data)
                     print()
+
+                    temp_line_items = tax_data['line_items']
+                    for item in temp_line_items:
+                        item['amount'] = str(item['amount'])
+                        item['created_at'] = str(item['created_at'])
+                    TaxDetails.objects.create(
+                        payroll_run = payroll_run,
+                        employee = employee,
+                        tax_details = temp_line_items
+                    )
                 else:
                     tax_data = {'monthly_tax': Decimal('0.00'), 'monthly_remaining_tax': Decimal('0.00'), 'line_items': []}
                     print("Tax calculation is disabled from payroll settings, so no tax data")
@@ -1054,43 +1065,14 @@ class PayrollUtils:
         print(bonus_data)
         print()
         
-        # deduction_data = PayrollUtils._calculate_deductions(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_salary,
-        #                                                 company=company,pay_period=payroll_run.pay_period,fiscal_year_start=fiscal_start_year,fiscal_year_end=fiscal_end_year,
-        #                                                 months_in_fiscal_year=months_in_fiscal_year,annual=annual)
-        
-        # print("deduction_data data for tax")
-        # print(deduction_data)
-        # print()
-        
-        # loan_data = PayrollUtils._calculate_loan_deductions(employee=employee,pay_period=payroll_run.pay_period,
-        #                                                         fiscal_year_start=fiscal_start_year,fiscal_year_end=fiscal_end_year,
-        #                                                         months_in_fiscal_year=months_in_fiscal_year,annual=annual)
-        
-        # print("loan_data data for tax")
-        # print(loan_data)
-        # print()
-        
-        # advance_data = PayrollUtils._calculate_advance_deductions(employee=employee,pay_period=payroll_run.pay_period,
-        #                                                         fiscal_year_start=fiscal_start_year,fiscal_year_end=fiscal_end_year,
-        #                                                         months_in_fiscal_year=months_in_fiscal_year,annual=annual)
-        
-        # print("advance_data data for tax")
-        # print(advance_data)
-        # print()
         
         annual_gross_salary = (annual_salary + allowance_data['total_allowances'] + overtime_data['total_overtime'] + bonus_data['total_bonuses'])
 
         print("annual_gross_salary data for tax")
         print(annual_gross_salary)
         print()
-        
-        # annual_total_deductions = (deduction_data['total_deductions'] + loan_data['loan_deductions'] + advance_data['advance_deductions'])
 
-        # print("annual_total_deductions data for tax")
-        # print(annual_total_deductions)
-        # print()
-
-        annual_net_salary = annual_gross_salary #- annual_total_deductions
+        annual_net_salary = annual_gross_salary
 
         print("annual_net_salary data for tax")
         print(annual_net_salary)

@@ -2080,3 +2080,8 @@ class OutstandingDeductionsSystemGeneratedAdmin(admin.ModelAdmin):
     list_filter = ('payroll_run', 'employee')
     search_fields = ('employee__employee_id', 'payroll_run__id')
     readonly_fields = ('created_at', 'updated_at')
+
+@admin.register(TaxDetails)
+class TaxDetailsAdmin(admin.ModelAdmin):
+    list_display = ('payroll_run','employee','tax_details')
+    readonly_fields = ('created_at', 'updated_at')

@@ -1034,8 +1034,8 @@ class PayrollRun(models.Model):
     location = models.ManyToManyField(CompanyLocation)
     
     pay_period = models.ForeignKey(PayPeriod, on_delete=models.CASCADE)
-    fiscal_start_year = models.CharField(max_length=100,null=True,blank=True,default="")
-    fiscal_end_year = models.CharField(max_length=100,null=True,blank=True,default="")
+    fiscal_start_year = models.DateField(max_length=100,null=True,blank=True)
+    fiscal_end_year = models.DateField(max_length=100,null=True,blank=True)
     
     run_name = models.CharField(max_length=100, help_text="e.g., 'Regular Payroll - Jan 2025'")
     
@@ -1667,3 +1667,15 @@ class OutstandingDeductions(models.Model):
 
     class Meta:
         verbose_name = 'Outstanding Deduction'
+
+class TaxDetails(models.Model):
+
+    payroll_run = models.ForeignKey(PayrollRun,on_delete=models.CASCADE)
+    employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
+    tax_details = models.JSONField(default=list,null=True,blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Tax Details'
