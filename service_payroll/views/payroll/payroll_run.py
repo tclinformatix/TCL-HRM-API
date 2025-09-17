@@ -33,7 +33,7 @@ from openpyxl.utils import get_column_letter
 from collections import OrderedDict
 from reportlab.pdfgen import canvas
 from business_company.models import CompanyDepartment,Designation
-from service_leave_management.models import LeaveRequest
+from service_leave_management.models import LeaveRequest,CompanyLeavePolicy
 
 class NumberedCanvas(canvas.Canvas):
     """Custom Canvas class to add page numbers to PDF"""
@@ -1112,11 +1112,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee_joining_date = employee_obj.employee_joining_date
                 
                 leave_categories = {}
+                all_leave_categories = CompanyLeavePolicy.objects.all()
+                for _ in all_leave_categories:
+                    if _.leave_type not in leave_categories:
+                        leave_categories[_.leave_type] = 0
                 employee_leaves = LeaveRequest.objects.filter(employee=employee_obj,leave_start_date__gte=record.payroll_run.pay_period.start_date,leave_end_date__lte=record.payroll_run.pay_period.end_date,
                                                               status='Approved')
                 for _ in employee_leaves:
-                    if _.leave_policy.leave_type not in leave_categories:
-                        leave_categories[_.leave_policy.leave_type] = 0
                     leave_categories[_.leave_policy.leave_type] += _.leave_days
 
                 deduction_categories = {}
@@ -3959,6 +3961,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Convert to sorted lists for consistent ordering
             leave_cols = sorted(list(all_leave_types))
             dynamic_deduction_cols = sorted(list(all_deduction_types))
+
+            leave_cols_abbreviated = [PayrollRunViewSet.abbreviate_column_name(col, 4) for col in leave_cols]
+            dynamic_deduction_cols_abbreviated = [PayrollRunViewSet.abbreviate_column_name(col, 5) for col in dynamic_deduction_cols]
+
+            leave_abbrev_map = dict(zip(leave_cols, leave_cols_abbreviated))
+            deduction_abbrev_map = dict(zip(dynamic_deduction_cols, dynamic_deduction_cols_abbreviated))
             
             # Calculate available width more accurately - use almost full page width
             available_width = page_size[0] - 4  # Account for minimal left/right margins
@@ -3995,13 +4003,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 general_info_cols +
                 gross_salary +
                 attendance_cols +
-                leave_cols +  # Dynamic leave columns
+                leave_cols_abbreviated +  # Dynamic leave columns
                 benefit_cols +
                 gross_pay_cols +
                 absent_deduction_cols +
                 total_income_cols +
                 fixed_other_deduction_cols +
-                dynamic_deduction_cols +  # Dynamic deduction columns
+                dynamic_deduction_cols_abbreviated +  # Dynamic deduction columns
                 adjust_total_cols +
                 final_cols
             )
@@ -4011,42 +4019,42 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Define minimum and preferred widths for different column types
             width_config = {
-                'S/N': {'min': 20, 'pref': 25},
-                'EMP.ID': {'min': 35, 'pref': 45},
-                'Name': {'min': 60, 'pref': 80},
-                'Designation': {'min': 50, 'pref': 70},
-                'J.Date': {'min': 30, 'pref': 40},
-                'Gross Salary': {'min': 35, 'pref': 45},
-                'Work Days': {'min': 30, 'pref': 35},
-                'Absent': {'min': 22, 'pref': 27},
-                'Holidays': {'min': 25, 'pref': 30},
-                'Late': {'min': 22, 'pref': 27},
-                'Benefits': {'min': 30, 'pref': 40},
-                'Gross Pay': {'min': 35, 'pref': 45},
-                'Total Income': {'min': 35, 'pref': 45},
-                'Adv': {'min': 22, 'pref': 28},
-                'Loan': {'min': 22, 'pref': 28},
-                'Adjust': {'min': 22, 'pref': 28},
-                'Total': {'min': 30, 'pref': 35},
-                'Net Wages': {'min': 35, 'pref': 45},
-                'Remarks': {'min': 30, 'pref': 50}
+            'S/N': {'min': 20, 'pref': 25},
+            'EMP.ID': {'min': 35, 'pref': 45},
+            'Name': {'min': 60, 'pref': 80},
+            'Designation': {'min': 50, 'pref': 70},
+            'J.Date': {'min': 30, 'pref': 40},
+            'Gross Salary': {'min': 35, 'pref': 45},
+            'Work Days': {'min': 30, 'pref': 35},
+            'Absent': {'min': 22, 'pref': 27},
+            'Holidays': {'min': 25, 'pref': 30},
+            'Late': {'min': 22, 'pref': 27},
+            'Benefits': {'min': 30, 'pref': 40},
+            'Gross Pay': {'min': 35, 'pref': 45},
+            'Total Income': {'min': 35, 'pref': 45},
+            'Adv': {'min': 22, 'pref': 28},
+            'Loan': {'min': 22, 'pref': 28},
+            'Adjust': {'min': 22, 'pref': 28},
+            'Total': {'min': 30, 'pref': 35},
+            'Net Wages': {'min': 35, 'pref': 45},
+            'Remarks': {'min': 30, 'pref': 50}
             }
             
             # Add default widths for dynamic columns
-            default_leave_width = {'min': 18, 'pref': 22}
-            default_deduction_width = {'min': 22, 'pref': 28}
+            default_leave_width = {'min': 15, 'pref': 18}  # Reduced for abbreviated names
+            default_deduction_width = {'min': 18, 'pref': 22} 
             
             # Calculate column widths
             col_widths = []
             total_min_width = 0
             total_pref_width = 0
-            
+
             for col in header_row_2:
                 if col in width_config:
                     config = width_config[col]
-                elif col in leave_cols:
+                elif col in leave_cols_abbreviated:
                     config = default_leave_width
-                elif col in dynamic_deduction_cols:
+                elif col in dynamic_deduction_cols_abbreviated:
                     config = default_deduction_width
                 else:
                     config = {'min': 20, 'pref': 25}
@@ -4132,7 +4140,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 joining_date = str(record_data.get('J.Date', ''))[:10]  # Date format
                 
                 # Add Gross Salary data
-                gross_salary_value = f"{record_data.get('Gross Salary', 0):,.0f}"
+                gross_salary_value = PayrollRunViewSet.format_number_for_cell(record_data.get('Gross Salary', 0), 8)
 
                 working_days = str(record_data.get('Work Days', 0))
                 absent_days = str(record_data.get('Absent', 0))
@@ -4146,29 +4154,29 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     leave_value = leave_types_data.get(leave_type, 0) if isinstance(leave_types_data, dict) else 0
                     leave_values.append(str(leave_value))
 
-                benefits = f"{record_data.get('Benefits', 0):,.0f}"
-                gross_pay = f"{record_data.get('Gross Pay', 0):,.0f}"
+                benefits = PayrollRunViewSet.format_number_for_cell(record_data.get('Benefits', 0), 7)
+                gross_pay = PayrollRunViewSet.format_number_for_cell(record_data.get('Gross Pay', 0), 8)
 
-                absent_deduction = f"{record_data.get('Absent', 0):,.0f}"
-                late_deduction = f"{record_data.get('Late', 0):,.0f}"
+                absent_deduction = PayrollRunViewSet.format_number_for_cell(record_data.get('Absent', 0), 6)
+                late_deduction = PayrollRunViewSet.format_number_for_cell(record_data.get('Late', 0), 6)
 
-                total_income = f"{record_data.get('Total Income', 0):,.0f}"
+                total_income = PayrollRunViewSet.format_number_for_cell(record_data.get('Total Income', 0), 8)
 
-                adv = f"{record_data.get('Adv', 0):,.0f}"
-                loan = f"{record_data.get('Loan', 0):,.0f}"
+                adv = PayrollRunViewSet.format_number_for_cell(record_data.get('Adv', 0), 6)
+                loan = PayrollRunViewSet.format_number_for_cell(record_data.get('Loan', 0), 6)
                 
-                # Dynamic deduction columns
                 dynamic_deduction_values = []
                 for deduction_type in dynamic_deduction_cols:
                     deduction_value = record_data.get(deduction_type, 0)
-                    dynamic_deduction_values.append(f"{deduction_value:,.0f}")
+                    formatted_value = PayrollRunViewSet.format_number_for_cell(deduction_value, 7)
+                    dynamic_deduction_values.append(formatted_value)
                     # Add to totals
                     totals[f'dynamic_{deduction_type}'] += float(deduction_value)
 
-                adjust = f"{record_data.get('Adjust', 0):,.0f}"
-                total_deduction = f"{record_data.get('Total', 0):,.0f}"
+                adjust = PayrollRunViewSet.format_number_for_cell(record_data.get('Adjust', 0), 6)
+                total_deduction = PayrollRunViewSet.format_number_for_cell(record_data.get('Total', 0), 7)
 
-                net_wages = f"{record_data.get('Net Wages', 0):,.0f}"
+                net_wages = PayrollRunViewSet.format_number_for_cell(record_data.get('Net Wages', 0), 8)
                 remarks = str(record_data.get('Remarks', ''))  # Show full remarks
 
                 # Build row data dynamically
@@ -4220,7 +4228,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 '',       # Name
                 '',       # Designation
                 '',       # J.Date
-                f"{totals['gross_salary']:,.0f}",     # Gross Salary
+                PayrollRunViewSet.format_number_for_cell(totals['gross_salary'], 8),     # Gross Salary
                 '',       # Work Days
                 '',       # Absent
                 '',       # Holidays
@@ -4232,24 +4240,25 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Continue with benefit and gross pay totals
             total_row.extend([
-                f"{totals['benefits']:,.0f}",         # Benefits
-                f"{totals['gross_pay']:,.0f}",        # Gross Pay
-                f"{totals['absent_deduction']:,.0f}", # Absent Deduction
-                f"{totals['late_deduction']:,.0f}",   # Late Deduction
-                f"{totals['total_income']:,.0f}",     # Total Income
-                f"{totals['adv']:,.0f}",              # Adv
-                f"{totals['loan']:,.0f}",             # Loan
+                PayrollRunViewSet.format_number_for_cell(totals['benefits'], 7),         # Benefits
+                PayrollRunViewSet.format_number_for_cell(totals['gross_pay'], 8),        # Gross Pay
+                PayrollRunViewSet.format_number_for_cell(totals['absent_deduction'], 6), # Absent Deduction
+                PayrollRunViewSet.format_number_for_cell(totals['late_deduction'], 6),   # Late Deduction
+                PayrollRunViewSet.format_number_for_cell(totals['total_income'], 8),     # Total Income
+                PayrollRunViewSet.format_number_for_cell(totals['adv'], 6),              # Adv
+                PayrollRunViewSet.format_number_for_cell(totals['loan'], 6),             # Loan
             ])
             
             # Add dynamic deduction totals
             for deduction_type in dynamic_deduction_cols:
-                total_row.append(f"{totals[f'dynamic_{deduction_type}']:,.0f}")
+                formatted_total = PayrollRunViewSet.format_number_for_cell(totals[f'dynamic_{deduction_type}'], 7)
+                total_row.append(formatted_total)
             
             # Add final totals
             total_row.extend([
-                f"{totals['adjust']:,.0f}",           # Adjust
-                f"{totals['total_deduction']:,.0f}",  # Total
-                f"{totals['net_wages']:,.0f}",        # Net Wages
+                PayrollRunViewSet.format_number_for_cell(totals['adjust'], 6),           # Adjust
+                PayrollRunViewSet.format_number_for_cell(totals['total_deduction'], 7),  # Total
+                PayrollRunViewSet.format_number_for_cell(totals['net_wages'], 8),        # Net Wages
                 ''        # Remarks
             ])
             
@@ -4556,21 +4565,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             print(f"Error adding signatory information: {e}")
             import traceback
             traceback.print_exc()
-        
-        # # Footer
-        # elements.append(Spacer(1, 20))
-        # footer_text = f"""
-        # <i>Report generated on {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}. 
-        # This document contains confidential payroll information.</i>
-        # """
-        # footer = Paragraph(footer_text, ParagraphStyle(
-        #     'Footer',
-        #     parent=styles['Normal'],
-        #     fontSize=6,
-        #     alignment=TA_CENTER,
-        #     textColor=colors.Color(0.5, 0.5, 0.5)
-        # ))
-        # elements.append(footer)
         
         # Build PDF
         try:
@@ -8426,3 +8420,80 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             return f"{hours} {hour_text}"
         else:
             return f"{hours} {hour_text} {minutes} {minute_text}"
+
+    @staticmethod   
+    def abbreviate_column_name(name, max_length=4):
+
+        if len(name) <= max_length:
+            return name
+        
+        # Common abbreviations
+        abbreviations = {
+            'Casual Leave': 'CL',
+            'Sick Leave': 'SL',
+            'Annual Leave':'AL',
+            'Mess Fooding':'Food',
+        }
+        
+        # Check if we have a predefined abbreviation
+        if name in abbreviations:
+            return abbreviations[name]
+        
+        # Remove common words and abbreviate
+        remove_words = ['allowance', 'deduction', 'leave', 'tax', 'fund', 'insurance']
+        name_clean = name.lower()
+        
+        for word in remove_words:
+            name_clean = name_clean.replace(word, '')
+        
+        # Clean up spaces and get meaningful parts
+        words = [w.strip() for w in name_clean.split() if w.strip()]
+        
+        if not words:
+            # Fallback: take first few characters of original name
+            return name[:max_length].upper()
+        
+        if len(words) == 1:
+            # Single word: take first characters
+            return words[0][:max_length].upper()
+        
+        # Multiple words: take first letter of each word
+        abbreviation = ''.join([w[0] for w in words])
+        
+        # If still too long, truncate
+        if len(abbreviation) > max_length:
+            abbreviation = abbreviation[:max_length]
+        
+        return abbreviation.upper()
+    
+    @staticmethod
+    def format_number_for_cell(value, max_width=8):
+        """
+        Format numbers to fit within cell width constraints
+        """
+        if value == 0:
+            return '0'
+        
+        # Convert to float if it's not already
+        if isinstance(value, (str, Decimal)):
+            try:
+                value = float(value)
+            except (ValueError, TypeError):
+                return str(value)[:max_width]
+        
+        # For very small numbers
+        if abs(value) < 1:
+            return f"{value:.2f}"[:max_width]
+        
+        # For large numbers, use abbreviated format
+        if abs(value) >= 10000000:  # 10M+
+            return f"{value/1000000:.1f}M"[:max_width]
+        elif abs(value) >= 1000000:  # 1M+
+            return f"{value/1000000:.1f}M"[:max_width]
+        elif abs(value) >= 100000:  # 100K+
+            return f"{value/1000:.0f}K"[:max_width]
+        elif abs(value) >= 10000:  # 10K+
+            return f"{value/1000:.1f}K"[:max_width]
+        else:
+            # For smaller numbers, use regular formatting
+            return f"{value:,.0f}"[:max_width]
