@@ -4023,14 +4023,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             'EMP.ID': {'min': 30, 'pref': 35},                 # Reduced  
             'Name': {'min': 35, 'pref': 45},                   # Significantly reduced for wrapping
             'Designation': {'min': 35, 'pref': 45},            # Reduced
-            'J.Date': {'min': 30, 'pref': 30},                 # Reduced
+            'J.Date': {'min': 25, 'pref': 30},                 # Reduced
             'Gross Salary': {'min': 50, 'pref': 65}, 
             'Work Days': {'min': 30, 'pref': 35},         # Reduced
             'Absent': {'min': 30, 'pref': 35},                  # Reduced - don't need much space
             'Holidays': {'min': 30, 'pref': 35},               # Reduced
             'Late': {'min': 30, 'pref': 35},                    # Reduced - don't need much space
             'Benefits': {'min': 45, 'pref': 60},               # Increased more for large totals
-            'Gross Pay': {'min': 50, 'pref': 65},              # Increased more for large totals
+            'Gross Pay': {'min': 45, 'pref': 60},              # Increased more for large totals
             'Total Income': {'min': 50, 'pref': 65},  
             'Adv': {'min': 25, 'pref': 30},                    # Slightly increased
             'Loan': {'min': 25, 'pref': 30},                   # Slightly increased
