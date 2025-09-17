@@ -984,6 +984,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     )
             
             # Filter by specific locations if provided
+            location_list_names = ""
             if location_ids and location_ids[0]:  # Check if not empty
                 try:
                     # Convert to integers and filter
@@ -993,6 +994,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     # Check if user has access to these locations
                     accessible_location_ids = [loc.id for loc in user_locations]
                     for location in locations:
+                        location_list_names += f"{location.name} "
                         if location.id not in accessible_location_ids:
                             return Response(
                                 {"error": f"You don't have access to location: {location.name}"},
@@ -1312,7 +1314,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'location_wise_deductions': location_wise_deductions,
                 'export_settings': export_settings,
                 'company': company.name,
-                'payroll_name': f'{payroll_run.pay_period.start_date.strftime("%B")} - {payroll_run.pay_period.end_date.year}'
+                'payroll_name': f'{payroll_run.pay_period.start_date.strftime("%B")} - {payroll_run.pay_period.end_date.year}',
+                'location_list_names':location_list_names
             }
 
             # Generate filename
@@ -3901,6 +3904,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             fontName='Helvetica'
         )
 
+        location_style = ParagraphStyle(
+            'CustomSubtitle',
+            parent=styles['Normal'],
+            fontSize=12,
+            leading=14,
+            alignment=TA_LEFT,
+            textColor=colors.grey,
+            fontName='Helvetica'
+        )
+
         # Company logo and header
         company = Company.objects.get(name=totals_data['company'])
         if company.logo and os.path.exists(company.logo.path):
@@ -3913,6 +3926,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         title = Paragraph(f"{totals_data['company'].upper()}", title_style)
         sub_heading = Paragraph(f"Payroll Export Report - {str(totals_data['payroll_name'])}", subtitle_style)
         info = Paragraph(f"Generated on: {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}", subtitle_style)
+        locations = Paragraph(f"Locations: {totals_data['location_list_names']}")
 
         header_table = Table(
             [[logo, title, '']],
@@ -3927,9 +3941,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             ('TOPPADDING', (0, 0), (-1, -1), 0),
             ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
         ]))
+
+        second_table = Table(
+            [[locations, sub_heading, '']],
+            colWidths=[90, doc.width - 180, 90] 
+        )
         elements.append(header_table)
         elements.append(Spacer(1, 5))
-        elements.append(sub_heading)
+        elements.append(second_table)
         elements.append(info)
         elements.append(Spacer(1, 15))
         
@@ -4045,7 +4064,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Add default widths for dynamic columns
             default_leave_width = {'min': 10, 'pref': 12}
-            default_deduction_width = {'min': 60, 'pref': 70} 
+            default_deduction_width = {'min': 35, 'pref': 45} 
             
             # Calculate column widths
             col_widths = []
@@ -8433,7 +8452,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             'Casual Leave': 'CL',
             'Sick Leave': 'SL',
             'Annual Leave':'AL',
-            'Mess Fooding': 'Mess Food'
+            'Mess Fooding':'Food',
         }
         
         # Check if we have a predefined abbreviation
