@@ -37,6 +37,7 @@ from collections import OrderedDict
 import json
 from service_leave_management.models import EmployeeLeaveBalance
 from reportlab.pdfgen import canvas
+from business_company.models import CompanyDepartment,Designation
 
 class NumberedCanvas(canvas.Canvas):
     """Custom Canvas class to add page numbers to PDF"""
@@ -4230,7 +4231,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             signatory_layers = PayrollSignatoryLayer.objects.filter(
                 company=company_obj
             ).order_by('signatory_layer')
-            
+
             if signatory_layers.exists():
                 signatory_title = Paragraph(
                     "Authorized Signatories",
@@ -4238,7 +4239,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         'SignatoryTitle',
                         parent=styles['Heading2'],
                         fontSize=12,
-                        spaceAfter=10,
+                        spaceAfter=20,
                         alignment=TA_CENTER,
                         textColor=colors.black,
                         fontName='Helvetica-Bold'
@@ -4246,92 +4247,192 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
                 elements.append(signatory_title)
                 
-                # Collect all signatories
-                signatory_names = []
+                # Collect all signatories with their details
+                signatory_details = []
                 for layer in signatory_layers:
                     for sig in layer.signatory.all():
-                        signatory_names.append(sig.employee_full_name())
+                        employee_name = sig.employee_full_name()
+                        
+                        # Get designation - try multiple field variations
+                        designation = ""
+                        try:
+                            # Try common designation field names
+                            designation_fields = ['employee_designation', 'designation', 'employee_job_title', 'job_title', 'position', 'title']
+                            
+                            for field_name in designation_fields:
+                                if hasattr(sig, field_name):
+                                    val = getattr(sig, field_name)
+                                    if val:
+                                        if hasattr(val, 'title'):  # If it's a Designation object
+                                            designation = str(val.title)
+                                        else:
+                                            designation = str(val)
+                                        print(f"Found designation via sig.{field_name}: {designation}")
+                                        break
+                                
+                                # Also try through employee
+                                if hasattr(sig, 'employee') and sig.employee and hasattr(sig.employee, field_name):
+                                    val = getattr(sig.employee, field_name)
+                                    if val:
+                                        if hasattr(val, 'title'):  # If it's a Designation object
+                                            designation = str(val.title)
+                                        else:
+                                            designation = str(val)
+                                        print(f"Found designation via sig.employee.{field_name}: {designation}")
+                                        break
+                            
+                        except Exception as e:
+                            print(f"Error getting designation: {e}")
+                            designation = ""
+                        
+                        # Get department - using the correct field name you found
+                        department = ""
+                        try:
+                            # Use employee_department field as you discovered
+                            if hasattr(sig, 'employee') and sig.employee and hasattr(sig.employee, 'employee_department') and sig.employee.employee_department:
+                                department = str(sig.employee.employee_department.name)
+                                print(f"Found department via sig.employee.employee_department.name: {department}")
+                            
+                            # Fallback to other possible field names
+                            elif hasattr(sig, 'employee_department') and sig.employee_department:
+                                department = str(sig.employee_department.name)
+                                print(f"Found department via sig.employee_department.name: {department}")
+                            
+                            # Try other department field variations
+                            else:
+                                department_fields = ['department', 'employee_dept', 'dept', 'division']
+                                for field_name in department_fields:
+                                    if hasattr(sig, field_name):
+                                        val = getattr(sig, field_name)
+                                        if val:
+                                            if hasattr(val, 'name'):
+                                                department = str(val.name)
+                                            else:
+                                                department = str(val)
+                                            print(f"Found department via sig.{field_name}: {department}")
+                                            break
+                                    
+                                    if hasattr(sig, 'employee') and sig.employee and hasattr(sig.employee, field_name):
+                                        val = getattr(sig.employee, field_name)
+                                        if val:
+                                            if hasattr(val, 'name'):
+                                                department = str(val.name)
+                                            else:
+                                                department = str(val)
+                                            print(f"Found department via sig.employee.{field_name}: {department}")
+                                            break
+                            
+                        except Exception as e:
+                            print(f"Error getting department: {e}")
+                            department = ""
+                        
+                        print(f"Employee: {employee_name}")
+                        print(f"Designation: '{designation}'")
+                        print(f"Department: '{department}'")
+                        print("---")
+                        
+                        # Format the complete signatory info
+                        signatory_info = {
+                            'name': employee_name,
+                            'designation': designation,
+                            'department': department
+                        }
+                        signatory_details.append(signatory_info)
                 
-                # Arrange in rows (2 per row)
-                row_size = 2
+                total_signatories = len(signatory_details)
+                
+                # DYNAMIC LAYOUT LOGIC - Simple rule: 4+ moves to second line
+                if total_signatories >= 4:
+                    signatures_per_row = 3  # 3 signatures per row when 4+
+                else:
+                    signatures_per_row = total_signatories  # All in one row when 1-3
+                
                 table_data = []
                 
-                # Create table with underlines and names in separate rows
-                for i in range(0, len(signatory_names), row_size):
-                    row_names = signatory_names[i:i+row_size]
+                # Create rows
+                for i in range(0, total_signatories, signatures_per_row):
+                    row_details = signatory_details[i:i+signatures_per_row]
+                    signature_row = []
                     
-                    # Create underline row
-                    underline_row = []
-                    name_row = []
-                    
-                    for name in row_names:
-                        # Create underline that matches name length
-                        underline = "_" * max(len(name), 15)  # Minimum 15 characters
+                    for details in row_details:
+                        name = details['name']
+                        designation = details['designation']
+                        department = details['department']
                         
-                        underline_cell = Paragraph(
-                            underline,
+                        # Create the complete signature text
+                        signature_text_parts = [name]
+                        if designation.strip():  # Only add if not empty
+                            signature_text_parts.append(designation)
+                        if department.strip():  # Only add if not empty
+                            signature_text_parts.append(department)
+                        
+                        # Join with line breaks for multi-line format
+                        complete_signature_text = "<br/>".join(signature_text_parts)
+                        
+                        # Calculate underline length based on longest line
+                        max_length = max(len(part) for part in signature_text_parts) if signature_text_parts else 25
+                        underline_length = max(max_length + 5, 25)
+                        underline = "_" * underline_length
+                        
+                        signature_block = f"""
+                        <br/>
+                        <br/>
+                        <br/>
+                        {underline}
+                        <br/>
+                        {complete_signature_text}
+                        """
+                        
+                        signature_cell = Paragraph(
+                            signature_block,
                             ParagraphStyle(
-                                'SignLine',
-                                fontSize=10,
+                                'ProfessionalSignature',
+                                fontSize=9,
                                 alignment=TA_CENTER,
                                 fontName='Helvetica',
-                                spaceAfter=2,  # Minimal space after underline
-                                spaceBefore=0
-                            )
-                        )
-                        
-                        name_cell = Paragraph(
-                            name,
-                            ParagraphStyle(
-                                'SignName',
-                                fontSize=10,
-                                alignment=TA_CENTER,
-                                fontName='Helvetica',
+                                leading=12,
                                 spaceAfter=0,
                                 spaceBefore=0
                             )
                         )
                         
-                        underline_row.append(underline_cell)
-                        name_row.append(name_cell)
+                        signature_row.append(signature_cell)
                     
-                    # Fill remaining cells if row is incomplete
-                    while len(underline_row) < row_size:
-                        underline_row.append("")
-                        name_row.append("")
-                    
-                    # Add both rows to table data
-                    table_data.append(underline_row)
-                    table_data.append(name_row)
+                    table_data.append(signature_row)
                 
-                # Calculate dynamic column widths based on content
-                # Set a reasonable width per signature (adjust as needed)
-                signature_width = 120  # Points (about 1.7 inches per signature)
-                total_signatures_width = signature_width * row_size
+                # Calculate column widths based on the longest row
+                max_columns_in_any_row = max(len(row) for row in table_data)
+                available_width = doc.width
+                signature_width = available_width / max_columns_in_any_row
                 
-                # If total width exceeds document width, adjust proportionally
-                if total_signatures_width > doc.width:
-                    signature_width = doc.width / row_size
+                # Pad shorter rows to match the longest row for consistent table structure
+                for row in table_data:
+                    while len(row) < max_columns_in_any_row:
+                        row.append("")
                 
-                col_widths = [signature_width] * row_size
+                col_widths = [signature_width] * max_columns_in_any_row
                 
-                # Create table with tighter spacing
+                # Create table
                 signatory_table = Table(table_data, colWidths=col_widths)
                 signatory_table.setStyle(TableStyle([
                     ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-                    ('VALIGN', (0, 0), (-1, -1), 'BOTTOM'),  # Align to bottom for underlines
-                    ('BOTTOMPADDING', (0, 0), (-1, -1), 0),  # No bottom padding
-                    ('TOPPADDING', (0, 0), (-1, -1), 0),     # No top padding
-                    ('LEFTPADDING', (0, 0), (-1, -1), 5),    # Minimal left padding
-                    ('RIGHTPADDING', (0, 0), (-1, -1), 5),   # Minimal right padding
-                    ('SPACINGAFTER', (0, 0), (-1, -1), 0),   # No spacing after
+                    ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 15),
+                    ('TOPPADDING', (0, 0), (-1, -1), 15),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 8),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 8),
                 ]))
                 
                 elements.append(signatory_table)
                 
+                print(f"Total signatories: {total_signatories}")
+                print(f"Signatures per row: {signatures_per_row}")
+                print(f"Number of rows: {len(table_data)}")
+                
         except Exception as e:
             print(f"Error adding signatory information: {e}")
-
+            import traceback
+            traceback.print_exc()
         
         # # Footer
         # elements.append(Spacer(1, 20))
