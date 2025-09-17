@@ -3906,10 +3906,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
         location_style = ParagraphStyle(
             'LocationStyle',
-            fontSize=10,
-            alignment=TA_CENTER,            # Match other headers
-            textColor=colors.Color(0.3, 0.3, 0.3),  # Darker grey
-            fontName='Helvetica'
+            fontSize=9,                     # Slightly smaller
+            alignment=TA_LEFT,              # Left-aligned instead of center
+            textColor=colors.Color(0.3, 0.3, 0.3),
+            fontName='Helvetica',
+            leading=11,                     # Line spacing for better wrapping
+            wordWrap='CJK'                  # Enable word wrapping
         )
 
         # Company logo and header
@@ -3924,8 +3926,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         title = Paragraph(f"{totals_data['company'].upper()}", title_style)
         sub_heading = Paragraph(f"Payroll Export Report - {str(totals_data['payroll_name'])}", subtitle_style)
         info = Paragraph(f"Generated on: {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}", subtitle_style)
-        locations = Paragraph(f"<b>Locations:</b> {totals_data['location_list_names']}", location_style)
+        locations_text = Paragraph(f"<b>Locations:</b> {totals_data['location_list_names']}", location_style)
 
+        locations_table = Table(
+            [[locations_text, '']],         # Left column with text, right column empty
+            colWidths=[doc.width * 0.6, doc.width * 0.4]  # 60% left, 40% right
+        )
+
+        locations_table.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 0),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+        ]))
         header_table = Table(
             [[logo, title, '']],
             colWidths=[90, doc.width - 180, 90] 
@@ -3942,7 +3956,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
         elements.append(header_table)
         elements.append(Spacer(1, 5))
-        elements.append(locations)
+        elements.append(locations_table)
         elements.append(sub_heading)
         elements.append(info)
         elements.append(Spacer(1, 15))
