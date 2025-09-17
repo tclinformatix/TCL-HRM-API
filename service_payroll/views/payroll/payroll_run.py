@@ -3996,9 +3996,22 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
             leave_cols_abbreviated = [PayrollRunViewSet.abbreviate_column_name(col, 4) for col in leave_cols]
             dynamic_deduction_cols_abbreviated = [PayrollRunViewSet.abbreviate_column_name(col, 5) for col in dynamic_deduction_cols]
+            temp = []
+            for col in dynamic_deduction_cols:
+                wrapped_text = "<br/>".join(col.split(" "))
 
-            leave_abbrev_map = dict(zip(leave_cols, leave_cols_abbreviated))
-            deduction_abbrev_map = dict(zip(dynamic_deduction_cols, dynamic_deduction_cols_abbreviated))
+                _style = ParagraphStyle(
+                    'deduction_header',
+                    fontSize=6,
+                    leading=7,
+                    fontName='Helvetica',
+                    alignment=TA_CENTER,
+                    wordWrap='CJK',
+                )
+
+                temp.append(Paragraph(wrapped_text, _style))
+            dynamic_deduction_cols_abbreviated = temp
+
             
             # Calculate available width more accurately - use almost full page width
             available_width = page_size[0] - 4  # Account for minimal left/right margins
