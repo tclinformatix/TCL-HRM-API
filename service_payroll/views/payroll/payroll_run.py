@@ -927,6 +927,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             end_date = request.query_params.get('end_date')
             system_generated = request.query_params.get('system_generated',False)
 
+            if system_generated == 'false':
+                system_generated = False
+            else:
+                system_generated = True
+
             if not company_id:
                 return Response({'error':'Company Id is required'})
             
