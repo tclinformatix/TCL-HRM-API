@@ -63,7 +63,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
             if start_date and end_date:
                 # Get all payroll runs that overlap the given range
                 queryset = queryset.filter(
-                    Q(fiscal_start_year__gte=start_date, fiscal_end_year__lte=end_date)
+                    Q(fiscal_start_year__lte=end_date) & Q(fiscal_end_year__gte=start_date)
                 ).distinct()
 
             serializer = PayrollRunSerializer(queryset, many=True)
@@ -387,429 +387,384 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                 {'error': f'Failed to fetch employee tax details: {str(e)}'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-        
 
     @action(detail=False, methods=['GET'])
-    def export_tax_report(self, request):
-        """
-        Export tax data in Excel or PDF format
-        
-        Query Parameters:
-        - type: excel or pdf (default: excel)
-        - company: Company ID (required)
-        - locations: Comma-separated location IDs (optional)
-        - fiscal_start_year: Start date of fiscal year (YYYY-MM-DD, optional)
-        - fiscal_end_year: End date of fiscal year (YYYY-MM-DD, optional)
-        - payroll_run: Payroll run ID (optional)
-        - employee_id: Employee ID (optional)
-        - start_date: Start date for filtering (YYYY-MM-DD, optional)
-        - end_date: End date for filtering (YYYY-MM-DD, optional)
-        """
-        
+    def export_fiscal_year_summary(self, request):
+        """Export fiscal year tax summary to Excel or PDF"""
         try:
-            # Get query parameters
-            export_format = request.query_params.get('type', 'excel').lower()
-            company_id = request.query_params.get('company')
-            location_ids = request.query_params.get('locations', '').split(',') if request.query_params.get('locations') else []
             fiscal_start_year = request.query_params.get('fiscal_start_year')
             fiscal_end_year = request.query_params.get('fiscal_end_year')
-            payroll_run_id = request.query_params.get('payroll_run')
-            employee_id = request.query_params.get('employee_id')
-            start_date = request.query_params.get('start_date')
-            end_date = request.query_params.get('end_date')
+            export_format = request.query_params.get('format', 'excel').lower()
 
-            if not company_id:
-                return Response({'error': 'Company ID is required'}, status=status.HTTP_400_BAD_REQUEST)
-            
-            # Log the export attempt
-            self.log_action(
-                request=request,
-                action='EXPORT_TAX',
-                model_name='TaxDetails',
-                record_id='bulk_export',
-                changes={
-                    'export_format': export_format,
-                    'company_id': company_id,
-                    'location_ids': location_ids,
-                    'fiscal_start_year': fiscal_start_year,
-                    'fiscal_end_year': fiscal_end_year,
-                    'payroll_run_id': payroll_run_id,
-                    'employee_id': employee_id,
-                }
-            )
-            
+            if not fiscal_start_year or not fiscal_end_year:
+                return Response(
+                    {'error': "Both fiscal_start_year and fiscal_end_year are required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
             # Validate format
             if export_format not in ['excel', 'pdf']:
                 return Response(
-                    {"error": "Invalid format. Use 'excel' or 'pdf'"},
+                    {'error': "Format must be 'excel' or 'pdf'"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
-            
-            # Get user's accessible companies and locations
-            companies, user_locations = PrivateUserData._get_user_company_and_location(request)
-            
-            # Build query
-            query = Q()
-            
-            # Filter by user's accessible companies
-            query &= Q(employee__employee_company__in=companies)
-            
-            # Filter by specific company if provided
-            if company_id:
-                try:
-                    company = Company.objects.get(id=company_id)
-                    if company not in companies:
-                        return Response(
-                            {"error": "You don't have access to this company"},
-                            status=status.HTTP_403_FORBIDDEN
-                        )
-                    query &= Q(employee__employee_company=company)
-                except Company.DoesNotExist:
-                    return Response(
-                        {"error": "Company not found"},
-                        status=status.HTTP_404_NOT_FOUND
-                    )
-            
-            # Filter by specific locations if provided
-            if location_ids and location_ids[0]:
-                try:
-                    location_ids = [int(lid) for lid in location_ids if lid.strip()]
-                    locations = CompanyLocation.objects.filter(id__in=location_ids)
-                    
-                    accessible_location_ids = [loc.id for loc in user_locations]
-                    for location in locations:
-                        if location.id not in accessible_location_ids:
-                            return Response(
-                                {"error": f"You don't have access to location: {location.name}"},
-                                status=status.HTTP_403_FORBIDDEN
-                            )
-                    
-                    query &= Q(employee__employee_working_location__in=locations)
-                except (ValueError, CompanyLocation.DoesNotExist):
-                    return Response(
-                        {"error": "Invalid location IDs"},
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
 
-            # Filter by fiscal year if provided
-            if fiscal_start_year and fiscal_end_year:
-                try:
-                    start_date_obj = datetime.strptime(fiscal_start_year, '%Y-%m-%d').date()
-                    end_date_obj = datetime.strptime(fiscal_end_year, '%Y-%m-%d').date()
-                    query &= Q(payroll_run__fiscal_start_year__gte=start_date_obj, 
-                             payroll_run__fiscal_end_year__lte=end_date_obj)
-                except ValueError:
-                    return Response(
-                        {"error": "Invalid fiscal year format. Use YYYY-MM-DD"},
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
-            
-            # Filter by specific payroll run if provided
-            if payroll_run_id:
-                try:
-                    payroll_run = PayrollRun.objects.get(id=payroll_run_id)
-                    query &= Q(payroll_run=payroll_run)
-                except PayrollRun.DoesNotExist:
-                    return Response(
-                        {"error": "Payroll run not found"},
-                        status=status.HTTP_404_NOT_FOUND
-                    )
+            # Get fiscal year summary data
+            fiscal_response = self.fiscal_year_summary(request)
+            if fiscal_response.status_code != 200:
+                return fiscal_response
 
-            # Filter by employee ID if provided
-            if employee_id:
-                try:
-                    employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
-                    query &= Q(employee=employee)
-                except EmployeeBasicInformation.DoesNotExist:
-                    return Response(
-                        {"error": "Employee not found"},
-                        status=status.HTTP_404_NOT_FOUND
-                    )
-
-            # Filter by date range if provided
-            if start_date:
-                try:
-                    start_date_obj = datetime.strptime(start_date, '%Y-%m-%d').date()
-                    query &= Q(payroll_run__pay_period__start_date__gte=start_date_obj)
-                except ValueError:
-                    return Response(
-                        {"error": "Invalid start_date format. Use YYYY-MM-DD"},
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
-            
-            if end_date:
-                try:
-                    end_date_obj = datetime.strptime(end_date, '%Y-%m-%d').date()
-                    query &= Q(payroll_run__pay_period__end_date__lte=end_date_obj)
-                except ValueError:
-                    return Response(
-                        {"error": "Invalid end_date format. Use YYYY-MM-DD"},
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
-            
-            # Get payroll records with tax data
-            payroll_records = PayrollRecord.objects.filter(query).select_related(
-                'employee',
-                'employee__employee_company',
-                'employee__employee_working_location',
-                'employee__employee_department',
-                'employee__employee_designation',
-                'payroll_run',
-                'payroll_run__pay_period'
-            ).order_by(
-                'payroll_run__pay_period__start_date',
-                'employee__employee_id'
-            )
-
-            # Filter only records with tax deductions
-            records_with_tax = []
-            for record in payroll_records:
-                if record.tax_deductions:
-                    has_tax = any(
-                        Decimal(str(value)) > 0 
-                        for value in record.tax_deductions.values() 
-                        if value
-                    )
-                    if has_tax:
-                        records_with_tax.append(record)
-            
-            if not records_with_tax:
-                return Response(
-                    {"error": "No tax records found with the given filters"},
-                    status=status.HTTP_404_NOT_FOUND
-                )
+            fiscal_data = fiscal_response.data
 
             # Prepare export data
             export_data = []
-            total_tax_by_type = {}
-            total_net_salary = Decimal('0.00')
-            total_tax_deducted = Decimal('0.00')
-            location_wise_tax = {}
-            
-            for record in records_with_tax:
-                employee_tax_total = Decimal('0.00')
-                tax_breakdown = {}
-                
-                # Calculate tax breakdown
-                if record.tax_deductions:
-                    for tax_type, amount in record.tax_deductions.items():
-                        try:
-                            tax_amount = Decimal(str(amount))
-                            employee_tax_total += tax_amount
-                            tax_breakdown[tax_type] = float(tax_amount)
-                            
-                            # Accumulate totals by tax type
-                            if tax_type not in total_tax_by_type:
-                                total_tax_by_type[tax_type] = Decimal('0.00')
-                            total_tax_by_type[tax_type] += tax_amount
-                        except (ValueError, TypeError):
-                            continue
-
-                total_net_salary += record.net_salary or Decimal('0.00')
-                total_tax_deducted += employee_tax_total
-
-                # Location-wise breakdown
-                location_name = record.employee.employee_working_location.name if record.employee.employee_working_location else 'Unknown'
-                if location_name not in location_wise_tax:
-                    location_wise_tax[location_name] = {
-                        'total_tax': Decimal('0.00'),
-                        'total_net': Decimal('0.00'),
-                        'employee_count': 0,
-                        'tax_types': {}
-                    }
-                
-                location_wise_tax[location_name]['total_tax'] += employee_tax_total
-                location_wise_tax[location_name]['total_net'] += record.net_salary or Decimal('0.00')
-                location_wise_tax[location_name]['employee_count'] += 1
-                
-                for tax_type, amount in tax_breakdown.items():
-                    if tax_type not in location_wise_tax[location_name]['tax_types']:
-                        location_wise_tax[location_name]['tax_types'][tax_type] = Decimal('0.00')
-                    location_wise_tax[location_name]['tax_types'][tax_type] += Decimal(str(amount))
-
-                # Get detailed tax information
-                tax_details_obj = TaxDetails.objects.filter(
-                    payroll_run=record.payroll_run,
-                    employee=record.employee
-                ).first()
-                
-                detailed_tax_info = []
-                if tax_details_obj and tax_details_obj.tax_details:
-                    detailed_tax_info = tax_details_obj.tax_details
-
-                # Prepare simplified row data - focus only on tax information
-                row_data = OrderedDict({
-                    'Employee ID': record.employee.employee_id,
-                    'Employee Name': record.employee.employee_full_name(),
-                    'Location': location_name,
-                    'Net Salary': float(record.net_salary or 0),
-                    'Total Tax Deducted': float(employee_tax_total),
+            for payroll_run in fiscal_data['payroll_runs']:
+                export_data.append({
+                    'Payroll Run ID': payroll_run['id'],
+                    'Payroll Run Name': payroll_run['run_name'],
+                    'Pay Period': payroll_run['pay_period'] or 'N/A',
+                    'Employee Count': payroll_run['employees_count'],
+                    'Total Net Salary': float(payroll_run['total_net_salary']),
+                    'Total Tax Deducted': float(payroll_run['total_tax_deducted'])
                 })
-                
-                # Add individual tax types as columns
-                row_data.update(tax_breakdown)
-                
-                # Add tax percentage
-                tax_percentage = (float(employee_tax_total) / float(record.net_salary)) * 100 if record.net_salary and record.net_salary > 0 else 0
-                row_data['Tax Percentage'] = round(tax_percentage, 2)
-                
-                export_data.append(row_data)
 
-            # Prepare simplified summary data
-            summary_data = {
-                'company': company.name,
-                'total_employees_with_tax': len(export_data),
-                'total_net_salary': total_net_salary,
-                'total_tax_deducted': total_tax_deducted,
-                'average_tax_rate': (float(total_tax_deducted) / float(total_net_salary)) * 100 if total_net_salary > 0 else 0,
-                'total_tax_by_type': {k: float(v) for k, v in total_tax_by_type.items()},
-                'period': f"{fiscal_start_year} to {fiscal_end_year}" if fiscal_start_year and fiscal_end_year else 'All Periods'
+            # Prepare totals data
+            totals_data = {
+                'fiscal_period': f"{fiscal_data['fiscal_year']['start_date']} to {fiscal_data['fiscal_year']['end_date']}",
+                'total_payroll_runs': fiscal_data['payroll_runs_count'],
+                'total_net_salary': float(fiscal_data['total_net_salary']),
+                'total_tax_deducted': float(fiscal_data['total_tax_deducted']),
+                'export_date': timezone.now().strftime('%Y-%m-%d %H:%M:%S')
             }
 
-            # Generate filename
-            timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
-            if employee_id:
-                filename_base = f"{company.name.replace(' ', '_')}_Tax_Report_Employee_{employee_id}_{timestamp}"
-            elif payroll_run_id:
-                filename_base = f"{company.name.replace(' ', '_')}_Tax_Report_PayrollRun_{payroll_run_id}_{timestamp}"
-            elif fiscal_start_year and fiscal_end_year:
-                filename_base = f"{company.name.replace(' ', '_')}_Tax_Report_FiscalYear_{fiscal_start_year}_to_{fiscal_end_year}_{timestamp}"
-            else:
-                filename_base = f"{company.name.replace(' ', '_')}_Tax_Report_All_{timestamp}"
-            
-            # Log successful export
-            self.log_action(
-                request=request,
-                action='EXPORT_TAX',
-                model_name='TaxDetails',
-                record_id='bulk_export_success',
-                changes={
-                    'export_format': export_format,
-                    'records_exported': len(export_data),
-                    'filename': filename_base,
-                }
-            )
-            
-            # Export based on format
+            filename_base = f"Tax_Summary_FY_{fiscal_start_year}_to_{fiscal_end_year}_{timezone.now().strftime('%Y%m%d_%H%M%S')}"
+
             if export_format == 'excel':
-                return self._export_tax_excel(export_data, filename_base, summary_data)
-            elif export_format == 'pdf':
-                return self._export_tax_pdf(export_data, filename_base, summary_data)
-            
+                return self._export_tax_excel(export_data, filename_base, totals_data, export_type='fiscal_year')
+            else:
+                return self._export_tax_pdf(export_data, filename_base, totals_data, export_type='fiscal_year')
+
         except Exception as e:
-            # Log export failure
-            self.log_action(
-                request=request,
-                action='EXPORT_TAX',
-                model_name='TaxDetails',
-                record_id='bulk_export_failed',
-                changes={'error': str(e)}
-            )
-            
             return Response(
-                {"error": f"Export failed: {str(e)}"},
+                {'error': f'Failed to export fiscal year summary: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=True, methods=['GET'])
+    def export_payroll_run_summary(self, request, pk=None):
+        """Export payroll run tax summary to Excel or PDF"""
+        try:
+            export_format = request.query_params.get('format', 'excel').lower()
+            include_employee_details = request.query_params.get('include_employees', 'false').lower() == 'true'
+
+            if export_format not in ['excel', 'pdf']:
+                return Response(
+                    {'error': "Format must be 'excel' or 'pdf'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Get payroll run summary
+            summary_response = self.payroll_run_summary(request, pk)
+            if summary_response.status_code != 200:
+                return summary_response
+
+            summary_data = summary_response.data
+
+            # Get employees with tax if requested
+            employees_data = []
+            if include_employee_details:
+                employees_response = self.employees_with_tax(request)
+                if employees_response.status_code == 200:
+                    employees_data = employees_response.data.get('employees', [])
+
+            # Prepare export data
+            export_data = []
+            if include_employee_details and employees_data:
+                for emp in employees_data:
+                    tax_breakdown_str = ', '.join([f"{k}: {v}" for k, v in emp['tax_breakdown'].items()])
+                    export_data.append({
+                        'Employee ID': emp['employee_id'],
+                        'Employee Name': emp['employee_name'],
+                        'Net Salary': float(emp['net_salary']),
+                        'Total Tax Deducted': float(emp['total_tax_deducted']),
+                        'Tax Breakdown': tax_breakdown_str
+                    })
+            else:
+                # Summary only
+                export_data.append({
+                    'Payroll Run': summary_data['payroll_run']['run_name'],
+                    'Company': summary_data['payroll_run']['company'],
+                    'Pay Period': summary_data['payroll_run']['pay_period'] or 'N/A',
+                    'Employee Count': summary_data['employees_count'],
+                    'Total Net Salary': float(summary_data['total_net_salary']),
+                    'Total Tax Deducted': float(summary_data['total_tax_deducted'])
+                })
+
+            # Prepare totals data
+            totals_data = {
+                'payroll_run_name': summary_data['payroll_run']['run_name'],
+                'company': summary_data['payroll_run']['company'],
+                'pay_period': summary_data['payroll_run']['pay_period'] or 'N/A',
+                'fiscal_start': summary_data['payroll_run']['fiscal_start_year'],
+                'fiscal_end': summary_data['payroll_run']['fiscal_end_year'],
+                'employees_count': summary_data['employees_count'],
+                'total_net_salary': float(summary_data['total_net_salary']),
+                'total_tax_deducted': float(summary_data['total_tax_deducted']),
+                'include_employee_details': include_employee_details,
+                'export_date': timezone.now().strftime('%Y-%m-%d %H:%M:%S')
+            }
+
+            filename_base = f"Tax_Payroll_Run_{pk}_{timezone.now().strftime('%Y%m%d_%H%M%S')}"
+
+            if export_format == 'excel':
+                return self._export_tax_excel(export_data, filename_base, totals_data, export_type='payroll_run')
+            else:
+                return self._export_tax_pdf(export_data, filename_base, totals_data, export_type='payroll_run')
+
+        except Exception as e:
+            return Response(
+                {'error': f'Failed to export payroll run summary: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['GET'])
+    def export_employee_tax_details(self, request):
+        """Export detailed employee tax information"""
+        try:
+            payroll_run_id = request.query_params.get('payroll_run_id')
+            employee_id = request.query_params.get('employee_id')
+            export_format = request.query_params.get('format', 'excel').lower()
+
+            if not payroll_run_id or not employee_id:
+                return Response(
+                    {'error': "Both payroll_run_id and employee_id are required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if export_format not in ['excel', 'pdf']:
+                return Response(
+                    {'error': "Format must be 'excel' or 'pdf'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Get employee tax details
+            details_response = self.employee_tax_details(request)
+            if details_response.status_code != 200:
+                return details_response
+
+            details_data = details_response.data
+
+            # Prepare export data for tax breakdown
+            tax_breakdown_data = []
+            for tax_type, amount in details_data['tax_summary']['tax_breakdown'].items():
+                tax_breakdown_data.append({
+                    'Tax Type': tax_type,
+                    'Amount': float(amount)
+                })
+
+            # Prepare detailed tax information if available
+            detailed_tax_data = []
+            if details_data.get('detailed_tax_information'):
+                for i, detail in enumerate(details_data['detailed_tax_information']):
+                    detailed_tax_data.append({
+                        'Step': i + 1,
+                        'Description': detail.get('description', ''),
+                        'Calculation': detail.get('calculation', ''),
+                        'Amount': detail.get('amount', 0)
+                    })
+
+            # Prepare totals data
+            totals_data = {
+                'employee_id': details_data['employee']['employee_id'],
+                'employee_name': details_data['employee']['name'],
+                'payroll_run_name': details_data['payroll_run']['run_name'],
+                'pay_period': details_data['payroll_run']['pay_period'] or 'N/A',
+                'net_salary': float(details_data['net_salary']),
+                'total_tax_deducted': float(details_data['tax_summary']['total_tax_deducted']),
+                'tax_breakdown': details_data['tax_summary']['tax_breakdown'],
+                'has_detailed_info': bool(details_data.get('detailed_tax_information')),
+                'export_date': timezone.now().strftime('%Y-%m-%d %H:%M:%S')
+            }
+
+            filename_base = f"Tax_Employee_{employee_id}_PayrollRun_{payroll_run_id}_{timezone.now().strftime('%Y%m%d_%H%M%S')}"
+
+            export_data = {
+                'tax_breakdown': tax_breakdown_data,
+                'detailed_tax': detailed_tax_data
+            }
+
+            if export_format == 'excel':
+                return self._export_tax_excel(export_data, filename_base, totals_data, export_type='employee_details')
+            else:
+                return self._export_tax_pdf(export_data, filename_base, totals_data, export_type='employee_details')
+
+        except Exception as e:
+            return Response(
+                {'error': f'Failed to export employee tax details: {str(e)}'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
     @staticmethod
-    def _export_tax_excel(data, filename_base, summary_data):
-        """Export simplified tax data to Excel format"""
-        df = pd.DataFrame(data)
-        
+    def _export_tax_excel(data, filename_base, totals_data=None, export_type='fiscal_year'):
+        """Export tax data to Excel format"""
         response = HttpResponse(
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
         )
         response['Content-Disposition'] = f'attachment; filename="{filename_base}.xlsx"'
         
         with pd.ExcelWriter(response, engine='openpyxl') as writer:
-            from openpyxl.styles import PatternFill, Font, Alignment
+            from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
             from openpyxl.utils import get_column_letter
             
-            # Main data sheet
-            df.to_excel(writer, sheet_name='Tax Report', index=False)
-            worksheet = writer.sheets['Tax Report']
-            
             # Header styling
-            header_fill = PatternFill(start_color='4472C4', end_color='4472C4', fill_type='solid')
+            header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
             header_font = Font(color='FFFFFF', bold=True)
             
-            for cell in worksheet[1]:
-                cell.fill = header_fill
-                cell.font = header_font
-                cell.alignment = Alignment(horizontal='center')
+            if export_type == 'employee_details':
+                # Employee Details - Multiple sheets
+                
+                # Tax Breakdown Sheet
+                if data.get('tax_breakdown'):
+                    tax_df = pd.DataFrame(data['tax_breakdown'])
+                    tax_df.to_excel(writer, sheet_name='Tax Breakdown', index=False)
+                    tax_worksheet = writer.sheets['Tax Breakdown']
+                    
+                    # Apply header styling
+                    for cell in tax_worksheet[1]:
+                        cell.fill = header_fill
+                        cell.font = header_font
+                    
+                    # Add summary at top
+                    tax_worksheet.insert_rows(1, 5)
+                    tax_worksheet['A1'] = 'EMPLOYEE TAX DETAILS'
+                    tax_worksheet['A1'].font = Font(bold=True, size=14)
+                    tax_worksheet['A2'] = f'Employee: {totals_data["employee_name"]} ({totals_data["employee_id"]})'
+                    tax_worksheet['A3'] = f'Payroll Run: {totals_data["payroll_run_name"]}'
+                    tax_worksheet['A4'] = f'Pay Period: {totals_data["pay_period"]}'
+                    
+                    # Move data down and reapply header styling
+                    for cell in tax_worksheet[6]:
+                        cell.fill = header_fill
+                        cell.font = header_font
+                
+                # Detailed Tax Sheet
+                if data.get('detailed_tax'):
+                    detailed_df = pd.DataFrame(data['detailed_tax'])
+                    detailed_df.to_excel(writer, sheet_name='Detailed Calculation', index=False)
+                    detailed_worksheet = writer.sheets['Detailed Calculation']
+                    
+                    for cell in detailed_worksheet[1]:
+                        cell.fill = header_fill
+                        cell.font = header_font
+                
+                # Summary Sheet
+                summary_data = [
+                    ['Employee ID', totals_data['employee_id']],
+                    ['Employee Name', totals_data['employee_name']],
+                    ['Payroll Run', totals_data['payroll_run_name']],
+                    ['Pay Period', totals_data['pay_period']],
+                    ['Net Salary', totals_data['net_salary']],
+                    ['Total Tax Deducted', totals_data['total_tax_deducted']],
+                    ['Export Date', totals_data['export_date']]
+                ]
+                summary_df = pd.DataFrame(summary_data, columns=['Particulars', 'Value'])
+                summary_df.to_excel(writer, sheet_name='Summary', index=False)
+                summary_worksheet = writer.sheets['Summary']
+                
+                for cell in summary_worksheet[1]:
+                    cell.fill = header_fill
+                    cell.font = header_font
             
-            # Add summary section
-            start_row = len(df) + 3
+            else:
+                # Fiscal Year or Payroll Run - Single sheet with summary
+                if isinstance(data, list):
+                    df = pd.DataFrame(data)
+                else:
+                    df = pd.DataFrame([data])
+                
+                sheet_name = 'Tax Summary' if export_type == 'fiscal_year' else 'Payroll Tax Summary'
+                df.to_excel(writer, sheet_name=sheet_name, index=False)
+                worksheet = writer.sheets[sheet_name]
+                
+                # Apply header styling
+                for cell in worksheet[1]:
+                    cell.fill = header_fill
+                    cell.font = header_font
+                
+                # Add summary section
+                start_row = len(df) + 3
+                
+                if export_type == 'fiscal_year':
+                    worksheet[f'A{start_row}'] = 'FISCAL YEAR TAX SUMMARY'
+                    worksheet[f'A{start_row}'].font = Font(bold=True, size=12)
+                    start_row += 1
+                    
+                    summary_rows = [
+                        ('Fiscal Period:', totals_data['fiscal_period']),
+                        ('Total Payroll Runs:', totals_data['total_payroll_runs']),
+                        ('Total Net Salary:', totals_data['total_net_salary']),
+                        ('Total Tax Deducted:', totals_data['total_tax_deducted']),
+                        ('Export Date:', totals_data['export_date'])
+                    ]
+                else:
+                    worksheet[f'A{start_row}'] = 'PAYROLL RUN TAX SUMMARY'
+                    worksheet[f'A{start_row}'].font = Font(bold=True, size=12)
+                    start_row += 1
+                    
+                    summary_rows = [
+                        ('Payroll Run:', totals_data['payroll_run_name']),
+                        ('Company:', totals_data['company']),
+                        ('Pay Period:', totals_data['pay_period']),
+                        ('Fiscal Period:', f"{totals_data['fiscal_start']} to {totals_data['fiscal_end']}"),
+                        ('Employee Count:', totals_data['employees_count']),
+                        ('Total Net Salary:', totals_data['total_net_salary']),
+                        ('Total Tax Deducted:', totals_data['total_tax_deducted']),
+                        ('Export Date:', totals_data['export_date'])
+                    ]
+                
+                for label, value in summary_rows:
+                    worksheet[f'A{start_row}'] = label
+                    worksheet[f'B{start_row}'] = value
+                    worksheet[f'A{start_row}'].font = Font(bold=True)
+                    if isinstance(value, (int, float)):
+                        worksheet[f'B{start_row}'].number_format = '#,##0'
+                    start_row += 1
             
-            # Summary title
-            worksheet[f'A{start_row}'] = 'TAX SUMMARY'
-            worksheet[f'A{start_row}'].font = Font(bold=True, size=14)
-            start_row += 2
-            
-            # Basic summary - simplified
-            summary_items = [
-                ('Company:', summary_data['company']),
-                ('Period:', summary_data['period']),
-                ('Total Employees with Tax:', summary_data['total_employees_with_tax']),
-                ('Total Net Salary:', f"{summary_data['total_net_salary']:,.2f}"),
-                ('Total Tax Deducted:', f"{summary_data['total_tax_deducted']:,.2f}"),
-                ('Average Tax Rate:', f"{summary_data['average_tax_rate']:.2f}%"),
-            ]
-            
-            for label, value in summary_items:
-                worksheet[f'A{start_row}'] = label
-                worksheet[f'B{start_row}'] = value
-                worksheet[f'A{start_row}'].font = Font(bold=True)
-                if isinstance(value, str) and (',' in value or '%' in value):
-                    if '%' in value:
-                        worksheet[f'B{start_row}'].number_format = '0.00%'
-                        worksheet[f'B{start_row}'].value = float(value.replace('%', '')) / 100
-                    else:
-                        worksheet[f'B{start_row}'].number_format = '#,##0.00'
-                start_row += 1
-            
-            start_row += 2
-            
-            # Tax type breakdown - simplified
-            worksheet[f'A{start_row}'] = 'TAX TYPE BREAKDOWN'
-            worksheet[f'A{start_row}'].font = Font(bold=True, size=12)
-            start_row += 1
-            
-            for tax_type, amount in summary_data['total_tax_by_type'].items():
-                percentage_of_total = (amount / summary_data['total_tax_deducted']) * 100 if summary_data['total_tax_deducted'] > 0 else 0
-                worksheet[f'A{start_row}'] = f'{tax_type}'
-                worksheet[f'B{start_row}'] = amount
-                worksheet[f'C{start_row}'] = f"{percentage_of_total:.1f}%"
-                worksheet[f'A{start_row}'].font = Font(bold=True)
-                worksheet[f'B{start_row}'].number_format = '#,##0.00'
-                start_row += 1
-            
-            # Auto-adjust column widths
-            for column in worksheet.columns:
-                max_length = 0
-                column_letter = column[0].column_letter
-                for cell in column:
-                    try:
-                        if len(str(cell.value)) > max_length:
-                            max_length = len(str(cell.value))
-                    except:
-                        pass
-                adjusted_width = min(max_length + 2, 30)
-                worksheet.column_dimensions[column_letter].width = adjusted_width
+            # Auto-adjust column widths for all sheets
+            for sheet_name in writer.sheets:
+                worksheet = writer.sheets[sheet_name]
+                for column in worksheet.columns:
+                    max_length = 0
+                    column_letter = column[0].column_letter
+                    for cell in column:
+                        try:
+                            if len(str(cell.value)) > max_length:
+                                max_length = len(str(cell.value))
+                        except:
+                            pass
+                    adjusted_width = min(max_length + 2, 50)
+                    worksheet.column_dimensions[column_letter].width = adjusted_width
         
         return response
 
     @staticmethod
-    def _export_tax_pdf(data, filename_base, summary_data):
-        """Export simplified tax data to PDF format"""
+    def _export_tax_pdf(data, filename_base, totals_data=None, export_type='fiscal_year'):
+        """Export tax data to PDF format"""
         import io
+        from reportlab.lib.pagesizes import letter, landscape, A4
+        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib.units import inch
+        from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
         
         buffer = io.BytesIO()
-        page_size = landscape(A4)
+        
+        # Use A4 landscape for better space utilization
+        page_size = landscape(A4) if export_type != 'employee_details' else A4
         
         doc = SimpleDocTemplate(
             buffer, 
-            pagesize=page_size,
+            pagesize=page_size, 
             rightMargin=20,
             leftMargin=20, 
             topMargin=30, 
@@ -824,7 +779,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
             'CustomTitle',
             parent=styles['Heading1'],
             fontSize=18,
-            spaceAfter=20,
+            spaceAfter=12,
             alignment=TA_CENTER,
             textColor=colors.black,
             fontName='Helvetica-Bold'
@@ -835,128 +790,242 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
             parent=styles['Heading2'],
             fontSize=14,
             spaceAfter=10,
-            alignment=TA_LEFT,
+            alignment=TA_CENTER,
             textColor=colors.black,
             fontName='Helvetica-Bold'
         )
+
+        subtitle_style = ParagraphStyle(
+            'CustomSubtitle',
+            parent=styles['Normal'],
+            fontSize=12,
+            leading=14,
+            alignment=TA_CENTER,
+            textColor=colors.grey,
+            fontName='Helvetica'
+        )
+
+        # Title and metadata
+        if export_type == 'fiscal_year':
+            title = Paragraph("FISCAL YEAR TAX SUMMARY REPORT", title_style)
+            subtitle = Paragraph(f"Period: {totals_data['fiscal_period']}", subtitle_style)
+        elif export_type == 'payroll_run':
+            title = Paragraph("PAYROLL RUN TAX SUMMARY REPORT", title_style)
+            subtitle = Paragraph(f"Payroll Run: {totals_data['payroll_run_name']}", subtitle_style)
+        else:
+            title = Paragraph("EMPLOYEE TAX DETAILS REPORT", title_style)
+            subtitle = Paragraph(f"Employee: {totals_data['employee_name']} ({totals_data['employee_id']})", subtitle_style)
         
-        # Title
-        title = Paragraph(f"Tax Deduction Report - {summary_data['company']}", title_style)
+        info = Paragraph(f"Generated on: {totals_data['export_date']}", subtitle_style)
+        
         elements.append(title)
-        
-        # Summary info - simplified
-        summary_text = f"""
-        <b>Period:</b> {summary_data['period']}<br/>
-        <b>Generated:</b> {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}<br/>
-        <b>Total Employees with Tax:</b> {summary_data['total_employees_with_tax']}<br/>
-        <b>Total Net Salary:</b> {summary_data['total_net_salary']:,.2f}<br/>
-        <b>Total Tax Deducted:</b> {summary_data['total_tax_deducted']:,.2f}<br/>
-        <b>Average Tax Rate:</b> {summary_data['average_tax_rate']:.2f}%
-        """
-        
-        summary_para = Paragraph(summary_text, styles['Normal'])
-        elements.append(summary_para)
+        elements.append(subtitle)
+        elements.append(info)
         elements.append(Spacer(1, 20))
         
-        # Tax Type Summary - simplified
-        section_title = Paragraph("Tax Type Breakdown", section_header_style)
-        elements.append(section_title)
+        # Calculate available width
+        available_width = page_size[0] - 40  # Account for margins
         
-        tax_summary_data = [['Tax Type', 'Amount', '% of Total Tax']]
-        for tax_type, amount in summary_data['total_tax_by_type'].items():
-            percentage = (amount / summary_data['total_tax_deducted']) * 100 if summary_data['total_tax_deducted'] > 0 else 0
-            tax_summary_data.append([tax_type, f"{amount:,.2f}", f"{percentage:.1f}%"])
-        
-        available_width = page_size[0] - 40
-        tax_table = Table(tax_summary_data, colWidths=[available_width * 0.5, available_width * 0.3, available_width * 0.2])
-        tax_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.blue),
-            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 0), (-1, 0), 12),
-            ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
-            ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-            ('FONTSIZE', (0, 1), (-1, -1), 10),
-            ('ALIGN', (0, 1), (0, -1), 'LEFT'),
-            ('ALIGN', (1, 1), (-1, -1), 'RIGHT'),
-            ('GRID', (0, 0), (-1, -1), 1, colors.black),
-            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-        ]))
-        elements.append(tax_table)
-        elements.append(Spacer(1, 20))
-        
-        # Employee Tax Details - simplified
-        section_title = Paragraph("Employee Tax Details", section_header_style)
-        elements.append(section_title)
-        
-        if data:
-            df = pd.DataFrame(data[:100])  # Show more records since it's simplified
+        if export_type == 'employee_details':
+            # Employee details with multiple sections
             
-            # Select key columns for PDF - simplified
-            key_columns = ['Employee ID', 'Employee Name', 'Net Salary', 'Total Tax Deducted', 'Tax Percentage']
-            available_columns = [col for col in key_columns if col in df.columns]
+            # Employee Information
+            emp_info_data = [
+                ['Employee Information', ''],
+                ['Employee ID:', totals_data['employee_id']],
+                ['Name:', totals_data['employee_name']],
+                ['Payroll Run:', totals_data['payroll_run_name']],
+                ['Pay Period:', totals_data['pay_period']],
+                ['Net Salary:', f"{totals_data['net_salary']:,.2f}"],
+                ['Total Tax Deducted:', f"{totals_data['total_tax_deducted']:,.2f}"]
+            ]
             
-            # Calculate column widths
-            num_cols = len(available_columns)
-            col_widths = [available_width * 0.15, available_width * 0.35, available_width * 0.2, available_width * 0.2, available_width * 0.1]
-            
-            # Prepare table data
-            table_data = [available_columns]
-            
-            for _, row in df.iterrows():
-                row_data = []
-                for col in available_columns:
-                    value = row[col]
-                    if pd.isna(value):
-                        row_data.append('')
-                    elif col in ['Net Salary', 'Total Tax Deducted']:
-                        row_data.append(f"{value:,.0f}")
-                    elif col == 'Tax Percentage':
-                        row_data.append(f"{value:.1f}%")
-                    else:
-                        text = str(value)
-                        if len(text) > 20:
-                            text = text[:17] + "..."
-                        row_data.append(text)
-                table_data.append(row_data)
-            
-            # Create employee table
-            employee_table = Table(table_data, colWidths=col_widths, repeatRows=1)
-            employee_table.setStyle(TableStyle([
-                ('BACKGROUND', (0, 0), (-1, 0), colors.blue),
+            emp_table = Table(emp_info_data, colWidths=[available_width * 0.4, available_width * 0.6])
+            emp_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, 0), 10),
+                ('FONTSIZE', (0, 0), (-1, -1), 10),
                 ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
-                ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-                ('FONTSIZE', (0, 1), (-1, -1), 8),
-                ('ALIGN', (0, 1), (1, -1), 'LEFT'),
-                ('ALIGN', (2, 1), (-1, -1), 'RIGHT'),
-                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                ('ALIGN', (0, 1), (0, -1), 'LEFT'),
+                ('ALIGN', (1, 1), (1, -1), 'LEFT'),
+                ('GRID', (0, 0), (-1, -1), 1, colors.black),
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('TOPPADDING', (0, 0), (-1, -1), 4),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                ('TOPPADDING', (0, 0), (-1, -1), 6),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
             ]))
+            elements.append(emp_table)
+            elements.append(Spacer(1, 20))
             
-            # Add alternating row colors
-            for i in range(1, min(len(table_data), 101)):
-                if i % 2 == 0:
-                    employee_table.setStyle(TableStyle([
-                        ('BACKGROUND', (0, i), (-1, i), colors.Color(0.95, 0.95, 0.95))
+            # Tax Breakdown
+            if data.get('tax_breakdown'):
+                section_title = Paragraph("Tax Breakdown", section_header_style)
+                elements.append(section_title)
+                
+                tax_data = [['Tax Type', 'Amount']]
+                for item in data['tax_breakdown']:
+                    tax_data.append([item['Tax Type'], f"{item['Amount']:,.2f}"])
+                
+                tax_table = Table(tax_data, colWidths=[available_width * 0.6, available_width * 0.4])
+                tax_table.setStyle(TableStyle([
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.green),
+                    ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 10),
+                    ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                    ('ALIGN', (0, 1), (0, -1), 'LEFT'),
+                    ('ALIGN', (1, 1), (1, -1), 'RIGHT'),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('TOPPADDING', (0, 0), (-1, -1), 6),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+                ]))
+                elements.append(tax_table)
+                elements.append(Spacer(1, 20))
+            
+            # Detailed Tax Calculation (if available)
+            if data.get('detailed_tax') and totals_data['has_detailed_info']:
+                section_title = Paragraph("Detailed Tax Calculation", section_header_style)
+                elements.append(section_title)
+                
+                detailed_data = [['Step', 'Description', 'Calculation', 'Amount']]
+                for item in data['detailed_tax']:
+                    detailed_data.append([
+                        str(item['Step']),
+                        item['Description'][:40] + '...' if len(item['Description']) > 40 else item['Description'],
+                        item['Calculation'][:30] + '...' if len(item['Calculation']) > 30 else item['Calculation'],
+                        f"{item['Amount']:,.2f}"
+                    ])
+                
+                detailed_table = Table(detailed_data, colWidths=[
+                    available_width * 0.1, 
+                    available_width * 0.4, 
+                    available_width * 0.3, 
+                    available_width * 0.2
+                ])
+                detailed_table.setStyle(TableStyle([
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.green),
+                    ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 9),
+                    ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                    ('ALIGN', (0, 1), (0, -1), 'CENTER'),
+                    ('ALIGN', (1, 1), (2, -1), 'LEFT'),
+                    ('ALIGN', (3, 1), (3, -1), 'RIGHT'),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('TOPPADDING', (0, 0), (-1, -1), 4),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                ]))
+                elements.append(detailed_table)
+        
+        else:
+            # Fiscal Year or Payroll Run summary
+            
+            # Summary Information
+            summary_title = Paragraph("Summary Information", section_header_style)
+            elements.append(summary_title)
+            
+            if export_type == 'fiscal_year':
+                summary_data = [
+                    ['Summary Information', ''],
+                    ['Fiscal Period:', totals_data['fiscal_period']],
+                    ['Total Payroll Runs:', str(totals_data['total_payroll_runs'])],
+                    ['Total Net Salary:', f"{totals_data['total_net_salary']:,.2f}"],
+                    ['Total Tax Deducted:', f"{totals_data['total_tax_deducted']:,.2f}"]
+                ]
+            else:
+                summary_data = [
+                    ['Summary Information', ''],
+                    ['Company:', totals_data['company']],
+                    ['Payroll Run:', totals_data['payroll_run_name']],
+                    ['Pay Period:', totals_data['pay_period']],
+                    ['Employee Count:', str(totals_data['employees_count'])],
+                    ['Total Net Salary:', f"{totals_data['total_net_salary']:,.2f}"],
+                    ['Total Tax Deducted:', f"{totals_data['total_tax_deducted']:,.2f}"]
+                ]
+            
+            summary_table = Table(summary_data, colWidths=[available_width * 0.4, available_width * 0.6])
+            summary_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, -1), 10),
+                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                ('ALIGN', (0, 1), (0, -1), 'LEFT'),
+                ('ALIGN', (1, 1), (1, -1), 'LEFT'),
+                ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('TOPPADDING', (0, 0), (-1, -1), 6),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ]))
+            elements.append(summary_table)
+            elements.append(Spacer(1, 20))
+            
+            # Detailed Data Table
+            if isinstance(data, list) and len(data) > 1:
+                detail_title = Paragraph("Detailed Information", section_header_style)
+                elements.append(detail_title)
+                
+                # Convert data to table format
+                if data:
+                    headers = list(data[0].keys())
+                    table_data = [headers]
+                    
+                    for row in data:
+                        table_row = []
+                        for header in headers:
+                            value = row[header]
+                            if isinstance(value, float):
+                                table_row.append(f"{value:,.2f}")
+                            else:
+                                table_row.append(str(value))
+                        table_data.append(table_row)
+                    
+                    # Calculate column widths
+                    num_cols = len(headers)
+                    col_width = available_width / num_cols
+                    col_widths = [col_width] * num_cols
+                    
+                    detail_table = Table(table_data, colWidths=col_widths)
+                    detail_table.setStyle(TableStyle([
+                        ('BACKGROUND', (0, 0), (-1, 0), colors.green),
+                        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                        ('FONTSIZE', (0, 0), (-1, -1), 8),
+                        ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                        ('ALIGN', (0, 1), (-1, -1), 'CENTER'),
+                        ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                        ('TOPPADDING', (0, 0), (-1, -1), 4),
+                        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
                     ]))
-            
-            elements.append(employee_table)
-            
-            if len(data) > 100:
-                note = Paragraph(f"<i>Note: First 100 records shown. Total records: {len(data)}. Use Excel export for complete data.</i>", styles['Normal'])
-                elements.append(Spacer(1, 10))
-                elements.append(note)
+                    elements.append(detail_table)
+        
+        # Footer
+        elements.append(Spacer(1, 20))
+        footer_text = f"<i>Report generated on {totals_data['export_date']}</i>"
+        footer = Paragraph(footer_text, ParagraphStyle(
+            'Footer',
+            parent=styles['Normal'],
+            fontSize=8,
+            alignment=TA_CENTER,
+            textColor=colors.Color(0.5, 0.5, 0.5)
+        ))
+        elements.append(footer)
         
         # Build PDF
-        doc.build(elements)
+        try:
+            doc.build(elements)
+        except Exception as e:
+            print(f"PDF build failed: {e}")
+            return None
         
+        # Create response
         buffer.seek(0)
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="{filename_base}.pdf"'
+        response['Access-Control-Expose-Headers'] = 'Content-Disposition'
         
         return response
+        
