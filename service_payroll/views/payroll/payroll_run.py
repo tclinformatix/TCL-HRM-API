@@ -1122,8 +1122,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     leave_categories[_.leave_policy.leave_type] += _.leave_days
 
                 deduction_categories = {}
+                deduction_total = Decimal('0.00')
                 for _,k in record.regular_deductions.items():
                     deduction_categories[_] = Decimal(k)
+                    deduction_total += Decimal(k)
 
                 try:
                     if payment_method:
@@ -1224,7 +1226,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 }
                 row_data_pdf.update(deduction_categories)
                 row_data_pdf['Adjust'] = PayrollRunViewSet.generate_total(record.outstanding_deductions) if PayrollRunViewSet.generate_total(record.outstanding_deductions) >0 else 0
-                row_data_pdf['Total'] =  record.total_deductions
+                row_data_pdf['Total'] =  row_data_pdf['Adv'] + row_data_pdf['Loan'] + deduction_total + row_data_pdf['Adjust']
                 row_data_pdf['Net Wages'] = max(0,((record.gross_salary - (PayrollRunViewSet.generate_total(record.attendance_deductions) if PayrollRunViewSet.generate_total(record.attendance_deductions) > 0 else 0)) - record.total_deductions))
                 row_data_pdf['Remarks'] = record.remarks if record.remarks else ''
 
