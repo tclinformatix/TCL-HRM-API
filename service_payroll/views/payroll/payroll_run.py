@@ -4045,7 +4045,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Add default widths for dynamic columns
             default_leave_width = {'min': 10, 'pref': 12}
-            default_deduction_width = {'min': 35, 'pref': 45} 
+            default_deduction_width = {'min': 40, 'pref': 45} 
             
             # Calculate column widths
             col_widths = []
@@ -8433,7 +8433,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             'Casual Leave': 'CL',
             'Sick Leave': 'SL',
             'Annual Leave':'AL',
-            'Mess Fooding':'Food',
         }
         
         # Check if we have a predefined abbreviation
