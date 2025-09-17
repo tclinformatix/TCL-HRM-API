@@ -45,7 +45,6 @@ class PayrollUtils:
                     Q(effective_to__isnull=True) | Q(effective_to__gt=date.today())).order_by('-effective_from').first()
 
                 if not salary_structure:
-                    print(f"skipping employee {employee.employee_id} - no active salary structure found")
                     return None
                 
                 print(f"EMPLOYEE --- {employee.employee_id}")
@@ -55,10 +54,6 @@ class PayrollUtils:
                 
                 # Calculate working days and hours
                 working_data = PayrollUtils._calculate_working_data(employee, payroll_run.pay_period)
-                print()
-                print("working data")
-                print(working_data)
-                print()
 
                 monthly_salary_line_items = None
                 total_salary_deduction_due_to_late_and_absent = Decimal('0.00')
@@ -772,26 +767,9 @@ class PayrollUtils:
     def _calculate_working_data(employee, pay_period):
         """Calculate working days, hours, and leave data"""
 
-        # actual_working_days = 0
-        total_days_in_month = 0
         weekly_holidays = 0
         special_holidays = 0
-        # start_date = pay_period.start_date
-        # end_date = pay_period.end_date
-        # current_date = start_date
-
         settings = employee.employee_company.attendance_settings
-        # company_working_days = set(settings.working_days)
-
-        # while current_date <= end_date:
-        #     total_days_in_month += 1
-        #     day_name = current_date.strftime('%A').lower()
-            
-        #     # Check if it's a working day and not a holiday
-        #     if (day_name in company_working_days and not Holiday.is_date_off(employee.employee_company, current_date)):
-        #         actual_working_days += 1
-            
-        #     current_date += timedelta(days=1)
 
 
         on_leave_records = AttendanceRecord.objects.filter(
@@ -831,8 +809,8 @@ class PayrollUtils:
         special_holidays = get_other_holidays_count(employee.employee_company,pay_period.start_date,pay_period.end_date)
 
         return {
-            'total_working_days': (pay_period.end_date - pay_period.start_date).days + 1,
-            'total_days_in_the_month':total_days_in_month,
+            'total_working_days': len(attendance_records),
+            'total_days_in_the_month':(pay_period.end_date - pay_period.start_date).days + 1,
             'weekly_holidays':weekly_holidays,
             'special_holidays':special_holidays,
             'days_late': AttendanceRecord.objects.filter(employee=employee,date__range=[pay_period.start_date, pay_period.end_date],status='late').count(),
@@ -844,7 +822,7 @@ class PayrollUtils:
             'days_late':days_late,
             'total_workhours': totals['total_workhours'] or Decimal('0.00'),
             'total_overtime_hours': totals['total_overtime'] or Decimal('0.00'),
-            'note':'total overtime hours here is retrieved from AttendanceRecord. Requests for this overtimes are made, in OverTimeRecord but those which are approved and finally marked as paid, those overtimes are taxable. So this total overtime may be more than that found in overtime record.'
+            'note':'Total overtime hours here is retrieved from AttendanceRecord. Requests for this overtimes are made, in OverTimeRecord but those which are approved and finally marked as paid, those overtimes are taxable. So this total overtime may be more than that found in overtime record.'
         }
 
     @staticmethod

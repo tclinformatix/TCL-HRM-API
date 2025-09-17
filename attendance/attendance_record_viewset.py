@@ -4271,20 +4271,31 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     return attendance_record.status.upper()
                 else:
                     return 'NO RECORD'
-            
+                
+            wrapped_text_style = ParagraphStyle(
+                'WrappedText',
+                parent=styles['Normal'],
+                fontSize=7,
+                leading=8,  # Line spacing
+                alignment=0,  # Left alignment
+                wordWrap='CJK'  # Enables word wrapping
+            )
+
             for idx, (employee, attendance_record) in enumerate(filtered_employees, start=1):
                 late_hours = (attendance_record.late_minutes or 0)/60 if attendance_record else 0
                 total_employees += 1
                 status_display = get_status_display(attendance_record, is_holiday, is_weekend)
                 status_key = status_display.lower()
                 status_counters[status_key] = status_counters.get(status_key,0)+1
+                location_name = employee.employee_working_location.name if employee.employee_working_location else 'N/A'
+                location_paragraph = Paragraph(location_name, wrapped_text_style)
                 
                 row_data = [
                     str(idx),
                     employee.employee_id,
                     employee.employee_full_name(),
                     employee.employee_designation.title if employee.employee_designation else 'N/A',
-                    employee.employee_working_location.name if employee.employee_working_location else 'N/A'
+                    location_paragraph
                 ]
                 
                 if attendance_record:
@@ -4347,11 +4358,19 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ('FONTSIZE',(0,0),(-1,0),8),
                 ('BOTTOMPADDING',(0,0),(-1,0),12),
                 
-                # Data rows styling - clean white background
+                # Data rows styling
                 ('FONTNAME',(0,1),(-1,-1),'Helvetica'),
                 ('FONTSIZE',(0,1),(-1,-1),7),
                 ('BACKGROUND',(0,1),(-1,-1),colors.white),
                 ('TEXTCOLOR',(0,1),(-1,-1),colors.black),
+                
+                # Specific alignment for location column (index 4)
+                ('VALIGN',(4,1),(4,-1),'TOP'),  # Only location column gets TOP alignment
+                ('ALIGN',(4,1),(4,-1),'LEFT'),   # Left align location text
+                
+                # Keep other columns center-aligned
+                ('VALIGN',(0,1),(3,-1),'MIDDLE'),  # Columns 0-3
+                ('VALIGN',(5,1),(-1,-1),'MIDDLE'), # Columns 5 onwards
                 
                 # Grid
                 ('GRID',(0,0),(-1,-1),1,colors.black),
@@ -5421,6 +5440,47 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             ]
             employee_data.append(headers)
             
+            # Helper function to wrap long text
+            def wrap_text(text, max_length=20):
+                """Wrap text for better display in PDF cells"""
+                if not text or len(str(text)) <= max_length:
+                    return str(text)
+                words = str(text).split()
+                lines = []
+                current_line = ""
+                
+                for word in words:
+                    if len(current_line + " " + word) <= max_length:
+                        current_line = current_line + " " + word if current_line else word
+                    else:
+                        if current_line:
+                            lines.append(current_line)
+                        current_line = word
+                
+                if current_line:
+                    lines.append(current_line)
+                
+                return "\n".join(lines)
+            
+            # Helper function specifically for wrapping hours format
+            def wrap_hours_text(hours_text, max_length=12):
+                """Wrap hours text like '123 hrs 45 mints' for better display"""
+                if not hours_text or len(str(hours_text)) <= max_length:
+                    return str(hours_text)
+                
+                text = str(hours_text)
+                # Try to break at natural points in hours format
+                if ' hrs ' in text:
+                    parts = text.split(' hrs ')
+                    if len(parts) == 2:
+                        hours_part = parts[0] + ' hrs'
+                        mins_part = parts[1]
+                        if len(hours_part) <= max_length:
+                            return hours_part + '\n' + mins_part
+                
+                # Fall back to general text wrapping
+                return wrap_text(text, max_length)
+            
             # Process each employee
             for index, employee in enumerate(employee_queryset, start=1):
                 total_employees += 1
@@ -5496,34 +5556,17 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 company_totals['overtime_hours'] += total_overtime_hours
                 company_totals['late_hours'] += total_late_hours
                 
-                # Helper function to wrap long text
-                def wrap_text(text, max_length=20):
-                    """Wrap text for better display in PDF cells"""
-                    if not text or len(str(text)) <= max_length:
-                        return str(text)
-                    words = str(text).split()
-                    lines = []
-                    current_line = ""
-                    
-                    for word in words:
-                        if len(current_line + " " + word) <= max_length:
-                            current_line = current_line + " " + word if current_line else word
-                        else:
-                            if current_line:
-                                lines.append(current_line)
-                            current_line = word
-                    
-                    if current_line:
-                        lines.append(current_line)
-                    
-                    return "\n".join(lines)
-                
                 # Ensure employee_id is properly handled
                 emp_id = employee.employee_id
                 if not emp_id or emp_id.strip() == '':
                     emp_id = f"EMP_{employee.id}"
                 
-                # Add employee row - FIXED: removed department column data
+                # Format hours with wrapping
+                total_hours_formatted = self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints"
+                ot_hours_formatted = self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints"
+                late_hours_formatted = self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints"
+                
+                # Add employee row with wrapped hours columns
                 employee_row = [
                     str(index),  # SL
                     str(emp_id),  # Emp ID
@@ -5535,16 +5578,21 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     str(late_days),  # Late
                     str(half_days),  # Half Day
                     str(on_leave_days),  # Leave
-                    self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints", # Total Hrs
-                    self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints",
+                    wrap_hours_text(total_hours_formatted, 12),  # Total Hrs - WRAPPED
+                    wrap_hours_text(ot_hours_formatted, 10),     # OT Hrs - WRAPPED
                     f"{attendance_percentage:.1f}%",  # Attend %
                     str(status_text),  # Status
-                    self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints",
+                    wrap_hours_text(late_hours_formatted, 12),   # Late Hours - WRAPPED
                 ]
                 employee_data.append(employee_row)
             
-            # Add totals row - FIXED: adjusted for correct column count
+            # Add totals row with wrapped hours
             total_attendance_percentage = (company_totals['present'] / company_totals['working_days'] * 100) if company_totals['working_days'] > 0 else 0
+
+            # Format total hours with wrapping
+            total_hours_total_formatted = self.format_hours_minutes(company_totals['total_hours']) if company_totals['total_hours'] else "0 hrs 0 mints"
+            ot_hours_total_formatted = self.format_hours_minutes(company_totals['overtime_hours']) if company_totals['overtime_hours'] else "0 hrs 0 mints"
+            late_hours_total_formatted = self.format_hours_minutes(company_totals['late_hours']) if company_totals['late_hours'] else "0 hrs 0 mints"
 
             total_row = [
                 '', 'TOTAL', f"{total_employees} Employees", '',
@@ -5554,15 +5602,15 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 str(company_totals['late']),
                 str(company_totals['half_day']),
                 str(company_totals['on_leave']),
-                self.format_hours_minutes(company_totals['total_hours']) if company_totals['total_hours'] else "0 hrs 0 mints",
-                self.format_hours_minutes(company_totals['overtime_hours']) if company_totals['overtime_hours'] else "0 hrs 0 mints",
+                wrap_hours_text(total_hours_total_formatted, 12),  # Total Hrs - WRAPPED
+                wrap_hours_text(ot_hours_total_formatted, 10),     # OT Hrs - WRAPPED
                 f"{total_attendance_percentage:.1f}%",
                 '',
-                self.format_hours_minutes(company_totals['late_hours']) if company_totals['late_hours'] else "0 hrs 0 mints"
+                wrap_hours_text(late_hours_total_formatted, 12)    # Late Hours - WRAPPED
             ]
             employee_data.append(total_row)
             
-            # Calculate column widths - FIXED: updated for 15 columns
+            # Calculate column widths - UPDATED for wrapped hours columns
             def calculate_column_widths(data, headers):
                 # Base widths for each column type
                 base_widths = {
@@ -5576,11 +5624,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     7: 0.5*inch,   # Late
                     8: 0.6*inch,   # Half Day
                     9: 0.5*inch,   # Leave
-                    10: 0.7*inch,  # Total Hrs
-                    11: 0.6*inch,  # OT Hrs
+                    10: 0.8*inch,  # Total Hrs - increased for wrapping
+                    11: 0.7*inch,  # OT Hrs - increased for wrapping
                     12: 0.7*inch,  # Attend %
                     13: 0.6*inch,  # Status
-                    14: 0.8*inch,  # Late Hours
+                    14: 0.8*inch,  # Late Hours - increased for wrapping
                 }
                 
                 # Define minimum widths
@@ -5595,23 +5643,25 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     7: 0.4*inch,   # Late
                     8: 0.4*inch,   # Half Day
                     9: 0.4*inch,   # Leave
-                    10: 0.5*inch,  # Total Hrs
-                    11: 0.4*inch,  # OT Hrs
+                    10: 0.6*inch,  # Total Hrs - minimum for wrapped text
+                    11: 0.5*inch,  # OT Hrs - minimum for wrapped text
                     12: 0.5*inch,  # Attend %
                     13: 0.6*inch,  # Status
-                    14: 0.6*inch,  # Late Hours
+                    14: 0.6*inch,  # Late Hours - minimum for wrapped text
                 }
                 
-                # Calculate max content length for text columns
-                text_columns = [1, 2, 3, 14]  
+                # Calculate max content length for text columns (including hours columns now)
+                text_columns = [1, 2, 3, 10, 11, 14]  # Added 10, 11, 14 for hours columns
                 max_lengths = {}
                 
                 for col_idx in text_columns:
                     max_len = len(str(headers[col_idx]))
                     for row in data[1:]:
                         if col_idx < len(row) and row[col_idx]:
-                            content_len = len(str(row[col_idx]).replace('\n', ''))
-                            max_len = max(max_len, content_len)
+                            # For multi-line content, take the longest line
+                            content_lines = str(row[col_idx]).split('\n')
+                            max_line_len = max(len(line) for line in content_lines)
+                            max_len = max(max_len, max_line_len)
                     max_lengths[col_idx] = max_len
                 
                 # Adjust widths for text columns based on content
@@ -5625,6 +5675,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         
                         if i == 3:  # Designation - allow more flexibility
                             max_width = base_widths[i] * 2.0
+                        elif i in [10, 11, 14]:  # Hours columns - allow moderate flexibility
+                            max_width = base_widths[i] * 1.3
                         
                         adjusted_width = max(min_width, min(content_width, max_width))
                         final_widths.append(adjusted_width)
@@ -5984,6 +6036,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 total_worked_hours = 0
                 total_regular_hours = 0
                 total_overtime_hours = 0
+
                 
                 current_date = start_date
                 while current_date <= end_date:
@@ -6035,7 +6088,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                                 'type': holiday_type,
                                 'description': holiday_record.description or ''
                             }
-                    
+                
                     # Initialize daily data
                     daily_hours = 0
                     overtime_hours = 0
@@ -7325,6 +7378,48 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 
                 current_date += timedelta(days=1)
             
+            def wrap_hours_text_for_pdf(hours_text, max_length=10):
+                """Wrap or truncate hours text for PDF table cells with proper formatting."""
+                if not hours_text:
+                    return "0h 0m"
+                
+                text = str(hours_text)
+                
+                # Convert common hour formats to shorter versions for PDF
+                text = text.replace(" hrs ", "h ").replace(" hr ", "h ")
+                text = text.replace(" mints", "m").replace(" mint", "m").replace(" minutes", "m").replace(" minute", "m")
+                text = text.replace("hrs", "h").replace("hr", "h")
+                text = text.replace("mints", "m").replace("mint", "m")
+                
+                # If still too long, try to break at space
+                if len(text) <= max_length:
+                    return text
+                
+                # Try to break at natural points
+                if ' ' in text and len(text) > max_length:
+                    parts = text.split(' ')
+                    if len(parts) == 2 and len(parts[0]) <= max_length:
+                        return f"{parts[0]}\n{parts[1]}"
+                    elif len(parts) >= 2:
+                        # Try to fit as much as possible on first line
+                        first_line = parts[0]
+                        remaining = ' '.join(parts[1:])
+                        if len(first_line) <= max_length:
+                            return f"{first_line}\n{remaining[:max_length-1]}{'...' if len(remaining) > max_length-1 else ''}"
+                
+                # Fallback: truncate with ellipsis
+                return text[:max_length-3] + "..." if len(text) > max_length else text
+
+            def format_hours_for_pdf(hours_value):
+                """Format hours specifically for PDF display with shorter format."""
+                if not hours_value or hours_value == 0:
+                    return "0h 0m"
+                
+                # Get formatted hours from existing method
+                formatted = self.format_hours_minutes(hours_value)
+                # Apply PDF-specific wrapping
+                return wrap_hours_text_for_pdf(formatted)
+            
             # Create PDF
             buffer = BytesIO()
             doc = SimpleDocTemplate(
@@ -7397,11 +7492,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 0.5*inch,   # Present
                 0.5*inch,   # Absent
                 0.4*inch,   # Late
-                0.5*inch,   # Late Hrs
+                0.6*inch,   # Late Hrs (increased width for wrapping)
                 0.5*inch,   # Half Day
                 0.5*inch,   # On Leave
-                0.6*inch,   # Total Hrs
-                0.6*inch,   # Overtime
+                0.7*inch,   # Total Hrs (increased width for wrapping)
+                0.7*inch,   # Overtime (increased width for wrapping)
                 0.5*inch,   # Attend %
                 0.6*inch    # Status
             ]
@@ -7528,6 +7623,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 if len(desig_name) > 55:
                     desig_name = desig_name[:50] + "..."
                 
+                # Format hours with PDF-specific wrapping
+                late_hours_formatted = format_hours_for_pdf(total_late_hours) if total_late_hours else "0h 0m"
+                worked_hours_formatted = format_hours_for_pdf(total_worked_hours) if total_worked_hours else "0h 0m"
+                overtime_hours_formatted = format_hours_for_pdf(total_overtime_hours) if total_overtime_hours else "0h 0m"
+                
                 summary_row = [
                     str(index),
                     employee.employee_id,
@@ -7537,11 +7637,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     str(present_days),
                     str(absent_days),
                     str(late_days),
-                    self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints",
+                    late_hours_formatted,
                     str(half_days),
                     str(on_leave_days),
-                    self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints",
-                    self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints",
+                    worked_hours_formatted,
+                    overtime_hours_formatted,
                     f"{attendance_percentage:.1f}%",
                     attendance_status
                 ]
@@ -7553,6 +7653,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                                         (company_totals['total_employees'] * working_days_count) * 100) \
                                         if working_days_count > 0 and company_totals['total_employees'] > 0 else 0
             
+            # Format company total hours with PDF wrapping
+            company_worked_hours_formatted = format_hours_for_pdf(company_totals['total_worked_hours']) if company_totals['total_worked_hours'] else "0h 0m"
+            company_overtime_hours_formatted = format_hours_for_pdf(company_totals['total_overtime_hours']) if company_totals['total_overtime_hours'] else "0h 0m"
+            
             total_row = [
                 '', 'TOTAL', f"{company_totals['total_employees']} Emps", '',
                 str(working_days_count * company_totals['total_employees']),
@@ -7562,8 +7666,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 '',  # Late Hrs - empty for total row
                 str(company_totals['total_half_day']),
                 str(company_totals['total_on_leave']),
-                self.format_hours_minutes(company_totals['total_worked_hours']) if company_totals['total_worked_hours'] else "0 hrs 0 mints",
-                self.format_hours_minutes(company_totals['total_overtime_hours']) if company_totals['total_overtime_hours'] else "0 hrs 0 mints",
+                company_worked_hours_formatted,
+                company_overtime_hours_formatted,
                 f"{company_attendance_percentage:.1f}%",
                 ''
             ]
@@ -7588,6 +7692,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ('FONTSIZE',(0,1),(-1,-1),7),
                 ('BACKGROUND',(0,1),(-1,-1),colors.white),
                 ('TEXTCOLOR',(0,1),(-1,-1),colors.black),
+                ('VALIGN',(0,1),(-1,-1),'TOP'),  # Top align for multi-line content
                 
                 # Grid
                 ('GRID',(0,0),(-1,-1),1,colors.black),
@@ -7744,6 +7849,48 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             total_late_minutes = sum([record.late_minutes or 0 for record in attendance_records])
             total_late_hours = round(total_late_minutes / 60, 2)
             
+            def wrap_hours_text_for_pdf(hours_text, max_length=10):
+                """Wrap or truncate hours text for PDF table cells with proper formatting."""
+                if not hours_text:
+                    return "0h 0m"
+                
+                text = str(hours_text)
+                
+                # Convert common hour formats to shorter versions for PDF
+                text = text.replace(" hrs ", "h ").replace(" hr ", "h ")
+                text = text.replace(" mints", "m").replace(" mint", "m").replace(" minutes", "m").replace(" minute", "m")
+                text = text.replace("hrs", "h").replace("hr", "h")
+                text = text.replace("mints", "m").replace("mint", "m")
+                
+                # If still too long, try to break at space
+                if len(text) <= max_length:
+                    return text
+                
+                # Try to break at natural points
+                if ' ' in text and len(text) > max_length:
+                    parts = text.split(' ')
+                    if len(parts) == 2 and len(parts[0]) <= max_length:
+                        return f"{parts[0]}\n{parts[1]}"
+                    elif len(parts) >= 2:
+                        # Try to fit as much as possible on first line
+                        first_line = parts[0]
+                        remaining = ' '.join(parts[1:])
+                        if len(first_line) <= max_length:
+                            return f"{first_line}\n{remaining[:max_length-1]}{'...' if len(remaining) > max_length-1 else ''}"
+                
+                # Fallback: truncate with ellipsis
+                return text[:max_length-3] + "..." if len(text) > max_length else text
+
+            def format_hours_for_pdf(hours_value):
+                """Format hours specifically for PDF display with shorter format."""
+                if not hours_value or hours_value == 0:
+                    return "0h 0m"
+                
+                # Get formatted hours from existing method
+                formatted = self.format_hours_minutes(hours_value)
+                # Apply PDF-specific wrapping
+                return wrap_hours_text_for_pdf(formatted)
+            
             # Generate PDF
             buffer = BytesIO()
             doc = SimpleDocTemplate(
@@ -7826,15 +7973,18 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             elements.append(emp_table)
             elements.append(Spacer(1, 20))
             
-            # Summary Information
+            # Summary Information with formatted hours
+            total_worked_hours_formatted = format_hours_for_pdf(total_worked_hours)
+            total_late_hours_formatted = format_hours_for_pdf(total_late_hours)
+            
             summary_data = [
                 ['Total Days:', str(total_days)],
                 ['Present Days:', str(present_days)],
                 ['Absent Days:', str(absent_days)],
                 ['Late Days:', str(late_days)],
-                ['Total Worked Hours:', f"{total_worked_hours:.2f}"],
+                ['Total Worked Hours:', total_worked_hours_formatted],
                 ['Total Late Minutes:', str(total_late_minutes)],
-                ['Total Late Hours:', f"{total_late_hours:.2f}"]
+                ['Total Late Hours:', total_late_hours_formatted]
             ]
             
             summary_table = Table(summary_data, colWidths=[2*inch, 1.5*inch])
@@ -7844,7 +7994,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
                 ('FONTSIZE', (0, 0), (-1, -1), 10),
                 ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),  # Top align for wrapped text
             ]))
             
             elements.append(summary_table)
@@ -7868,14 +8018,15 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         pytz.timezone(attendance_settings.time_zone)
                     ).strftime('%H:%M') if attendance_record.check_out_time else '--:--'
                     
-                    hours = self.format_hours_minutes(attendance_record.workhours) if attendance_record.workhours else "0 hrs 0 mints",
-                    late_hours = f"{(attendance_record.late_minutes or 0) / 60:.2f}"
+                    # Fixed: removed trailing comma that was causing the tuple issue
+                    hours = format_hours_for_pdf(attendance_record.workhours) if attendance_record.workhours else "0h 0m"
+                    late_hours = format_hours_for_pdf((attendance_record.late_minutes or 0) / 60)
                     status_text = attendance_record.status
                 else:
                     check_in = '--:--'
                     check_out = '--:--'
-                    hours = "0 hrs 0 mints"
-                    late_hours = "0.00"
+                    hours = "0h 0m"
+                    late_hours = "0h 0m"
                     status_text = 'No Record'
                 
                 attendance_data.append([
@@ -7890,8 +8041,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 
                 current_date += timedelta(days=1)
             
-            # Create attendance table with adjusted column widths
-            attendance_table = Table(attendance_data, colWidths=[1.1*inch, 0.9*inch, 0.9*inch, 0.9*inch, 0.7*inch, 0.7*inch, 0.8*inch])
+            # Create attendance table with adjusted column widths for wrapped text
+            attendance_table = Table(attendance_data, colWidths=[1.1*inch, 0.9*inch, 0.9*inch, 0.9*inch, 0.8*inch, 0.8*inch, 0.8*inch])
             
             # Base table style
             table_style = [
@@ -7901,13 +8052,28 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
                 ('FONTSIZE', (0, 0), (-1, -1), 9),
                 ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),  # Top align for wrapped text
             ]
             
             # Apply color coding based on status
             for i, row in enumerate(attendance_data[1:], 1):  # Skip header
-                status_text = row[6]  # Status column (now index 6 due to added Late Hrs column)
-                late_hrs_value = float(row[5])  # Late Hrs column value
+                status_text = row[6]  # Status column
+                late_hrs_text = row[5]  # Late Hrs column
+                
+                # Convert late hours text to float for comparison
+                try:
+                    # Extract numeric value from formatted text (e.g., "1h 30m" -> 1.5)
+                    late_hrs_value = 0
+                    if late_hrs_text and late_hrs_text != "0h 0m":
+                        import re
+                        hours_match = re.search(r'(\d+)h', late_hrs_text)
+                        mins_match = re.search(r'(\d+)m', late_hrs_text)
+                        if hours_match:
+                            late_hrs_value += int(hours_match.group(1))
+                        if mins_match:
+                            late_hrs_value += int(mins_match.group(1)) / 60
+                except:
+                    late_hrs_value = 0
                 
                 if status_text == 'absent':
                     # Red background for absent days - only Check In, Check Out, and Status columns
@@ -7916,7 +8082,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         ('TEXTCOLOR',  (2, i), (2, i), colors.black),
                         ('BACKGROUND', (3, i), (3, i), colors.Color(red=240/255, green=129/255, blue=129/255)),   # Check Out
                         ('TEXTCOLOR',  (3, i), (3, i), colors.black),
-
                         ('BACKGROUND', (6, i), (6, i), colors.Color(red=240/255, green=129/255, blue=129/255)),   # Status
                         ('TEXTCOLOR',  (6, i), (6, i), colors.black),
                     ])
@@ -7925,10 +8090,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     table_style.extend([
                         ('BACKGROUND', (2, i), (2, i), colors.Color(red=245/255, green=241/255, blue=78/255)), # Check In
                         ('TEXTCOLOR',  (2, i), (2, i), colors.black),
-
                         ('BACKGROUND', (3, i), (3, i), colors.Color(red=245/255, green=241/255, blue=78/255)), # Check Out
                         ('TEXTCOLOR',  (3, i), (3, i), colors.black),
-
                         ('BACKGROUND', (6, i), (6, i), colors.Color(red=245/255, green=241/255, blue=78/255)), # Status
                         ('TEXTCOLOR',  (6, i), (6, i), colors.black),
                     ])
@@ -7965,7 +8128,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    
     @action(detail=False, methods=['GET'], url_path='employee-custom-range-excel')
     def employee_custom_range_excel_report(self, request):
         """Generate Excel report for a single employee's custom date range attendance."""

@@ -517,7 +517,8 @@ class PayrollRecordInline(admin.TabularInline):
 @admin.register(PayrollRun)
 class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
-        'run_name', 'company', 'pay_period', 'total_employees','fiscal_start_year','fiscal_end_year',
+        'id','run_name', 'company', 'pay_period', 'total_employees','fiscal_start_year','fiscal_end_year',
+        'id','run_name', 'company', 'pay_period', 'total_employees',
         'total_gross_pay', 'total_net_pay', 'status', 'created_at',
         'total_employees_system_generated','total_gross_pay_system_generated',
         'total_deductions_system_generated','total_net_pay_system_generated'
@@ -765,6 +766,7 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
         'currency', 
         'overtime_calculation_enabled',
         'tax_calculation_enabled',
+        'use_fixed_30_days',
         'created_at',
         'fiscal_start',
         'fiscal_end'
