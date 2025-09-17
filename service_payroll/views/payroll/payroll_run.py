@@ -3960,7 +3960,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         elements.append(info)
         elements.append(Spacer(1, 15))
         elements.append(locations_table)
-        elements.append(Spacer(1, 15))
         
         # Employee Details Section with improved layout
         if data:
