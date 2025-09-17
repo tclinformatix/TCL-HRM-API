@@ -8433,6 +8433,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             'Casual Leave': 'CL',
             'Sick Leave': 'SL',
             'Annual Leave':'AL',
+            'Mess Fooding': 'Mess Food'
         }
         
         # Check if we have a predefined abbreviation
