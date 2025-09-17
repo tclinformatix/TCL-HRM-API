@@ -3952,7 +3952,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 exclude_fields = {
                     'EMP.ID', 'Name', 'Designation', 'J.Date', 'Gross Salary', 'Work Days', 
                     'Absent', 'Holidays', 'Late', 'Leave Types', 'Benefits', 'Gross Pay', 
-                    'Total Income', 'Adv', 'Loan', 'Adjust', 'Total', 'Net Wages', 'Remarks'
+                    'Total Income', 'Adv', 'Loan', 'Adjust', 'Total', 'Net Wages', 'Remarks',
+                    'Absnt Days','Late Days'
                 }
                 for key in record_data.keys():
                     if key not in exclude_fields and isinstance(record_data.get(key), (int, float, Decimal)):
