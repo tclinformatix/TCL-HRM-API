@@ -34,6 +34,8 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             queryset = self.get_queryset(request)
 
+            company_id = request.query_params.get('company_id',None)
+
             fiscal_start_year = request.query_params.get('fiscal_start_year', None)
             fiscal_end_year = request.query_params.get('fiscal_end_year', None)
 
@@ -60,6 +62,10 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
             start_date = datetime.strptime(fiscal_start_year, "%Y-%m-%d").date() if fiscal_start_year else None
             end_date = datetime.strptime(fiscal_end_year, "%Y-%m-%d").date() if fiscal_end_year else None
 
+            if company_id:
+                company = Company.objects.get(pk=company_id)
+                queryset = queryset.filter(company=company)
+                
             if start_date and end_date:
                 # Get all payroll runs that overlap the given range
                 queryset = queryset.filter(
