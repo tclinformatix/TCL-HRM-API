@@ -101,8 +101,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
 
             queryset = self.get_queryset(request)
             payroll_runs = queryset.filter(
-                fiscal_start_year__gte=start_date,
-                fiscal_end_year__lte=end_date
+                Q(fiscal_start_year__lte=end_date) & Q(fiscal_end_year__gte=start_date)
             ).distinct()
 
             # Calculate totals from PayrollRecord
