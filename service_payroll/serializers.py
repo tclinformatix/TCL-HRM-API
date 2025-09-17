@@ -50,6 +50,7 @@ class PayrollSettingsSerializer(serializers.ModelSerializer):
             'late_days_amount',
             'late_days_threshold',
             'late_penalty_percentage',
+            'use_fixed_30_days',
             'created_at',
             'updated_at'
         ]
@@ -142,6 +143,7 @@ class PayrollSettingsListSerializer(serializers.ModelSerializer):
             'late_penalty_percentage',
             'company_tax_percentage',
             'rebate_percentage',
+            'use_fixed_30_days',
             'created_at',
             'updated_at'
         ]

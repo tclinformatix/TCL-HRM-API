@@ -81,6 +81,9 @@ class PayrollSettings(models.Model):
     late_days_amount = models.DecimalField(max_digits=10, decimal_places=2, default=1,validators=[MinValueValidator(1)])
     late_days_threshold = models.IntegerField(default=3, validators=[MinValueValidator(1)])
     late_penalty_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=80.00,validators=[MinValueValidator(0), MaxValueValidator(100)])
+
+    #salary calculation
+    use_fixed_30_days = models.BooleanField(default=True)
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
