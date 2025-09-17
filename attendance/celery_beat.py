@@ -131,7 +131,7 @@ def setup_company_attendance_schedule(attendance_settings,workshift):
                         'task': 'attendance.tasks.process_company_attendance',
                         'crontab': end_of_the_day_attendance_schedule_night_shift,
                         'args': json.dumps([str(company.id)]),
-                        'kwargs': json.dumps({{'date': yesterday}}),
+                        'kwargs': json.dumps({'date': yesterday}),
                         'enabled': True,
                         'description': f'Process attendance for {company.name} on {day_name} (Based on earliest shift: {earliest_shift.name})'
                     }
