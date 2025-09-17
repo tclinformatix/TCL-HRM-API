@@ -4025,10 +4025,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             'Designation': {'min': 35, 'pref': 45},            # Reduced
             'J.Date': {'min': 25, 'pref': 30},                 # Reduced
             'Gross Salary': {'min': 50, 'pref': 65}, 
-            'Work Days': {'min': 18, 'pref': 22},              # Reduced
-            'Absent': {'min': 15, 'pref': 18},                 # Reduced - don't need much space
-            'Holidays': {'min': 18, 'pref': 22},               # Reduced
-            'Late': {'min': 15, 'pref': 18},                   # Reduced - don't need much space
+            'Work Days': {'min': 20, 'pref': 25},              # Reduced
+            'Absent': {'min': 20, 'pref': 25},                 # Reduced - don't need much space
+            'Holidays': {'min': 20, 'pref': 25},               # Reduced
+            'Late': {'min': 20, 'pref': 25},                   # Reduced - don't need much space
             'Benefits': {'min': 45, 'pref': 60},               # Increased more for large totals
             'Gross Pay': {'min': 50, 'pref': 65},              # Increased more for large totals
             'Total Income': {'min': 50, 'pref': 65},  
@@ -4041,7 +4041,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         }
             
             # Add default widths for dynamic columns
-            default_leave_width = {'min': 12, 'pref': 15}
+            default_leave_width = {'min': 10, 'pref': 12}
             default_deduction_width = {'min': 25, 'pref': 35} 
             
             # Calculate column widths
@@ -4293,7 +4293,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
                 ('TEXTCOLOR', (0, -1), (-1, -1), colors.black),
                 ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, -1), (-1, -1), 5),                   # Smaller font for totals to fit
+                ('FONTSIZE', (0, -1), (-1, -1), 7),                   # Smaller font for totals to fit
                 ('ALIGN', (0, -1), (-1, -1), 'CENTER'),
                 
                 # Grid lines
