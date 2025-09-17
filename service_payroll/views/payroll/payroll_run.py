@@ -4143,7 +4143,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 gross_salary_value = f"{record_data.get('Gross Salary', 0):,.0f}"
 
                 working_days = str(record_data.get('Work Days', 0))
-                absent_days = str(record_data.get('Absent Days', 0))
+                absent_days = str(record_data.get('Absnt Days', 0))
                 holidays = str(record_data.get('Holidays', 0))
                 late_days = str(record_data.get('Late Days', 0))
 
