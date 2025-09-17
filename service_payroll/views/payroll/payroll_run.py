@@ -1204,7 +1204,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_pdf = {
                     'EMP.ID':record.employee.employee_id,
                     'Name':record.employee.employee_full_name(),
-                    'Designation':record.employee.employee_designation.title,
+                    'Designation':record.employee.employee_designation.title if record.employee.employee_designation else '',
                     'J.Date': employee_joining_date,
                     'Gross Salary':record.base_salary,
                     'Work Days':record.total_working_days,
