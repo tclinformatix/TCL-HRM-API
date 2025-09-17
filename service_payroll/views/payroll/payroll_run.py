@@ -3926,7 +3926,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         title = Paragraph(f"{totals_data['company'].upper()}", title_style)
         sub_heading = Paragraph(f"Payroll Export Report - {str(totals_data['payroll_name'])}", subtitle_style)
         info = Paragraph(f"Generated on: {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}", subtitle_style)
-        locations = Paragraph(f"Locations: {totals_data['location_list_names']}")
+        locations = Paragraph(f"Locations: {totals_data['location_list_names']}",location_style)
 
         header_table = Table(
             [[logo, title, '']],
