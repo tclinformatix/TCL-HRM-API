@@ -3931,7 +3931,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
         locations_table = Table(
             [[locations_text, '']],         # Left column with text, right column empty
-            colWidths=[doc.width * 0.6, doc.width * 0.4]  # 60% left, 40% right
+            colWidths=[doc.width * 0.4, doc.width * 0.6]  # 60% left, 40% right
         )
 
         locations_table.setStyle(TableStyle([
