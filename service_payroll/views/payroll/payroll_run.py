@@ -3974,7 +3974,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Define column structure with dynamic columns
             general_info_cols = ['S/N', 'EMP.ID', 'Name', 'Designation', 'J.Date']
             gross_salary = ['Gross Salary']  # Independent column
-            attendance_cols = ['Work Days', 'Absent', 'Holidays', 'Late']
+            attendance_cols = ['Work<br/>Days', 'Absent', 'Holidays', 'Late']
             # leave_cols is now dynamic
             benefit_cols = ['Benefits']
             gross_pay_cols = ['Gross Pay']
@@ -4026,9 +4026,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             'J.Date': {'min': 25, 'pref': 30},                 # Reduced
             'Gross Salary': {'min': 50, 'pref': 65}, 
             'Work Days': {'min': 22, 'pref': 25},              # Reduced
-            'Absent': {'min': 22, 'pref': 25},                 # Reduced - don't need much space
+            'Absent': {'min': 35, 'pref': 45},                  # Reduced - don't need much space
             'Holidays': {'min': 22, 'pref': 25},               # Reduced
-            'Late': {'min': 20, 'pref': 25},                   # Reduced - don't need much space
+            'Late': {'min': 35, 'pref': 45},                    # Reduced - don't need much space
             'Benefits': {'min': 45, 'pref': 60},               # Increased more for large totals
             'Gross Pay': {'min': 50, 'pref': 65},              # Increased more for large totals
             'Total Income': {'min': 50, 'pref': 65},  
