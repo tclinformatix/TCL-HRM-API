@@ -4019,30 +4019,30 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Define minimum and preferred widths for different column types
             width_config = {
-                'S/N': {'min': 20, 'pref': 25},
-                'EMP.ID': {'min': 35, 'pref': 45},
-                'Name': {'min': 60, 'pref': 80},
-                'Designation': {'min': 50, 'pref': 70},
-                'J.Date': {'min': 30, 'pref': 40},
-                'Gross Salary': {'min': 35, 'pref': 45},
-                'Work Days': {'min': 30, 'pref': 35},
-                'Absent': {'min': 22, 'pref': 27},
-                'Holidays': {'min': 25, 'pref': 30},
-                'Late': {'min': 22, 'pref': 27},
-                'Benefits': {'min': 30, 'pref': 40},
-                'Gross Pay': {'min': 35, 'pref': 45},
-                'Total Income': {'min': 35, 'pref': 45},
-                'Adv': {'min': 22, 'pref': 28},
-                'Loan': {'min': 22, 'pref': 28},
-                'Adjust': {'min': 22, 'pref': 28},
-                'Total': {'min': 30, 'pref': 35},
-                'Net Wages': {'min': 35, 'pref': 45},
-                'Remarks': {'min': 30, 'pref': 50}
-            }
+            'S/N': {'min': 15, 'pref': 18},                    # Reduced
+            'EMP.ID': {'min': 30, 'pref': 35},                 # Reduced  
+            'Name': {'min': 35, 'pref': 45},                   # Significantly reduced for wrapping
+            'Designation': {'min': 35, 'pref': 45},            # Reduced
+            'J.Date': {'min': 25, 'pref': 30},                 # Reduced
+            'Gross Salary': {'min': 50, 'pref': 65}, 
+            'Work Days': {'min': 18, 'pref': 22},              # Reduced
+            'Absent': {'min': 15, 'pref': 18},                 # Reduced - don't need much space
+            'Holidays': {'min': 18, 'pref': 22},               # Reduced
+            'Late': {'min': 15, 'pref': 18},                   # Reduced - don't need much space
+            'Benefits': {'min': 45, 'pref': 60},               # Increased more for large totals
+            'Gross Pay': {'min': 50, 'pref': 65},              # Increased more for large totals
+            'Total Income': {'min': 50, 'pref': 65},  
+            'Adv': {'min': 25, 'pref': 30},                    # Slightly increased
+            'Loan': {'min': 25, 'pref': 30},                   # Slightly increased
+            'Adjust': {'min': 25, 'pref': 30},                 # Slightly increased
+            'Total': {'min': 40, 'pref': 50},                  # Increased for numbers
+            'Net Wages': {'min': 45, 'pref': 55},              # Increased for numbers
+            'Remarks': {'min': 25, 'pref': 35}                 # Reduced
+        }
             
             # Add default widths for dynamic columns
-            default_leave_width = {'min': 18, 'pref': 22}
-            default_deduction_width = {'min': 22, 'pref': 28}
+            default_leave_width = {'min': 12, 'pref': 15}
+            default_deduction_width = {'min': 25, 'pref': 35} 
             
             # Calculate column widths
             col_widths = []
@@ -4293,7 +4293,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
                 ('TEXTCOLOR', (0, -1), (-1, -1), colors.black),
                 ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, -1), (-1, -1), 7),
+                ('FONTSIZE', (0, -1), (-1, -1), 5),                   # Smaller font for totals to fit
                 ('ALIGN', (0, -1), (-1, -1), 'CENTER'),
                 
                 # Grid lines
