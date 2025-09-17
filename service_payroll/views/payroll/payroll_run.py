@@ -3925,8 +3925,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         # Title and metadata
         title = Paragraph(f"{totals_data['company'].upper()}", title_style)
         sub_heading = Paragraph(f"Payroll Export Report - {str(totals_data['payroll_name'])}", subtitle_style)
-        info = Paragraph(f"Generated on: {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}", subtitle_style)
-        locations = Paragraph(f"Locations: {totals_data['location_list_names']}",location_style)
 
         header_table = Table(
             [[logo, title, '']],
@@ -3942,11 +3940,30 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
         ]))
 
+        # Create two-column info table
+        info_locations_table = Table([
+            [f"Generated: {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}", 
+             f"Locations: {totals_data['location_list_names']}"]
+        ], colWidths=[doc.width/2 - 5, doc.width/2 - 5])
+
+        info_locations_table.setStyle(TableStyle([
+            ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+            ('FONTSIZE', (0, 0), (-1, -1), 9),
+            ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+            ('ALIGN', (1, 0), (1, 0), 'RIGHT'),
+            ('TEXTCOLOR', (0, 0), (-1, -1), colors.Color(0.4, 0.4, 0.4)),
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ('TOPPADDING', (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+        ]))
+
         elements.append(header_table)
-        elements.append(Spacer(1, 5))
-        elements.append(locations)
+        elements.append(Spacer(1, 8))
         elements.append(sub_heading)
-        elements.append(info)
+        elements.append(Spacer(1, 5))
+        elements.append(info_locations_table)
         elements.append(Spacer(1, 15))
         
         # Employee Details Section with improved layout
