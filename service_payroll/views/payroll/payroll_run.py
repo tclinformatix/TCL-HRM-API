@@ -4025,9 +4025,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             'Designation': {'min': 35, 'pref': 45},            # Reduced
             'J.Date': {'min': 25, 'pref': 30},                 # Reduced
             'Gross Salary': {'min': 50, 'pref': 65}, 
-            'Work Days': {'min': 20, 'pref': 25},              # Reduced
-            'Absent': {'min': 20, 'pref': 25},                 # Reduced - don't need much space
-            'Holidays': {'min': 20, 'pref': 25},               # Reduced
+            'Work Days': {'min': 22, 'pref': 25},              # Reduced
+            'Absent': {'min': 22, 'pref': 25},                 # Reduced - don't need much space
+            'Holidays': {'min': 22, 'pref': 25},               # Reduced
             'Late': {'min': 20, 'pref': 25},                   # Reduced - don't need much space
             'Benefits': {'min': 45, 'pref': 60},               # Increased more for large totals
             'Gross Pay': {'min': 50, 'pref': 65},              # Increased more for large totals
@@ -4042,7 +4042,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Add default widths for dynamic columns
             default_leave_width = {'min': 10, 'pref': 12}
-            default_deduction_width = {'min': 25, 'pref': 35} 
+            default_deduction_width = {'min': 30, 'pref': 35} 
             
             # Calculate column widths
             col_widths = []
