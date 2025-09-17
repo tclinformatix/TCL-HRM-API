@@ -637,51 +637,33 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                 if tax_details_obj and tax_details_obj.tax_details:
                     detailed_tax_info = tax_details_obj.tax_details
 
-                # Prepare row data
+                # Prepare simplified row data - focus only on tax information
                 row_data = OrderedDict({
                     'Employee ID': record.employee.employee_id,
                     'Employee Name': record.employee.employee_full_name(),
-                    'Company': record.employee.employee_company.name if record.employee.employee_company else '',
                     'Location': location_name,
-                    'Department': record.employee.employee_department.name if record.employee.employee_department else '',
-                    'Designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
-                    'Pay Period': record.payroll_run.pay_period.period_name if record.payroll_run.pay_period else '',
-                    'Payroll Run': record.payroll_run.run_name,
-                    'Gross Salary': float(record.gross_salary or 0),
-                    'Total Tax Deducted': float(employee_tax_total),
                     'Net Salary': float(record.net_salary or 0),
+                    'Total Tax Deducted': float(employee_tax_total),
                 })
                 
                 # Add individual tax types as columns
                 row_data.update(tax_breakdown)
                 
-                # Add detailed tax information
-                if detailed_tax_info:
-                    row_data['Detailed Tax Info'] = str(detailed_tax_info)[:200]  # Truncate for display
-                
-                row_data.update({
-                    'Created At': record.created_at.strftime('%Y-%m-%d %H:%M:%S') if record.created_at else '',
-                })
+                # Add tax percentage
+                tax_percentage = (float(employee_tax_total) / float(record.net_salary)) * 100 if record.net_salary and record.net_salary > 0 else 0
+                row_data['Tax Percentage'] = round(tax_percentage, 2)
                 
                 export_data.append(row_data)
 
-            # Prepare summary data
+            # Prepare simplified summary data
             summary_data = {
                 'company': company.name,
                 'total_employees_with_tax': len(export_data),
                 'total_net_salary': total_net_salary,
                 'total_tax_deducted': total_tax_deducted,
+                'average_tax_rate': (float(total_tax_deducted) / float(total_net_salary)) * 100 if total_net_salary > 0 else 0,
                 'total_tax_by_type': {k: float(v) for k, v in total_tax_by_type.items()},
-                'location_wise_tax': {
-                    k: {
-                        'total_tax': float(v['total_tax']),
-                        'total_net': float(v['total_net']),
-                        'employee_count': v['employee_count'],
-                        'tax_types': {tk: float(tv) for tk, tv in v['tax_types'].items()}
-                    } for k, v in location_wise_tax.items()
-                },
-                'fiscal_year': f"{fiscal_start_year} to {fiscal_end_year}" if fiscal_start_year and fiscal_end_year else 'All Periods',
-                'payroll_run_name': payroll_run.run_name if payroll_run_id else 'Multiple Runs'
+                'period': f"{fiscal_start_year} to {fiscal_end_year}" if fiscal_start_year and fiscal_end_year else 'All Periods'
             }
 
             # Generate filename
@@ -731,7 +713,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
 
     @staticmethod
     def _export_tax_excel(data, filename_base, summary_data):
-        """Export tax data to Excel format"""
+        """Export simplified tax data to Excel format"""
         df = pd.DataFrame(data)
         
         response = HttpResponse(
@@ -764,58 +746,42 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
             worksheet[f'A{start_row}'].font = Font(bold=True, size=14)
             start_row += 2
             
-            # Basic summary
+            # Basic summary - simplified
             summary_items = [
                 ('Company:', summary_data['company']),
-                ('Period:', summary_data['fiscal_year']),
+                ('Period:', summary_data['period']),
                 ('Total Employees with Tax:', summary_data['total_employees_with_tax']),
                 ('Total Net Salary:', f"{summary_data['total_net_salary']:,.2f}"),
                 ('Total Tax Deducted:', f"{summary_data['total_tax_deducted']:,.2f}"),
+                ('Average Tax Rate:', f"{summary_data['average_tax_rate']:.2f}%"),
             ]
             
             for label, value in summary_items:
                 worksheet[f'A{start_row}'] = label
                 worksheet[f'B{start_row}'] = value
                 worksheet[f'A{start_row}'].font = Font(bold=True)
-                if isinstance(value, str) and ',' in value:
-                    worksheet[f'B{start_row}'].number_format = '#,##0.00'
+                if isinstance(value, str) and (',' in value or '%' in value):
+                    if '%' in value:
+                        worksheet[f'B{start_row}'].number_format = '0.00%'
+                        worksheet[f'B{start_row}'].value = float(value.replace('%', '')) / 100
+                    else:
+                        worksheet[f'B{start_row}'].number_format = '#,##0.00'
                 start_row += 1
             
             start_row += 2
             
-            # Tax type breakdown
+            # Tax type breakdown - simplified
             worksheet[f'A{start_row}'] = 'TAX TYPE BREAKDOWN'
             worksheet[f'A{start_row}'].font = Font(bold=True, size=12)
             start_row += 1
             
             for tax_type, amount in summary_data['total_tax_by_type'].items():
-                worksheet[f'A{start_row}'] = f'{tax_type}:'
+                percentage_of_total = (amount / summary_data['total_tax_deducted']) * 100 if summary_data['total_tax_deducted'] > 0 else 0
+                worksheet[f'A{start_row}'] = f'{tax_type}'
                 worksheet[f'B{start_row}'] = amount
+                worksheet[f'C{start_row}'] = f"{percentage_of_total:.1f}%"
                 worksheet[f'A{start_row}'].font = Font(bold=True)
                 worksheet[f'B{start_row}'].number_format = '#,##0.00'
-                start_row += 1
-            
-            start_row += 2
-            
-            # Location-wise breakdown
-            worksheet[f'A{start_row}'] = 'LOCATION-WISE TAX BREAKDOWN'
-            worksheet[f'A{start_row}'].font = Font(bold=True, size=12)
-            start_row += 1
-            
-            for location, location_data in summary_data['location_wise_tax'].items():
-                worksheet[f'A{start_row}'] = location
-                worksheet[f'B{start_row}'] = f"Employees: {location_data['employee_count']}"
-                worksheet[f'C{start_row}'] = f"Tax: {location_data['total_tax']:,.2f}"
-                worksheet[f'A{start_row}'].font = Font(bold=True)
-                start_row += 1
-                
-                # Individual tax types for this location
-                for tax_type, amount in location_data['tax_types'].items():
-                    worksheet[f'B{start_row}'] = f'  {tax_type}'
-                    worksheet[f'C{start_row}'] = amount
-                    worksheet[f'C{start_row}'].number_format = '#,##0.00'
-                    start_row += 1
-                
                 start_row += 1
             
             # Auto-adjust column widths
@@ -828,19 +794,17 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                             max_length = len(str(cell.value))
                     except:
                         pass
-                adjusted_width = min(max_length + 2, 50)
+                adjusted_width = min(max_length + 2, 30)
                 worksheet.column_dimensions[column_letter].width = adjusted_width
         
         return response
 
     @staticmethod
     def _export_tax_pdf(data, filename_base, summary_data):
-        """Export tax data to PDF format"""
+        """Export simplified tax data to PDF format"""
         import io
         
         buffer = io.BytesIO()
-        
-        # Use landscape A4 for more space
         page_size = landscape(A4)
         
         doc = SimpleDocTemplate(
@@ -877,31 +841,34 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
         )
         
         # Title
-        title = Paragraph(f"Tax Report - {summary_data['company']}", title_style)
+        title = Paragraph(f"Tax Deduction Report - {summary_data['company']}", title_style)
         elements.append(title)
         
-        # Summary info
+        # Summary info - simplified
         summary_text = f"""
-        <b>Period:</b> {summary_data['fiscal_year']}<br/>
+        <b>Period:</b> {summary_data['period']}<br/>
         <b>Generated:</b> {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}<br/>
         <b>Total Employees with Tax:</b> {summary_data['total_employees_with_tax']}<br/>
-        <b>Total Tax Deducted:</b> {summary_data['total_tax_deducted']:,.2f}
+        <b>Total Net Salary:</b> {summary_data['total_net_salary']:,.2f}<br/>
+        <b>Total Tax Deducted:</b> {summary_data['total_tax_deducted']:,.2f}<br/>
+        <b>Average Tax Rate:</b> {summary_data['average_tax_rate']:.2f}%
         """
         
         summary_para = Paragraph(summary_text, styles['Normal'])
         elements.append(summary_para)
         elements.append(Spacer(1, 20))
         
-        # Tax Type Summary
+        # Tax Type Summary - simplified
         section_title = Paragraph("Tax Type Breakdown", section_header_style)
         elements.append(section_title)
         
-        tax_summary_data = [['Tax Type', 'Total Amount']]
+        tax_summary_data = [['Tax Type', 'Amount', '% of Total Tax']]
         for tax_type, amount in summary_data['total_tax_by_type'].items():
-            tax_summary_data.append([tax_type, f"{amount:,.2f}"])
+            percentage = (amount / summary_data['total_tax_deducted']) * 100 if summary_data['total_tax_deducted'] > 0 else 0
+            tax_summary_data.append([tax_type, f"{amount:,.2f}", f"{percentage:.1f}%"])
         
         available_width = page_size[0] - 40
-        tax_table = Table(tax_summary_data, colWidths=[available_width * 0.6, available_width * 0.4])
+        tax_table = Table(tax_summary_data, colWidths=[available_width * 0.5, available_width * 0.3, available_width * 0.2])
         tax_table.setStyle(TableStyle([
             ('BACKGROUND', (0, 0), (-1, 0), colors.blue),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
@@ -911,65 +878,27 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
             ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
             ('FONTSIZE', (0, 1), (-1, -1), 10),
             ('ALIGN', (0, 1), (0, -1), 'LEFT'),
-            ('ALIGN', (1, 1), (1, -1), 'RIGHT'),
+            ('ALIGN', (1, 1), (-1, -1), 'RIGHT'),
             ('GRID', (0, 0), (-1, -1), 1, colors.black),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
         ]))
         elements.append(tax_table)
         elements.append(Spacer(1, 20))
         
-        # Location-wise Summary
-        if len(summary_data['location_wise_tax']) > 1:
-            section_title = Paragraph("Location-wise Tax Summary", section_header_style)
-            elements.append(section_title)
-            
-            location_data = [['Location', 'Employees', 'Total Tax', 'Average Tax']]
-            for location, loc_data in summary_data['location_wise_tax'].items():
-                avg_tax = loc_data['total_tax'] / loc_data['employee_count'] if loc_data['employee_count'] > 0 else 0
-                location_data.append([
-                    location,
-                    str(loc_data['employee_count']),
-                    f"{loc_data['total_tax']:,.2f}",
-                    f"{avg_tax:,.2f}"
-                ])
-            
-            location_table = Table(location_data, colWidths=[
-                available_width * 0.4, 
-                available_width * 0.2,
-                available_width * 0.2,
-                available_width * 0.2
-            ])
-            location_table.setStyle(TableStyle([
-                ('BACKGROUND', (0, 0), (-1, 0), colors.blue),
-                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, 0), 12),
-                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
-                ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-                ('FONTSIZE', (0, 1), (-1, -1), 10),
-                ('ALIGN', (0, 1), (0, -1), 'LEFT'),
-                ('ALIGN', (1, 1), (-1, -1), 'RIGHT'),
-                ('GRID', (0, 0), (-1, -1), 1, colors.black),
-                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ]))
-            elements.append(location_table)
-            elements.append(PageBreak())
-        
-        # Employee Details (limited to first 50 records for PDF)
+        # Employee Tax Details - simplified
         section_title = Paragraph("Employee Tax Details", section_header_style)
         elements.append(section_title)
         
         if data:
-            df = pd.DataFrame(data[:50])  # Limit to first 50 records
+            df = pd.DataFrame(data[:100])  # Show more records since it's simplified
             
-            # Select key columns for PDF
-            key_columns = ['Employee ID', 'Employee Name', 'Location', 'Gross Salary', 'Total Tax Deducted', 'Net Salary']
+            # Select key columns for PDF - simplified
+            key_columns = ['Employee ID', 'Employee Name', 'Net Salary', 'Total Tax Deducted', 'Tax Percentage']
             available_columns = [col for col in key_columns if col in df.columns]
             
             # Calculate column widths
             num_cols = len(available_columns)
-            col_width = available_width / num_cols
-            col_widths = [col_width] * num_cols
+            col_widths = [available_width * 0.15, available_width * 0.35, available_width * 0.2, available_width * 0.2, available_width * 0.1]
             
             # Prepare table data
             table_data = [available_columns]
@@ -980,12 +909,14 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                     value = row[col]
                     if pd.isna(value):
                         row_data.append('')
-                    elif col in ['Gross Salary', 'Total Tax Deducted', 'Net Salary']:
+                    elif col in ['Net Salary', 'Total Tax Deducted']:
                         row_data.append(f"{value:,.0f}")
+                    elif col == 'Tax Percentage':
+                        row_data.append(f"{value:.1f}%")
                     else:
                         text = str(value)
-                        if len(text) > 15:
-                            text = text[:12] + "..."
+                        if len(text) > 20:
+                            text = text[:17] + "..."
                         row_data.append(text)
                 table_data.append(row_data)
             
@@ -999,8 +930,8 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                 ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
                 ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
                 ('FONTSIZE', (0, 1), (-1, -1), 8),
-                ('ALIGN', (0, 1), (2, -1), 'LEFT'),
-                ('ALIGN', (3, 1), (-1, -1), 'RIGHT'),
+                ('ALIGN', (0, 1), (1, -1), 'LEFT'),
+                ('ALIGN', (2, 1), (-1, -1), 'RIGHT'),
                 ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                 ('TOPPADDING', (0, 0), (-1, -1), 4),
@@ -1008,7 +939,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
             ]))
             
             # Add alternating row colors
-            for i in range(1, min(len(table_data), 51)):
+            for i in range(1, min(len(table_data), 101)):
                 if i % 2 == 0:
                     employee_table.setStyle(TableStyle([
                         ('BACKGROUND', (0, i), (-1, i), colors.Color(0.95, 0.95, 0.95))
@@ -1016,8 +947,8 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
             
             elements.append(employee_table)
             
-            if len(data) > 50:
-                note = Paragraph(f"<i>Note: Only first 50 records shown in PDF. Total records: {len(data)}. Use Excel export for complete data.</i>", styles['Normal'])
+            if len(data) > 100:
+                note = Paragraph(f"<i>Note: First 100 records shown. Total records: {len(data)}. Use Excel export for complete data.</i>", styles['Normal'])
                 elements.append(Spacer(1, 10))
                 elements.append(note)
         
@@ -1029,4 +960,3 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
         response['Content-Disposition'] = f'attachment; filename="{filename_base}.pdf"'
         
         return response
-    
