@@ -990,11 +990,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     # Convert to integers and filter
                     location_ids = [int(lid) for lid in location_ids if lid.strip()]
                     locations = CompanyLocation.objects.filter(id__in=location_ids)
+                    location_names = [location.name for location in locations]
+                    location_list_names = ", ".join(location_names)
                     
                     # Check if user has access to these locations
                     accessible_location_ids = [loc.id for loc in user_locations]
                     for location in locations:
-                        location_list_names += f"{location.name} "
                         if location.id not in accessible_location_ids:
                             return Response(
                                 {"error": f"You don't have access to location: {location.name}"},
