@@ -2819,9 +2819,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             return obj.gross_salary - total_attendance_deduction
         
     def get_total(self,obj):
-        total = PayrollRunViewSet.generate_total(obj.advance_deduction) + PayrollRunViewSet.generate_total(obj.loan_deductions) 
-        + PayrollRunViewSet.generate_total(obj.tax_deductions) + PayrollRunViewSet.generate_total(obj.regular_deductions) + PayrollRunViewSet.generate_total(obj.outstanding_deductions)
-        return total
+        return PayrollRunViewSet.generate_total(obj.advance_deduction) + PayrollRunViewSet.generate_total(obj.loan_deductions) + PayrollRunViewSet.generate_total(obj.tax_deductions) + PayrollRunViewSet.generate_total(obj.regular_deductions) + PayrollRunViewSet.generate_total(obj.outstanding_deductions)
     
     def get_leave(self,obj):
         leave = {}
