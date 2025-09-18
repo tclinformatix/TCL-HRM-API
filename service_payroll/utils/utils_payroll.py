@@ -90,27 +90,12 @@ class PayrollUtils:
 
                 monthly_salary = ground_truth_salary
 
-                print("NOTES")
-                print(f"fiscal year: {fiscal_start_year}-{fiscal_end_year}")
-                print(f"fiscal months: {months_in_fiscal_year}")
-                print()
-                print("monthly_salary")
-                print(monthly_salary)
-                print()
-                print(f"annual_salary for the year {payroll_run.pay_period.start_date.year}")
-                print(annual_salary)
-                print()
-
                 # Calculate allowances, overtime, bonuses (these don't change)
                 allowance_data = PayrollUtils._calculate_allowances(
                     employee=employee, annual_salary=annual_salary, monthly_salary=monthly_salary,
                     company=payroll_run.company, pay_period=payroll_run.pay_period, allowance_taxable=allowance_taxable,
                     fiscal_year_start=fiscal_start_year, fiscal_year_end=fiscal_end_year, 
                     months_in_fiscal_year=months_in_fiscal_year, annual=False)
-
-                print("allowance_data for the month")
-                print(allowance_data)
-                print()
 
                 overtime_data = PayrollUtils._calculate_overtime(employee, payroll_run.pay_period, fiscal_start_year, fiscal_end_year,
                                                                 annual=False, overtime_taxable=overtime_taxable) if include_overtime else {
@@ -119,26 +104,16 @@ class PayrollUtils:
                     'line_items': []
                 }
 
-                print("overtime_data")
-                print(overtime_data)
-                print()
-
                 bonus_data = PayrollUtils._calculate_bonuses(employee, payroll_run.pay_period, fiscal_start_year, fiscal_end_year,
                                                             annual=False, bonus_taxable=bonus_taxable) if include_bonuses else {
                     'total_bonuses': Decimal('0.00'),
                     'line_items': []
                 }
 
-                print("bonus_data")
-                print(bonus_data)
-                print()
 
                 # Calculate gross salary
                 monthly_gross_salary = (monthly_salary + allowance_data['total_allowances'] + bonus_data['total_bonuses'] + overtime_data['total_overtime'])
                 
-                print("monthly_gross_salary")
-                print(monthly_gross_salary)
-                print()
 
                 # ============================================================================
                 # STEP 1: CALCULATE ALL ORIGINAL DEDUCTION AMOUNTS (BEFORE NET SALARY LIMITS)
@@ -168,14 +143,6 @@ class PayrollUtils:
                     'advance_deductions': Decimal('0.00'),
                     'line_items': []
                 }
-
-                print("deduction_data")
-                print(deduction_data)
-                print("loan_data")
-                print(loan_data)
-                print("advance_data")
-                print(advance_data)
-                print()
 
                 # CAPTURE ORIGINAL DEDUCTION AMOUNTS BEFORE ANY MODIFICATIONS
                 
@@ -213,29 +180,16 @@ class PayrollUtils:
                                 original_attendance_dict['Attendance Deduction'] = float(0)
                             original_attendance_dict['Attendance Deduction'] += float(item['amount'])
 
-                print("ORIGINAL DEDUCTION AMOUNTS CALCULATED:")
-                print(f"Original Regular Deductions: {original_regular_deduction_dict}")
-                print(f"Original Loan Deductions: {original_loan_dict}")
-                print(f"Original Advance Deductions: {original_advance_dict}")
-                print(f"Original Attendance Deductions: {original_attendance_dict}")
-                print()
-
                 # ============================================================================
                 # STEP 2: CALCULATE TAX AND PROCEED 
                 # ============================================================================
 
                 if payroll_settings.tax_calculation_enabled:
-                    print("annual salary before tax calculation")
-                    print(annual_salary)
-                    print()
                     tax_data = PayrollUtils._calculate_tax(
                         annual_salary=annual_salary, company=payroll_run.company, employee=employee,
                         monthly_salary=monthly_salary, payroll_run=payroll_run, taxable=True, 
                         fiscal_start_year=fiscal_start_year, fiscal_end_year=fiscal_end_year, 
                         months_in_fiscal_year=months_in_fiscal_year, annual=True)
-                    print("tax_data")
-                    print(tax_data)
-                    print()
 
                     temp_line_items = tax_data['line_items']
                     for item in temp_line_items:
@@ -248,8 +202,7 @@ class PayrollUtils:
                     )
                 else:
                     tax_data = {'monthly_tax': Decimal('0.00'), 'monthly_remaining_tax': Decimal('0.00'), 'line_items': []}
-                    print("Tax calculation is disabled from payroll settings, so no tax data")
-                    print()
+
 
                 # Initialize variables
                 monthly_gross_salary = Decimal('0.00')
@@ -416,29 +369,26 @@ class PayrollUtils:
                 items_to_remove = []
                 for item in attendance_line_items:
                     if not carry_forward and net_salary > Decimal('0.00'):
-                        if item['description'] == 'Attendance Deduction':
-                            if net_salary - item['amount'] < Decimal('0.00'):
-                                actual_amount = item['amount']
-                                item['amount'] = net_salary
-                                amount_paid = net_salary
-                                item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
-                                item['formula'] = None
-                                carry_forward = True
-                                total_deductions += amount_paid
-                                net_salary -= amount_paid
-                                
-                                outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
-                                total_outstanding += Decimal(actual_amount - amount_paid)
-                            else:
-                                net_salary = net_salary - item['amount']
-                                total_deductions = total_deductions + item['amount']
+                        if net_salary - item['amount'] < Decimal('0.00'):
+                            actual_amount = item['amount']
+                            item['amount'] = net_salary
+                            amount_paid = net_salary
+                            item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
+                            item['formula'] = None
+                            carry_forward = True
+                            total_deductions += amount_paid
+                            net_salary -= amount_paid
+                            
+                            outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
+                            total_outstanding += Decimal(actual_amount - amount_paid)
                         else:
-                            continue
+                            net_salary = net_salary - item['amount']
+                            total_deductions = total_deductions + item['amount']
+
                     else:
-                        if item['description'] == 'Attendance Deduction':
-                            outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
-                            total_outstanding += item['amount']
-                            items_to_remove.append(item)
+                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
+                        total_outstanding += item['amount']
+                        items_to_remove.append(item)
 
                 attendance_line_items = [i for i in attendance_line_items if i not in items_to_remove]
 
@@ -470,13 +420,10 @@ class PayrollUtils:
 
                 attendance_dict = {}
                 for item in attendance_line_items:
-                    if item['description'] == 'Attendance Deduction':
-                        if 'Attendance Deduction' not in attendance_dict:
-                            attendance_dict['Attendance Deduction'] = float(0)
-                        attendance_dict['Attendance Deduction'] += float(item['amount'])
-                        attendance_deduction += item['amount']
-                    else:
-                        continue
+                    if item['description'] not in attendance_dict:
+                        attendance_dict[item['description']] = float(0)
+                    attendance_dict[item['description']] += float(item['amount'])
+                    attendance_deduction += item['amount']
                 
                 net_salary_copy = net_salary
                 total_deductions_copy = total_deductions
