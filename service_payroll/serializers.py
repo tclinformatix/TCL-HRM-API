@@ -3,6 +3,7 @@ from business_company.serializers import CompanySerializer
 from .models import *
 from business_company.models import Company
 from datetime import date
+from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
 
 class EmployeeBasicInfoSerializer(serializers.ModelSerializer):
     """Basic employee information for dropdowns and references"""
@@ -2772,13 +2773,15 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
     line_items = serializers.SerializerMethodField()
     outstanding_items = serializers.SerializerMethodField()
     overtime_hours = serializers.SerializerMethodField()
+    leave = serializers.SerializerMethodField()
+    benefits = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRecord
         fields = [
             'id', 'payroll_run', 'employee', 'employee_name', 'employee_id_display',
             'employee_working_location', 'total_days_in_the_month',
-            'base_salary', 'total_allowances',
+            'base_salary', 'total_allowances','leave','benefits',
             'gross_salary', 'total_deductions', 'tax_deductions', 'loan_deductions',
             'advance_deductions', 'net_salary', 'total_working_days',
             'remaining_amount_after_company_tax_policy','allowances','overtime','bonuses',
@@ -2790,6 +2793,22 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         read_only_fields = [
             'id', 'created_at', 'updated_at'
         ]
+    
+    def get_leave(self,obj):
+        leave = {}
+        if obj:
+            all_leave_categories = CompanyLeavePolicy.objects.all()
+            for _ in all_leave_categories:
+                if _.leave_type not in leave:
+                    leave[_.leave_type] = 0
+            employee_leaves = LeaveRequest.objects.filter(employee=obj.employee,leave_start_date__gte=obj.payroll_run.pay_period.start_date,leave_end_date__lte=obj.payroll_run.pay_period.end_date,
+                                                        status='Approved')
+            for _ in employee_leaves:
+                leave[_.leave_policy.leave_type] += _.leave_days
+        return leave
+    
+    def get_benefits(self,obj):
+        return obj.total_allowances
         
     def get_line_items(self, obj):
         items = obj.line_items.all().order_by('created_at')  # ascending

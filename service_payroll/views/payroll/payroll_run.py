@@ -1236,7 +1236,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_pdf.update(deduction_categories)
                 row_data_pdf['Adjust'] = PayrollRunViewSet.generate_total(record.outstanding_deductions) if PayrollRunViewSet.generate_total(record.outstanding_deductions) >0 else 0
                 row_data_pdf['Total'] =  row_data_pdf['Adv'] + row_data_pdf['Loan'] + deduction_total + row_data_pdf['Adjust']
-                row_data_pdf['Net Wages'] = max(0,((record.gross_salary - (PayrollRunViewSet.generate_total(record.attendance_deductions) if PayrollRunViewSet.generate_total(record.attendance_deductions) > 0 else 0)) - record.total_deductions))
+                row_data_pdf['Net Wages'] = max(0,((record.gross_salary) - record.total_deductions))
                 row_data_pdf['Remarks'] = record.remarks if record.remarks else ''
 
                 pdf_export_data.append(row_data_pdf)
