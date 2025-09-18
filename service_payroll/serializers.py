@@ -2811,7 +2811,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
 
     def get_total_income(self,obj):
         if obj:
-            total_attendance_deduction = Decimal('0,00')
+            total_attendance_deduction = Decimal('0.00')
             attendance_deductions = obj.attendance_deductions
             for _,v in attendance_deductions.items():
                 total_attendance_deduction += Decimal(v)
