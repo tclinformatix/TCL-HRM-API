@@ -1151,6 +1151,92 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     account_number = "-"
                     payment_method_type = 'CASH'
 
+                transformed_row_data = OrderedDict()
+                transformed_row_data.update({
+                    'S/N': '', 
+                    'EMP.ID': record.employee.employee_id,
+                    'Name': record.employee.employee_full_name(),
+                    'Designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
+                    'J.Date': employee_joining_date.strftime('%Y-%m-%d') if employee_joining_date else '',
+                    'Gross Salary': float(record.base_salary or 0),  # Use base_salary as Gross Salary
+                    'Work Days': total_working_days,
+                    'Absent Days': days_absent,  # Match PDF naming
+                    'Holidays': record.weekly_holidays + record.special_holidays,
+                    'Late Days': days_late,  # Match PDF naming
+                    'Leave Types': leave_categories,  # This will be flattened in Excel processing
+                    'Benefits': float(record.total_allowances or 0),
+                    'Gross Pay': float(record.gross_salary or 0),
+                    
+                    # Add bank columns as requested
+                    'Payment Method': payment_method_type,
+                    'Bank Name': bank_name,
+                    'Account Number': account_number,
+                    
+                    # Keep original columns for backward compatibility and calculations
+                    'Company': record.employee.employee_company.name if record.employee.employee_company else '',
+                    'Location': record.employee.employee_working_location.name if record.employee.employee_working_location else '',
+                    'Department': record.employee.employee_department.name if record.employee.employee_department else '',
+                    'Pay Period': record.payroll_run.pay_period.period_name if record.payroll_run.pay_period else '',
+                    'Payroll Run': record.payroll_run.run_name,
+                    'Total Allowances': float(record.total_allowances or 0),
+                    'Total Deductions': float(record.total_deductions or 0),
+                    'Net Salary': max(0, float(record.net_salary or 0)),
+                    'Is Paid': 'Yes' if record.is_paid else 'No',
+                    'Payment Date': record.payment_date.strftime('%Y-%m-%d') if record.payment_date else '',
+                    'Created At': record.created_at.strftime('%Y-%m-%d %H:%M:%S') if record.created_at else '',
+                })
+
+                if system_generated:
+                    absent_deduction = record.line_items_system_generated.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first()
+                    late_deduction = record.line_items_system_generated.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first()
+                else:
+                    absent_deduction = record.line_items.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first()
+                    late_deduction = record.line_items.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first()
+                
+                transformed_row_data.update({
+                    'Absent': float(absent_deduction.amount) if absent_deduction else 0,
+                    'Late': float(late_deduction.amount) if late_deduction else 0,
+                    'Total Income': max(0, float(record.gross_salary or 0) - (PayrollRunViewSet.generate_total(record.attendance_deductions) if PayrollRunViewSet.generate_total(record.attendance_deductions) > 0 else 0)),
+                    'Adv': PayrollRunViewSet.generate_total(record.advance_deductions) if PayrollRunViewSet.generate_total(record.advance_deductions) > 0 else 0,
+                    'Loan': PayrollRunViewSet.generate_total(record.loan_deductions) if PayrollRunViewSet.generate_total(record.loan_deductions) > 0 else 0,
+                    'AIT': PayrollRunViewSet.generate_total(record.tax_deductions) if PayrollRunViewSet.generate_total(record.tax_deductions) > 0 else 0,
+                    'Adjust': PayrollRunViewSet.generate_total(record.outstanding_deductions) if PayrollRunViewSet.generate_total(record.outstanding_deductions) > 0 else 0,
+                })
+
+                transformed_row_data.update(deduction_categories)
+    
+                # Calculate total deductions (like PDF)
+                total_deductions_calculated = (transformed_row_data['Adv'] + transformed_row_data['Loan'] + 
+                                            deduction_total + transformed_row_data['Adjust'] + transformed_row_data['AIT'])
+                
+                transformed_row_data.update({
+                    'Total': total_deductions_calculated,
+                    'Net Wages': max(0, float(record.gross_salary or 0) - float(record.total_deductions or 0)),
+                    'Remarks': record.remarks if record.remarks else '',
+                })
+                transformed_row_data.update(record.allowances)
+                if export_settings['include_overtime']:
+                    transformed_row_data.update(record.overtime)
+                    transformed_row_data.update({'Overtime Hours': float(record.overtime_hours or 0)})
+                    transformed_row_data.update({'Overtime Amount Dictionary': record.overtime or {}})
+                if export_settings['include_bonuses']:
+                    transformed_row_data.update(record.bonuses)
+                if export_settings['tax_calculation_enabled']:
+                    transformed_row_data.update({'Tax Deduction Dictionary': record.tax_deductions or {}})
+                
+                # Add remaining fields for compatibility
+                transformed_row_data.update(record.remaining_amount_after_company_tax_policy)
+                transformed_row_data.update({
+                    'Total Days in Month': total_days_in_month,
+                    'Weekly Holidays': record.weekly_holidays,
+                    'Special Holidays': record.special_holidays,
+                    'Days Worked': days_worked,
+                    'Days Present': days_present,
+                    'Days Half Day': days_half_day,
+                    'Days on Leave': days_on_leave,
+                })
+
+
                 row_data = OrderedDict()
                 row_data_pdf = {}
                 row_data.update({
@@ -1215,7 +1301,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'J.Date': employee_joining_date,
                     'Gross Salary':record.base_salary,
                     'Work Days':record.total_working_days,
-                    'Absnt Days':record.days_absent,
+                    'Absent Days':record.days_absent,
                     'Holidays': record.weekly_holidays + record.special_holidays,
                     'Late Days':record.days_late,
                     'Leave Types':leave_categories,
@@ -1240,7 +1326,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_pdf['Remarks'] = record.remarks if record.remarks else ''
 
                 pdf_export_data.append(row_data_pdf)
-                export_data.append(row_data)
+                export_data.append(transformed_row_data)
             
             total_employees = len(export_data)
             total_gross_salary = sum(row['Gross Salary'] for row in export_data)
@@ -3385,6 +3471,22 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     def _export_excel(data, filename_base, totals_data=None, location_wise_summary=False):
 
         export_settings = totals_data.get('export_settings', {}) if totals_data else {}
+
+        transformed_data = []
+        for idx, record in enumerate(data, 1):
+            new_record = record.copy()
+            new_record['S/N'] = idx
+            
+            # Flatten Leave Types dictionary into individual columns
+            leave_types = record.get('Leave Types', {})
+            if isinstance(leave_types, dict):
+                for leave_type, days in leave_types.items():
+                    new_record[leave_type] = days
+            # Remove the original Leave Types column
+            if 'Leave Types' in new_record:
+                del new_record['Leave Types']
+                
+            transformed_data.append(new_record)
             
         exclude_fields = []
         if not export_settings.get('include_overtime', True):
@@ -3484,13 +3586,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             location_payment_breakdown[location] = {}
                         
                         # Accumulate actual values from data
-                        location_breakdown[location]['gross_salary'] += Decimal(str(row.get('Gross Salary', 0)))
-                        tax_dict = row.get('Tax Deductions Dictionary',{})
+                        location_breakdown[location]['gross_salary'] += Decimal(str(row.get('Gross Pay', 0)))
+                        tax_dict = row.get('Tax Deduction Dictionary', {})
                         tax_sum = Decimal('0.00')
-                        for key,value in tax_dict.items():
-                            tax_sum+=Decimal(value)
+                        for key, value in tax_dict.items():
+                            tax_sum += Decimal(value)
                         location_breakdown[location]['tax_deduction'] += tax_sum
-                        location_breakdown[location]['total_deductions'] += Decimal(str(row.get('Total Deductions', 0)))
+                        location_breakdown[location]['total_deductions'] += Decimal(str(row.get('Total', 0)))
                     # Add detailed deductions from totals_data
                     if totals_data.get('location_wise_deductions'):
                         for location, deductions in totals_data['location_wise_deductions'].items():
@@ -3513,14 +3615,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                                 key = bank_name
                             
                             # Calculate net salary for this employee: Gross - Total Deductions
-                            gross = Decimal(str(row.get('Gross Salary', 0)))
-                            deductions = Decimal(str(row.get('Total Deductions', 0)))
-                            # tax_dict = row.get('Tax Deductions',{})
-                            # tax_sum = Decimal('0.00')
-                            # for key,value in tax_dict.items():
-                            #     tax_sum+=Decimal(value)
-                            # tax = tax_sum
-                            net_calculated = max(0,gross - deductions)
+                            gross = Decimal(str(row.get('Gross Pay', 0)))  # Changed from 'Gross Salary'
+                            deductions = Decimal(str(row.get('Total', 0)))  # Changed from 'Total Deductions'
+                            net_calculated = max(0, gross - deductions)
                             
                             payment_breakdown[key] = payment_breakdown.get(key, Decimal('0')) + net_calculated
                         location_payment_breakdown[location] = payment_breakdown
@@ -3699,9 +3796,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     # Calculate location totals using actual values
                     location_totals = {
                         'total_employees': len(location_data),
-                        'total_allowances': sum(row.get('Total Allowances', 0) for row in location_data),
-                        'total_gross_salary': sum(row.get('Gross Salary', 0) for row in location_data),
-                        'total_deductions': sum(row.get('Total Deductions', 0) for row in location_data),
+                        'total_allowances': sum(row.get('Benefits', 0) for row in location_data),  # Changed from 'Total Allowances'
+                        'total_gross_salary': sum(row.get('Gross Pay', 0) for row in location_data),  # Changed from 'Gross Salary'
+                        'total_deductions': sum(row.get('Total', 0) for row in location_data),  # Changed from 'Total Deductions'
                         'total_tax_deductions': tax,
                         'total_overtime_hours': PayrollRunViewSet.format_hours_minutes(sum(row.get('Overtime Hours', 0) for row in location_data)),
                         'total_overtime_amount': overtime_sum,
@@ -3723,9 +3820,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             key = bank_name
                         
                         # Calculate net for this employee
-                        gross = row.get('Gross Salary', 0)
-                        deductions = row.get('Total Deductions', 0)
-                        net = max(0,gross - deductions)
+                        gross = row.get('Gross Pay', 0)  # Changed from 'Gross Salary'
+                        deductions = row.get('Total', 0)  # Changed from 'Total Deductions'
+                        net = max(0, gross - deductions)
                         
                         payment_method_totals[key] = payment_method_totals.get(key, 0) + net
                     
@@ -3988,7 +4085,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'EMP.ID', 'Name', 'Designation', 'J.Date', 'Gross Salary', 'Work Days', 
                     'Absent', 'Holidays', 'Late', 'Leave Types', 'Benefits', 'Gross Pay', 
                     'Total Income', 'Adv', 'Loan', 'Adjust', 'Total', 'Net Wages', 'Remarks',
-                    'Absnt Days','Late Days','AIT'
+                    'Absent Days','Late Days','AIT'
                 }
                 for key in record_data.keys():
                     if key not in exclude_fields and isinstance(record_data.get(key), (int, float, Decimal)):
@@ -4196,7 +4293,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 gross_salary_value = f"{record_data.get('Gross Salary', 0):,.0f}"
 
                 working_days = str(record_data.get('Work Days', 0))
-                absent_days = str(record_data.get('Absnt Days', 0))
+                absent_days = str(record_data.get('Absent Days', 0))
                 holidays = str(record_data.get('Holidays', 0))
                 late_days = str(record_data.get('Late Days', 0))
 
