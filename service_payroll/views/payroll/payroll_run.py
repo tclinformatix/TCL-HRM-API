@@ -33,7 +33,6 @@ from openpyxl.utils import get_column_letter
 from collections import OrderedDict
 from reportlab.pdfgen import canvas
 from business_company.models import CompanyDepartment,Designation
-from service_payroll.serializers import PayrollRunListSerializer
 from service_leave_management.models import LeaveRequest,CompanyLeavePolicy
 
 class NumberedCanvas(canvas.Canvas):
@@ -130,6 +129,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll runs"""
+        from service_payroll.serializers import PayrollRunListSerializer
         try:
             queryset = self.get_queryset(request)
 
