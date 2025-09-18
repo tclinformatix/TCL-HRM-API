@@ -2818,7 +2818,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         
     def get_total(self,obj):
         from service_payroll.views.payroll.payroll_run import PayrollRunViewSet
-        return PayrollRunViewSet.generate_total(obj.advance_deduction) + PayrollRunViewSet.generate_total(obj.loan_deductions) + PayrollRunViewSet.generate_total(obj.tax_deductions) + PayrollRunViewSet.generate_total(obj.regular_deductions) + PayrollRunViewSet.generate_total(obj.outstanding_deductions)
+        return PayrollRunViewSet.generate_total(obj.advance_deductions) + PayrollRunViewSet.generate_total(obj.loan_deductions) + PayrollRunViewSet.generate_total(obj.tax_deductions) + PayrollRunViewSet.generate_total(obj.regular_deductions) + PayrollRunViewSet.generate_total(obj.outstanding_deductions)
     
     def get_leave(self,obj):
         from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
