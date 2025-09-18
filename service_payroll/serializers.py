@@ -2799,7 +2799,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
 
     def get_employee_designation(self,obj):
         if obj:
-            return obj.employee.employee_designation.title if obj.employee.employee_designation.title else ''
+            return obj.employee.employee_designation.title if obj.employee.employee_designation else ''
         
     def get_employee_joining_date(self,obj):
         if obj:
