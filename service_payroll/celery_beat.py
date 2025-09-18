@@ -37,7 +37,6 @@ def setup_fiscal_year_schedule(company):
             'crontab': schedule,
             'args': json.dumps([str(company.id)]),
             'enabled': True,
-            'one_off': True,  # Run once only
             'description': f'Auto fiscal year update for {company.name} on {next_day.isoformat()}'
         }
     )

@@ -986,8 +986,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Validate working days
                 if (working_data['days_present'] + working_data['days_late'] + 
-                    working_data['days_half_day'] + working_data['days_absent'] + working_data['special_holidays'] +
-                    working_data['days_on_leave'] + working_data['weekly_holidays']) > working_data['total_working_days']:
+                    working_data['days_half_day']) > working_data['total_working_days']:
                     raise serializers.ValidationError(
                         "Sum of all day types cannot exceed total working days."
                     )

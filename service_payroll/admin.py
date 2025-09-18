@@ -766,6 +766,7 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
         'currency', 
         'overtime_calculation_enabled',
         'tax_calculation_enabled',
+        'use_fixed_30_days',
         'created_at',
         'fiscal_start',
         'fiscal_end'

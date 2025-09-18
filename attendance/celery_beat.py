@@ -1,13 +1,11 @@
 # celery_beat.py
 from celery.schedules import crontab
 from django_celery_beat.models import PeriodicTask, CrontabSchedule
-from django.utils import timezone
-from datetime import datetime, time
 import json
 import logging
 
 from .models import AttendanceSettings, WorkShift
-from business_company.models import Company
+from datetime import timedelta, date
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +110,32 @@ def setup_company_attendance_schedule(attendance_settings,workshift):
                     'description': f'Process attendance for {company.name} on {day_name} (Based on earliest shift: {earliest_shift.name})'
                 }
             )
+
+            if WorkShift.objects.filter(company=company,is_night_shift=True).exists():
+                
+                yesterday = (date.today() - timedelta(days=1)).strftime('%Y-%m-%d')
+
+                end_of_the_day_attendance_schedule_night_shift, created = CrontabSchedule.objects.get_or_create(
+                    minute=59,#earliest_shift.end_time.minute
+                    hour=11,#earliest_shift.end_time.hour,
+                    day_of_week=day_number,
+                    day_of_month='*',
+                    month_of_year='*'
+                )
+
+                end_of_the_day_task_attendance_night_shift = f"{workshift.pk}_end_of_the_day_attendance_night_shift_{company.id}_{day_name}"
+
+                PeriodicTask.objects.update_or_create(
+                    name=end_of_the_day_task_attendance_night_shift,
+                    defaults={
+                        'task': 'attendance.tasks.process_company_attendance',
+                        'crontab': end_of_the_day_attendance_schedule_night_shift,
+                        'args': json.dumps([str(company.id)]),
+                        'kwargs': json.dumps({'date': yesterday}),
+                        'enabled': True,
+                        'description': f'Process attendance for {company.name} on {day_name} (Based on earliest shift: {earliest_shift.name})'
+                    }
+                )
             
             logger.info(f"Created/updated attendance task for {company.name} on {day_name}")
     

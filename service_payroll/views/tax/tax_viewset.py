@@ -180,7 +180,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
 
-            payroll_records = PayrollRecord.objects.filter(payroll_run=payroll_run)
+            payroll_records = PayrollRecord.objects.filter(payroll_run=payroll_run).order_by('employee__employee_id')
 
             total_net_salary = Decimal('0.00')
             total_tax_deducted = Decimal('0.00')
@@ -251,7 +251,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
             payroll_run = get_object_or_404(PayrollRun, pk=payroll_run_id)
 
             # Get all payroll records for this run
-            payroll_records = PayrollRecord.objects.filter(payroll_run=payroll_run)
+            payroll_records = PayrollRecord.objects.filter(payroll_run=payroll_run).order_by('employee__employee_id')
 
             employees_with_tax = []
             

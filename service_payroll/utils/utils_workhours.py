@@ -52,7 +52,10 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
     employee_salary = employee_salary_structure.salary_amount
     line_items = []
 
-    total_working_days_in_the_current_month = working_data['total_working_days']
+    if payroll_settings.use_fixed_30_days:
+        total_working_days_in_the_current_month = 30 #according to labor law in BD
+    else:
+        total_working_days_in_the_current_month = (payroll_run.pay_period.end_date - payroll_run.pay_period.start_date).days + 1
 
     salary_per_day_this_month = Decimal(employee_salary / total_working_days_in_the_current_month).quantize(Decimal('1'), rounding=ROUND_HALF_UP) if total_working_days_in_the_current_month > 0 else 0
 
