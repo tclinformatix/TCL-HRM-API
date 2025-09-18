@@ -2791,7 +2791,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'leave','total_allowances','benefits','gross_salary','attendance_deductions','total_income',
             'advance_deductions','loan_deductions','tax_deductions','regular_deductions','outstanding_deductions',
             'total','net_salary','remarks','total_deductions','total_working_days','remaining_amount_after_company_tax_policy',
-            'outstanding_items','original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions'
+            'outstanding_items','original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions',
             'is_paid','payment_date', 'line_items', 'created_at', 'updated_at'
         ]
         read_only_fields = [
