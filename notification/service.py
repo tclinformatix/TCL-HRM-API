@@ -5,7 +5,7 @@ from .models import Notification, UserNotification, FCMDevice
 from business_company.models import Company,CompanyDepartment,CompanyLocation
 from employee.models import EmployeeBasicInformation
 from authentication.models import HRMUser
-from tcl_hrm_api.settings import FIREBASE_CONFIG
+from tcl_hrm_api.settings.base import FIREBASE_CONFIG
 
 try:
     import firebase_admin
@@ -29,7 +29,6 @@ class NotificationService:
             
         if not firebase_admin._apps:
             try:
-                from django.conf import settings
                 cred = credentials.Certificate(FIREBASE_CONFIG)
                 firebase_admin.initialize_app(cred)
                 logger.info("Firebase initialized successfully")

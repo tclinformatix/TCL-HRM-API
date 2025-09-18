@@ -90,7 +90,7 @@ class HRMUser(AbstractBaseUser, PermissionsMixin):
     
     @property
     def is_employee(self):
-        return self.employee_profile is not None
+        return True if self.employee_profile else None
 
 class VerificationCode(models.Model):
     user = models.ForeignKey(HRMUser, on_delete=models.CASCADE, related_name='verification_codes')

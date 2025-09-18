@@ -1,0 +1,79 @@
+from tcl_hrm_api.settings.base import *
+from tcl_hrm_api.settings.base import _as_list
+
+# Debug mode
+DEBUG = True
+
+# Allowed hosts for the development environment
+_raw_hosts=_as_list(os.getenv("DEV_ALLOWED_HOSTS"))
+ALLOWED_HOSTS = [h for h in _raw_hosts if h]
+
+# CORS Allowed origins for development
+_raw_cors=_as_list(os.getenv('DEV_CORS_ALLOWED_ORIGINS'))
+CORS_ALLOWED_ORIGINS = [h for h in _raw_cors if h]
+CORS_ALLOW_ALL_ORIGINS = True
+
+# Database configuration for development
+DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': os.environ.get('DEV_DATABASE_NAME'),
+            'USER': os.environ.get('DEV_DATABASE_USER'),
+            'PASSWORD': os.environ.get('DEV_DATABASE_PASSWORD'),
+            'HOST': os.environ.get('DEV_DATABASE_HOST'),
+            'PORT': os.environ.get('DEV_DATABASE_PORT'),
+        }
+    }
+
+# JWT configuration for development
+SIMPLE_JWT = {
+        'ACCESS_TOKEN_LIFETIME': timedelta(days=60),
+        'REFRESH_TOKEN_LIFETIME': timedelta(days=90),
+        'ROTATE_REFRESH_TOKENS': True,
+        'BLACKLIST_AFTER_ROTATION': True,
+        'UPDATE_LAST_LOGIN': True,
+        
+        'ALGORITHM': 'HS256',
+        'SIGNING_KEY': SECRET_KEY,
+        'VERIFYING_KEY': None,
+        'AUDIENCE': None,
+        'ISSUER': None,
+        
+        'AUTH_HEADER_TYPES': ('Bearer',),
+        'AUTH_HEADER_NAME': 'HTTP_AUTHORIZATION',
+        'USER_ID_FIELD': 'id',
+        'USER_ID_CLAIM': 'user_id',
+        
+        'AUTH_TOKEN_CLASSES': ('rest_framework_simplejwt.tokens.AccessToken',),
+        'TOKEN_TYPE_CLAIM': 'token_type',
+        
+        'JTI_CLAIM': 'jti',
+        
+        'SLIDING_TOKEN_REFRESH_EXP_CLAIM': 'refresh_exp',
+        'SLIDING_TOKEN_LIFETIME': timedelta(days=30),
+        'SLIDING_TOKEN_REFRESH_LIFETIME': timedelta(days=60),
+    }
+
+# CSRF Trusted origins for development
+_raw_csrf=_as_list(os.getenv('DEV_CSRF_TRUSTED_ORIGINS'))
+CSRF_TRUSTED_ORIGINS = [h for h in _raw_csrf if h]
+
+# Static files (CSS, JavaScript, Images)
+STATIC_URL = 'static/'
+STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
+STATICFILES_DIRS = [
+    os.path.join(BASE_DIR, 'static'),
+]
+
+# Media files (Uploaded files)
+MEDIA_ROOT = os.path.join(BASE_DIR, 'Media_Files/')
+MEDIA_URL = "/media_files/"
+
+# Celery Configuration
+CELERY_BROKER_URL = f"redis://:{os.environ.get('REDIS_SERVER_PASSWORD')}@{os.environ.get('VPS_SERVER_IP')}:{os.environ.get('REDIS_SERVER_PORT')}/1"
+CELERY_RESULT_BACKEND = f"redis://:{os.environ.get('REDIS_SERVER_PASSWORD')}@{os.environ.get('VPS_SERVER_IP')}:{os.environ.get('REDIS_SERVER_PORT')}/1"
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_RESULT_SERIALIZER = 'json'
+CELERY_TIMEZONE = 'Asia/Dhaka'
+CELERY_TASK_DEFAULT_QUEUE = f"{os.environ.get('PROJECT_ENVIRONMENT')}_hrm_attendance_queue"
