@@ -3876,7 +3876,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         buffer = io.BytesIO()
         
-        # Use A3 landscape for more space
+        #Legal size
         page_size = landscape(legal)
         
         doc = SimpleDocTemplate(
