@@ -4094,7 +4094,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Add default widths for dynamic columns
             default_leave_width = {'min': 10, 'pref': 12}
-            default_deduction_width = {'min': 35, 'pref': 45} 
+            default_deduction_width = {'min': 45, 'pref': 50} 
             
             # Calculate column widths
             col_widths = []
