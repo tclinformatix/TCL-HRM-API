@@ -2770,29 +2770,52 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_working_location = serializers.CharField(source='employee.employee_working_location', read_only=True)
+    employee_designation = serializers.SerializerMethodField()
+    employee_joining_date = serializers.SerializerMethodField()
     line_items = serializers.SerializerMethodField()
     outstanding_items = serializers.SerializerMethodField()
     overtime_hours = serializers.SerializerMethodField()
     leave = serializers.SerializerMethodField()
     benefits = serializers.SerializerMethodField()
+    total_income = serializers.SerializerMethodField()
+    total = serializers.SerializerMethodField()
+    total_holidays = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRecord
         fields = [
             'id', 'payroll_run', 'employee', 'employee_name', 'employee_id_display',
-            'employee_working_location', 'total_days_in_the_month',
-            'base_salary', 'total_allowances','leave','benefits',
-            'gross_salary', 'total_deductions', 'tax_deductions', 'loan_deductions',
-            'advance_deductions', 'net_salary', 'total_working_days',
-            'remaining_amount_after_company_tax_policy','allowances','overtime','bonuses',
-            'attendance_deductions','regular_deductions','outstanding_items','outstanding_deductions',
-            'original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions',
-            'days_worked','weekly_holidays','special_holidays','days_present','days_late','days_half_day','days_absent','days_on_leave',
-            'overtime_hours','is_paid','payment_date', 'remarks', 'line_items', 'created_at', 'updated_at'
+            'employee_working_location','employee_designation','employee_joining_date','total_days_in_the_month',
+            'allowances','overtime','overtime_hours','bonuses','base_salary','days_worked','days_present','days_absent',
+            'days_late','days_half_day','days_on_leave','weekly_holidays','special_holidays','total_holidays',
+            'leave','total_allowances','benefits','gross_salary','attendance_deductions','total_income',
+            'advance_deductions','loan_deductions','tax_deductions','regular_deductions','outstanding_deductions',
+            'total','net_salary','remarks','total_deductions','total_working_days','remaining_amount_after_company_tax_policy',
+            'outstanding_items','original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions'
+            'is_paid','payment_date', 'line_items', 'created_at', 'updated_at'
         ]
         read_only_fields = [
             'id', 'created_at', 'updated_at'
         ]
+
+    def get_employee_designation(self,obj):
+        if obj:
+            return obj.employee.employee_designation.title
+        
+    def get_employee_joining_date(self,obj):
+        if obj:
+            return obj.employee.employee_joining_date
+    
+    def get_total_holidays(self,obj):
+        return obj.weekly_holidays + obj.special_holidays
+
+    def get_total_income(self,obj):
+        if obj:
+            total_attendance_deduction = Decimal('0,00')
+            attendance_deductions = obj.attendance_deductions
+            for _,v in attendance_deductions.items():
+                total_attendance_deduction += Decimal(v)
+            return obj.gross_salary - total_attendance_deduction
     
     def get_leave(self,obj):
         leave = {}
