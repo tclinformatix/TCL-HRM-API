@@ -129,7 +129,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll runs"""
-        from service_payroll.serializers import PayrollRunListSerializer
         try:
             queryset = self.get_queryset(request)
 
