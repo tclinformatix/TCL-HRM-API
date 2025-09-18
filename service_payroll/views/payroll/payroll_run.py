@@ -1196,7 +1196,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 transformed_row_data.update({
                     'Absent': float(absent_deduction.amount) if absent_deduction else 0,
                     'Late': float(late_deduction.amount) if late_deduction else 0,
-                    'Total Income': max(0, float(record.gross_salary or 0) - (PayrollRunViewSet.generate_total(record.attendance_deductions) if PayrollRunViewSet.generate_total(record.attendance_deductions) > 0 else 0)),
+                    'Total Income': max(0, Decimal(record.gross_salary or 0) - (PayrollRunViewSet.generate_total(record.attendance_deductions) if PayrollRunViewSet.generate_total(record.attendance_deductions) > 0 else 0)),
                     'Adv': PayrollRunViewSet.generate_total(record.advance_deductions) if PayrollRunViewSet.generate_total(record.advance_deductions) > 0 else 0,
                     'Loan': PayrollRunViewSet.generate_total(record.loan_deductions) if PayrollRunViewSet.generate_total(record.loan_deductions) > 0 else 0,
                     'AIT': PayrollRunViewSet.generate_total(record.tax_deductions) if PayrollRunViewSet.generate_total(record.tax_deductions) > 0 else 0,
@@ -1211,7 +1211,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 transformed_row_data.update({
                     'Total': total_deductions_calculated,
-                    'Net Wages': max(0, float(record.gross_salary or 0) - float(record.total_deductions or 0)),
+                    'Net Wages': max(0, Decimal(record.gross_salary or 0) - Decimal(record.total_deductions or 0)),
                     'Remarks': record.remarks if record.remarks else '',
                 })
                 transformed_row_data.update(record.allowances)
