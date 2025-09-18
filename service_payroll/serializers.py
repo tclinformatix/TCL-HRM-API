@@ -4,6 +4,7 @@ from .models import *
 from business_company.models import Company
 from datetime import date
 from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
+from service_payroll.views.payroll.payroll_run import PayrollRunViewSet
 
 class EmployeeBasicInfoSerializer(serializers.ModelSerializer):
     """Basic employee information for dropdowns and references"""
@@ -2816,6 +2817,11 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             for _,v in attendance_deductions.items():
                 total_attendance_deduction += Decimal(v)
             return obj.gross_salary - total_attendance_deduction
+        
+    def get_total(self,obj):
+        total = PayrollRunViewSet.generate_total(obj.advance_deduction) + PayrollRunViewSet.generate_total(obj.loan_deductions) 
+        + PayrollRunViewSet.generate_total(obj.tax_deductions) + PayrollRunViewSet.generate_total(obj.regular_deductions) + PayrollRunViewSet.generate_total(obj.outstanding_deductions)
+        return total
     
     def get_leave(self,obj):
         leave = {}
