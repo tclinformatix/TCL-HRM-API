@@ -1433,15 +1433,15 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         item['amount'] = str(item['amount'])
                         item['created_at'] = str(item['created_at'])
                         if 'allowance_type' in item:
-                            item['allowance_type'] = str(item['allowance_type'])
+                            item['allowance_type'] = str(item['allowance_type'].allowance_name)
                         if 'deduction_type' in item:
-                            item['deduction_type'] = str(item['deduction_type'])
+                            item['deduction_type'] = str(item['deduction_type'].deduction_name)
                         if 'overtime_record' in item:
-                            item['overtime_record'] = str(item['overtime_record'])
-                        if 'bonus_record' in item:
-                            item['bonus_record'] = str(item['bonus_record'])
+                            item['overtime_record'] = str(item['overtime_record'].overtime_type.overtime_name)
+                        if 'bonus_record' in item and item['bonus_record']:
+                            item['bonus_record'] = str(item['bonus_record'].bonus_type.bonus_name)
                         if 'loan' in item:
-                            item['loan'] = str(item['loan'])
+                            item['loan'] = str(item['loan'].loan_type.loan_name)
                         if 'advance' in item:
                             item['advance'] = str(item['advance'])
                     TaxDetails.objects.create(

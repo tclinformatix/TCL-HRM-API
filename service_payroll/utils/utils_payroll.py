@@ -197,15 +197,15 @@ class PayrollUtils:
                         item['amount'] = str(item['amount'])
                         item['created_at'] = str(item['created_at'])
                         if 'allowance_type' in item:
-                            item['allowance_type'] = str(item['allowance_type'])
+                            item['allowance_type'] = str(item['allowance_type'].allowance_name)
                         if 'deduction_type' in item:
-                            item['deduction_type'] = str(item['deduction_type'])
+                            item['deduction_type'] = str(item['deduction_type'].deduction_name)
                         if 'overtime_record' in item:
-                            item['overtime_record'] = str(item['overtime_record'])
+                            item['overtime_record'] = str(item['overtime_record'].overtime_type.overtime_name)
                         if 'bonus_record' in item and item['bonus_record']:
-                            item['bonus_record'] = str(item['bonus_record'])
+                            item['bonus_record'] = str(item['bonus_record'].bonus_type.bonus_name)
                         if 'loan' in item:
-                            item['loan'] = str(item['loan'])
+                            item['loan'] = str(item['loan'].loan_type.loan_name)
                         if 'advance' in item:
                             item['advance'] = str(item['advance'])
                     TaxDetails.objects.create(
@@ -1199,7 +1199,7 @@ class PayrollUtils:
             overtime_records = OvertimeRecord.objects.filter(
                 employee=employee,
                 overtime_date__range=[fiscal_year_start, fiscal_year_end],
-                status='APPROVED',
+                status__in=['APPROVED','PAID'],
                 overtime_type__is_taxable = True
             ).select_related('overtime_type')
             
@@ -1220,7 +1220,7 @@ class PayrollUtils:
             overtime_records = OvertimeRecord.objects.filter(
                 employee=employee,
                 overtime_date__range=[pay_period.start_date, pay_period.end_date],
-                status='APPROVED'
+                status__in=['APPROVED','PAID']
             ).filter(tax_filter).select_related('overtime_type')
 
             for overtime in overtime_records:
@@ -1511,7 +1511,7 @@ class PayrollUtils:
         # Get active salary advances for the employee
         active_advances = SalaryAdvance.objects.filter(
             employee=employee,
-            status__in=['PAID'],
+            status__in=['APPROVED','PAID'],
             remaining_balance__gt=0,
             recovery_start_period__start_date__lte=end_date
         ).select_related('recovery_start_period')
