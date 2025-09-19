@@ -3365,8 +3365,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             exclude_fields.append('Tax Deduction Dictionary')
         else:
             exclude_fields.append('Tax Deduction Dictionary')
+        
+        df = pd.json_normalize(excel_data)
+        df.rename(columns=lambda x: x.replace("Leave.", ""), inplace=True)
 
-        df = pd.DataFrame(excel_data)
+        #df = pd.DataFrame(df)
         #df = df.drop(columns=[c for c in exclude_fields if c in df.columns])
         
         response = HttpResponse(
