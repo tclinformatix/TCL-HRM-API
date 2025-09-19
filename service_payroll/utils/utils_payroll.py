@@ -26,6 +26,7 @@ import os
 from django.conf import settings
 from datetime import date
 from utils.services.email.automated_email_service import AutomatedEmailService
+import copy
 
 class PayrollUtils:
  
@@ -191,10 +192,22 @@ class PayrollUtils:
                         fiscal_start_year=fiscal_start_year, fiscal_end_year=fiscal_end_year, 
                         months_in_fiscal_year=months_in_fiscal_year, annual=True)
 
-                    temp_line_items = tax_data['line_items']
+                    temp_line_items = copy.deepcopy(tax_data['line_items'])
                     for item in temp_line_items:
                         item['amount'] = str(item['amount'])
                         item['created_at'] = str(item['created_at'])
+                        if 'allowance_type' in item:
+                            item['allowance_type'] = str(item['allowance_type'])
+                        if 'deduction_type' in item:
+                            item['deduction_type'] = str(item['deduction_type'])
+                        if 'overtime_record' in item:
+                            item['overtime_record'] = str(item['overtime_record'])
+                        if 'bonus_record' in item and item['bonus_record']:
+                            item['bonus_record'] = str(item['bonus_record'])
+                        if 'loan' in item:
+                            item['loan'] = str(item['loan'])
+                        if 'advance' in item:
+                            item['advance'] = str(item['advance'])
                     TaxDetails.objects.create(
                         payroll_run = payroll_run,
                         employee = employee,
@@ -783,16 +796,16 @@ class PayrollUtils:
         line_items = []
 
         if allowance_taxable:
-            tax_filter = Q(allowance_type_is__taxable=True) | Q(allowance_type_is__taxable=False)
+            tax_filter = Q(allowance_type__is_taxable=True) | Q(allowance_type__is_taxable=False)
         else:
             # Include only non-taxable allowances
-            tax_filter = Q(allowance_type_is__taxable=False)
+            tax_filter = Q(allowance_type__is_taxable=False)
 
         if allowance_taxable:
-            tax_filter_2 = Q(allowance_type_is_taxable=True) | Q(allowance_type_is_taxable=False)
+            tax_filter_2 = Q(is_taxable=True) | Q(is_taxable=False)
         else:
             # Include only non-taxable allowances
-            tax_filter_2 = Q(allowance_type_is_taxable=False)
+            tax_filter_2 = Q(is_taxable=False)
             
         employee_allowances = EmployeeAllowance.objects.filter(
             employee=employee,
@@ -803,7 +816,7 @@ class PayrollUtils:
             if annual:
                 salary_structure_allowances = list(EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.allowances.filter(is_taxable=True).all())
             else:
-                salary_structure_allowances = list(EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.allowances.filter(tax_filter_2))
+                salary_structure_allowances = list(EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.allowances.filter(tax_filter_2).all())
         except:
             return {
             'total_allowances': Decimal('0.00'),
@@ -1238,7 +1251,8 @@ class PayrollUtils:
             tax_filter = Q(bonus_type__is_taxable=True) | Q(bonus_type__is_taxable=False)
         else:
             # Include only non-taxable allowances
-            tax_filter = Q(bonus_type__is_taxable=False)
+            # tax_filter = Q(bonus_type__is_taxable=False) 
+            tax_filter = Q(bonus_type__is_taxable=True) | Q(bonus_type__is_taxable=False)
 
         total_bonuses = Decimal('0.00')
         line_items = []
@@ -1247,7 +1261,7 @@ class PayrollUtils:
             regular_bonus_records = BonusRecord.objects.filter(
                 employee=employee,
                 bonus_date__range=[fiscal_start_year,fiscal_end_year],
-                status='APPROVED',
+                status__in=['APPROVED','PAID'],
                 bonus_type__is_taxable = True
             ).exclude(bonus_type__bonus_name__icontains='eid').select_related('bonus_type')
                 
@@ -1269,6 +1283,7 @@ class PayrollUtils:
                         'line_item_type': f'YEARLY-BONUS-{fiscal_start_year.year}-{fiscal_end_year.year}',
                         'description': "Eid-Ul-Fitr",
                         'amount': employee_salary//2,
+                        'bonus_record': None,
                         'explanation':f"Annual Bonus of Category - Eid-Ul-Fitr, Calculated For Tax",
                         'created_at':timezone.now()
                     })
@@ -1276,22 +1291,16 @@ class PayrollUtils:
                         'line_item_type': f'YEARLY-BONUS-{fiscal_start_year.year}-{fiscal_end_year.year}',
                         'description': "Eid-Ul-Adha",
                         'amount': employee_salary//2,
+                        'bonus_record': None,
                         'explanation':f"Annual Bonus of Category - Eid-Ul-Adha, Calculated For Tax",
                         'created_at':timezone.now()
                     })
             
             total_bonuses += employee_salary
         else:
-            # bonus_records = BonusRecord.objects.filter(
-            #     employee=employee,
-            #     status='APPROVED'
-            # ).filter(
-            #     Q(pay_period= pay_period) |
-            #     Q(pay_period__isnull=True, bonus_date__range=[pay_period.start_date,pay_period.end_date])
-            # ).filter(tax_filter).select_related('bonus_type')
             bonus_records = BonusRecord.objects.filter(
                 employee=employee,
-                status='APPROVED',
+                status__in=['APPROVED','PAID'],
                 bonus_date__range=[pay_period.start_date,pay_period.end_date]
             ).filter(tax_filter).select_related('bonus_type')
 

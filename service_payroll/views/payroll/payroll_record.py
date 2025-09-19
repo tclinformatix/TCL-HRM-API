@@ -17,6 +17,7 @@ from attendance.models import AttendanceRecord
 from collections import OrderedDict
 from service_payroll.utils.utils_tax import TaxCalculationService
 from service_payroll.utils.utils_payroll import PayrollUtils
+import copy
 
 class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -1387,30 +1388,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                             'created_at':timezone.now()
                         })
 
-                # tax_data = {'line_items': [], 'monthly_tax': monthly_tax, 'monthly_remaining_tax': remaining_tax}
-                # if payroll_settings.tax_calculation_enabled:
-                #     TaxDetails.objects.filter(
-                #         payroll_run=payroll_run,
-                #         employee=employee
-                #     ).delete()
-                #     for desc, amount in tax_deductions_dict.items():
-                #         if Decimal(str(amount)) > 0:
-                #             tax_data['line_items'].append({
-                #                 'description': desc,
-                #                 'amount': Decimal(str(amount)),
-                #                 'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-                #                 'explanation':f'User Modified',
-                #                 'created_at':timezone.now()
-                #             })
-                #     temp_line_items = tax_data['line_items']
-                #     for item in temp_line_items:
-                #         item['amount'] = str(item['amount'])
-                #         item['created_at'] = str(item['created_at'])
-                #     TaxDetails.objects.create(
-                #         payroll_run=payroll_run,
-                #         employee=employee,
-                #         tax_details=temp_line_items
-                #     )
 
                 if payroll_settings.tax_calculation_enabled:
                     # Delete existing tax details for this employee/payroll_run
@@ -1451,10 +1428,22 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         remaining_tax = tax_data['monthly_remaining_tax']
 
                     # Create new tax details record
-                    temp_line_items = tax_data['line_items']
+                    temp_line_items = copy.deepcopy(tax_data['line_items'])
                     for item in temp_line_items:
                         item['amount'] = str(item['amount'])
                         item['created_at'] = str(item['created_at'])
+                        if 'allowance_type' in item:
+                            item['allowance_type'] = str(item['allowance_type'])
+                        if 'deduction_type' in item:
+                            item['deduction_type'] = str(item['deduction_type'])
+                        if 'overtime_record' in item:
+                            item['overtime_record'] = str(item['overtime_record'])
+                        if 'bonus_record' in item:
+                            item['bonus_record'] = str(item['bonus_record'])
+                        if 'loan' in item:
+                            item['loan'] = str(item['loan'])
+                        if 'advance' in item:
+                            item['advance'] = str(item['advance'])
                     TaxDetails.objects.create(
                         payroll_run=payroll_run,
                         employee=employee,

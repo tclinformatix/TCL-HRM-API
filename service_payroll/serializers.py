@@ -1750,7 +1750,7 @@ class BonusRecordListSerializer(serializers.ModelSerializer):
     class Meta:
         model = BonusRecord
         fields = [
-            'id', 'employee_id', 'employee_name', 'bonus_type_name', 'pay_period','pay_period_name'
+            'id', 'employee_id', 'employee_name', 'bonus_type_name', 'pay_period','pay_period_name',
             'company_name', 'bonus_amount', 'bonus_date', 'status', 'created_at'
         ]
     
