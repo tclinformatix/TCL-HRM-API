@@ -1098,6 +1098,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Prepare data for export
             export_data = []
             pdf_export_data = []
+            excel_export_data = []
             for record in payroll_records:
                 # Calculate additional fields
                 total_days_in_month = record.total_days_in_the_month or 0
@@ -1153,6 +1154,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 row_data = OrderedDict()
                 row_data_pdf = {}
+                row_data_excel = {}
                 row_data.update({
                     'Employee ID': record.employee.employee_id,
                     'Employee Name': record.employee.employee_full_name(),
@@ -1239,7 +1241,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_pdf['Net Wages'] = max(0,((record.gross_salary) - record.total_deductions))
                 row_data_pdf['Remarks'] = record.remarks if record.remarks else ''
 
+                row_data_excel = row_data_pdf
+                row_data_excel['Payment Method'] = payment_method_type
+                row_data_excel['Bank Name'] = bank_name
+                row_data_excel['Account Number'] = account_number
+
                 pdf_export_data.append(row_data_pdf)
+                excel_export_data.append(row_data_excel)
                 export_data.append(row_data)
             
             total_employees = len(export_data)
@@ -1279,7 +1287,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     f"MONTHLY-DEDUCTION-{month}-{year}",
                     f"MONTHLY-LOAN-{month}-{year}",
                     f"MONTHLY-ADVANCE-{month}-{year}",
-                    f"MONTHLY-ATTENDANCE-DEDUCTION-{month}-{year}",
+                    f"MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{month}-{year}",
+                    f"MONTHLY-ATTENDANCE-LATE-DEDUCTION-{month}-{year}",
                     f"MONTHLY-TAX-{month}-{year}",
                     f"MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{month}-{year}",
                 ]
@@ -1354,7 +1363,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Export based on format
             if export_format == 'excel':
-                return PayrollRunViewSet._export_excel(export_data, filename_base,totals_data,location_wise_summary=True)
+                return PayrollRunViewSet._export_excel(excel_export_data,export_data, filename_base,totals_data,location_wise_summary=True)
             elif export_format == 'pdf':
                 return PayrollRunViewSet._export_pdf(pdf_export_data, filename_base,totals_data)
             
@@ -3382,7 +3391,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         return response
 
     @staticmethod
-    def _export_excel(data, filename_base, totals_data=None, location_wise_summary=False):
+    def _export_excel(excel_data,data, filename_base, totals_data=None, location_wise_summary=False):
 
         export_settings = totals_data.get('export_settings', {}) if totals_data else {}
             
@@ -3397,8 +3406,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         else:
             exclude_fields.append('Tax Deduction Dictionary')
 
-        df = pd.DataFrame(data)
-        df = df.drop(columns=[c for c in exclude_fields if c in df.columns])
+        df = pd.DataFrame(excel_data)
+        #df = df.drop(columns=[c for c in exclude_fields if c in df.columns])
         
         response = HttpResponse(
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -3515,11 +3524,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             # Calculate net salary for this employee: Gross - Total Deductions
                             gross = Decimal(str(row.get('Gross Salary', 0)))
                             deductions = Decimal(str(row.get('Total Deductions', 0)))
-                            # tax_dict = row.get('Tax Deductions',{})
-                            # tax_sum = Decimal('0.00')
-                            # for key,value in tax_dict.items():
-                            #     tax_sum+=Decimal(value)
-                            # tax = tax_sum
                             net_calculated = max(0,gross - deductions)
                             
                             payment_breakdown[key] = payment_breakdown.get(key, Decimal('0')) + net_calculated
