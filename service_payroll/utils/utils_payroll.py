@@ -48,7 +48,6 @@ class PayrollUtils:
                 if not salary_structure:
                     return None
                 
-                print(f"EMPLOYEE --- {employee.employee_id}")
 
                 # Get salary details
                 salary_type, base_salary = salary_structure.salary_type
@@ -207,7 +206,7 @@ class PayrollUtils:
                         if 'loan' in item:
                             item['loan'] = str(item['loan'].loan_type.loan_name)
                         if 'advance' in item:
-                            item['advance'] = str(item['advance'])
+                            item['advance'] = str(f"Recovered advance for Advance Amount Taken: {item['advance'].advance_amount}")
                     TaxDetails.objects.create(
                         payroll_run = payroll_run,
                         employee = employee,
@@ -555,13 +554,6 @@ class PayrollUtils:
                     outstanding_deduction_dict[f"Paid {item['description']}"] += float(item['amount'])
                     outstanding_deduction += item['amount']
 
-                print("total deductions")
-                print(total_deductions)
-                print()
-                print("net salary for the month")
-                print(net_salary)
-                print()
-
                 # ============================================================================
                 # STEP 4: CREATE PAYROLL RECORD WITH BOTH ORIGINAL AND PAID AMOUNTS
                 # ============================================================================
@@ -711,16 +703,10 @@ class PayrollUtils:
                     for item_data in copy_line_items
                 ])
 
-                print("PAYROLL RECORD CREATED WITH ORIGINAL DEDUCTION TRACKING")
-                print(f"Total Original Regular Deductions: {sum(original_regular_deduction_dict.values())}")
-                print(f"Total Paid Regular Deductions: {sum(regular_deduction_dict.values())}")
-                print(f"Total Outstanding This Period: {total_outstanding}")
-                print()
 
                 return payroll_record
 
         except Exception as e:
-            print(f"Error calculating payroll for employee {employee.employee_id}: {str(e)}")
             raise Exception(f"Error calculating payroll for employee {employee.employee_id}: {str(e)}")
 
     @staticmethod
@@ -976,45 +962,29 @@ class PayrollUtils:
                        payroll_run,taxable,fiscal_start_year,fiscal_end_year,
                        months_in_fiscal_year,annual):
         """Calculate tax deductions"""
-
-        print("tax calcution begins")
-        print()
-
         allowance_data = PayrollUtils._calculate_allowances(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_salary,
                                                         company=company,pay_period=payroll_run.pay_period,
                                                         allowance_taxable=taxable,fiscal_year_start=fiscal_start_year,
                                                         fiscal_year_end=fiscal_end_year,months_in_fiscal_year=months_in_fiscal_year,annual=annual)
         
-        print("allowance data for tax")
-        print(allowance_data)
-        print()
+
     
         overtime_data = PayrollUtils._calculate_overtime(employee, payroll_run.pay_period,fiscal_start_year,fiscal_end_year,
                                                              annual=annual,overtime_taxable=taxable)
         
-        print("overtime data for tax")
-        print(overtime_data)
-        print()
+
         
         bonus_data = PayrollUtils._calculate_bonuses(employee, payroll_run.pay_period,fiscal_start_year,fiscal_end_year,
                                                          annual=annual,bonus_taxable=taxable)
         
-        print("bonus_data data for tax")
-        print(bonus_data)
-        print()
         
         
         annual_gross_salary = (annual_salary + allowance_data['total_allowances'] + overtime_data['total_overtime'] + bonus_data['total_bonuses'])
 
-        print("annual_gross_salary data for tax")
-        print(annual_gross_salary)
-        print()
+
 
         annual_net_salary = annual_gross_salary
 
-        print("annual_net_salary data for tax")
-        print(annual_net_salary)
-        print()
 
         line_items = []
         line_items = line_items + allowance_data['line_items'] + overtime_data['line_items'] + bonus_data['line_items']
@@ -1022,14 +992,12 @@ class PayrollUtils:
 
         line_items.append({
                 'line_item_type': 'EXEMPTION AMOUNT',
-                'description': f"Exemption amount: Min({Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP)}, {exemption_amount}) i.e Min ((annual_net_salary/3) ,{exemption_amount})",
-                'amount': Decimal('0.00'),
+                'description': f"Starting Exemption amount calculation. Initially considering Exemption amount as {exemption_amount}.Exemption amount: Min({Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP)}, {exemption_amount}) i.e Min ((annual_net_salary/3) ,{exemption_amount})",
+                'amount': Decimal(exemption_amount),
                 'explanation':"For Tax Calculation",
                 'created_at':timezone.now()
             })
         exemption_amount = min(Decimal(annual_net_salary/3).quantize(Decimal('1'), rounding=ROUND_HALF_UP),exemption_amount)
-        print("minimum amount among exemption amount and annual net salary is choosen as exemtion amount")
-        print(exemption_amount)
 
         line_items.append({
                 'line_item_type': 'EXEMPTION AMOUNT',
@@ -1060,35 +1028,29 @@ class PayrollUtils:
         if annual_net_salary <= 0:
             line_items.append({
                 'line_item_type': 'EXEMPTION AMOUNT MORE',
-                'description': 'Net annual salary after exemption amount deducted is 0 or less. No tax calculation required',
+                'description': 'Net Annual Salary After Exemption Amount Deducted is 0 or less. Tax Amount = 0',
                 'amount': exemption_amount,
                 'created_at':timezone.now()
             })
-            print("net annual salary after exemption amount deducted is 0 or less, so no tax calculation needed")
             return {
                 'total_tax':0,
                 'monthly_tax':0,
                 'line_items': line_items
             }
         
-        print("annual net salary after exemption amount deducted")
-        print(annual_net_salary)
-        print()
-        
-        print("progressive tax calcution begins")
         progressive_tax_calculations = TaxCalculationService.calculate_progressive_tax(employee,annual_net_salary, payroll_run.company)
         total_tax = progressive_tax_calculations.get('total_tax', Decimal('0.00'))
         bracket_breakdowns = progressive_tax_calculations.get('bracket_breakdown',[])
         line_items.append({
                 'line_item_type': 'PROGRESSIVE TAX',
-                'description': f'calculated total tax\nTotal breakdown : {bracket_breakdowns}',
+                'description': f'Calculated Total Tax\nTotal breakdown : {bracket_breakdowns}',
                 'amount': total_tax,
                 'explanation':"For Tax Calculation",
                 'created_at':timezone.now()
             })
 
         payroll_settings = PayrollSettings.objects.filter(company=payroll_run.company).first()
-        #3% rebate amount
+        #x% rebate amount
         investments = False
         employee_investments = EmployeeInvestments.objects.filter(employee=employee)
         for _ in employee_investments:
@@ -1103,12 +1065,11 @@ class PayrollUtils:
                 'line_item_type': 'INVESTMENT REBATE',
                 'description': 'Investment Rebate Applied',
                 'amount': rebate_amount,
-                'explanation': f'Tax rebate of {payroll_settings.rebate_percentage}% applied on annual net salary due to qualifying investment activities',
+                'explanation': f'Tax Rebate of {payroll_settings.rebate_percentage}% applied on Annual Net Salary due to qualifying investment activities',
                 'formula': f'({payroll_settings.rebate_percentage}% × {annual_net_salary:,.2f}) ÷ 100 = {rebate_amount:,.2f}',
                 'created_at':timezone.now()
             })
         else:
-            print(f"No investments found for employee: {employee.employee_id}, so no rebate amount applied")
             line_items.append({
                 'line_item_type': 'NO INVESTMENT REBATE',
                 'description': 'No Investment Rebate Available',

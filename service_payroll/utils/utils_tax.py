@@ -250,14 +250,6 @@ class TaxCalculationService:
             tax_amount = (taxable_amount * rate / 100).quantize(Decimal('1.'), rounding=ROUND_CEILING)
             total_tax += tax_amount
 
-            print(f"Bracket: {bracket.bracket_name}")
-            print(f"Processed so far: {processed_amount}")
-            print(f"Bracket size: {bracket_size if max_amt else 'Unlimited'}")
-            print(f"Taxable amount: {taxable_amount}")
-            print(f"Tax amount: {tax_amount}")
-            print(f"Total tax after this slab: {total_tax}")
-            print("---")
-
             bracket_breakdown.append({
                 'bracket_id': bracket.id,
                 'bracket_name': bracket.bracket_name,
@@ -270,13 +262,6 @@ class TaxCalculationService:
 
             remaining_amount -= taxable_amount
             processed_amount += taxable_amount
-
-            print("Tax")
-            print(tax_amount)
-            print()
-            print("Remaining Amount")
-            print(remaining_amount)
-            print()
             if max_amt:
                 i += 1
 

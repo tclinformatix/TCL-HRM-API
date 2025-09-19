@@ -1443,7 +1443,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         if 'loan' in item:
                             item['loan'] = str(item['loan'].loan_type.loan_name)
                         if 'advance' in item:
-                            item['advance'] = str(item['advance'])
+                            item['advance'] = str(f"Recovered advance for Advance Amount Taken: {item['advance'].advance_amount}")
                     TaxDetails.objects.create(
                         payroll_run=payroll_run,
                         employee=employee,

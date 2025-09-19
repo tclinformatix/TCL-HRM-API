@@ -410,9 +410,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
 
             # Check if payroll run can be calculated
-            if payroll_run.status not in ['DRAFT']:
+            if payroll_run.status not in ['DRAFT','CALCULATED']:
                 return Response(
-                    {"error": "Payroll run must be in DRAFT status to calculate"},
+                    {"error": "Payroll run must be in DRAFT/CALCULATED status to calculate"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
@@ -455,8 +455,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'salary_advances'
                 )
 
-                # Clear existing payroll records
+                # Clear existing payroll records if recalculating or from scratch
                 payroll_run.payroll_records.all().delete()
+                payroll_run.payroll_records_system_generated.all().delete()
+                if PayrollSignatoryApprovalLayer.objects.filter(payroll_run=payroll_run).exists():
+                    PayrollSignatoryApprovalLayer.objects.filter(payroll_run=payroll_run).delete()
+                if TaxDetails.objects.filter(payroll_run=payroll_run).exists():
+                    TaxDetails.objects.filter(payroll_run=payroll_run).delete()
+                
 
                 # Initialize totals
                 calculation_summary = {
