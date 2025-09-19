@@ -1242,9 +1242,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_pdf['Remarks'] = record.remarks if record.remarks else ''
 
                 row_data_excel = row_data_pdf
+                row_data_excel['Attendance'] = {'Work Days':row_data_excel['Work Days'],'Absent':row_data_excel['Absnt Days'],'Holidays':row_data_excel['Holidays'],'Late':row_data_excel['Late Days']}
+                row_data_excel['Leave'] = leave_categories
+                row_data_excel['Deductions'] = {'Absent':row_data_pdf['Absent'],'Late':row_data_pdf['Late']}
                 row_data_excel['Payment Method'] = payment_method_type
                 row_data_excel['Bank Name'] = bank_name
                 row_data_excel['Account Number'] = account_number
+
+                del row_data_excel['Absent']
+                del row_data_excel['Late']
+                del row_data_excel['Work Days']
+                del row_data_excel['Absnt Days']
+                del row_data_excel['Holidays']
+                del row_data_excel['Late Days']
+                del row_data_excel['Leave Types']
 
                 pdf_export_data.append(row_data_pdf)
                 excel_export_data.append(row_data_excel)
@@ -3349,51 +3360,22 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         cell.fill = total_fill
         
         return response
-    
-    @staticmethod
-    def _export_csv(data, filename_base,totals_data=None):
-        """Export data as CSV"""
-        df = pd.DataFrame(data)
-
-        if totals_data:
-            totals_rows = []
-            totals_rows.append({col: '' for col in df.columns})
-            
-            # Add totals
-            totals_rows.append({
-                'Total Employees': f"{totals_data['total_employees']}",
-                'Total Gross Salary': totals_data['total_gross_salary'],
-                'Total Bonuses': totals_data['total_bonuses'],
-                'Total Tax Deductions': totals_data['total_tax_deductions'],
-                'Total Deduction without Tax': totals_data['total_deductions_without_tax'],
-                'Total Overtime': totals_data['total_overtime_amount'],
-                'Total Overtime Hours': totals_data['total_overtime_hours'],
-                'Total Net Payable Salary': totals_data['total_net_salary']
-            })
-            
-            # Add deduction type totals
-            for deduction_type, amount in totals_data['deduction_totals'].items():
-                totals_rows.append({
-                    'Deduction Type': deduction_type,
-                    'Net Salary': amount
-                })
-            
-            # Append totals to dataframe
-            totals_df = pd.DataFrame(totals_rows)
-            df = pd.concat([df, totals_df], ignore_index=True)
-        
-        # Create CSV response
-        response = HttpResponse(content_type='text/csv')
-        response['Content-Disposition'] = f'attachment; filename="{filename_base}.csv"'
-        
-        # Write CSV data
-        df.to_csv(response, index=False)
-        return response
 
     @staticmethod
     def _export_excel(excel_data,data, filename_base, totals_data=None, location_wise_summary=False):
 
         export_settings = totals_data.get('export_settings', {}) if totals_data else {}
+
+        rows = []
+        for record in excel_data:
+            flat = {}
+            for k, v in record.items():
+                if isinstance(v, dict):  # Nested dictionary
+                    for subk, subv in v.items():
+                        flat[(k, subk)] = subv
+                else:
+                    flat[("General Information", k)] = v
+            rows.append(flat)
             
         exclude_fields = []
         if not export_settings.get('include_overtime', True):
