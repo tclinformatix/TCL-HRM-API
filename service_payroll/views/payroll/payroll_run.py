@@ -1242,20 +1242,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_pdf['Remarks'] = record.remarks if record.remarks else ''
 
                 row_data_excel = row_data_pdf
-                row_data_excel['Attendance'] = {'Work Days':row_data_excel['Work Days'],'Absent':row_data_excel['Absnt Days'],'Holidays':row_data_excel['Holidays'],'Late':row_data_excel['Late Days']}
-                row_data_excel['Leave'] = leave_categories
-                row_data_excel['Deductions'] = {'Absent':row_data_pdf['Absent'],'Late':row_data_pdf['Late']}
                 row_data_excel['Payment Method'] = payment_method_type
                 row_data_excel['Bank Name'] = bank_name
                 row_data_excel['Account Number'] = account_number
-
-                del row_data_excel['Absent']
-                del row_data_excel['Late']
-                del row_data_excel['Work Days']
-                del row_data_excel['Absnt Days']
-                del row_data_excel['Holidays']
-                del row_data_excel['Late Days']
-                del row_data_excel['Leave Types']
 
                 pdf_export_data.append(row_data_pdf)
                 excel_export_data.append(row_data_excel)
@@ -3365,17 +3354,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     def _export_excel(excel_data,data, filename_base, totals_data=None, location_wise_summary=False):
 
         export_settings = totals_data.get('export_settings', {}) if totals_data else {}
-
-        rows = []
-        for record in excel_data:
-            flat = {}
-            for k, v in record.items():
-                if isinstance(v, dict):  # Nested dictionary
-                    for subk, subv in v.items():
-                        flat[(k, subk)] = subv
-                else:
-                    flat[("General Information", k)] = v
-            rows.append(flat)
             
         exclude_fields = []
         if not export_settings.get('include_overtime', True):
