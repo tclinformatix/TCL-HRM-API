@@ -599,6 +599,8 @@ class PayrollUtils:
                 payroll_record.original_loan_deductions = original_loan_dict
                 payroll_record.original_advance_deductions = original_advance_dict
                 payroll_record.original_attendance_deductions = original_attendance_dict
+                payroll_record.original_tax_deductions = tax_dict
+                payroll_record.original_outstanding_deductions_for_current_month = outstanding_dict
 
                 payroll_record.save(skip_recalculate=True)
 
@@ -643,6 +645,8 @@ class PayrollUtils:
                 payroll_record_system_generated.original_loan_deductions = original_loan_dict
                 payroll_record_system_generated.original_advance_deductions = original_advance_dict
                 payroll_record_system_generated.original_attendance_deductions = original_attendance_dict
+                payroll_record_system_generated.original_tax_deductions = tax_dict
+                payroll_record_system_generated.original_outstanding_deductions_for_current_month = outstanding_dict
 
                 payroll_record_system_generated.save(skip_recalculate=True)
 
