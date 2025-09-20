@@ -1415,6 +1415,10 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         payroll_run=payroll_run,
                         employee=employee
                     ).delete()
+
+                    override_rebate=False
+                    if payroll_run.apply_rebate_for_employees.filter(employee_id=employee).exists():
+                        override_rebate=True
                     
                     # Recalculate full tax breakdown
                     tax_data = PayrollUtils._calculate_tax(
@@ -1427,7 +1431,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         fiscal_start_year=fiscal_start_year, 
                         fiscal_end_year=fiscal_end_year, 
                         months_in_fiscal_year=months_in_fiscal_year, 
-                        annual=True
+                        annual=True,
+                        override_rebate=override_rebate
                     )
 
                     original_tax_dict = {}

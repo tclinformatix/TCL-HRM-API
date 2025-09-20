@@ -33,7 +33,8 @@ class PayrollUtils:
     @staticmethod
     def _calculate_employee_payroll(payroll_settings, payroll_run, employee, include_overtime=True,
                                 include_bonuses=True, include_loans=True, include_advances=True,
-                                allowance_taxable=True, overtime_taxable=True, bonus_taxable=True):
+                                allowance_taxable=True, overtime_taxable=True, bonus_taxable=True,
+                                override_rebate=False):
         """Calculate payroll for a single employee with original deduction tracking"""
         try:
             # Get employee's active salary structure
@@ -189,7 +190,8 @@ class PayrollUtils:
                         annual_salary=annual_salary, company=payroll_run.company, employee=employee,
                         monthly_salary=monthly_salary, payroll_run=payroll_run, taxable=True, 
                         fiscal_start_year=fiscal_start_year, fiscal_end_year=fiscal_end_year, 
-                        months_in_fiscal_year=months_in_fiscal_year, annual=True)
+                        months_in_fiscal_year=months_in_fiscal_year, annual=True,
+                        override_rebate=override_rebate)
 
                     temp_line_items = copy.deepcopy(tax_data['line_items'])
                     for item in temp_line_items:
@@ -966,7 +968,7 @@ class PayrollUtils:
     @staticmethod
     def _calculate_tax(annual_salary,company,employee,monthly_salary,
                        payroll_run,taxable,fiscal_start_year,fiscal_end_year,
-                       months_in_fiscal_year,annual):
+                       months_in_fiscal_year,annual,override_rebate):
         """Calculate tax deductions"""
         allowance_data = PayrollUtils._calculate_allowances(employee=employee,annual_salary=annual_salary,monthly_salary=monthly_salary,
                                                         company=company,pay_period=payroll_run.pay_period,
@@ -1057,38 +1059,48 @@ class PayrollUtils:
 
         payroll_settings = PayrollSettings.objects.filter(company=payroll_run.company).first()
         #x% rebate amount
-        investments = False
-        employee_investments = EmployeeInvestments.objects.filter(employee=employee)
-        for _ in employee_investments:
-            if int(_.fiscal_year) <= int(fiscal_start_year) and _.declaration_status == 'Approved':
-                investments = True
-                break
-        
-        rebate_amount = Decimal('0.00')
-        if investments:
+        if override_rebate:
+            rebate_amount = Decimal('0.00')
             rebate_amount = Decimal((payroll_settings.rebate_percentage * annual_net_salary)/100).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
             line_items.append({
                 'line_item_type': 'INVESTMENT REBATE',
                 'description': 'Investment Rebate Applied',
                 'amount': rebate_amount,
-                'explanation': f'Tax Rebate of {payroll_settings.rebate_percentage}% applied on Annual Net Salary due to qualifying investment activities',
+                'explanation': f'Tax Rebate of {payroll_settings.rebate_percentage}% applied on Annual Net Salary.',
                 'formula': f'({payroll_settings.rebate_percentage}% × {annual_net_salary:,.2f}) ÷ 100 = {rebate_amount:,.2f}',
                 'created_at':timezone.now()
             })
         else:
-            line_items.append({
-                'line_item_type': 'NO INVESTMENT REBATE',
-                'description': 'No Investment Rebate Available',
-                'amount': Decimal('0.00'),
-                'explanation': f'Employee {employee.employee_id} does not have any qualifying approved investments for this fiscal year',
-                'formula': 'No calculation applicable - Rebate amount: 0.00',
-                'created_at':timezone.now()
-            })
+            investments = False
+            employee_investments = EmployeeInvestments.objects.filter(employee=employee)
+            for _ in employee_investments:
+                if int(_.fiscal_year) <= int(fiscal_start_year) and _.declaration_status == 'Approved':
+                    investments = True
+                    break
+        
+            rebate_amount = Decimal('0.00')
+            if investments:
+                rebate_amount = Decimal((payroll_settings.rebate_percentage * annual_net_salary)/100).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+                line_items.append({
+                    'line_item_type': 'INVESTMENT REBATE',
+                    'description': 'Investment Rebate Applied',
+                    'amount': rebate_amount,
+                    'explanation': f'Tax Rebate of {payroll_settings.rebate_percentage}% applied on Annual Net Salary due to qualifying investment activities',
+                    'formula': f'({payroll_settings.rebate_percentage}% × {annual_net_salary:,.2f}) ÷ 100 = {rebate_amount:,.2f}',
+                    'created_at':timezone.now()
+                })
+            else:
+                line_items.append({
+                    'line_item_type': 'NO INVESTMENT REBATE',
+                    'description': 'No Investment Rebate Available',
+                    'amount': Decimal('0.00'),
+                    'explanation': f'Employee {employee.employee_id} does not have any qualifying approved investments for this fiscal year',
+                    'formula': 'No calculation applicable - Rebate amount: 0.00',
+                    'created_at':timezone.now()
+                })
 
-        minimum_tax_payable = total_tax - rebate_amount if (total_tax - rebate_amount) > 0 else 0
-        if total_tax  == 0:
-            print("minimum payable tax 0 as total tax is 0")
-            print()
+        minimum_tax_payable = max(0,total_tax - rebate_amount)
+
         line_items.append({
             'line_item_type': 'MINIMUM TAX PAYABLE',
             'description': 'Minimum Tax Payable (Before Company Policy)',

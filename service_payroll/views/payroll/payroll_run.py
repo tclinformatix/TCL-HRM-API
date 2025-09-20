@@ -434,6 +434,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 overtime_taxable = calc_data.get('overtime_taxable', True)
                 bonus_taxable = calc_data.get('bonus_taxable', True)
                 employee_ids = calc_data.get('employee_ids', [])
+                override_rebate_requirement = calc_data.get('override_rebate_requirement',False)
+                selected_employee_ids_for_rebate = []
+
+                if override_rebate_requirement == 'true':
+                    override_rebate_requirement = True
+                    selected_employee_ids_for_rebate = calc_data.get('selected_employees_for_rebate',[])
+                else:
+                    override_rebate_requirement = False
+
 
                 # Get employees to calculate
                 employee_filter = Q(
@@ -477,14 +486,17 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 fiscal_end_year = ""
                 # Calculate payroll for each employee
                 for employee in employees:
+                    override_rebate=False
                     payroll_settings = PayrollSettings.objects.get(company=employee.employee_company)
                     fiscal_start_year = payroll_settings.fiscal_start
                     fiscal_end_year = payroll_settings.fiscal_end
+                    if override_rebate_requirement and employee.employee_id in selected_employee_ids_for_rebate:
+                        override_rebate = True
                     try:
                         payroll_record= PayrollUtils._calculate_employee_payroll(
                             payroll_settings,payroll_run, employee, include_overtime, include_bonuses,
                             include_loans, include_advances,allowance_taxable,overtime_taxable,
-                            bonus_taxable
+                            bonus_taxable,override_rebate
                         )
 
                         if payroll_record:
@@ -502,6 +514,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         calculation_summary['calculation_errors'].append(
                             f"Error calculating payroll for employee {employee.employee_id}: {str(e)}"
                         )
+                #rebate checking
+                if override_rebate_requirement:
+                    payroll_run.override_rebate_requirement = True
+                    payroll_run.apply_rebate_for_employees = EmployeeBasicInformation.objects.filter(employee_id__in=selected_employee_ids_for_rebate)
+                else:
+                    payroll_run.override_rebate_requirement = False
+                
                 #fiscal year
                 payroll_run.fiscal_start_year = fiscal_start_year
                 payroll_run.fiscal_end_year = fiscal_end_year
