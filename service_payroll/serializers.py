@@ -2770,6 +2770,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_working_location = serializers.CharField(source='employee.employee_working_location', read_only=True)
     employee_designation = serializers.SerializerMethodField()
+    employee_department = serializers.SerializerMethodField()
     employee_joining_date = serializers.SerializerMethodField()
     line_items = serializers.SerializerMethodField()
     outstanding_items = serializers.SerializerMethodField()
@@ -2784,18 +2785,21 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         model = PayrollRecord
         fields = [
             'id', 'payroll_run', 'employee', 'employee_name', 'employee_id_display',
-            'employee_working_location','employee_designation','employee_joining_date','total_days_in_the_month',
+            'employee_working_location','employee_department','employee_designation','employee_joining_date','total_days_in_the_month',
             'allowances','overtime','overtime_hours','bonuses','base_salary','days_worked','days_present','days_absent',
             'days_late','days_half_day','days_on_leave','weekly_holidays','special_holidays','total_holidays',
             'leave','total_allowances','benefits','gross_salary','attendance_deductions','total_income',
             'advance_deductions','loan_deductions','tax_deductions','regular_deductions','outstanding_deductions',
-            'total','net_salary','remarks','total_deductions','total_working_days','remaining_amount_after_company_tax_policy',
+            'total','net_salary','outstanding_deductions_for_current_month','remarks','total_deductions','total_working_days','remaining_amount_after_company_tax_policy',
             'outstanding_items','original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions',
             'is_paid','payment_date', 'line_items', 'created_at', 'updated_at'
         ]
         read_only_fields = [
             'id', 'created_at', 'updated_at'
         ]
+    def get_employee_department(self,obj):
+        if obj:
+            return obj.employee.employee_department.name if obj.employee.employee_department else ''
 
     def get_employee_designation(self,obj):
         if obj:

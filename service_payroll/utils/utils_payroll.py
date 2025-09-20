@@ -576,6 +576,7 @@ class PayrollUtils:
                     loan_deductions=loan_dict,
                     advance_deductions=advance_dict,
                     outstanding_deductions=outstanding_deduction_dict,
+                    outstanding_deductions_for_current_month=outstanding_dict,
                     attendance_deductions=attendance_dict,
                     
                     total_deductions=Decimal(total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
@@ -619,6 +620,7 @@ class PayrollUtils:
                     loan_deductions=loan_dict,
                     advance_deductions=advance_dict,
                     outstanding_deductions=outstanding_deduction_system_generated_dict,
+                    outstanding_deductions_for_current_month = outstanding_dict,
                     attendance_deductions=attendance_dict,
                     
                     total_deductions=Decimal(total_deductions_copy).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
