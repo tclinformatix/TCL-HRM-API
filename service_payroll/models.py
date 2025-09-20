@@ -1058,6 +1058,10 @@ class PayrollRun(models.Model):
     include_advances = models.BooleanField(default=False)
 
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='DRAFT')
+
+    #rebate requirements
+    override_rebate_requirement = models.BooleanField(default=False)
+    apply_rebate_for_employees = models.ManyToManyField(EmployeeBasicInformation) 
     
     # Processing timestamps
     calculation_started_at = models.DateTimeField(null=True, blank=True)

@@ -1089,7 +1089,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 # STEP 3: CALCULATE LEAVE CHANGES MADE. ONLY UPDATING LEAVE BALANCE
                 # ============================================================================
 
-                employee_leave_balance = EmployeeLeaveBalance.objects.filter(employee=employee,year=timezone.now().year).select_related('leave_policy')
+                employee_leave_balance = EmployeeLeaveBalance.objects.select_related('leave_policy').filter(employee=employee,year=timezone.now().year)
                 for _ in employee_leave_balance:
                     leave_policy = _.leave_policy
                     leave_policy_wise_days = leave_policy.leave_days_per_year #14
