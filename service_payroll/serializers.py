@@ -2572,6 +2572,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
     approved_by_name = serializers.SerializerMethodField()
     location_names = serializers.SerializerMethodField(read_only=True)
+    apply_rebate_for_employees = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRun
@@ -2581,12 +2582,21 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             'total_gross_pay', 'total_deductions', 'total_net_pay', 'status', 
             'calculation_started_at', 'calculation_completed_at', 'approved_at', 
             'include_overtime','include_bonuses','include_loans','include_advances',
+            'override_rebate_requirement','apply_rebate_for_employees',
             'finalized_at', 'approved_by', 'approved_by_name', 'notes', 
             'created_at', 'updated_at'
         ]
         read_only_fields = [
             'id'
         ]
+
+    def get_apply_rebate_for_employees(self,obj):
+        if obj and obj.apply_rebate_for_employees:
+            return [
+                {"employee_id": emp.employee_id, "name": emp.employee_full_name()}  
+                for emp in obj.apply_rebate_for_employees.all()
+            ]
+
 
     def get_approved_by_name(self, obj):
         if obj.approved_by:
@@ -2974,6 +2984,7 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     location_names = serializers.SerializerMethodField(read_only=True)
     location_count = serializers.SerializerMethodField(read_only=True)
+    apply_rebate_for_employees = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRun
@@ -2981,9 +2992,17 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
             'id', 'company', 'company_name', 'location', 'location_names', 
             'location_count', 'pay_period', 'fiscal_start_year','fiscal_end_year','pay_period_name', 'run_name', 
             'status', 'status_display', 'total_employees', 'total_net_pay', 
+            'override_rebate_requirement','apply_rebate_for_employees',
             'include_overtime','include_bonuses','include_loans','include_advances',
             'created_at'
         ]
+
+    def get_apply_rebate_for_employees(self,obj):
+        if obj and obj.apply_rebate_for_employees:
+            return [
+                {"employee_id": emp.employee_id, "name": emp.employee_full_name()}  
+                for emp in obj.apply_rebate_for_employees.all()
+            ]
 
     def get_location_names(self, obj):
         """Get comma-separated location names"""
