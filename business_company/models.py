@@ -178,6 +178,7 @@ class Company(models.Model):
     logo = models.ImageField(upload_to=company_logo_path, blank=True, null=True)
     big_logo = models.ImageField(upload_to=company_logo_path, blank=True, null=True)
     small_logo = models.ImageField(upload_to=company_logo_path, blank=True, null=True)
+    monochrome_logo = models.ImageField(upload_to=company_logo_path, blank=True, null=True)
     favicon = models.ImageField(upload_to=company_logo_path, blank=True, null=True)
     
     # Status

@@ -86,11 +86,11 @@ class HRMUser(AbstractBaseUser, PermissionsMixin):
         verbose_name_plural = _('users')
 
     def __str__(self):
-        return self.username
+        return f"{self.username} - {self.employee_profile.employee_full_name() if self.employee_profile else ''}"
     
     @property
     def is_employee(self):
-        return self.employee_profile is not None
+        return True if self.employee_profile else None
 
 class VerificationCode(models.Model):
     user = models.ForeignKey(HRMUser, on_delete=models.CASCADE, related_name='verification_codes')

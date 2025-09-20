@@ -24,7 +24,7 @@ class CRUDLog(models.Model):
     action = models.CharField(max_length=1000, choices=ACTION_CHOICES)
     operation=models.TextField(blank=True, null=True, help_text="Optional operation description for the action")
     model_name = models.CharField(max_length=1000)
-    record_id = models.CharField(max_length=1000,null=True, blank=True, help_text="ID of the record being modified")
+    record_id = models.TextField(null=True, blank=True, help_text="ID of the record being modified")
     timestamp = models.DateTimeField(default=timezone.now)
     ip_address = models.GenericIPAddressField(null=True, blank=True)
     user_agent = models.TextField(blank=True, null=True)
