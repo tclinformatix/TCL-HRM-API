@@ -1104,6 +1104,7 @@ class PayrollRecordSystemGenerated(models.Model):
     loan_deductions = models.JSONField(default=dict,null=True,blank=True)
     advance_deductions = models.JSONField(default=dict,null=True,blank=True)
     outstanding_deductions = models.JSONField(default=dict,null=True,blank=True)
+    outstanding_deductions_for_current_month = models.JSONField(default=dict,null=True,blank=True)
     attendance_deductions =models.JSONField(default=dict,null=True,blank=True)
 
     total_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
@@ -1229,6 +1230,7 @@ class PayrollRecord(models.Model):
     loan_deductions = models.JSONField(default=dict,null=True,blank=True)
     advance_deductions = models.JSONField(default=dict,null=True,blank=True)
     outstanding_deductions = models.JSONField(default=dict,null=True,blank=True)
+    outstanding_deductions_for_current_month = models.JSONField(default=dict,null=True,blank=True)
     attendance_deductions =models.JSONField(default=dict,null=True,blank=True)
 
     total_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
