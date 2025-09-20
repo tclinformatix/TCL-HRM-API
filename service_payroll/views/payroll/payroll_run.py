@@ -411,9 +411,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
 
             # Check if payroll run can be calculated
-            if payroll_run.status not in ['DRAFT']:
+            if payroll_run.status not in ['DRAFT','CALCULATED']:
                 return Response(
-                    {"error": "Payroll run must be in DRAFT status to calculate"},
+                    {"error": "Payroll run must be in DRAFT/CALCULATED status to calculate"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
@@ -456,8 +456,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'salary_advances'
                 )
 
-                # Clear existing payroll records
+                # Clear existing payroll records if recalculating or from scratch
                 payroll_run.payroll_records.all().delete()
+                payroll_run.payroll_records_system_generated.all().delete()
+                if PayrollSignatoryApprovalLayer.objects.filter(payroll_run=payroll_run).exists():
+                    PayrollSignatoryApprovalLayer.objects.filter(payroll_run=payroll_run).delete()
+                if TaxDetails.objects.filter(payroll_run=payroll_run).exists():
+                    TaxDetails.objects.filter(payroll_run=payroll_run).delete()
+                
 
                 # Initialize totals
                 calculation_summary = {
@@ -1099,6 +1105,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Prepare data for export
             export_data = []
             pdf_export_data = []
+            excel_export_data = []
             for record in payroll_records:
                 # Calculate additional fields
                 total_days_in_month = record.total_days_in_the_month or 0
@@ -1154,6 +1161,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 row_data = OrderedDict()
                 row_data_pdf = {}
+                row_data_excel = {}
                 row_data.update({
                     'Employee ID': record.employee.employee_id,
                     'Employee Name': record.employee.employee_full_name(),
@@ -1240,7 +1248,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_pdf['Net Wages'] = max(0,((record.gross_salary) - record.total_deductions))
                 row_data_pdf['Remarks'] = record.remarks if record.remarks else ''
 
+                row_data_excel = row_data_pdf
+                row_data_excel['Payment Method'] = payment_method_type
+                row_data_excel['Bank Name'] = bank_name
+                row_data_excel['Account Number'] = account_number
+
                 pdf_export_data.append(row_data_pdf)
+                excel_export_data.append(row_data_excel)
                 export_data.append(row_data)
             
             total_employees = len(export_data)
@@ -1280,7 +1294,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     f"MONTHLY-DEDUCTION-{month}-{year}",
                     f"MONTHLY-LOAN-{month}-{year}",
                     f"MONTHLY-ADVANCE-{month}-{year}",
-                    f"MONTHLY-ATTENDANCE-DEDUCTION-{month}-{year}",
+                    f"MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{month}-{year}",
+                    f"MONTHLY-ATTENDANCE-LATE-DEDUCTION-{month}-{year}",
                     f"MONTHLY-TAX-{month}-{year}",
                     f"MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{month}-{year}",
                 ]
@@ -1355,7 +1370,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Export based on format
             if export_format == 'excel':
-                return PayrollRunViewSet._export_excel(export_data, filename_base,totals_data,location_wise_summary=True)
+                return PayrollRunViewSet._export_excel(excel_export_data,export_data, filename_base,totals_data,location_wise_summary=True)
             elif export_format == 'pdf':
                 return PayrollRunViewSet._export_pdf(pdf_export_data, filename_base,totals_data)
             
@@ -3341,49 +3356,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         cell.fill = total_fill
         
         return response
-    
-    @staticmethod
-    def _export_csv(data, filename_base,totals_data=None):
-        """Export data as CSV"""
-        df = pd.DataFrame(data)
-
-        if totals_data:
-            totals_rows = []
-            totals_rows.append({col: '' for col in df.columns})
-            
-            # Add totals
-            totals_rows.append({
-                'Total Employees': f"{totals_data['total_employees']}",
-                'Total Gross Salary': totals_data['total_gross_salary'],
-                'Total Bonuses': totals_data['total_bonuses'],
-                'Total Tax Deductions': totals_data['total_tax_deductions'],
-                'Total Deduction without Tax': totals_data['total_deductions_without_tax'],
-                'Total Overtime': totals_data['total_overtime_amount'],
-                'Total Overtime Hours': totals_data['total_overtime_hours'],
-                'Total Net Payable Salary': totals_data['total_net_salary']
-            })
-            
-            # Add deduction type totals
-            for deduction_type, amount in totals_data['deduction_totals'].items():
-                totals_rows.append({
-                    'Deduction Type': deduction_type,
-                    'Net Salary': amount
-                })
-            
-            # Append totals to dataframe
-            totals_df = pd.DataFrame(totals_rows)
-            df = pd.concat([df, totals_df], ignore_index=True)
-        
-        # Create CSV response
-        response = HttpResponse(content_type='text/csv')
-        response['Content-Disposition'] = f'attachment; filename="{filename_base}.csv"'
-        
-        # Write CSV data
-        df.to_csv(response, index=False)
-        return response
 
     @staticmethod
-    def _export_excel(data, filename_base, totals_data=None, location_wise_summary=False):
+    def _export_excel(excel_data,data, filename_base, totals_data=None, location_wise_summary=False):
 
         export_settings = totals_data.get('export_settings', {}) if totals_data else {}
             
@@ -3397,9 +3372,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             exclude_fields.append('Tax Deduction Dictionary')
         else:
             exclude_fields.append('Tax Deduction Dictionary')
+        
+        df = pd.json_normalize(excel_data)
+        df.rename(columns=lambda x: x.replace("Leave Types.", ""), inplace=True)
 
-        df = pd.DataFrame(data)
-        df = df.drop(columns=[c for c in exclude_fields if c in df.columns])
+        #df = pd.DataFrame(df)
+        #df = df.drop(columns=[c for c in exclude_fields if c in df.columns])
         
         response = HttpResponse(
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -3516,11 +3494,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             # Calculate net salary for this employee: Gross - Total Deductions
                             gross = Decimal(str(row.get('Gross Salary', 0)))
                             deductions = Decimal(str(row.get('Total Deductions', 0)))
-                            # tax_dict = row.get('Tax Deductions',{})
-                            # tax_sum = Decimal('0.00')
-                            # for key,value in tax_dict.items():
-                            #     tax_sum+=Decimal(value)
-                            # tax = tax_sum
                             net_calculated = max(0,gross - deductions)
                             
                             payment_breakdown[key] = payment_breakdown.get(key, Decimal('0')) + net_calculated
@@ -4095,7 +4068,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Add default widths for dynamic columns
             default_leave_width = {'min': 10, 'pref': 12}
-            default_deduction_width = {'min': 35, 'pref': 45} 
+            default_deduction_width = {'min': 45, 'pref': 50} 
             
             # Calculate column widths
             col_widths = []

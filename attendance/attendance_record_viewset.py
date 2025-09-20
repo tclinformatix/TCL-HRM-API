@@ -200,51 +200,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         holidays = holidays.non_working_days.split(',') if "," in holidays.non_working_days else [holidays.non_working_days]
         
         return holidays
-    # def calculate_late_minutes(self, employee, check_in_time, attendance_date, company):
-    #     """Calculate how many minutes late an employee is beyond workshift grace period."""
-    #     if not check_in_time:
-    #         return 0
-        
-    #     try:
-    #         # Get attendance settings for timezone
-    #         attendance_settings = AttendanceSettings.objects.filter(company=company).first()
-    #         if not attendance_settings:
-    #             return 0
-            
-    #         # Get employee's work schedule for this date
-    #         work_schedule = EmployeeWorkSchedule.objects.filter(
-    #             employee=employee,
-    #             is_current=True,
-    #             effective_from__lte=attendance_date,
-    #             effective_to__gte=attendance_date
-    #         ).first()
-            
-    #         if not work_schedule or not work_schedule.workshift:
-    #             return 0
-            
-    #         workshift = work_schedule.workshift
-            
-    #         # Get expected start time
-    #         expected_start_time = datetime.combine(attendance_date, workshift.start_time)
-    #         expected_start_time = timezone.make_aware(
-    #             expected_start_time, 
-    #             pytz.timezone(attendance_settings.time_zone)
-    #         )
-            
-    #         # Add grace period from workshift
-    #         grace_end_time = expected_start_time + timedelta(minutes=workshift.grace_period_minutes)
-            
-    #         # If check-in is after grace period, calculate late minutes
-    #         if check_in_time > grace_end_time:
-    #             late_duration = check_in_time - grace_end_time
-    #             late_minutes = int(late_duration.total_seconds() / 60)
-    #             return max(0, late_minutes)  # Ensure non-negative
-            
-    #         return 0
-            
-    #     except Exception as e:
-    #         print(f"Error calculating late minutes: {str(e)}")
-    #         return 0
+    
     
     @action(detail=False, methods=['GET'], url_path='list-by-date',url_name='list-by-date')
     def list_by_date(self, request):
@@ -279,7 +235,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 )
             
             # Build query
-            queryset = AttendanceRecord.objects.filter(date=target_date)
+            queryset = AttendanceRecord.objects.select_related('employee').filter(date=target_date)
             
             # Apply filters
             if company_id:
@@ -719,13 +675,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     # Calculate work hours if both times provided
                     work_hours = 0.0
                     overtime_hours = 0.0
-                    # if check_in_time:
-                    #     # Calculate late minutes using workshift grace period
-                    #     late_minutes = self.calculate_late_minutes(
-                    #         employee, check_in_time, target_date, company
-                    #     )
-                    # else:
-                    #     late_minutes = 0
+
                     
                     if check_in_time and check_out_time:
                         # Calculate total minutes worked

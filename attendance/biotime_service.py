@@ -289,8 +289,7 @@ class BiotimeService:
                 if punch_identifier not in seen_punches:
                     seen_punches.add(punch_identifier)
                     employee_punches[emp_code].append(record)
-        print("PRINTING PUNCH IDENTIFIERS")
-        print(seen_punches)
+
         all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
         processed_employee_ids = set()
         # Process each employee's punches

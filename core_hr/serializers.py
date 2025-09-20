@@ -419,14 +419,7 @@ class NoticeCreateSerializer(serializers.ModelSerializer):
         allow_null=False,
         help_text="Department Code for the notice"
     )
-    # location=serializers.SlugRelatedField(
-    #     slug_field='location_code',
-    #     queryset=CompanyLocation.objects.all(),
-    #     required=True,
-    #     allow_null=False,
-    #     help_text="Location Code for the notice"
-    # )
-    
+
     recipients_data = serializers.ListField(
         child=serializers.DictField(),
         write_only=True,
@@ -602,12 +595,15 @@ class NoticeListSerializer(serializers.ModelSerializer):
     def get_created_by_name(self, obj):
         """Get creator's name"""
         if obj.created_by:
-            return obj.created_by.employee_profile.employee_full_name() if obj.created_by.employee_profile.employee_first_name or obj.created_by.employee_profile.employee_last_name else obj.created_by.username
+            if obj.created_by.employee_profile is not None:
+                return obj.created_by.employee_profile.employee_full_name() if obj.created_by.employee_profile.employee_first_name or obj.created_by.employee_profile.employee_last_name else obj.created_by.username
+            else:
+                return obj.created_by.username if obj.created_by else None
         return None
     
     def get_attachment_count(self, obj):
         """Get number of attachments"""
-        return getattr(obj, 'attachment_count', obj.attachments.count())
+        return getattr(obj, 'attachments_count', obj.attachments.count())
     
     def get_total_recipients(self, obj):
         """Get total number of recipients"""
@@ -698,7 +694,7 @@ class NoticeBulkActionSerializer(serializers.Serializer):
         choices=[
             ('publish', 'Publish'),
             ('delete', 'Delete'),
-            ('archive', 'Archive')
+            ('mark_as_read','Mark as Read')
         ],
         help_text="Action to perform"
     )

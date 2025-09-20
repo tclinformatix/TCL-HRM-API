@@ -3,7 +3,6 @@ from business_company.serializers import CompanySerializer
 from .models import *
 from business_company.models import Company
 from datetime import date
-from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
 
 class EmployeeBasicInfoSerializer(serializers.ModelSerializer):
     """Basic employee information for dropdowns and references"""
@@ -1751,7 +1750,7 @@ class BonusRecordListSerializer(serializers.ModelSerializer):
     class Meta:
         model = BonusRecord
         fields = [
-            'id', 'employee_id', 'employee_name', 'bonus_type_name', 'pay_period','pay_period_name'
+            'id', 'employee_id', 'employee_name', 'bonus_type_name', 'pay_period','pay_period_name',
             'company_name', 'bonus_amount', 'bonus_date', 'status', 'created_at'
         ]
     
@@ -2573,6 +2572,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
     approved_by_name = serializers.SerializerMethodField()
     location_names = serializers.SerializerMethodField(read_only=True)
+    apply_rebate_for_employees = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRun
@@ -2582,12 +2582,21 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             'total_gross_pay', 'total_deductions', 'total_net_pay', 'status', 
             'calculation_started_at', 'calculation_completed_at', 'approved_at', 
             'include_overtime','include_bonuses','include_loans','include_advances',
+            'override_rebate_requirement','apply_rebate_for_employees',
             'finalized_at', 'approved_by', 'approved_by_name', 'notes', 
             'created_at', 'updated_at'
         ]
         read_only_fields = [
             'id'
         ]
+
+    def get_apply_rebate_for_employees(self,obj):
+        if obj and obj.apply_rebate_for_employees:
+            return [
+                {"employee_id": emp.employee_id, "name": emp.employee_full_name()}  
+                for emp in obj.apply_rebate_for_employees.all()
+            ]
+
 
     def get_approved_by_name(self, obj):
         if obj.approved_by:
@@ -2770,31 +2779,64 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_working_location = serializers.CharField(source='employee.employee_working_location', read_only=True)
+    employee_designation = serializers.SerializerMethodField()
+    employee_department = serializers.SerializerMethodField()
+    employee_joining_date = serializers.SerializerMethodField()
     line_items = serializers.SerializerMethodField()
     outstanding_items = serializers.SerializerMethodField()
     overtime_hours = serializers.SerializerMethodField()
     leave = serializers.SerializerMethodField()
     benefits = serializers.SerializerMethodField()
+    total_income = serializers.SerializerMethodField()
+    total = serializers.SerializerMethodField()
+    total_holidays = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRecord
         fields = [
             'id', 'payroll_run', 'employee', 'employee_name', 'employee_id_display',
-            'employee_working_location', 'total_days_in_the_month',
-            'base_salary', 'total_allowances','leave','benefits',
-            'gross_salary', 'total_deductions', 'tax_deductions', 'loan_deductions',
-            'advance_deductions', 'net_salary', 'total_working_days',
-            'remaining_amount_after_company_tax_policy','allowances','overtime','bonuses',
-            'attendance_deductions','regular_deductions','outstanding_items','outstanding_deductions',
-            'original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions',
-            'days_worked','weekly_holidays','special_holidays','days_present','days_late','days_half_day','days_absent','days_on_leave',
-            'overtime_hours','is_paid','payment_date', 'remarks', 'line_items', 'created_at', 'updated_at'
+            'employee_working_location','employee_department','employee_designation','employee_joining_date','total_days_in_the_month',
+            'allowances','overtime','overtime_hours','bonuses','base_salary','days_worked','days_present','days_absent',
+            'days_late','days_half_day','days_on_leave','weekly_holidays','special_holidays','total_holidays',
+            'leave','total_allowances','benefits','gross_salary','attendance_deductions','total_income',
+            'advance_deductions','loan_deductions','tax_deductions','regular_deductions','outstanding_deductions',
+            'total','net_salary','outstanding_deductions_for_current_month','remarks','total_deductions','total_working_days','remaining_amount_after_company_tax_policy',
+            'outstanding_items','original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions',
+            'original_tax_deductions','original_outstanding_deductions_for_current_month',
+            'is_paid','payment_date', 'line_items', 'created_at', 'updated_at'
         ]
         read_only_fields = [
             'id', 'created_at', 'updated_at'
         ]
+    def get_employee_department(self,obj):
+        if obj:
+            return obj.employee.employee_department.name if obj.employee.employee_department else ''
+
+    def get_employee_designation(self,obj):
+        if obj:
+            return obj.employee.employee_designation.title if obj.employee.employee_designation else ''
+        
+    def get_employee_joining_date(self,obj):
+        if obj:
+            return obj.employee.employee_joining_date
+    
+    def get_total_holidays(self,obj):
+        return obj.weekly_holidays + obj.special_holidays
+
+    def get_total_income(self,obj):
+        if obj:
+            total_attendance_deduction = Decimal('0.00')
+            attendance_deductions = obj.attendance_deductions
+            for _,v in attendance_deductions.items():
+                total_attendance_deduction += Decimal(v)
+            return obj.gross_salary - total_attendance_deduction
+        
+    def get_total(self,obj):
+        from service_payroll.views.payroll.payroll_run import PayrollRunViewSet
+        return PayrollRunViewSet.generate_total(obj.advance_deductions) + PayrollRunViewSet.generate_total(obj.loan_deductions) + PayrollRunViewSet.generate_total(obj.tax_deductions) + PayrollRunViewSet.generate_total(obj.regular_deductions) + PayrollRunViewSet.generate_total(obj.outstanding_deductions)
     
     def get_leave(self,obj):
+        from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
         leave = {}
         if obj:
             all_leave_categories = CompanyLeavePolicy.objects.all()
@@ -2942,6 +2984,7 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     location_names = serializers.SerializerMethodField(read_only=True)
     location_count = serializers.SerializerMethodField(read_only=True)
+    apply_rebate_for_employees = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRun
@@ -2949,9 +2992,17 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
             'id', 'company', 'company_name', 'location', 'location_names', 
             'location_count', 'pay_period', 'fiscal_start_year','fiscal_end_year','pay_period_name', 'run_name', 
             'status', 'status_display', 'total_employees', 'total_net_pay', 
+            'override_rebate_requirement','apply_rebate_for_employees',
             'include_overtime','include_bonuses','include_loans','include_advances',
             'created_at'
         ]
+
+    def get_apply_rebate_for_employees(self,obj):
+        if obj and obj.apply_rebate_for_employees:
+            return [
+                {"employee_id": emp.employee_id, "name": emp.employee_full_name()}  
+                for emp in obj.apply_rebate_for_employees.all()
+            ]
 
     def get_location_names(self, obj):
         """Get comma-separated location names"""

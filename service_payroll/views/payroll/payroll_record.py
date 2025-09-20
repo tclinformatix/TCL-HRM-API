@@ -10,13 +10,13 @@ from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
 from django.core.exceptions import ValidationError as DjangoValidationError
-from decimal import InvalidOperation
 import pandas as pd
 from .payroll_run import PayrollRunViewSet
-from attendance.models import AttendanceRecord
+from service_leave_management.models import EmployeeLeaveBalance
 from collections import OrderedDict
 from service_payroll.utils.utils_tax import TaxCalculationService
 from service_payroll.utils.utils_payroll import PayrollUtils
+import copy
 
 class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -988,11 +988,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 if (working_data['days_present'] + working_data['days_late'] + 
                     working_data['days_half_day']) > working_data['total_working_days']:
                     raise serializers.ValidationError(
-                        "Sum of all day types cannot exceed total working days."
+                        "Sum of all present, late and half days cannot exceed total working days."
                     )
-
-                print(f"UPDATING EMPLOYEE --- {employee.employee_id}")
-                print(f"Working data: {working_data}")
 
                 # ============================================================================
                 # STEP 1: RECALCULATE ORIGINAL DEDUCTION AMOUNTS FROM FRESH DATA
@@ -1080,13 +1077,37 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 user_regular_deductions = record_data.get('regular_deductions', {})
                 user_loan_deductions = record_data.get('loan_deductions', {}) if payroll_run.include_loans else {}
                 user_advance_deductions = record_data.get('advance_deductions', {}) if payroll_run.include_advances else {}
+                user_outstanding_deduction_for_current_month = record_data.get('outstanding_deductions_for_current_month',{})
                 
                 tax_deductions_dict = record_data.get('tax_deductions', {}) if payroll_settings.tax_calculation_enabled else {}
                 remaining_tax_dict = record_data.get('remaining_amount_after_company_tax_policy', {}) if payroll_settings.tax_calculation_enabled else {}
                 overtime_hours = Decimal(str(record_data.get('overtime_hours', '0.00')))
 
+                leave = record_data.get('leave', {})
+
                 # ============================================================================
-                # STEP 3: CALCULATE ALLOWANCES AND GROSS SALARY
+                # STEP 3: CALCULATE LEAVE CHANGES MADE. ONLY UPDATING LEAVE BALANCE
+                # ============================================================================
+
+                employee_leave_balance = EmployeeLeaveBalance.objects.select_related('leave_policy').filter(employee=employee,year=timezone.now().year)
+                for _ in employee_leave_balance:
+                    leave_policy = _.leave_policy
+                    leave_policy_wise_days = leave_policy.leave_days_per_year #14
+                    current_leave_days_used = _.total_used_days #5
+                    remaining_leave_days = _.leave_balance #9
+
+                    modified_leave = int(leave.get(f'{leave_policy.leave_type}'))
+                    if modified_leave != current_leave_days_used:
+                        current_leave_days_used = modified_leave
+                        remaining_leave_days = leave_policy_wise_days - current_leave_days_used
+                        _.total_used_days = current_leave_days_used
+                        _.leave_balance = remaining_leave_days
+                        _.save()
+
+
+
+                # ============================================================================
+                # STEP 4: CALCULATE ALLOWANCES AND GROSS SALARY
                 # ============================================================================
 
                 monthly_salary = Decimal(base_salary)
@@ -1112,7 +1133,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 print(f"Monthly Gross Salary: {monthly_gross_salary}")
 
                 # ============================================================================
-                # STEP 4: APPLY DEDUCTION LOGIC WITH NET SALARY LIMITATIONS
+                # STEP 5: APPLY DEDUCTION LOGIC WITH NET SALARY LIMITATIONS
                 # ============================================================================
 
                 # Start with gross minus tax
@@ -1248,7 +1269,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 attendance_line_items = [i for i in attendance_line_items if i not in items_to_remove]
 
                 # ============================================================================
-                # STEP 5: BUILD PAID DEDUCTION DICTIONARIES
+                # STEP 6: BUILD PAID DEDUCTION DICTIONARIES
                 # ============================================================================
 
                 # Build actually paid deduction dictionaries
@@ -1278,7 +1299,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         paid_attendance_dict['Attendance Deduction'] += float(item['amount'])
 
                 # ============================================================================
-                # STEP 6: HANDLE PREVIOUSLY OUTSTANDING DEDUCTIONS
+                # STEP 7: HANDLE PREVIOUSLY OUTSTANDING DEDUCTIONS
                 # ============================================================================
 
                 line_items = []
@@ -1338,7 +1359,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     outstanding_deduction_dict[f"Paid {item['description']}"] += float(item['amount'])
 
                 # ============================================================================
-                # STEP 7: VALIDATE CALCULATION AND UPDATE RECORD
+                # STEP 8: VALIDATE CALCULATION AND UPDATE RECORD
                 # ============================================================================
 
                 print(f"Final calculation check:")
@@ -1387,30 +1408,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                             'created_at':timezone.now()
                         })
 
-                # tax_data = {'line_items': [], 'monthly_tax': monthly_tax, 'monthly_remaining_tax': remaining_tax}
-                # if payroll_settings.tax_calculation_enabled:
-                #     TaxDetails.objects.filter(
-                #         payroll_run=payroll_run,
-                #         employee=employee
-                #     ).delete()
-                #     for desc, amount in tax_deductions_dict.items():
-                #         if Decimal(str(amount)) > 0:
-                #             tax_data['line_items'].append({
-                #                 'description': desc,
-                #                 'amount': Decimal(str(amount)),
-                #                 'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-                #                 'explanation':f'User Modified',
-                #                 'created_at':timezone.now()
-                #             })
-                #     temp_line_items = tax_data['line_items']
-                #     for item in temp_line_items:
-                #         item['amount'] = str(item['amount'])
-                #         item['created_at'] = str(item['created_at'])
-                #     TaxDetails.objects.create(
-                #         payroll_run=payroll_run,
-                #         employee=employee,
-                #         tax_details=temp_line_items
-                #     )
 
                 if payroll_settings.tax_calculation_enabled:
                     # Delete existing tax details for this employee/payroll_run
@@ -1432,6 +1429,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         months_in_fiscal_year=months_in_fiscal_year, 
                         annual=True
                     )
+
+                    original_tax_dict = {}
+                    original_tax_dict['Monthly Tax'] = float(tax_data['monthly_tax'])
                     
                     # Override with user-specified amounts if provided
                     if tax_deductions_dict:
@@ -1451,10 +1451,22 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         remaining_tax = tax_data['monthly_remaining_tax']
 
                     # Create new tax details record
-                    temp_line_items = tax_data['line_items']
+                    temp_line_items = copy.deepcopy(tax_data['line_items'])
                     for item in temp_line_items:
                         item['amount'] = str(item['amount'])
                         item['created_at'] = str(item['created_at'])
+                        if 'allowance_type' in item:
+                            item['allowance_type'] = str(item['allowance_type'].allowance_name)
+                        if 'deduction_type' in item:
+                            item['deduction_type'] = str(item['deduction_type'].deduction_name)
+                        if 'overtime_record' in item:
+                            item['overtime_record'] = str(item['overtime_record'].overtime_type.overtime_name)
+                        if 'bonus_record' in item and item['bonus_record']:
+                            item['bonus_record'] = str(item['bonus_record'].bonus_type.bonus_name)
+                        if 'loan' in item:
+                            item['loan'] = str(item['loan'].loan_type.loan_name)
+                        if 'advance' in item:
+                            item['advance'] = str(f"Recovered advance for Advance Amount Taken: {item['advance'].advance_amount}")
                     TaxDetails.objects.create(
                         payroll_run=payroll_run,
                         employee=employee,
@@ -1490,7 +1502,19 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 payroll_record.original_loan_deductions = original_loan_dict
                 payroll_record.original_advance_deductions = original_advance_dict
                 payroll_record.original_attendance_deductions = original_attendance_dict
+                payroll_record.original_tax_deductions = original_tax_dict
+                payroll_record.original_outstanding_deductions_for_current_month = outstanding_dict
                 
+                #overriding with user_outstanding deductions for current month
+                if user_outstanding_deduction_for_current_month:
+                    total_outstanding = Decimal('0.00')
+                    for _,v in user_outstanding_deduction_for_current_month.items():
+                        total_outstanding += Decimal(v)
+                        user_outstanding_deduction_for_current_month[_] = float(v)
+                    outstanding_dict = user_outstanding_deduction_for_current_month
+
+                    payroll_record.outstanding_deductions_for_current_month = outstanding_dict
+
                 payroll_record.total_deductions = Decimal(total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
                 payroll_record.net_salary = max(0, Decimal(net_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
                 
@@ -1506,7 +1530,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 payroll_record.overtime_hours = overtime_hours
 
                 payroll_record.save(skip_recalculate=True)
-                
+
+        
                 # Create new outstanding deductions record if needed
                 if total_outstanding > Decimal('0.00'):
                     OutstandingDeductions.objects.create(

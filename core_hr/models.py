@@ -1,10 +1,13 @@
 import uuid
+import json
 
 from django.db import models
+from django.db.models import Q
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from django.core.validators import FileExtensionValidator
-
+from django.db.models.signals import post_save, post_delete, m2m_changed
+from django.dispatch import receiver
 from employee.models import EmployeeBasicInformation,EmployeeEducationalInformation,EmployeeWorkExperience,EmployeeAdditionalDocuments
 from authentication.models import HRMUser
 from business_company.models import Company, CompanyDepartment, CompanyLocation
@@ -153,10 +156,26 @@ class DocumentTag(models.Model):
             return f"{self.document_file} tagged to Educational Info"
         return f"{self.document_file} - No tag"
 
-
-def notice_attachment_path(instance, filename):
-    """Generate file path for notice attachments"""
-    return f'notice_attachments/{instance.notice.company.short_name}/{instance.notice.reference_number}/{filename}'
+class NoticeTemplate(models.Model):
+    """Model for storing notice templates"""
+    
+    PURPOSE_CHOICE=(
+        ('administrative','Administrative'),
+        ('disciplinary','Disciplinary'),
+        ('performance','Performance'),
+        ('employee','Employee'),
+        ('other','Other')
+    )
+    company=models.ForeignKey(Company,null=False,blank=False,on_delete=models.CASCADE)
+    template_name=models.CharField(null=False,blank=False,max_length=100)
+    template_purpose=models.CharField(max_length=100,choices=PURPOSE_CHOICE,default='other')
+    template_html_body=models.TextField(null=False,blank=False)
+    
+    class Meta:
+        verbose_name = "Notice Template"
+        verbose_name_plural = "Notice Templates"
+    def __str__(self):
+        return f"{self.template_name}->{self.template_purpose}"
 
 class Notice(models.Model):
     """
@@ -171,10 +190,23 @@ class Notice(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='notices')
     department = models.ForeignKey(CompanyDepartment, on_delete=models.CASCADE, related_name='notices')
 
-    # Notice content
-    title = models.TextField(max_length=250, help_text="Notice title")
-    content = models.TextField(help_text="Notice content with multi-language support")
+    # Notice Title
+    title=models.CharField(max_length=500,help_text="Notice Title")
+    title_original_encoding = models.CharField(max_length=20, default='english')
+    title_original_text = models.TextField(null=True, blank=True)
+    title_conversion_applied = models.BooleanField(default=False)
+    
+    # Notice Content
+    content=models.TextField(help_text="Notice Content")
+    content_original_encoding = models.CharField(max_length=20, default='english')
+    content_original_text = models.TextField(null=True, blank=True)
+    content_conversion_applied = models.BooleanField(default=False)
+    
+    # Enhanced metadata fields for detailed analysis
+    title_encoding_analysis = models.JSONField(null=True, blank=True)
+    title_conversion_details = models.JSONField(null=True, blank=True)
 
+    
     # Reference number fields
     reference_number = models.CharField(max_length=100, unique=True, editable=False)
     serial_number = models.IntegerField(editable=False, help_text="Department-wise serial number")
@@ -186,6 +218,10 @@ class Notice(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     published_at = models.DateTimeField(null=True, blank=True)
     published_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='published_notices')
+    
+    BENGALI_TEXT_FIELDS=[
+        'title','content'
+    ]
     
     class Meta:
         verbose_name = "Notice"
@@ -238,7 +274,7 @@ class Notice(models.Model):
     
     def can_be_deleted(self):
         """Check if notice can be deleted"""
-        return True  # Both draft and published notices can be deleted
+        return True
     
     def get_all_recipient_users(self):
         """
@@ -336,6 +372,29 @@ class Notice(models.Model):
                     
         return ", ".join(summary_parts) if summary_parts else "No recipients"
     
+    def get_encoding_summary(self):
+        """Get a summary of encoding information for this notice."""
+        summary = {}
+        
+        for field in self.BENGALI_TEXT_FIELDS:
+            analysis_field = f'{field}_encoding_analysis'
+            if hasattr(self, analysis_field):
+                analysis_data = getattr(self, analysis_field)
+                if analysis_data:
+                    if isinstance(analysis_data, str):
+                        analysis_data = json.loads(analysis_data)
+                    
+                    summary[field] = {
+                        'primary_encoding': analysis_data.get('primary_encoding', 'unknown'),
+                        'has_bijoy': analysis_data.get('has_bijoy', False),
+                        'has_unicode_bengali': analysis_data.get('has_unicode_bengali', False),
+                        'has_english': analysis_data.get('has_english', False),
+                        'segment_count': analysis_data.get('segment_count', 0),
+                        'confidence': analysis_data.get('confidence', 0.0)
+                    }
+        
+        return summary
+    
     @property
     def recipient_count(self):
         return self.recipients.count()
@@ -395,7 +454,10 @@ class NoticeRecipient(models.Model):
     
     def __str__(self):
         return f"{self.notice.title} - {self.recipient_type}"
- 
+
+def notice_attachment_path(instance, filename):
+    """Generate file path for notice attachments"""
+    return f'notice/{instance.notice.company.pk}/notice_attachments/{instance.notice.company.short_name}/{instance.notice.pk}/{filename}'
 class NoticeAttachment(models.Model):
     """
     Model to store notice attachments
@@ -509,6 +571,132 @@ class NoticeStatistics(models.Model):
     def __str__(self):
         return f"{self.notice.reference_number} - Stats"
 
+
+class NoticeManager(models.Manager):
+    """Custom manager for Notice model with optimized queries"""
+    
+    def with_recipients(self):
+        """Get notices with all recipient data prefetched"""
+        return self.prefetch_related(
+            'recipients__recipient_company',
+            'recipients__recipient_department', 
+            'recipients__recipient_company_location',
+            'recipients__employee',
+            'attachments',
+            'read_statuses'
+        )
+    
+    def published(self):
+        """Get only published notices"""
+        return self.filter(status='PUBLISHED')
+    
+    def draft(self):
+        """Get only draft notices"""
+        return self.filter(status='DRAFT')
+    
+    def for_user(self, user):
+        """Get notices that should be visible to a specific user"""
+        return self.filter(
+            Q(recipients__recipient_company=user.employee_profile.employee_company) |
+            Q(recipients__recipient_department=user.employee_profile.employee_department) |
+            Q(recipients__recipient_company_location=user.employee_profile.employee_working_location) |
+            Q(recipients__employee=user)
+        ).distinct()
+    
+    def for_company(self, company):
+        """Get notices for a specific company"""
+        return self.filter(company=company)
+    
+    def for_department(self, department):
+        """Get notices created by or sent to a specific department"""
+        return self.filter(
+            Q(department=department) |
+            Q(recipients__recipient_department=department)
+        ).distinct()
+
+# Add custom manager to Notice model
+Notice.add_to_class('manager', NoticeManager())
+
+
+@receiver(post_save, sender=Notice)
+def create_notice_statistics(sender, instance, created, **kwargs):
+    """Create statistics record when notice is created"""
+    if created:
+        NoticeStatistics.objects.create(notice=instance)
+
+@receiver(post_save, sender=Notice)
+def handle_notice_publication(sender, instance, **kwargs):
+    """Handle notice publication - create read statuses for all recipients"""
+    if instance.status == 'PUBLISHED' and hasattr(instance, '_just_published'):
+        # Create read statuses for all recipient users
+        users = instance.get_all_recipient_users()
+        
+        # Bulk create read statuses
+        read_statuses = []
+        for user in users:
+            read_status, created = NoticeReadStatus.objects.get_or_create(
+                notice=instance,
+                user=user
+            )
+            if created:
+                read_statuses.append(read_status)
+        
+        # Update statistics
+        if hasattr(instance, 'statistics'):
+            instance.statistics.update_statistics()
+
+@receiver(m2m_changed, sender=NoticeRecipient.recipient_company.through)
+@receiver(m2m_changed, sender=NoticeRecipient.recipient_department.through)
+@receiver(m2m_changed, sender=NoticeRecipient.recipient_company_location.through)
+@receiver(m2m_changed, sender=NoticeRecipient.employee.through)
+def handle_recipient_change(sender, instance, action, **kwargs):
+    """Handle changes to notice recipients"""
+    if action in ['post_add', 'post_remove', 'post_clear']:
+        # Update read statuses if notice is published
+        if instance.notice.status == 'PUBLISHED':
+            # Get current recipient users
+            current_users = set(instance.notice.get_all_recipient_users())
+            
+            # Get existing read statuses
+            existing_users = set(
+                instance.notice.read_statuses.values_list('user', flat=True)
+            )
+            
+            # Create read statuses for new users
+            new_users = current_users - existing_users
+            print(f"New users: {new_users}")
+            read_statuses = []
+            for user in new_users:
+                read_statuses.append(NoticeReadStatus(notice=instance.notice, user=user))
+            
+            if read_statuses:
+                NoticeReadStatus.objects.bulk_create(read_statuses)
+            
+            # Remove read statuses for users no longer recipients
+            removed_users = existing_users - current_users
+            if removed_users:
+                instance.notice.read_statuses.filter(user__in=removed_users).delete()
+            
+            # Update statistics
+            if hasattr(instance.notice, 'statistics'):
+                instance.notice.statistics.update_statistics()
+
+@receiver(post_save, sender=NoticeReadStatus)
+def update_notice_statistics_on_read(sender, instance, **kwargs):
+    """Update notice statistics when read status changes"""
+    if hasattr(instance.notice, 'statistics'):
+        instance.notice.statistics.update_statistics()
+
+@receiver(post_delete, sender=Notice)
+def notice_post_delete(sender, instance, **kwargs):
+    """Handle notice deletion"""
+    # Clean up related files
+    for attachment in instance.attachments.all():
+        if attachment.file:
+            try:
+                attachment.file.delete()
+            except:
+                pass
 
 
 # Add these models to your existing models.py

@@ -1037,8 +1037,8 @@ class PayrollRun(models.Model):
     location = models.ManyToManyField(CompanyLocation)
     
     pay_period = models.ForeignKey(PayPeriod, on_delete=models.CASCADE)
-    fiscal_start_year = models.DateField(max_length=100,null=True,blank=True)
-    fiscal_end_year = models.DateField(max_length=100,null=True,blank=True)
+    fiscal_start_year = models.DateField(null=True,blank=True)
+    fiscal_end_year = models.DateField(null=True,blank=True)
     
     run_name = models.CharField(max_length=100, help_text="e.g., 'Regular Payroll - Jan 2025'")
     
@@ -1058,6 +1058,10 @@ class PayrollRun(models.Model):
     include_advances = models.BooleanField(default=False)
 
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='DRAFT')
+
+    #rebate requirements
+    override_rebate_requirement = models.BooleanField(default=False)
+    apply_rebate_for_employees = models.ManyToManyField(EmployeeBasicInformation) 
     
     # Processing timestamps
     calculation_started_at = models.DateTimeField(null=True, blank=True)
@@ -1104,6 +1108,7 @@ class PayrollRecordSystemGenerated(models.Model):
     loan_deductions = models.JSONField(default=dict,null=True,blank=True)
     advance_deductions = models.JSONField(default=dict,null=True,blank=True)
     outstanding_deductions = models.JSONField(default=dict,null=True,blank=True)
+    outstanding_deductions_for_current_month = models.JSONField(default=dict,null=True,blank=True)
     attendance_deductions =models.JSONField(default=dict,null=True,blank=True)
 
     total_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
@@ -1113,6 +1118,8 @@ class PayrollRecordSystemGenerated(models.Model):
     original_loan_deductions = models.JSONField(default=dict, null=True, blank=True) 
     original_advance_deductions = models.JSONField(default=dict, null=True, blank=True)
     original_attendance_deductions = models.JSONField(default=dict, null=True, blank=True)
+    original_tax_deductions = models.JSONField(default=dict, null=True, blank=True)
+    original_outstanding_deductions_for_current_month = models.JSONField(default=dict, null=True, blank=True)
 
     net_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
     
@@ -1229,6 +1236,7 @@ class PayrollRecord(models.Model):
     loan_deductions = models.JSONField(default=dict,null=True,blank=True)
     advance_deductions = models.JSONField(default=dict,null=True,blank=True)
     outstanding_deductions = models.JSONField(default=dict,null=True,blank=True)
+    outstanding_deductions_for_current_month = models.JSONField(default=dict,null=True,blank=True)
     attendance_deductions =models.JSONField(default=dict,null=True,blank=True)
 
     total_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
@@ -1238,6 +1246,8 @@ class PayrollRecord(models.Model):
     original_loan_deductions = models.JSONField(default=dict, null=True, blank=True) 
     original_advance_deductions = models.JSONField(default=dict, null=True, blank=True)
     original_attendance_deductions = models.JSONField(default=dict, null=True, blank=True)
+    original_tax_deductions = models.JSONField(default=dict, null=True, blank=True)
+    original_outstanding_deductions_for_current_month = models.JSONField(default=dict, null=True, blank=True)
 
     net_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
     

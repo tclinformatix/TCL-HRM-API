@@ -13,11 +13,11 @@ class Migration(migrations.Migration):
         migrations.AlterField(
             model_name="payrollrun",
             name="fiscal_end_year",
-            field=models.DateField(blank=True, max_length=100, null=True),
+            field=models.DateField(blank=True, null=True),
         ),
         migrations.AlterField(
             model_name="payrollrun",
             name="fiscal_start_year",
-            field=models.DateField(blank=True, max_length=100, null=True),
+            field=models.DateField(blank=True, null=True),
         ),
     ]
