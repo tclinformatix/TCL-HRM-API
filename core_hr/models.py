@@ -8,6 +8,7 @@ from django.core.validators import FileExtensionValidator
 from employee.models import EmployeeBasicInformation,EmployeeEducationalInformation,EmployeeWorkExperience,EmployeeAdditionalDocuments
 from authentication.models import HRMUser
 from business_company.models import Company, CompanyDepartment, CompanyLocation
+from django.conf import settings
 
 User=get_user_model()
 
@@ -510,4 +511,322 @@ class NoticeStatistics(models.Model):
 
 
 
+# Add these models to your existing models.py
+
+from django.db import models
+from django.contrib.auth.models import User
+from datetime import datetime
+from django.utils.text import slugify
+from django.core.exceptions import ValidationError
+import json
+
+from django.db import models
+from django.contrib.auth import get_user_model
+from django.conf import settings
+from datetime import datetime
+from django.utils.text import slugify
+from django.core.exceptions import ValidationError
+
+# Import your employee model
+from employee.models import EmployeeBasicInformation
+
+User = get_user_model()
+
+
+class EmployeeDocumentType(models.Model):
+    """
+    Document types like Appointment Letter, Salary Certificate, etc.
+    """
+    CATEGORY_CHOICES = [
+        ('employment', 'Employment Documents'),
+        ('compensation', 'Compensation Documents')
+    ]
+
+    name = models.CharField(max_length=100, unique=True)
+    slug = models.SlugField(max_length=100, unique=True, blank=True)
+    description = models.TextField(blank=True)
+    category = models.CharField(max_length=50, choices=CATEGORY_CHOICES, default='employment')
     
+    # Template requirements
+    auto_generate_pdf = models.BooleanField(default=True, help_text="Automatically generate PDF file")
+    
+    # Required fields schema for this document type
+    required_fields_schema = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Schema defining required fields for new employees"
+    )
+    
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['category', 'name']
+        verbose_name = 'Employee Document Type'
+        verbose_name_plural = 'Employee Document Types'
+    
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            self.slug = slugify(self.name)
+        super().save(*args, **kwargs)
+    
+    def __str__(self):
+        return self.name
+
+
+class DocumentTemplate(models.Model):
+    """
+    HTML templates for document generation
+    """
+    document_type = models.ForeignKey(
+        EmployeeDocumentType,
+        on_delete=models.CASCADE, 
+        related_name='templates'
+    )
+    name = models.CharField(max_length=200)
+    template_content = models.TextField(
+        help_text="HTML template with Django template variables like {{ employee_name }}"
+    )
+    
+    # Field schema for validation and form generation
+    fields_schema = models.JSONField(
+        default=dict, 
+        blank=True,
+        help_text="JSON schema defining required fields and their validation rules"
+    )
+    
+    # Template settings
+    is_default = models.BooleanField(default=False, help_text="Default template for this document type")
+    is_active = models.BooleanField(default=True)
+    version = models.CharField(max_length=10, default='1.0')
+    
+    # Audit fields
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='created_templates')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        unique_together = ['document_type', 'name']
+        ordering = ['-created_at']
+        verbose_name = 'Document Template'
+        verbose_name_plural = 'Document Templates'
+    
+    def clean(self):
+        # Ensure only one default template per document type
+        if self.is_default:
+            existing_default = DocumentTemplate.objects.filter(
+                document_type=self.document_type,
+                is_default=True
+            ).exclude(pk=self.pk)
+            if existing_default.exists():
+                raise ValidationError("Only one default template allowed per document type")
+    
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+    
+    def __str__(self):
+        return f"{self.document_type.name} - {self.name}"
+
+
+def getGeneratedDocumentPath(instance, filename):
+    """File upload path for generated documents"""
+    return f'generated_documents/{instance.employee.employee_id}/{instance.document_number}/{filename}'
+
+
+class DocumentGeneration(models.Model):
+    """
+    Main model for tracking document generation
+    """
+    STATUS_CHOICES = [
+        ('draft', 'Draft'),
+        ('generated', 'Generated'),
+    ]
+    
+    EMPLOYEE_TYPE_CHOICES = [
+        ('existing', 'Existing Employee'),
+        ('new', 'New Employee'),
+    ]
+    
+    # Core relationships
+    employee = models.ForeignKey(
+        EmployeeBasicInformation,
+        on_delete=models.CASCADE, 
+        related_name='generated_documents'
+    )
+    template = models.ForeignKey(
+        DocumentTemplate, 
+        on_delete=models.CASCADE, 
+        related_name='generations'
+    )
+    
+    # Document identification
+    document_number = models.CharField(max_length=100, unique=True, blank=True)
+    
+    # Employee type detection (automatically set)
+    employee_type = models.CharField(
+        max_length=20, 
+        choices=EMPLOYEE_TYPE_CHOICES,
+        null=True,
+        blank=True,
+        help_text="Automatically detected based on employee data"
+    )
+    
+    # Generated content and data
+    field_values = models.JSONField(
+        default=dict,
+        help_text="Values used to generate the document (salary, dates, etc.)"
+    )
+    generated_content = models.TextField(
+        blank=True,
+        help_text="Final generated HTML content"
+    )
+    generated_file = models.FileField(
+        upload_to=getGeneratedDocumentPath, 
+        null=True, 
+        blank=True,
+        help_text="Generated PDF or other file format"
+    )
+    
+    # Status tracking
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft')
+    
+    # User tracking
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL, 
+        null=True,
+        blank=True,
+        related_name='created_documents',
+        help_text="User who created the document request"
+    )
+    generated_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL, 
+        null=True, 
+        blank=True,
+        related_name='generated_documents',
+        help_text="User who generated the document"
+    )
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    generated_at = models.DateTimeField(null=True, blank=True)
+    
+    # Additional fields
+    notes = models.TextField(blank=True, help_text="Internal notes about this document")
+    
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = 'Document Generation'
+        verbose_name_plural = 'Document Generations'
+        indexes = [
+            models.Index(fields=['employee', 'status']),
+            models.Index(fields=['document_number']),
+            models.Index(fields=['created_at']),
+            models.Index(fields=['employee_type']),
+            models.Index(fields=['template', 'status']),
+        ]
+    
+    def save(self, *args, **kwargs):
+        # Generate document number if not exists
+        if not self.document_number:
+            self.document_number = self.generate_document_number()
+        
+        # Auto-detect employee type if not set
+        if not self.employee_type:
+            self.employee_type = self.detect_employee_type()
+        
+        super().save(*args, **kwargs)
+    
+    def generate_document_number(self):
+        """Generate unique document reference number"""
+        prefix = self.template.document_type.slug.upper()[:3]
+        year = datetime.now().year
+        month = datetime.now().month
+        
+        # Count existing documents for this type in current month
+        count = DocumentGeneration.objects.filter(
+            template__document_type=self.template.document_type,
+            created_at__year=year,
+            created_at__month=month
+        ).count() + 1
+        
+        return f"{prefix}-{year}{month:02d}-{count:04d}"
+    
+    def detect_employee_type(self):
+        """Automatically detect if employee is existing or new"""
+        if not self.employee:
+            return 'new'
+        
+        # Check if employee has essential relationships set up
+        has_relationships = all([
+            self.employee.employee_department,
+            self.employee.employee_designation,
+            self.employee.employee_company
+        ])
+        
+        return 'existing' if has_relationships else 'new'
+    
+    def get_effective_data(self):
+        """
+        Get the effective data for document generation
+        Combines employee DB data with field_values based on employee type
+        """
+        effective_data = {}
+        
+        if self.employee_type == 'existing':
+            # For existing employees, prioritize DB relationships
+            effective_data.update({
+                'employee_name': self.employee.employee_full_name(),
+                'department': self.employee.employee_department.name if self.employee.employee_department else 'N/A',
+                'designation': self.employee.employee_designation.title if self.employee.employee_designation else 'N/A',
+                'working_location': self.employee.employee_working_location.name if self.employee.employee_working_location else 'N/A',
+                'company_name': self.employee.employee_company.name if self.employee.employee_company else 'N/A',
+                'employee_joining_date': self.employee.employee_joining_date,
+            })
+        else:
+            # For new employees, use field_values
+            effective_data.update({
+                'employee_name': self.field_values.get('employee_name', self.employee.employee_full_name()),
+                'department': self.field_values.get('department', 'N/A'),
+                'designation': self.field_values.get('designation', 'N/A'),
+                'working_location': self.field_values.get('working_location', 'N/A'),
+                'company_name': self.field_values.get('company_name', 
+                    self.employee.employee_company.name if self.employee.employee_company else 'N/A'),
+            })
+        
+        # Always include field_values (salary, dates, etc.)
+        effective_data.update(self.field_values)
+        
+        return effective_data
+    
+    def can_be_generated(self):
+        """Check if document can be generated"""
+        return self.status == 'draft'
+    
+    def mark_as_generated(self, user=None):
+        """Mark document as generated"""
+        if not self.can_be_generated():
+            raise ValidationError("Document cannot be generated in current status")
+        
+        self.status = 'generated'
+        self.generated_at = datetime.now()
+        if user:
+            self.generated_by = user
+        self.save()
+    
+    def regenerate(self):
+        """Reset document to draft status for regeneration"""
+        self.status = 'draft'
+        self.generated_content = ''
+        self.generated_at = None
+        self.generated_by = None
+        if self.generated_file:
+            self.generated_file.delete(save=False)
+            self.generated_file = None
+        self.save()
+    
+    def __str__(self):
+        return f"{self.document_number} - {self.employee.employee_full_name()} ({self.status})"

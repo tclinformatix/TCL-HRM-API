@@ -129,6 +129,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll runs"""
+        from service_payroll.serializers import PayrollRunListSerializer
         try:
             queryset = self.get_queryset(request)
 
@@ -3876,7 +3877,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         buffer = io.BytesIO()
         
-        #Legal size
+        # Use A3 landscape for more space
         page_size = landscape(legal)
         
         doc = SimpleDocTemplate(
@@ -4438,34 +4439,81 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 signatory_details = []
                 for layer in signatory_layers:
                     for sig in layer.signatory.all():
-                        # Get employee details
                         employee_name = sig.employee_full_name()
                         
-                        # Get designation - based on your Designation model
+                        # Get designation - try multiple field variations
                         designation = ""
                         try:
-                            # The Designation model has a 'title' field, not 'name'
-                            if hasattr(sig, 'designation') and sig.designation:
-                                designation = str(sig.designation.title)
-                            elif hasattr(sig, 'employee') and sig.employee and hasattr(sig.employee, 'designation') and sig.employee.designation:
-                                designation = str(sig.employee.designation.title)
+                            # Try common designation field names
+                            designation_fields = ['employee_designation', 'designation', 'employee_job_title', 'job_title', 'position', 'title']
+                            
+                            for field_name in designation_fields:
+                                if hasattr(sig, field_name):
+                                    val = getattr(sig, field_name)
+                                    if val:
+                                        if hasattr(val, 'title'):  # If it's a Designation object
+                                            designation = str(val.title)
+                                        else:
+                                            designation = str(val)
+                                        print(f"Found designation via sig.{field_name}: {designation}")
+                                        break
+                                
+                                # Also try through employee
+                                if hasattr(sig, 'employee') and sig.employee and hasattr(sig.employee, field_name):
+                                    val = getattr(sig.employee, field_name)
+                                    if val:
+                                        if hasattr(val, 'title'):  # If it's a Designation object
+                                            designation = str(val.title)
+                                        else:
+                                            designation = str(val)
+                                        print(f"Found designation via sig.employee.{field_name}: {designation}")
+                                        break
+                            
                         except Exception as e:
                             print(f"Error getting designation: {e}")
                             designation = ""
                         
-                        # Get department - based on your CompanyDepartment model  
+                        # Get department - using the correct field name you found
                         department = ""
                         try:
-                            # The CompanyDepartment model has a 'name' field
-                            if hasattr(sig, 'department') and sig.department:
-                                department = str(sig.department.name)
-                            elif hasattr(sig, 'employee') and sig.employee and hasattr(sig.employee, 'department') and sig.employee.department:
-                                department = str(sig.employee.department.name)
+                            # Use employee_department field as you discovered
+                            if hasattr(sig, 'employee') and sig.employee and hasattr(sig.employee, 'employee_department') and sig.employee.employee_department:
+                                department = str(sig.employee.employee_department.name)
+                                print(f"Found department via sig.employee.employee_department.name: {department}")
+                            
+                            # Fallback to other possible field names
+                            elif hasattr(sig, 'employee_department') and sig.employee_department:
+                                department = str(sig.employee_department.name)
+                                print(f"Found department via sig.employee_department.name: {department}")
+                            
+                            # Try other department field variations
+                            else:
+                                department_fields = ['department', 'employee_dept', 'dept', 'division']
+                                for field_name in department_fields:
+                                    if hasattr(sig, field_name):
+                                        val = getattr(sig, field_name)
+                                        if val:
+                                            if hasattr(val, 'name'):
+                                                department = str(val.name)
+                                            else:
+                                                department = str(val)
+                                            print(f"Found department via sig.{field_name}: {department}")
+                                            break
+                                    
+                                    if hasattr(sig, 'employee') and sig.employee and hasattr(sig.employee, field_name):
+                                        val = getattr(sig.employee, field_name)
+                                        if val:
+                                            if hasattr(val, 'name'):
+                                                department = str(val.name)
+                                            else:
+                                                department = str(val)
+                                            print(f"Found department via sig.employee.{field_name}: {department}")
+                                            break
+                            
                         except Exception as e:
                             print(f"Error getting department: {e}")
                             department = ""
                         
-                        # Debug print
                         print(f"Employee: {employee_name}")
                         print(f"Designation: '{designation}'")
                         print(f"Department: '{department}'")

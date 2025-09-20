@@ -622,3 +622,51 @@ NoticeStatisticsAdmin.actions = [update_statistics_bulk]
 admin.site.site_header = "Notice Management System"
 admin.site.site_title = "Notice Admin"
 admin.site.index_title = "Welcome to Notice Management"
+
+
+
+
+@admin.register(EmployeeDocumentType)
+class EmployeeDocumentTypeAdmin(admin.ModelAdmin):
+    list_display = ("name", "slug", "category", "is_active", "created_at")
+    list_filter = ("category", "is_active", "created_at")
+    search_fields = ("name", "slug", "category")
+    ordering = ("category", "name")
+    readonly_fields = ("slug", "created_at")
+
+
+@admin.register(DocumentTemplate)
+class DocumentTemplateAdmin(admin.ModelAdmin):
+    list_display = ("name", "document_type", "is_active", "created_at", "updated_at")
+    list_filter = ("document_type", "is_active", "created_at")
+    search_fields = ("name", "document_type__name")
+    ordering = ("-created_at",)
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(DocumentGeneration)
+class DocumentGenerationAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "document_number",
+        "employee",
+        "template",
+        "status",
+        "generated_by",
+        "generated_at",
+    )
+    list_filter = ("status", "generated_at", "template__document_type")
+    search_fields = (
+        "document_number",
+        "employee__employee_id",
+        "employee__first_name",
+        "employee__last_name",
+        "template__name",
+    )
+    ordering = ("-generated_at",)
+    readonly_fields = ("document_number", "generated_at")
+
+    def get_queryset(self, request):
+        """Optimize queryset with select_related for performance"""
+        qs = super().get_queryset(request)
+        return qs.select_related("employee", "template", "generated_by")
