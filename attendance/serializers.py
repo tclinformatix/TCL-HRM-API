@@ -7,6 +7,7 @@ from decimal import Decimal
 from rest_framework import serializers
 from .models import AttendanceSettings, Company
 import pytz
+from service_leave_management.models import LeaveRequest
 
 class AttendanceSettingsSerializer(serializers.ModelSerializer):
     """
@@ -19,6 +20,10 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
     # Explicitly define these fields to handle MultiSelectField properly
     tracking_methods = serializers.MultipleChoiceField(choices=AttendanceSettings.TRACKING_METHOD_CHOICES)
     working_days = serializers.MultipleChoiceField(choices=AttendanceSettings.DAY_CHOICES)
+
+    WORKING_DAYS_ORDER = [
+        'saturday', 'sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday'
+    ]
     
     class Meta:
         model = AttendanceSettings
@@ -52,6 +57,15 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("At least one tracking method must be selected.")
         return data
     
+    def to_representation(self, instance):
+        rep = super().to_representation(instance)
+        working_days_keys = rep.get('working_days', [])
+
+        day_display_map = dict(AttendanceSettings.DAY_CHOICES)
+        ordered_days = [day_display_map[k] for k in self.WORKING_DAYS_ORDER if k in working_days_keys]
+        rep['working_days'] = ordered_days
+        return rep
+    
 
 class WorkShiftSerializer(serializers.ModelSerializer):
 
@@ -83,9 +97,10 @@ class WorkShiftSerializer(serializers.ModelSerializer):
         start_time = validated_data.get('start_time')
         end_time = validated_data.get('end_time')
         break_minutes = validated_data.get('break_duration_minutes')
+        night_shift = validated_data.get('is_night_shift')
         name = validated_data.get('name')
 
-        if start_time and end_time and start_time >= end_time:
+        if start_time and end_time and start_time >= end_time and not night_shift:
             raise serializers.ValidationError("End time must be after start time")
         if break_minutes is not None and break_minutes < 0:
             raise serializers.ValidationError("Break duration cannot be negative")
@@ -134,6 +149,7 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
     """
 
     employee_name = serializers.SerializerMethodField(read_only=True)
+    leave_id = serializers.SerializerMethodField(read_only=True)
     
     class Meta:
         model = AttendanceRecord
@@ -149,10 +165,12 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'check_out_method',
             'check_in_location',
             'check_out_location',
+            'late_minutes',
             'workhours',
             'overtime_hours',
             'is_regularized',
             'notes',
+            'leave_id',
             'is_locked',
             'locked_at',
             'locked_by',
@@ -176,7 +194,13 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             return full_name if full_name else "Employee Name Not Available"
         except:
             return "Employee Name Not Available"
-    
+        
+    def get_leave_id(self,obj):
+        if LeaveRequest.objects.filter(employee=obj.employee,leave_start_date__lte = obj.date,leave_end_date__gte=obj.date,status='Approved').exists():
+            return LeaveRequest.objects.filter(employee=obj.employee,leave_start_date__lte = obj.date,leave_end_date__gte=obj.date,status='Approved').first().leave_policy.pk
+        else:
+            return None
+        
     def validate(self, data):
         """Validate data and calculate work hours with proper break handling."""
         
@@ -302,6 +326,8 @@ class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
     approval_status = serializers.SerializerMethodField(read_only=True)
     check_in_time = serializers.SerializerMethodField(read_only=True)
     check_out_time = serializers.SerializerMethodField(read_only=True)
+    requested_leave_type = serializers.SerializerMethodField(read_only=True)
+    attendance_record = serializers.SerializerMethodField(read_only=True)
     
     class Meta:
         model = AttendanceRegularizationRequest
@@ -315,11 +341,19 @@ class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
             'check_out_time',
             'requested_check_in_time',
             'requested_check_out_time',
+
+            'requested_leave_type',
+
+            'approved_check_in_time',
+            'approved_check_out_time',
+            'approved_requested_status',
+
             'reason',
             'status',
             'approval_status',
             'reviewed_at',
             'reviewer_comments',
+            'requested_status',
             'created_at',
             'updated_at'
         ]
@@ -364,6 +398,27 @@ class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
             return "Reviewed"
         return "Pending"
     
+    def get_attendance_record(self, obj):
+        """
+        Return attendance record details needed by frontend.
+        """
+        return {
+            'id': obj.attendance_record.id,
+            'status': obj.attendance_record.status,
+            'check_in_time': obj.attendance_record.check_in_time.isoformat() if obj.attendance_record.check_in_time else None,
+            'check_out_time': obj.attendance_record.check_out_time.isoformat() if obj.attendance_record.check_out_time else None
+        }
+    def get_requested_leave_type(self, obj):
+        """
+        Return complete leave policy information if requested_leave_type exists.
+        """
+        if obj.requested_leave_type:
+            return {
+                'id': obj.requested_leave_type.id,
+                'leave_type': obj.requested_leave_type.leave_type,
+                'leave_days_per_year': getattr(obj.requested_leave_type, 'leave_days_per_year', 0)
+            }
+        return None
     def validate(self, data):
         """
         Validate the regularization request data.

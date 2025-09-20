@@ -8,6 +8,7 @@ from .models import (
 )
 from business_company.models import CompanyDepartment
 from employee.models import EmployeeBasicInformation
+from django.db.models import Max
 
 class CompanyLeavePolicySerializer(serializers.ModelSerializer):
     class Meta:
@@ -18,6 +19,7 @@ class CompanyLeavePolicySerializer(serializers.ModelSerializer):
 class CompanyLeaveSignatoryLayerSerializer(serializers.ModelSerializer):
     signatory_name = serializers.SerializerMethodField()
     signatory_department_name = serializers.SerializerMethodField()
+    signatory_location_name = serializers.SerializerMethodField()
     
     class Meta:
         model = CompanyLeaveSignatoryLayer
@@ -32,6 +34,11 @@ class CompanyLeaveSignatoryLayerSerializer(serializers.ModelSerializer):
     def get_signatory_department_name(self, obj):
         if obj.signatory_department:
             return obj.signatory_department.name
+        return None
+
+    def get_signatory_location_name(self, obj):
+        if obj.signatory_location:
+            return obj.signatory_location.name
         return None
 
 class LeaveRequestSerializer(serializers.ModelSerializer):
@@ -59,6 +66,7 @@ class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
     signatory_layer = serializers.SerializerMethodField()
     signatory_name = serializers.SerializerMethodField()
     leave_request_details = serializers.SerializerMethodField()
+    highest_layer_number = serializers.SerializerMethodField() 
     
     class Meta:
         model = LeaveRequestApproval
@@ -99,12 +107,34 @@ class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
             "status": leave_request.status,
             "created_at": leave_request.created_at
         }
+    
+    def get_highest_layer_number(self, obj):
+        """Get the highest layer number for this leave policy"""
+        if not obj.leave_request:
+            return None
+            
+        employee_location = obj.leave_request.employee.employee_working_location
+        
+        # Get highest layer for employee's location
+        highest_layer = CompanyLeaveSignatoryLayer.objects.filter(
+            company_leave_policy=obj.leave_request.leave_policy,
+            signatory_location=employee_location
+        ).aggregate(Max('signatory_layer'))['signatory_layer__max']
+        
+        # If no layers for specific location, check general layers
+        if highest_layer is None:
+            highest_layer = CompanyLeaveSignatoryLayer.objects.filter(
+                company_leave_policy=obj.leave_request.leave_policy,
+                signatory_location__isnull=True
+            ).aggregate(Max('signatory_layer'))['signatory_layer__max']
+        
+        return highest_layer
 
 
 class LeaveRequestDetailSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     leave_type = serializers.SerializerMethodField()
-    approvals = LeaveRequestApprovalSerializer(many=True, read_only=True)
+    approvals = serializers.SerializerMethodField()
     company_name = serializers.SerializerMethodField()
     department_name = serializers.SerializerMethodField()
     
@@ -129,6 +159,25 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
             return obj.employee.employee_department.name
         return None
 
+    def get_approvals(self, obj):
+        all_approvals = obj.approvals.all()
+        
+        dept_head_approvals = []
+        layer_approvals = []
+        
+        for approval in all_approvals:
+            if approval.department_lead:  # Check the actual model field
+                dept_head_approvals.append(approval)
+            else:
+                layer_approvals.append(approval)
+        
+        # Sort layer approvals by signatory_layer (numeric)
+        layer_approvals.sort(key=lambda x: x.signatory.signatory_layer if x.signatory else 0)
+        
+        # Combine: department head first, then ordered layers
+        ordered_approvals = dept_head_approvals + layer_approvals
+        
+        return LeaveRequestApprovalSerializer(ordered_approvals, many=True).data
 
 class EmployeeLeaveBalanceSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()

@@ -4,8 +4,8 @@ from datetime import date, timedelta
 from typing import Dict, List, Optional, Tuple
 from django.db.models import Sum, Count, Avg, Q
 from service_payroll.models import EmployeeLoan, LoanRepayment, LoanType
-from django.db.models import DateTimeField
 from django.db.models.functions import TruncMonth
+from dateutil.relativedelta import relativedelta
 
 
 class LoanCalculator:
@@ -76,7 +76,7 @@ class LoanCalculator:
         )
 
         for i in range(total_installments):
-            installment_date = start_date + timedelta(days=30 * i)
+            installment_date = start_date + relativedelta(months=i)
 
             if calculation_method == 'simple':
                 # Simple interest calculation
@@ -377,11 +377,12 @@ class LoanEligibilityChecker:
             })
 
         # 2. Loan amount check
-        if requested_amount > loan_type.max_loan_amount:
+        max_allowed_amount = loan_type.get_max_loan_amount_for_employee(employee)
+        if requested_amount > max_allowed_amount:
             eligibility_checks.append({
                 'check': 'Loan Amount',
                 'passed': False,
-                'message': f'Requested amount exceeds maximum of {loan_type.max_loan_amount}'
+                'message': f'Requested amount exceeds maximum of {max_allowed_amount} for this employee'
             })
         else:
             eligibility_checks.append({
@@ -464,14 +465,14 @@ class LoanEligibilityChecker:
         return {
             'eligible': all_passed,
             'checks': eligibility_checks,
-            'recommended_amount': min(requested_amount, loan_type.max_loan_amount),
+            'recommended_amount': min(requested_amount, max_allowed_amount),
             'estimated_installment': new_installment,
             'total_monthly_obligations': total_obligations,
             'details': {
                 'employee_id': employee_id,
                 'loan_type': loan_type.loan_name,
                 'requested_amount': requested_amount,
-                'max_loan_amount': loan_type.max_loan_amount,
+                'max_loan_amount': max_allowed_amount,
                 'active_loans_count': active_loans,
                 'employment_days': employment_days
             }

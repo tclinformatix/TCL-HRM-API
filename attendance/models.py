@@ -12,6 +12,7 @@ from django.contrib.auth import get_user_model
 from datetime import datetime, timedelta
 from django.core.exceptions import ValidationError
 
+
 User = get_user_model()
 
 class AttendanceSettings(models.Model):
@@ -118,12 +119,13 @@ class AttendanceRecord(models.Model):
     This model is for storing an employees attendance record
     """
 
-    ATTENDANCE_STATUS=[
+    ATTENDANCE_STATUS=[ 
         ('present','PRESENT'),
         ('absent','ABSENT'),
         ('late','LATE'),
         ('half day','HALF DAY'),
         ('on leave','ON LEAVE'),
+        ('exchanged leave','EXCHANGED LEAVE')
     ]
 
     ATTENDANCE_METHOD_CHOICES = [
@@ -146,6 +148,9 @@ class AttendanceRecord(models.Model):
     check_out_method=models.CharField(max_length=255,choices=ATTENDANCE_METHOD_CHOICES)
     check_in_location=models.CharField(max_length=255,blank=False,null=False)
     check_out_location=models.CharField(max_length=255,blank=False,null=False)
+    # new fields
+    late_minutes = models.IntegerField(default=0, help_text="Minutes late beyond grace period")
+    
     workhours=models.DecimalField(max_digits=5, decimal_places=2,null=True,blank=True)  
     overtime_hours=models.DecimalField(max_digits=5, decimal_places=2,null=True,blank=True)  
     is_regularized=models.BooleanField(default=False)
@@ -167,6 +172,69 @@ class AttendanceRecord(models.Model):
     def __str__(self):
         status_display = dict(self.ATTENDANCE_STATUS).get(self.status, self.status)
         return f"{self.employee} - {self.date.strftime('%Y-%m-%d')} - {status_display}"
+    
+    def save(self, *args, **kwargs):
+        # Only calculate if we have check_in_time and it's not already calculated
+        if self.check_in_time and not hasattr(self, '_late_minutes_calculated'):
+            self.late_minutes = self._calculate_late_minutes()
+            self._late_minutes_calculated = True
+        super().save(*args, **kwargs)
+    
+    def _calculate_late_minutes(self):
+        """Calculate late minutes for this attendance record."""
+        if not self.check_in_time:
+            return 0
+        
+        try:
+            from employee.models import EmployeeWorkSchedule
+            from django.utils import timezone
+            from datetime import datetime, timedelta
+            import pytz
+            
+            # Get attendance settings for timezone
+            attendance_settings = AttendanceSettings.objects.filter(
+                company=self.employee.employee_company
+            ).first()
+            if not attendance_settings:
+                return 0
+            
+            # Get work schedule
+            work_schedule = EmployeeWorkSchedule.objects.filter(
+                employee=self.employee,
+                is_current=True,
+                effective_from__lte=self.date,
+                effective_to__gte=self.date
+            ).first()
+            
+            if not work_schedule or not work_schedule.workshift:
+                return 0
+            
+            workshift = work_schedule.workshift
+            
+            # Get expected start time
+            expected_start_time = datetime.combine(self.date, workshift.start_time)
+            expected_start_time = timezone.make_aware(
+                expected_start_time, 
+                pytz.timezone(attendance_settings.time_zone)
+            )
+            
+            # Add grace period
+            grace_end_time = expected_start_time + timedelta(minutes=workshift.grace_period_minutes)
+            
+            # Calculate late minutes
+            if self.check_in_time > grace_end_time:
+                late_duration = self.check_in_time - grace_end_time
+                return max(0, int(late_duration.total_seconds() / 60))
+            
+            return 0
+            
+        except Exception as e:
+            return 0
+
+    @property
+    def late_hours(self):
+        """Convert late minutes to hours for reporting"""
+        return round(self.late_minutes / 60, 2) if self.late_minutes > 0 else 0
 
     class Meta:
         verbose_name="AttendanceRecord"
@@ -183,17 +251,36 @@ class AttendanceRegularizationRequest(models.Model):
     """
     This model is for storing attendance regularization requests
     """
+
+    ATTENDANCE_STATUS=[
+        ('present','PRESENT'),
+        ('absent','ABSENT'),
+        ('late','LATE'),
+        ('half day','HALF DAY'),
+        ('on leave','ON LEAVE'),
+        ('exchanged leave','EXCHANGED LEAVE')
+    ]
+
     STATUS_CHOICES=[
         ('pending','PENDING'),
         ('approved','APPROVED'),
         ('rejected','REJECTED')
     ]
     attendance_record=models.OneToOneField(AttendanceRecord,on_delete=models.CASCADE,related_name='attendance_regularization_request')
+    # new field
+    requested_status=models.CharField(max_length=50,choices=ATTENDANCE_STATUS,default='',null=True,blank=True)
     employee=models.ForeignKey('employee.EmployeeBasicInformation',on_delete=models.CASCADE)
     date=models.DateField(auto_now=False,auto_now_add=False)
-    requested_check_in_time=models.DateTimeField(auto_now=False,auto_now_add=False)
-    requested_check_out_time=models.DateTimeField(auto_now=False,auto_now_add=False)
+    requested_check_in_time=models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)
+    requested_check_out_time=models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)
     status=models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    requested_leave_type=models.ForeignKey('service_leave_management.CompanyLeavePolicy',null=True,blank=True,on_delete=models.CASCADE, related_name='attendance_regularization_requests')
+
+    # HR Approvaal
+    approved_check_in_time=models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)
+    approved_check_out_time=models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)
+    approved_requested_status=models.CharField(max_length=50,choices=ATTENDANCE_STATUS,default='',null=True,blank=True)
+
     reason=models.TextField()
     reviewed_by = models.ForeignKey(User,on_delete=models.DO_NOTHING,related_name='attendance_regularization_request',null=True,blank=True)
     reviewed_at=models.DateTimeField(auto_now_add=True)

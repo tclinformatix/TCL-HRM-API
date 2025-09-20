@@ -150,7 +150,6 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         from .serializers import CompanySerializer
         
         companies, locations = PrivateUserData._get_user_company_and_location(request)
-        print(companies)
         serializer = CompanySerializer(companies, many=True,context={'request': request})
         self.log_action(
             request=request,
@@ -337,8 +336,9 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
         """
         Retrieves all company locations.
         """
-        companies = PrivateUserData._get_user_company_and_location(request)[0]
-        locations = CompanyLocation.objects.filter(company__in=companies)
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        location_pk = [_.pk for _ in locations]
+        locations = CompanyLocation.objects.filter(pk__in=location_pk)
         serializer = CompanyLocationSerializer(locations, many=True)
         self.log_action(
             request=request,action="READ",record_id="All",model_name='CompanyLocation'
@@ -954,8 +954,8 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                     'operation': 'remove_employee_from_department',
                     'old_department': old_department.name if old_department else None,
                     'old_designation': old_designation.title if old_designation else None,
-                    'employee': employee.username,
-                    'company': company.name if company else None
+                    'employee': employee.employee_id,
+                    'company': employee.employee_company.name if employee.employee_company else None
                 }
 
                 if request.user.is_authenticated:
@@ -963,7 +963,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                         request=request,
                         action='UPDATE',
                         model_name='CompanyDepartment, EmployeeBasicInformation, Designation',
-                        record_id=f"CompanyDepartment Record: {department.pk}, EmployeeBasicInformation: {employee.employee_id}, Designation: {designation.pk if designation else 'None'}",
+                        record_id=f"CompanyDepartment Record: {department.pk}, EmployeeBasicInformation: {employee.employee_id}, Designation: {designation.pk if employee.employee_designation else 'None'}",
                         changes=log_changes
                     )
 

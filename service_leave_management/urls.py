@@ -49,6 +49,7 @@ leave_approval_routes = [
     path('<int:pk>/approve/', LeaveApprovalViewSet.as_view({'post': 'approve'}), name='leave-approval-approve'),
     path('<int:pk>/reject/', LeaveApprovalViewSet.as_view({'post': 'reject'}), name='leave-approval-reject'),
     path('pending-approvals/', LeaveApprovalViewSet.as_view({'get': 'pending_approvals'}), name='leave-approval-pending'),
+    path('<int:pk>/cancel-leave-request/', LeaveApprovalViewSet.as_view({'post': 'cancel_leave_request'}), name='cancel-leave-request')
 ]
 
 # Admin/HR Leave Balance Management routes
@@ -59,6 +60,9 @@ leave_balance_routes = [
     path('<int:pk>/update/', EmployeeLeaveBalanceViewSet.as_view({'put': 'update_balance'}), name='leave-balance-update'),
     path('<int:pk>/carry-forward/', EmployeeLeaveBalanceViewSet.as_view({'post': 'carry_forward'}), name='leave-balance-carry-forward'),
     path('bulk-carry-forward/', EmployeeLeaveBalanceViewSet.as_view({'post': 'bulk_carry_forward'}), name='leave-balance-bulk-carry-forward'),
+
+    path('download-template/',EmployeeLeaveBalanceViewSet.as_view({'get':'download_leave_request_template'}),name='download-leave-request-template'),
+    path('bulk-create/',EmployeeLeaveBalanceViewSet.as_view({'post':'bulk_create_leave_requests'}),name='bulk-create-leave-requests')
 ]
 
 # Employee Leave Self-Service routes

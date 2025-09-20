@@ -1,15 +1,19 @@
 from tcl_hrm_api.settings.base import *
 from tcl_hrm_api.settings.base import _as_list
 
+# Debug mode
 DEBUG = False
 
+# Allowed hosts for the development environment
 _raw_hosts=_as_list(os.getenv("PROD_ALLOWED_HOSTS"))
 ALLOWED_HOSTS = [h for h in _raw_hosts if h]
 
+# CORS Allowed origins for development
 _raw_cors=_as_list(os.getenv('PROD_CORS_ALLOWED_ORIGINS'))
 CORS_ALLOWED_ORIGINS = [h for h in _raw_cors if h]
 CORS_ALLOW_ALL_ORIGINS = False
 
+# Database configuration for development
 DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.postgresql',
@@ -21,6 +25,7 @@ DATABASES = {
         }
     }
 
+# JWT configuration for development
 SIMPLE_JWT = {
         'ACCESS_TOKEN_LIFETIME': timedelta(minutes=30),
         'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
@@ -49,9 +54,11 @@ SIMPLE_JWT = {
         'SLIDING_TOKEN_REFRESH_LIFETIME': timedelta(days=1),
     }
 
+# CSRF Trusted origins for development
 _raw_csrf=_as_list(os.getenv('PROD_CSRF_TRUSTED_ORIGINS'))
 CSRF_TRUSTED_ORIGINS = [h for h in _raw_csrf if h]
 
+# Static files (CSS, JavaScript, Images)
 STATIC_URL = 'static/'
 STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
 STATICFILES_DIRS = [
@@ -62,11 +69,22 @@ STATICFILES_DIRS = [
 MEDIA_ROOT = os.path.join(BASE_DIR, 'Media_Files/')
 MEDIA_URL = "/media_files/"
 
+# Celery Configuration
 CELERY_BROKER_URL = f"redis://:{os.environ.get('REDIS_SERVER_PASSWORD')}@localhost:{os.environ.get('REDIS_SERVER_PORT')}/1"
 CELERY_RESULT_BACKEND = f"redis://:{os.environ.get('REDIS_SERVER_PASSWORD')}@localhost:{os.environ.get('REDIS_SERVER_PORT')}/1"
 CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TIMEZONE = 'Asia/Dhaka'
-
 CELERY_TASK_DEFAULT_QUEUE = f"{os.environ.get('PROJECT_ENVIRONMENT')}_hrm_attendance_queue"
+
+# Cache configuration for production
+CACHES = {
+        "default": {
+            "BACKEND": "django_redis.cache.RedisCache",
+            "LOCATION": f"redis://:{os.environ.get('REDIS_SERVER_PASSWORD')}@localhost:{os.environ.get('REDIS_SERVER_PORT')}/2",
+            "OPTIONS": {
+                "CLIENT_CLASS": "django_redis.client.DefaultClient",
+            }
+        }
+    }

@@ -1,7 +1,7 @@
 from django.db import models
 from django.core.exceptions import ValidationError
 from django.utils import timezone
-from business_company.models import Company, CompanyDepartment, Holiday
+from business_company.models import Company, CompanyDepartment, Holiday,CompanyLocation
 from employee.models import EmployeeBasicInformation
 from django.db.models import Q
 from datetime import timedelta
@@ -19,6 +19,8 @@ class CompanyLeavePolicy(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    include_holidays = models.BooleanField(default=False, help_text="If true, weekends are counted as leave days")
+
     def __str__(self):
         return f"{self.company.name} - {self.leave_type}"
     
@@ -32,11 +34,11 @@ class CompanyLeavePolicy(models.Model):
 class CompanyLeaveSignatoryLayer(models.Model):
     company_leave_policy = models.ForeignKey(CompanyLeavePolicy, on_delete=models.CASCADE, related_name='signatory_layers')
     signatory_layer = models.IntegerField(default=1, help_text="Signatory layer for the leave policy. Higher numbers indicate higher layers.")
-    
+    signatory_location = models.ForeignKey(CompanyLocation, on_delete=models.CASCADE, null=True, blank=True, help_text="Location for this signatory layer")
     # The signatory fields are must. From frontend, this must be ensured
     signatory_department = models.ForeignKey(CompanyDepartment, on_delete=models.SET_NULL, null=True, blank=True, 
                                             help_text="Department of the signatory")
-    signatory = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, 
+    signatory = models.ForeignKey('employee.EmployeeBasicInformation', on_delete=models.SET_NULL, null=True, blank=True, 
                                  help_text="Employee who is the signatory for this layer")
     
     created_at = models.DateTimeField(auto_now_add=True)
@@ -61,10 +63,11 @@ class CompanyLeaveSignatoryLayer(models.Model):
         
         if CompanyLeaveSignatoryLayer.objects.filter(
             company_leave_policy=self.company_leave_policy,
-            signatory_layer=self.signatory_layer
+            signatory_layer=self.signatory_layer,
+            signatory_location=self.signatory_location
         ).exclude(pk=self.pk).exists():
             raise ValidationError(
-                f"Signatory layer {self.signatory_layer} already exists for this leave policy."
+                f"A signatory layer with number {self.signatory_layer} already exists for this policy and location."
             )
         
     def save(self, *args, **kwargs):
@@ -77,7 +80,6 @@ class CompanyLeaveSignatoryLayer(models.Model):
     class Meta:
         verbose_name = "Company Leave Signatory Layer"
         verbose_name_plural = "Company Leave Signatory Layers"
-        unique_together = ('company_leave_policy', 'signatory_layer')
         ordering = ['company_leave_policy', 'signatory_layer']
 
 
@@ -116,7 +118,7 @@ class LeaveRequest(models.Model):
         if self.leave_end_date < self.leave_start_date:
             raise ValidationError("Leave end date cannot be before start date.")
         
-        working_days = self._calculate_working_days()
+        working_days = self._calculate_working_days(self.leave_policy.include_holidays)
         if working_days == 0:
             non_working_dates = self._get_non_working_dates_in_range()
             non_working_dates_str = ", ".join([date.strftime('%Y-%m-%d (%A)') for date in non_working_dates])
@@ -159,30 +161,42 @@ class LeaveRequest(models.Model):
 
     # In your LeaveRequest model's save method:
     def save(self, *args, **kwargs):
-        # Check if this is a new object being created
-        is_new = self.pk is None
-        
-        # Ensure dates are valid before calculating
-        self.clean()
-        
-        self.leave_days = self._calculate_working_days()
-        
-        # Detect status change from non-approved to approved
-        if not is_new:
-            old_request = LeaveRequest.objects.get(pk=self.pk)
-            if old_request.status != 'Approved' and self.status == 'Approved':
-                # Update employee leave balance
-                self._update_leave_balance()
-        elif self.status == 'Approved':
-            # New request that's already approved
-            self._update_leave_balance()
-        
-        # Save the object
-        super().save(*args, **kwargs)
-        
-        # Create approval records for all signatory layers if this is a new request
-        if is_new:
-            self._create_approval_records()
+
+        skip_custom_logic = kwargs.pop('skip_custom_logic', False)
+
+        if not skip_custom_logic:
+            # Check if this is a new object being created
+            is_new = self.pk is None
+            
+            # Ensure dates are valid before calculating
+            self.clean()
+
+            self.leave_days = self._calculate_working_days(self.leave_policy.include_holidays)
+
+            # Detect status change from non-approved to approved
+            if not is_new:
+                old_request = LeaveRequest.objects.get(pk=self.pk)
+                old_status = old_request.status
+                
+                # Deduct balance: non-approved → approved
+                if old_status != 'Approved' and self.status == 'Approved':
+                    self._update_leave_balance_with_action('Approved')
+                
+                # Restore balance: approved → cancelled
+                elif old_status == 'Approved' and self.status == 'Cancelled':
+                    self._update_leave_balance_with_action('Cancelled')
+            
+            elif self.status == 'Approved':
+                # New request that's already approved
+                self._update_leave_balance_with_action('Approved')
+
+            # Save the object
+            super().save(*args, **kwargs)
+
+            if is_new:
+                self._create_approval_records()
+        else:
+            super().save(*args, **kwargs)
 
     def _update_leave_balance(self):
         """Update the employee's leave balance when a leave is approved"""
@@ -212,6 +226,32 @@ class LeaveRequest(models.Model):
         # Mark as updated for this instance
         self._balance_updated = True
 
+    def _restore_leave_balance(self):
+
+        current_year = timezone.now().year
+        try:
+            balance = EmployeeLeaveBalance.objects.get(
+                employee=self.employee,
+                leave_policy=self.leave_policy,
+                year=current_year
+            )
+            # Only restore if the balance would not go negative
+            if balance.total_used_days >= self.leave_days:
+                balance.total_used_days -= self.leave_days
+                balance.save()
+                print(f"Restored {self.leave_days} days to {self.employee.employee_id}'s {self.leave_policy.leave_type} balance")
+            else:
+                print(f"Warning: Cannot restore {self.leave_days} days - would result in negative used days for {self.employee.employee_id}")
+        except EmployeeLeaveBalance.DoesNotExist:
+            print(f"Warning: No leave balance record found for {self.employee.employee_id} - {self.leave_policy.leave_type}")
+
+    def _update_leave_balance_with_action(self, action='Approved'):
+
+        if action == 'Approved':
+            self._update_leave_balance()
+        elif action == 'Cancelled':
+            self._restore_leave_balance()
+
     def get_department_head(self):
 
         if not self.employee.employee_department:
@@ -226,51 +266,78 @@ class LeaveRequest(models.Model):
         if not department_employees.exists():
             return None
         
-        # Find the employee with highest designation weight (department head)
-        department_head = department_employees.filter(employee_designation__is_management=True).order_by('-employee_designation__designation_weight').first()
+        highest_weight = department_employees.filter(
+            employee_designation__is_management=True
+        ).aggregate(models.Max('employee_designation__designation_weight'))['employee_designation__designation_weight__max']
         
-        # Don't return the same employee as department head of themselves
-        if department_head == self.employee:
+        if highest_weight is None:
             return None
         
-        return department_head
+        department_heads = department_employees.filter(
+            employee_designation__is_management=True,
+            employee_designation__designation_weight=highest_weight
+        )
+        
+        # Don't return the same employee as department head of themselves
+        if self.employee in department_heads:
+            return None
+        
+        return department_heads
 
     def _create_approval_records(self):
         """Create approval records with department head as layer 1 if needed"""
         
-        # Get all layers for this policy
-        layers = CompanyLeaveSignatoryLayer.objects.filter(
-            company_leave_policy=self.leave_policy
-        ).order_by('signatory_layer')
-
-        # Fallback: if there are none, use layers from the same company
-        if not layers.exists():
-            layers = CompanyLeaveSignatoryLayer.objects.filter(
-                company_leave_policy__company=self.leave_policy.company
-            ).order_by('signatory_layer')
 
         # If department head approval is required
         if self.leave_policy.is_department_lead_first_signatory:
-            department_head = self.get_department_head()
+            department_heads = self.get_department_head()
             
-            if department_head and department_head != self.employee and not self.created_by_hr:
-                dept_approval = LeaveRequestApproval.objects.create(
+            if department_heads and self.employee not in department_heads and not self.created_by_hr:
+                for department_head in department_heads:
+                    LeaveRequestApproval.objects.create(
+                        leave_request=self,
+                        department_lead=department_head,
+                        status='Pending'
+                    )
+
+        employee_location = self.employee.employee_working_location
+
+        layers = CompanyLeaveSignatoryLayer.objects.filter(
+            company_leave_policy=self.leave_policy,
+            signatory_location=employee_location
+        ).order_by('signatory_layer')
+
+        if not layers.exists():
+            layers = CompanyLeaveSignatoryLayer.objects.filter(
+                company_leave_policy=self.leave_policy,
+                signatory_location__isnull=True
+            ).order_by('signatory_layer')
+
+        requester_is_signatory = False
+        layer_number = None
+        for layer in layers:
+            if layer.signatory == self.employee:
+                requester_is_signatory = True
+                layer_number = layer.signatory_layer
+                break
+
+        if requester_is_signatory:
+            for layer in layers:
+                if layer.signatory_layer > layer_number:
+                    LeaveRequestApproval.objects.create(
+                        leave_request=self,
+                        signatory=layer,
+                        status='Pending'
+                    )
+        else:
+            for layer in layers:
+                LeaveRequestApproval.objects.create(
                     leave_request=self,
-                    department_lead=department_head,
+                    signatory=layer,
                     status='Pending'
                 )
 
-        # Create approval records for ALL layers, but skip if employee is the signatory
-        for layer in layers:
-            if layer.signatory == self.employee:
-                continue
-            LeaveRequestApproval.objects.create(
-                leave_request=self,
-                signatory=layer,
-                status='Pending'
-            )
-
-    def _calculate_working_days(self):
+    def _calculate_working_days(self,include_holidays):
         """Calculate working days excluding company holidays and non-working days"""
         if not self.employee or not self.employee.employee_company:
             # Fallback to simple calculation if no company context
@@ -282,7 +349,9 @@ class LeaveRequest(models.Model):
         current_date = self.leave_start_date
         
         while current_date <= self.leave_end_date:
-            if not Holiday.is_date_off(company, current_date):
+            if include_holidays:
+                working_days += 1
+            elif not Holiday.is_date_off(company, current_date):
                 working_days += 1
             current_date += timedelta(days=1)
         
@@ -308,7 +377,7 @@ class LeaveRequest(models.Model):
         """Get information about excluded non-working days for user notification"""
         non_working_dates = self._get_non_working_dates_in_range()
         calendar_days = (self.leave_end_date - self.leave_start_date).days + 1
-        working_days = self._calculate_working_days()
+        working_days = self._calculate_working_days(self.leave_policy.include_holidays)
         
         return {
             'total_calendar_days': calendar_days,
@@ -365,34 +434,140 @@ class LeaveRequestApproval(models.Model):
                 return
             
         super().save(*args, **kwargs)
-        
-        # Get all layers for this leave request's policy
-        all_layers = CompanyLeaveSignatoryLayer.objects.filter(
-            company_leave_policy=self.leave_request.leave_policy
-        ).order_by('signatory_layer')
-        
-        highest_layer = all_layers.last() if all_layers.exists() else None
-        is_highest_layer = (highest_layer and self.signatory == highest_layer)
-        
-    
-        # If this approval was changed to 'Approved'
-        if (is_new or old_status != 'Approved') and self.status == 'Approved':
-            if is_highest_layer:
-                # Highest layer approval - approve entire request and all lower layers
-                self._highest_layer_approve_override()
 
-            else:
-                self._check_sequential_completion()
-
-        # If this approval was changed to 'Rejected'
-        if (is_new or old_status != 'Rejected') and self.status == 'Rejected':
-            if is_highest_layer:
-                # Highest layer rejection - reject entire request and all layers
-                self._highest_layer_reject_override()
-            else:
-                # Lower layer rejection - reject the request
+        if self.department_lead:
+            if (is_new or old_status != 'Approved') and self.status == 'Approved':
+                # Auto-approve all other pending department head approvals for same request
+                other_dept_approvals = LeaveRequestApproval.objects.filter(
+                    leave_request=self.leave_request,
+                    department_lead__isnull=False,
+                    status='Pending'
+                ).exclude(id=self.id)
+                
+                other_dept_approvals.update(
+                    status='Approved',
+                    comments='Auto-approved due to department head approval by another department head'
+                )
+                
+            elif (is_new or old_status != 'Rejected') and self.status == 'Rejected':
+                # Auto-reject all other department head approvals for same request
+                other_dept_approvals = LeaveRequestApproval.objects.filter(
+                    leave_request=self.leave_request,
+                    department_lead__isnull=False
+                ).exclude(id=self.id)
+                
+                other_dept_approvals.update(
+                    status='Rejected',
+                    comments='Auto-rejected due to department head rejection by another department head'
+                )
+                
+                # Reject the entire leave request
                 self.leave_request.status = 'Rejected'
                 self.leave_request.save(update_fields=['status'])
+
+        if self.signatory:
+            current_layer_num = self.signatory.signatory_layer
+            employee_location = self.leave_request.employee.employee_working_location
+
+            # Get all layers for this leave request's policy
+            all_layers = CompanyLeaveSignatoryLayer.objects.filter(
+                company_leave_policy=self.leave_request.leave_policy,
+                signatory_location=employee_location
+            ).order_by('signatory_layer')
+
+            if not all_layers.exists():
+                all_layers = CompanyLeaveSignatoryLayer.objects.filter(
+                    company_leave_policy=self.leave_request.leave_policy,
+                    signatory_location__isnull=True
+                ).order_by('signatory_layer')
+            
+            highest_layer_num = all_layers.aggregate(models.Max('signatory_layer'))['signatory_layer__max']
+            is_highest_layer = (current_layer_num == highest_layer_num)
+            
+            # If this approval was changed to 'Approved'
+            if (is_new or old_status != 'Approved') and self.status == 'Approved':
+                if is_highest_layer:
+                    # Highest layer approval - approve entire request and all lower layers
+                    self._highest_layer_approve_override()
+
+                else:
+                    self._handle_layer_approval()
+
+            # If this approval was changed to 'Rejected'
+            if (is_new or old_status != 'Rejected') and self.status == 'Rejected':
+                if is_highest_layer:
+                    # Highest layer rejection - reject entire request and all layers
+                    self._highest_layer_reject_override()
+                else:
+                    self._handle_layer_rejection()
+
+    def _handle_layer_approval(self):
+
+        current_layer_num = self.signatory.signatory_layer
+        employee_location = self.leave_request.employee.employee_working_location
+        
+        # Get all signatories in the same layer for this location
+        same_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+            company_leave_policy=self.leave_request.leave_policy,
+            signatory_location=employee_location,
+            signatory_layer=current_layer_num
+        )
+        
+        if not same_layer_signatories.exists():
+            same_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+                company_leave_policy=self.leave_request.leave_policy,
+                signatory_location__isnull=True,
+                signatory_layer=current_layer_num
+            )
+        
+        # Auto-approve all other pending approvals in the same layer
+        same_layer_approvals = LeaveRequestApproval.objects.filter(
+            leave_request=self.leave_request,
+            signatory__in=same_layer_signatories,
+            status='Pending'
+        ).exclude(id=self.id)
+        
+        same_layer_approvals.update(
+            status='Approved',
+            comments='Auto-approved due to layer approval'
+        )
+        
+        # Check if we can move to next layer or complete
+        self._check_sequential_completion()
+
+    def _handle_layer_rejection(self):
+
+        current_layer_num = self.signatory.signatory_layer
+        employee_location = self.leave_request.employee.employee_working_location
+        
+        # Get all signatories in the same layer for this location
+        same_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+            company_leave_policy=self.leave_request.leave_policy,
+            signatory_location=employee_location,
+            signatory_layer=current_layer_num
+        )
+        
+        if not same_layer_signatories.exists():
+            same_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+                company_leave_policy=self.leave_request.leave_policy,
+                signatory_location__isnull=True,
+                signatory_layer=current_layer_num
+            )
+        
+        # Auto-reject all other approvals in the same layer
+        same_layer_approvals = LeaveRequestApproval.objects.filter(
+            leave_request=self.leave_request,
+            signatory__in=same_layer_signatories
+        ).exclude(id=self.id)
+        
+        same_layer_approvals.update(
+            status='Rejected',
+            comments='Auto-rejected due to layer rejection'
+        )
+        
+        # Reject the entire leave request
+        self.leave_request.status = 'Rejected'
+        self.leave_request.save(update_fields=['status'])
 
 
     def _can_user_act_now(self):
@@ -400,28 +575,54 @@ class LeaveRequestApproval(models.Model):
 
         if LeaveRequestApproval.objects.filter(leave_request=self.leave_request,status='Rejected').exists():
             # If the request is rejected, only the highest layer can act
+            employee_location = self.leave_request.employee.employee_working_location
+
             all_layers = CompanyLeaveSignatoryLayer.objects.filter(
-                company_leave_policy=self.leave_request.leave_policy
+                company_leave_policy=self.leave_request.leave_policy,
+                signatory_location=employee_location
             ).order_by('signatory_layer')
-            highest_layer = all_layers.last()
-            if not (highest_layer and self.signatory == highest_layer):
+            
+            if not all_layers.exists():
+                all_layers = CompanyLeaveSignatoryLayer.objects.filter(
+                    company_leave_policy=self.leave_request.leave_policy,
+                    signatory_location__isnull=True
+                ).order_by('signatory_layer')
+
+            highest_layer_num = all_layers.aggregate(models.Max('signatory_layer'))['signatory_layer__max']
+            if not (self.signatory and self.signatory.signatory_layer == highest_layer_num):
                 return False
 
         if self.department_lead:
-            # Department head can always approve if department lead approval is required
-            return self.leave_request.leave_policy.is_department_lead_first_signatory
+            existing_dept_decision = LeaveRequestApproval.objects.filter(
+                leave_request=self.leave_request,
+                department_lead__isnull=False,
+                status__in=['Approved', 'Rejected']
+            ).exclude(id=self.id if self.id else 0).exists()
+            if not existing_dept_decision:
+                return True
+            else:
+                return False
         
         if not self.signatory:
             return False
- 
+
+        employee_location = self.leave_request.employee.employee_working_location
+
         all_layers = CompanyLeaveSignatoryLayer.objects.filter(
-            company_leave_policy=self.leave_request.leave_policy
+            company_leave_policy=self.leave_request.leave_policy,
+            signatory_location=employee_location
         ).order_by('signatory_layer')
+
+        if not all_layers.exists():
+            all_layers = CompanyLeaveSignatoryLayer.objects.filter(
+                company_leave_policy=self.leave_request.leave_policy,
+                signatory_location__isnull=True
+            ).order_by('signatory_layer')
         
-        highest_layer = all_layers.last()
+        highest_layer_num = all_layers.aggregate(models.Max('signatory_layer'))['signatory_layer__max']
         
         # Check if this is the highest layer (can always act)
-        if highest_layer and self.signatory == highest_layer:
+        if self.signatory.signatory_layer == highest_layer_num:
             return True
         
         if self.leave_request.leave_policy.is_department_lead_first_signatory:
@@ -448,27 +649,46 @@ class LeaveRequestApproval(models.Model):
         if not self.signatory:
             return False
         
-        all_layers = CompanyLeaveSignatoryLayer.objects.filter(
-            company_leave_policy=self.leave_request.leave_policy
-        ).order_by('signatory_layer')
-        
+        employee_location = self.leave_request.employee.employee_working_location
         current_layer_num = self.signatory.signatory_layer
+
+        all_layer_nums = CompanyLeaveSignatoryLayer.objects.filter(
+            company_leave_policy=self.leave_request.leave_policy,
+            signatory_location=employee_location
+        ).values_list('signatory_layer', flat=True).distinct().order_by('signatory_layer')
+
+        if not all_layer_nums:
+            all_layer_nums = CompanyLeaveSignatoryLayer.objects.filter(
+                company_leave_policy=self.leave_request.leave_policy,
+                signatory_location__isnull=True
+            ).values_list('signatory_layer', flat=True).distinct().order_by('signatory_layer')
         
-        # Check if all previous layers have been approved
-        previous_layers = all_layers.filter(
-            signatory_layer__lt=current_layer_num
-        )
+        previous_layer_nums = [num for num in all_layer_nums if num < current_layer_num]
         
-        for prev_layer in previous_layers:
-            try:
-                prev_approval = LeaveRequestApproval.objects.get(
-                    leave_request=self.leave_request,
-                    signatory=prev_layer
+        for prev_layer_num in previous_layer_nums:
+            # Get all signatories in the previous layer
+            prev_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+                company_leave_policy=self.leave_request.leave_policy,
+                signatory_location=employee_location,
+                signatory_layer=prev_layer_num
+            )
+            
+            if not prev_layer_signatories.exists():
+                prev_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+                    company_leave_policy=self.leave_request.leave_policy,
+                    signatory_location__isnull=True,
+                    signatory_layer=prev_layer_num
                 )
-                if prev_approval.status != 'Approved':
-                    return False  # Previous layer hasn't approved yet
-            except LeaveRequestApproval.DoesNotExist:
-                continue
+            
+            # Check if any signatory in previous layer has approved
+            prev_layer_approved = LeaveRequestApproval.objects.filter(
+                leave_request=self.leave_request,
+                signatory__in=prev_layer_signatories,
+                status='Approved'
+            ).exists()
+            
+            if not prev_layer_approved:
+                return False
         
         return True
 
@@ -615,7 +835,6 @@ class LeaveRequestApproval(models.Model):
         verbose_name = "Leave Approval"
         verbose_name_plural = "Leave Approvals"
         ordering = ['leave_request', 'signatory']
-        unique_together = ('leave_request', 'signatory')
 
 
 class EmployeeLeaveBalance(models.Model):

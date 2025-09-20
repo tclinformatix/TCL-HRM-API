@@ -13,6 +13,7 @@ from employee.models import EmployeeReportingHierarchy
 from employee.serializers import EmployeeDetailSerializer
 from business_company.models import Company,Designation,CompanyDepartment
 from service_leave_management.models import CompanyLeavePolicy
+from service_payroll.models import EmployeeSalaryStructure
 
 class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
@@ -47,6 +48,29 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
 
             return data
 
+        # MODIFIED: Recursive function to build NESTED structure
+        def get_nested_subordinates(manager_employee, current_level=1):
+            """Recursively build nested structure of subordinates"""
+            nested_subordinates = []
+            
+            # Get direct reports for this manager
+            direct_reports = EmployeeReportingHierarchy.objects.filter(
+                manager=manager_employee, 
+                is_active=True
+            )
+            
+            for report in direct_reports:
+                # Build the subordinate data
+                subordinate_data = build_employee_summary(report.employee, current_level)
+                
+                # RECURSIVELY get their subordinates and nest them
+                subordinate_data['report_from'] = get_nested_subordinates(report.employee, current_level + 1)
+                
+                # Add to the current level
+                nested_subordinates.append(subordinate_data)
+            
+            return nested_subordinates
+
         try:
             employee_id = request.query_params.get('employee_id')
             if not employee_id:
@@ -57,22 +81,27 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             except EmployeeBasicInformation.DoesNotExist:
                 return Response({'error': 'No Employee With this ID found'}, status=status.HTTP_400_BAD_REQUEST)
 
-            # Get managers and reporters
-            employee_report_to = EmployeeReportingHierarchy.objects.filter(employee=employee)
-            employee_report_from = EmployeeReportingHierarchy.objects.filter(manager=employee)
+            # Get only DIRECT managers (can be multiple, but only direct level)
+            employee_direct_managers = EmployeeReportingHierarchy.objects.filter(
+                employee=employee, 
+                is_active=True
+            )
 
+            # Build direct managers data only
             employee_managers_data = [
-                build_employee_summary(item.manager, item.hierarchy_level) for item in employee_report_to
+                build_employee_summary(item.manager, item.hierarchy_level) 
+                for item in employee_direct_managers
             ]
-            employee_reporter_data = [
-                build_employee_summary(item.employee, item.hierarchy_level) for item in employee_report_from
-            ]
-            current_employee_data = build_employee_summary(employee, None)
+
+            # MODIFIED: Get nested subordinates structure
+            employee_reporter_data = get_nested_subordinates(employee)
+
+            current_employee_data = build_employee_summary(employee, 0)
 
             return Response({
                 'current_employee': current_employee_data,
                 'report_to': employee_managers_data,
-                'report_from': employee_reporter_data
+                'report_from': employee_reporter_data  # Now nested structure
             }, status=status.HTTP_200_OK)
 
         except Exception as e:
@@ -361,12 +390,14 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 total_working_days = self._calculate_working_days_in_month(
                     employee, current_month_start, current_month_end
                 )
-                
+                worked_days = self._calculate_working_days_in_month(
+                    employee, current_month_start, today
+                )
                 # Calculate attendance rate (present + late days / total working days * 100)
                 effective_present_days = present_days + late_days + half_days
                 attendance_rate = (
-                    (effective_present_days / total_working_days * 100) 
-                    if total_working_days > 0 else 0.0
+                    (effective_present_days / worked_days * 100) 
+                    if worked_days > 0 else 0.0
                 )
                 
                 stats_data['current_month_attendance'].update({
@@ -395,28 +426,34 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                     is_paid=True,
                     payment_date__isnull=False
                 ).select_related('payroll_run', 'payroll_run__pay_period').order_by('-payment_date').first()
-                
-                if last_payroll:
-                    stats_data['last_monthly_salary'].update({
-                        'amount': float(last_payroll.net_salary),
-                        'payment_date': last_payroll.payment_date.strftime('%Y-%m-%d'),
-                        'gross_salary': float(last_payroll.gross_salary),
-                        'net_salary': float(last_payroll.net_salary),
-                        'total_deductions': float(last_payroll.total_deductions),
-                        'tax_deductions': float(last_payroll.tax_deductions),
-                        'payroll_period': (
-                            last_payroll.payroll_run.pay_period.period_name 
-                            if last_payroll.payroll_run and last_payroll.payroll_run.pay_period 
-                            else None
-                        ),
-                        'payroll_run_name': (
-                            last_payroll.payroll_run.run_name 
-                            if last_payroll.payroll_run 
-                            else None
-                        )
-                    })
+
+                employee_salary_structure = EmployeeSalaryStructure.objects.filter(employee=employee).first()
+                if employee_salary_structure:
+                    salary = employee_salary_structure.salary_amount
                 else:
-                    stats_data['last_monthly_salary']['message'] = "No salary payments found"
+                    salary = 0
+
+                print("PRINTING SALARY")
+                print(salary)
+                
+                stats_data['last_monthly_salary'].update({
+                    # 'amount': float(last_payroll.net_salary),
+                    # 'payment_date': last_payroll.payment_date.strftime('%Y-%m-%d'),
+                    # 'gross_salary': float(last_payroll.gross_salary),
+                    'net_salary': salary,
+                    # 'total_deductions': float(last_payroll.total_deductions),
+                    # 'tax_deductions': float(last_payroll.tax_deductions),
+                    # 'payroll_period': (
+                    #     last_payroll.payroll_run.pay_period.period_name 
+                    #     if last_payroll.payroll_run and last_payroll.payroll_run.pay_period 
+                    #     else None
+                    # ),
+                    # 'payroll_run_name': (
+                    #     last_payroll.payroll_run.run_name 
+                    #     if last_payroll.payroll_run 
+                    #     else None
+                    # )
+                })
                     
             except ImportError:
                 stats_data['last_monthly_salary']['error'] = "Payroll module not available"
@@ -581,8 +618,8 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 from service_payroll.models import PayrollRecord
                 payroll_records = PayrollRecord.objects.filter(
                     employee=employee,
-                    payment_date__gte=start_date,
-                    payment_date__lte=end_date,
+                    payroll_run__pay_period__start_date__gte=start_date,
+                    payroll_run__pay_period__end_date__lte=end_date,
                     is_paid=True
                 ).select_related('payroll_run')
                 

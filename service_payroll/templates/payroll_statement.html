@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Payroll Statement</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            line-height: 1.6;
+            margin: 0;
+            padding: 20px;
+            background-color: #f4f4f4;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background-color: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 0 10px rgba(0,0,0,0.1);
+        }
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+            padding-bottom: 20px;
+            border-bottom: 3px solid #4CAF50;
+        }
+        .company-logo {
+            max-height: 80px;
+            max-width: 200px;
+            margin-bottom: 15px;
+            object-fit: contain;
+        }
+        .company-name {
+            font-size: 24px;
+            font-weight: bold;
+            color: #333;
+            margin-bottom: 10px;
+        }
+        .title {
+            font-size: 18px;
+            font-weight: bold;
+            color: #666;
+        }
+        .section {
+            margin-bottom: 25px;
+        }
+        .section-title {
+            font-size: 16px;
+            font-weight: bold;
+            color: #333;
+            margin-bottom: 15px;
+            padding-bottom: 5px;
+            border-bottom: 2px solid #4CAF50;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 15px;
+        }
+        th, td {
+            padding: 10px;
+            text-align: left;
+            border-bottom: 1px solid #ddd;
+        }
+        th {
+            background-color: #f8f9fa;
+            font-weight: bold;
+            color: #333;
+        }
+        .amount {
+            text-align: right;
+            font-weight: bold;
+        }
+        .total-row {
+            background-color: #f0f8ff;
+            font-weight: bold;
+        }
+        .net-payment {
+            background-color: #4CAF50;
+            color: white;
+            font-size: 18px;
+            font-weight: bold;
+        }
+        .employee-info {
+            background-color: #f8f9fa;
+            padding: 15px;
+            border-radius: 5px;
+            margin-bottom: 20px;
+        }
+        .employee-info table {
+            margin: 0;
+        }
+        .employee-info td {
+            border: none;
+            padding: 5px 10px;
+        }
+        .attendance-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+        .footer {
+            margin-top: 30px;
+            padding-top: 20px;
+            border-top: 1px solid #ddd;
+            font-size: 12px;
+            color: #666;
+            text-align: center;
+        }
+        @media (max-width: 600px) {
+            .container {
+                padding: 15px;
+            }
+            .attendance-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Header -->
+        <div class="header">
+            {% if company_logo %}
+            <img src="{{ company_logo }}" alt="{{ company_name }} Logo" class="company-logo">
+            {% endif %}
+            <div class="company-name">{{ company_name }}</div>
+            <div class="title">Payroll Slip for {{ month_year }}</div>
+        </div>
+
+        <!-- Employee Information -->
+        <div class="section">
+            <div class="section-title">Employee Information</div>
+            <div class="employee-info">
+                <table>
+                    <tr>
+                        <td><strong>ID No:</strong></td>
+                        <td>{{ employee_id }}</td>
+                        <td><strong>Name:</strong></td>
+                        <td>{{ employee_name }}</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Designation:</strong></td>
+                        <td>{{ designation }}</td>
+                        <td><strong>Department:</strong></td>
+                        <td>{{ department }}</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Bank Name:</strong></td>
+                        <td>{{ bank_name }}</td>
+                        <td><strong>Account No:</strong></td>
+                        <td>{{ account_number }}</td>
+                    </tr>
+                </table>
+            </div>
+        </div>
+
+        <!-- Attendance Information -->
+        <div class="section">
+            <div class="section-title">Attendance Summary</div>
+            <table>
+                <tr>
+                    <td>Present Days</td>
+                    <td class="amount">{{ attendance.present_days }}</td>
+                    <td>Late Days</td>
+                    <td class="amount">{{ attendance.late_days }}</td>
+                </tr>
+                <tr>
+                    <td>Half Days</td>
+                    <td class="amount">{{ attendance.half_days }}</td>
+                    <td>Absent Days</td>
+                    <td class="amount">{{ attendance.absent_days }}</td>
+                </tr>
+                <tr>
+                    <td>Leave Days</td>
+                    <td class="amount">{{ attendance.leave_days }}</td>
+                    <td><strong>Total Working Days</strong></td>
+                    <td class="amount"><strong>{{ total_working_days }}</strong></td>
+                </tr>
+            </table>
+        </div>
+
+        <!-- Salary Components -->
+        <div class="section">
+            <div class="section-title">Salary Components</div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Particulars</th>
+                        <th class="amount">Amount (BDT)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>Base Salary</td>
+                        <td class="amount">{{ base_salary|floatformat:2 }}</td>
+                    </tr>
+                    
+                    {% for allowance in allowances %}
+                    <tr>
+                        <td>{{ allowance.description }}</td>
+                        <td class="amount">{{ allowance.amount|floatformat:2 }}</td>
+                    </tr>
+                    {% endfor %}
+                    
+                    {% for overtime in overtime %}
+                    <tr>
+                        <td>{{ overtime.description }}</td>
+                        <td class="amount">{{ overtime.amount|floatformat:2 }}</td>
+                    </tr>
+                    {% endfor %}
+                    
+                    {% for bonus in bonuses %}
+                    <tr>
+                        <td>{{ bonus.description }}</td>
+                        <td class="amount">{{ bonus.amount|floatformat:2 }}</td>
+                    </tr>
+                    {% endfor %}
+                    
+                    <tr class="total-row">
+                        <td><strong>Gross Salary</strong></td>
+                        <td class="amount"><strong>{{ gross_salary|floatformat:2 }}</strong></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Deductions -->
+        <div class="section">
+            <div class="section-title">Deductions</div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Deductions</th>
+                        <th class="amount">Amount (BDT)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for deduction in deductions %}
+                    <tr>
+                        <td>{{ deduction.description }}</td>
+                        <td class="amount">{{ deduction.amount|floatformat:2 }}</td>
+                    </tr>
+                    {% endfor %}
+                    
+                    {% for loan in loan_deductions %}
+                    <tr>
+                        <td>Loan - {{ loan.description }}</td>
+                        <td class="amount">{{ loan.amount|floatformat:2 }}</td>
+                    </tr>
+                    {% endfor %}
+                    
+                    {% for advance in advance_deductions %}
+                    <tr>
+                        <td>Advance - {{ advance.description }}</td>
+                        <td class="amount">{{ advance.amount|floatformat:2 }}</td>
+                    </tr>
+                    {% endfor %}
+                    
+                    {% if tax_deductions > 0 %}
+                    <tr>
+                        <td>Income Tax</td>
+                        <td class="amount">{{ tax_deductions|floatformat:2 }}</td>
+                    </tr>
+                    {% endif %}
+                    
+                    <tr class="total-row">
+                        <td><strong>Total Deductions</strong></td>
+                        <td class="amount"><strong>{{ total_deductions|floatformat:2 }}</strong></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Net Payment -->
+        <div class="section">
+            <table>
+                <tr class="net-payment">
+                    <td><strong>Net Payment</strong></td>
+                    <td class="amount"><strong>{{ net_salary|floatformat:2 }}</strong></td>
+                </tr>
+            </table>
+        </div>
+
+        <!-- Footer -->
+        <div class="footer">
+            <p>This is an automated payroll statement. Please keep this for your records.</p>
+            <p>If you have any questions regarding your payroll, please contact the HR department.</p>
+        </div>
+    </div>
+</body>
+</html>

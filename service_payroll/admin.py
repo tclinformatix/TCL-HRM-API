@@ -517,15 +517,21 @@ class PayrollRecordInline(admin.TabularInline):
 @admin.register(PayrollRun)
 class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
-        'run_name', 'company', 'pay_period', 'total_employees',
-        'total_gross_pay', 'total_net_pay', 'status', 'created_at'
+        'id','run_name', 'company', 'pay_period', 'total_employees','fiscal_start_year','fiscal_end_year',
+        'id','run_name', 'company', 'pay_period', 'total_employees',
+        'total_gross_pay', 'total_net_pay', 'status', 'created_at',
+        'total_employees_system_generated','total_gross_pay_system_generated',
+        'total_deductions_system_generated','total_net_pay_system_generated'
     ]
     list_filter = [CompanyFilter, 'status', 'pay_period', 'created_at']
     search_fields = ['run_name', 'company__name', 'pay_period__period_name']
     readonly_fields = [
         'total_employees', 'total_gross_pay', 'total_deductions', 'total_net_pay',
         'calculation_started_at', 'calculation_completed_at', 'approved_at',
-        'finalized_at', 'created_at', 'updated_at'
+        'finalized_at', 'created_at', 'updated_at',
+        'total_employees_system_generated','total_gross_pay_system_generated',
+        'total_deductions_system_generated','total_net_pay_system_generated',
+        'fiscal_start_year','fiscal_end_year'
     ]
     list_per_page = 50
     inlines = [PayrollRecordInline]
@@ -561,15 +567,16 @@ class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
 class PayrollLineItemInline(admin.TabularInline):
     model = PayrollLineItem
     extra = 0
-    fields = ['line_item_type', 'description', 'amount']
+    fields = ['line_item_type', 'description', 'amount','explanation','formula']
     readonly_fields = ['created_at', 'updated_at']
 
 
 @admin.register(PayrollRecord)
 class PayrollRecordAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
-        'employee', 'payroll_run', 'base_salary', 'total_allowances',
-        'total_deductions', 'net_salary', 'is_paid', 'payment_date'
+        'employee', 'payroll_run', 'base_salary', 'allowances','overtime','bonuses','remaining_amount_after_company_tax_policy',
+        'net_salary', 'is_paid', 'payment_date','regular_deductions','tax_deductions','loan_deductions',
+        'advance_deductions','outstanding_deductions','attendance_deductions'
     ]
     list_filter = [
         'is_paid', 'payroll_run__company', 'payroll_run__status',
@@ -579,46 +586,10 @@ class PayrollRecordAdmin(AuditLogAdminMixin, admin.ModelAdmin):
         'employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name',
         'payroll_run__run_name'
     ]
-    readonly_fields = ['gross_salary', 'net_salary', 'created_at', 'updated_at']
+    readonly_fields = ['gross_salary', 'net_salary','total_deductions','total_allowances', 'created_at', 'updated_at']
     date_hierarchy = 'payment_date'
     list_per_page = 50
     inlines = [PayrollLineItemInline]
-
-    fieldsets = (
-        ('Basic Information', {
-            'fields': ('payroll_run', 'employee')
-        }),
-        ('Salary Components', {
-            'fields': (
-                'base_salary', 'total_allowances', 'total_overtime',
-                'total_bonuses', 'gross_salary'
-            )
-        }),
-        ('Deductions', {
-            'fields': (
-                'total_deductions', 'tax_deductions', 'loan_deductions',
-                'advance_deductions', 'net_salary'
-            )
-        }),
-        ('Working Days', {
-            'fields': (
-                'total_working_days', 'days_worked', 'days_absent',
-                'days_on_leave', 'overtime_hours'
-            ),
-            'classes': ('collapse',)
-        }),
-        ('Payment Information', {
-            'fields': ('is_paid', 'payment_date')
-        }),
-        ('Notes', {
-            'fields': ('remarks',),
-            'classes': ('collapse',)
-        }),
-        ('Timestamps', {
-            'fields': ('created_at', 'updated_at'),
-            'classes': ('collapse',)
-        })
-    )
 
 @admin.register(PayrollLineItem)
 class PayrollLineItemAdmin(AuditLogAdminMixin, admin.ModelAdmin):
@@ -795,6 +766,7 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
         'currency', 
         'overtime_calculation_enabled',
         'tax_calculation_enabled',
+        'use_fixed_30_days',
         'created_at',
         'fiscal_start',
         'fiscal_end'
@@ -1276,6 +1248,7 @@ class TaxBracketAdmin(admin.ModelAdmin):
     list_display = [
         'bracket_name',
         'company_link',
+        'gender',
         'amount_range_display',
         'tax_rate_display',
         'effective_period_display',
@@ -1302,7 +1275,7 @@ class TaxBracketAdmin(admin.ModelAdmin):
     # Form configuration
     fieldsets = (
         ('Basic Information', {
-            'fields': ('company', 'bracket_name', 'is_active')
+            'fields': ('company', 'bracket_name', 'gender','is_active')
         }),
         ('Tax Configuration', {
             'fields': ('min_amount', 'max_amount', 'tax_rate'),
@@ -1468,7 +1441,7 @@ class BonusTypeAdmin(admin.ModelAdmin):
     
     list_display = [
         'bonus_name', 'company', 'bonus_code', 'calculation_type', 
-        'default_amount', 'is_taxable', 'is_active_display', 'bonus_records_count'
+        'default_amount', 'is_taxable', 'is_active_display','percentage'
     ]
     list_filter = [
         'company', 'calculation_type', 'is_taxable', 'is_active', 'created_at'
@@ -1507,17 +1480,6 @@ class BonusTypeAdmin(admin.ModelAdmin):
             )
     is_active_display.short_description = 'Status'
     
-    def bonus_records_count(self, obj):
-        """Display count of bonus records using this type"""
-        count = obj.bonusrecord_set.count()
-        if count > 0:
-            url = reverse('admin:payroll_bonusrecord_changelist')
-            return format_html(
-                '<a href="{}?bonus_type__id__exact={}">{} records</a>',
-                url, obj.id, count
-            )
-        return "0 records"
-    bonus_records_count.short_description = 'Bonus Records'
     
     def activate_bonus_types(self, request, queryset):
         """Bulk action to activate bonus types"""
@@ -1875,7 +1837,7 @@ class LoanRepaymentAdmin(admin.ModelAdmin):
     list_display = [
         'loan_display', 'employee_name', 'repayment_date',
         'amount_paid', 'principal_amount', 'interest_amount',
-        'remaining_balance_after', 'pay_period'
+        'remaining_balance_after', 'pay_period_display'
     ]
     list_filter = [
         'repayment_date', 'loan__status', 'loan__loan_type',
@@ -1921,46 +1883,206 @@ class LoanRepaymentAdmin(admin.ModelAdmin):
 
     def loan_display(self, obj):
         """Display loan information with link"""
-        url = reverse('admin:payroll_employeeloan_change', args=[obj.loan.id])
-        return format_html(
-            '<a href="{}">{} - {}</a>',
-            url, obj.loan.employee.employee_id, obj.loan.loan_type.loan_name
-        )
+        try:
+            if obj.loan and obj.loan.employee and obj.loan.loan_type:
+                url = reverse('admin:payroll_employeeloan_change', args=[obj.loan.id])
+                return format_html(
+                    '<a href="{}">{} - {}</a>',
+                    url, 
+                    obj.loan.employee.employee_id or 'Unknown ID', 
+                    obj.loan.loan_type.loan_name or 'Unknown Loan Type'
+                )
+            else:
+                return "Invalid Loan Reference"
+        except Exception:
+            return "Error Loading Loan"
 
     loan_display.short_description = 'Loan'
 
     def employee_name(self, obj):
         """Display employee name"""
-        return f"{obj.loan.employee.employee_first_name} {obj.loan.employee.employee_last_name}"
+        try:
+            if obj.loan and obj.loan.employee:
+                first_name = obj.loan.employee.employee_first_name or ''
+                last_name = obj.loan.employee.employee_last_name or ''
+                full_name = f"{first_name} {last_name}".strip()
+                return full_name if full_name else 'Unknown Employee'
+            else:
+                return "No Employee"
+        except Exception:
+            return "Error Loading Employee"
 
     employee_name.short_description = 'Employee'
 
     def remaining_balance_after(self, obj):
         """Display loan remaining balance after this payment"""
-        return obj.loan.remaining_balance
+        try:
+            if obj.loan and hasattr(obj.loan, 'remaining_balance'):
+                balance = obj.loan.remaining_balance
+                if balance is not None:
+                    return f"{balance:,.2f}"
+                else:
+                    return "N/A"
+            else:
+                return "No Loan Data"
+        except Exception:
+            return "Error"
 
     remaining_balance_after.short_description = 'Remaining Balance'
 
+    def pay_period_display(self, obj):
+        """Display pay period name"""
+        try:
+            if obj.pay_period:
+                return obj.pay_period.period_name or f"Period {obj.pay_period.id}"
+            else:
+                return "No Pay Period"
+        except Exception:
+            return "Error"
+
+    pay_period_display.short_description = 'Pay Period'
+
     def loan_status_display(self, obj):
         """Display current loan status"""
-        status = obj.loan.status
-        color_map = {
-            'PENDING': 'orange',
-            'APPROVED': 'blue',
-            'ACTIVE': 'green',
-            'COMPLETED': 'grey',
-            'REJECTED': 'red',
-            'CANCELLED': 'red'
-        }
-        color = color_map.get(status, 'black')
-        return format_html(
-            '<span style="color: {}; font-weight: bold;">{}</span>',
-            color, status
-        )
+        try:
+            if obj.loan:
+                status = obj.loan.status
+                color_map = {
+                    'PENDING': 'orange',
+                    'APPROVED': 'blue',
+                    'ACTIVE': 'green',
+                    'COMPLETED': 'grey',
+                    'REJECTED': 'red',
+                    'CANCELLED': 'red'
+                }
+                color = color_map.get(status, 'black')
+                return format_html(
+                    '<span style="color: {}; font-weight: bold;">{}</span>',
+                    color, status
+                )
+            else:
+                return "No Loan"
+        except Exception:
+            return "Error"
 
     loan_status_display.short_description = 'Loan Status'
 
     def get_queryset(self, request):
-        return super().get_queryset(request).select_related(
-            'loan', 'loan__employee', 'loan__loan_type', 'pay_period'
+        """Optimize queryset with proper error handling"""
+        try:
+            return super().get_queryset(request).select_related(
+                'loan', 
+                'loan__employee', 
+                'loan__loan_type', 
+                'pay_period'
+            )
+        except Exception:
+            # Fallback to basic queryset if select_related fails
+            return super().get_queryset(request)
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        """Customize foreign key fields with proper filtering"""
+        try:
+            if db_field.name == "loan":
+                # Only show active loans
+                kwargs["queryset"] = EmployeeLoan.objects.select_related(
+                    'employee', 'loan_type'
+                ).filter(
+                    status__in=['APPROVED', 'ACTIVE']
+                ).order_by('employee__employee_id')
+            elif db_field.name == "pay_period":
+                # Only show open or processing pay periods
+                kwargs["queryset"] = PayPeriod.objects.filter(
+                    status__in=['OPEN', 'PROCESSING']
+                ).order_by('-start_date')
+        except Exception:
+            # If filtering fails, use default queryset
+            pass
+        
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def save_model(self, request, obj, form, change):
+        """Custom save with validation"""
+        try:
+            # Validate that the loan exists and is active
+            if obj.loan and obj.loan.status not in ['APPROVED', 'ACTIVE']:
+                raise ValidationError("Can only create repayments for approved or active loans.")
+            
+            # Validate repayment amount doesn't exceed remaining balance
+            if obj.loan and obj.amount_paid > obj.loan.remaining_balance:
+                raise ValidationError("Repayment amount cannot exceed remaining loan balance.")
+            
+            super().save_model(request, obj, form, change)
+            
+            # Update loan balance after saving repayment
+            if obj.loan:
+                obj.loan.save()  # This will trigger the loan's save method to recalculate balance
+                
+        except ValidationError:
+            raise
+        except Exception as e:
+            from django.contrib import messages
+            messages.error(request, f"Error saving loan repayment: {str(e)}")
+            raise
+
+    def has_delete_permission(self, request, obj=None):
+        """Restrict deletion of repayments for completed loans"""
+        if obj and obj.loan and obj.loan.status == 'COMPLETED':
+            return False
+        return super().has_delete_permission(request, obj)
+
+    def get_readonly_fields(self, request, obj=None):
+        """Make certain fields readonly based on loan status"""
+        readonly_fields = list(self.readonly_fields)
+        
+        if obj and obj.loan and obj.loan.status == 'COMPLETED':
+            # Make most fields readonly for completed loans
+            readonly_fields.extend(['loan', 'amount_paid', 'principal_amount', 'interest_amount', 'repayment_date'])
+        
+        return readonly_fields
+
+    actions = ['recalculate_loan_balances']
+
+    def recalculate_loan_balances(self, request, queryset):
+        """Bulk action to recalculate loan balances"""
+        updated_loans = set()
+        
+        for repayment in queryset:
+            if repayment.loan:
+                repayment.loan.save()  # This will recalculate the balance
+                updated_loans.add(repayment.loan.id)
+        
+        self.message_user(
+            request,
+            f"Recalculated balances for {len(updated_loans)} loan(s)."
         )
+
+    recalculate_loan_balances.short_description = "Recalculate loan balances"
+
+
+@admin.register(PayrollSignatoryLayer)
+class PayrollSignatoryLayerAdmin(admin.ModelAdmin):
+    pass
+
+@admin.register(PayrollSignatoryApprovalLayer)
+class PayrollSignatoryApprovalLayerAdmin(admin.ModelAdmin):
+    pass
+
+@admin.register(OutstandingDeductions)
+class OutstandingDeductionsAdmin(admin.ModelAdmin):
+    list_display = ('employee', 'payroll_run', 'total_outstanding', 'created_at', 'updated_at','payment_history','outstanding')
+    list_filter = ('payroll_run', 'employee')
+    search_fields = ('employee__employee_id', 'payroll_run__id')
+    readonly_fields = ('created_at', 'updated_at')
+
+@admin.register(OutstandingDeductionsSystemGenerated)
+class OutstandingDeductionsSystemGeneratedAdmin(admin.ModelAdmin):
+    list_display = ('employee', 'payroll_run', 'total_outstanding', 'created_at', 'updated_at','payment_history','outstanding')
+    list_filter = ('payroll_run', 'employee')
+    search_fields = ('employee__employee_id', 'payroll_run__id')
+    readonly_fields = ('created_at', 'updated_at')
+
+@admin.register(TaxDetails)
+class TaxDetailsAdmin(admin.ModelAdmin):
+    list_display = ('payroll_run','employee','tax_details')
+    readonly_fields = ('created_at', 'updated_at')

@@ -9,6 +9,7 @@ from .views.views import (
     EmployeeMedicalHistoryViewSet,
     EmployeePoliceCaseInformationViewSet,
     EmployeeBankInformationViewSet,
+    EmployeeEmergencyContactInformationViewSet
 )
 from .views import employee_export_data_viewset
 from .views.bulk_employee_add import BulkEmployeeAddViewset
@@ -18,6 +19,11 @@ from .employee_work_schedule_views import EmployeeWorkScheduleViewSet
 from .employee_resignation_viewset import EmployeeResignationViewset,CompanyTerminationViewset,TerminationSignatoryLayerViewSet,TerminationApprovalViewSet
 from core_hr.reports.employee_information_download_viewsets import EmployeeAllInformationDownloadViewSet
 from .employee_document_file_upload_viewset import EmployeeDocumentFileViewset
+from .views.employee_attendance_records import EmployeeAttendanceRecordViewset
+from .views.employee_newcomer_termination_count import EmployeeNewComerTerminationCountViewset
+from .views.investment_signatory_layer import InvestmentSignatoryLayerViewSet
+from .views.investment_signatory_approvals import InvestmentSignatoryApprovalViewSet
+from .views.employee_investments_viewset import EmployeeInvestmentsViewSet
 # Create the URL patterns for each viewset
 
 # Employee Basic Information routes
@@ -28,6 +34,8 @@ employee_basic_info_routes = [
     path('create/', EmployeeBasicInformationViewSet.as_view({'post': 'create_employee'}), name='employee-create'),
     path('<str:pk>/update/', EmployeeBasicInformationViewSet.as_view({'put': 'update_employee'}), name='employee-update'),
     path('<str:pk>/delete/', EmployeeBasicInformationViewSet.as_view({'delete': 'delete_employee'}), name='employee-delete'),
+    path('my-attendance-record/',EmployeeAttendanceRecordViewset.as_view({'get': 'my_attendance'}), name='my-attendance'),
+    path('download-attendance-report/',EmployeeAttendanceRecordViewset.as_view({'get': 'attendance_report_download'}), name='attendance-report-download'),
 ]
 
 # Employee Personal Information routes
@@ -37,6 +45,8 @@ employee_personal_info_routes = [
     path('create/', EmployeePersonalInformationViewSet.as_view({'post': 'create_personal_info'}), name='employee-personal-create'),
     path('<str:pk>/update/', EmployeePersonalInformationViewSet.as_view({'put': 'update_personal_info'}), name='employee-personal-update'),
     path('<str:pk>/delete/', EmployeePersonalInformationViewSet.as_view({'delete': 'delete_personal_info'}), name='employee-personal-delete'),
+    path('personal-information-bulk-template-download/', EmployeePersonalInformationViewSet.as_view({'get': 'download_template'}), name='download-template'),
+    path('personal-information-bulk-upload/', EmployeePersonalInformationViewSet.as_view({'post': 'bulk_upload'}), name='bulk-upload'),
 ]
 
 # Employee Educational Information routes
@@ -73,6 +83,8 @@ employee_contact_info_routes = [
     path('create/', EmployeeContactInformationViewSet.as_view({'post': 'create_contact_info'}), name='employee-contact-create'),
     path('<str:pk>/update/', EmployeeContactInformationViewSet.as_view({'put': 'update_contact_info'}), name='employee-contact-update'),
     path('<str:pk>/delete/', EmployeeContactInformationViewSet.as_view({'delete': 'delete_contact_info'}), name='employee-contact-delete'),
+    path('contact-information-bulk-template-download/', EmployeeContactInformationViewSet.as_view({'get': 'download_template'}), name='download-template'),
+    path('contact-information-bulk-upload/', EmployeeContactInformationViewSet.as_view({'post': 'bulk_upload'}), name='bulk-upload'),
 ]
 
 # Employee Medical History routes
@@ -174,6 +186,36 @@ employee_hierarchy_routes = [
     path('filter-hierarchy/',EmployeeReportingHierarchyViewSet.as_view({'get':'filtered_hierarchy_tree'}), name='employee-hierarchy-filter')
 ]
 
+investments = [
+
+    #creating signatory layers
+    path('fetch-signatory-layers/',InvestmentSignatoryLayerViewSet.as_view({'get': 'fetch_all'}), name='fetch-all'),
+    path('<int:pk>/fetch-signatory-layer/', InvestmentSignatoryLayerViewSet.as_view({'get': 'fetch_signatory_layer'}), name='fetch-signatory-layer'),
+    path('create-layer/',InvestmentSignatoryLayerViewSet.as_view({'post': 'create_investment_signatory_layer'}), name='create--investment-signatory-layer'),
+    path('<int:pk>/update-layer/',InvestmentSignatoryLayerViewSet.as_view({'put': 'update_investment_signatory_layer'}), name='update-investment-signatory-layer'),
+    path('<int:pk>/delete-layer/',InvestmentSignatoryLayerViewSet.as_view({'delete': 'delete_investment_signatory_layer'}), name='delete-investment-signatory-layer'),
+
+    #approval layers
+    path('fetch-all-approval-layer-status/',InvestmentSignatoryApprovalViewSet.as_view({'get': 'fetch_all_investment_approval_status'}), name='fetch-all-investment-approval-status'),
+    path('fetch-all-approval-layer/',InvestmentSignatoryApprovalViewSet.as_view({'get': 'fetch_all'}), name='fetch-all'),
+    path('<int:pk>/fetch-approval/',InvestmentSignatoryApprovalViewSet.as_view({'get': 'fetch_approval'}), name='fetch-approval'),
+    path('<int:pk>/approve/',InvestmentSignatoryApprovalViewSet.as_view({'post': 'approve'}), name='approve'),
+    path('<int:pk>/reject/',InvestmentSignatoryApprovalViewSet.as_view({'post': 'reject'}), name='reject'),
+
+]
+
+employee_investments = [
+
+    path('my-investments/',EmployeeInvestmentsViewSet.as_view({'get': 'get_my_investments'}), name='get-my-investments'),
+    path('fetch-all/',EmployeeInvestmentsViewSet.as_view({'get': 'fetch_all'}), name='fetch-all'),
+    path('<int:pk>/fetch-investment/',EmployeeInvestmentsViewSet.as_view({'get': 'fetch_investment'}), name='fetch_investment'),
+    path('create-request/',EmployeeInvestmentsViewSet.as_view({'post': 'create_employee_investment'}), name='create-employee-investment'),
+    path('<int:pk>/update-request/',EmployeeInvestmentsViewSet.as_view({'put': 'update_employee_investment'}), name='update-employee-investment'),
+    path('<int:pk>/delete-request/',EmployeeInvestmentsViewSet.as_view({'put': 'delete_employee_investment'}), name='delete-employee-investment'),
+
+]
+
+
 external_scripts_routes = [
     path('write-basic-info-in-employee-info/', ExternalOperationsViewSet.as_view({'post': 'write_basic_info_in_Employee_info'}), name='write-basic-info-in-employee-info'),
 ]
@@ -198,6 +240,18 @@ employee_document_routes=[
     path('upload-documents/',EmployeeDocumentFileViewset.as_view({'post':'upload_documents'}),name='employee-upload-documents')
 ]
 
+employee_newcomer_routes=[
+    path('count/',EmployeeNewComerTerminationCountViewset.as_view({'get':'get_newcomer_termination_count'}),name='employee-newcomer-termination-count')
+]
+
+employee_emergency_contact = [
+
+    path('fetch-all/', EmployeeEmergencyContactInformationViewSet.as_view({'get': 'fetch_all'}), name='fetch-all'),
+    path('create/', EmployeeEmergencyContactInformationViewSet.as_view({'post': 'create_emergency_contact'}), name='create-emergency-contact'),
+    path('<int:pk>/update/', EmployeeEmergencyContactInformationViewSet.as_view({'put': 'update_emergency_contact'}), name='update-emergency-contact'),
+    path('<int:pk>/delete/', EmployeeEmergencyContactInformationViewSet.as_view({'delete': 'delete_emergency_contact'}), name='delete-emergency-contact')
+]
+
 # Combine all routes under their respective paths
 urlpatterns = [
     path('external-scripts/', include(external_scripts_routes)),
@@ -220,6 +274,10 @@ urlpatterns = [
     path('employee-bulk-operations/',include(arg=bulk_employee_add_routes)),
     path('employee-document-uploads/',include(employee_document_routes)),
     path('employee-information-download/', include(employee_information_download_routes)),
-    path('employee-document-uploads/',include(employee_document_routes))
+    path('employee-document-uploads/',include(employee_document_routes)),
+    path('employee-newcomer/',include(employee_newcomer_routes)),
+    path('investments/',include(investments)),
+    path('employee-investments/',include(employee_investments)),
+    path('employee-emergency-contacts/', include(employee_emergency_contact))
     
 ]

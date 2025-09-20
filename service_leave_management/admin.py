@@ -4,14 +4,14 @@ from .models import *
 
 @admin.register(CompanyLeavePolicy)
 class CompanyLeavePolicyAdmin(admin.ModelAdmin):
-    list_display = ('id','company', 'leave_type', 'leave_days_per_year', 'max_carry_forward_days', 'is_paid', 'requires_approval')
+    list_display = ('id','company', 'leave_type', 'leave_days_per_year', 'max_carry_forward_days', 'is_paid', 'requires_approval','include_holidays')
     search_fields = ('company__name', 'leave_type')
     list_filter = ('company', 'is_paid', 'requires_approval')
     ordering = ('company', 'leave_type')
 
 @admin.register(CompanyLeaveSignatoryLayer)
 class CompanyLeaveSignatoryLayerAdmin(admin.ModelAdmin):
-    list_display = ('company_leave_policy', 'signatory','signatory_department','signatory_layer')
+    list_display = ('company_leave_policy', 'signatory','signatory_location','signatory_department','signatory_layer')
     search_fields = ('company_leave_policy__company__name', 'signatory__employee_id', 'signatory_department__department_name')
     list_filter = ('company_leave_policy__company', 'signatory_department','signatory')
     ordering = ('company_leave_policy', 'signatory_layer')
@@ -42,8 +42,15 @@ class LeaveRequestApprovalAdmin(admin.ModelAdmin):
 
 @admin.register(EmployeeLeaveBalance)
 class EmployeeLeaveBalanceAdmin(admin.ModelAdmin):
-    list_display = ('employee','year','leave_policy', 'leave_balance', 'carry_forward_balance')
+    list_display = (
+        'employee', 'year', 'leave_policy',
+        'leave_balance', 'carry_forward_balance'
+    )
     search_fields = ('employee__employee_id', 'year', 'leave_policy__leave_type')
     list_filter = ('employee', 'year', 'leave_policy')
     ordering = ('employee', 'year', 'leave_policy')
     list_editable = ('leave_balance', 'carry_forward_balance')
+
+    def get_readonly_fields(self, request, obj=None):
+        # ensure nothing is marked readonly unintentionally
+        return []

@@ -12,6 +12,7 @@ from django.db import transaction
 from django.utils import timezone
 from system_manager.utils import PrivateUserData
 from notification.service import notification_service
+from .celery_beat import setup_employee_termination_schedule, disable_employee_termination_schedule
 
 
 class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
@@ -267,6 +268,7 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                 }, status=status.HTTP_200_OK)
             
             elif resignation.status in ['rejected', 'cancelled']:
+                disable_employee_termination_schedule(resignation, 'resignation')
                 self.log_action(
                     request,
                     'DELETE',
@@ -750,6 +752,7 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
             }
 
             termination_id = termination.id
+            disable_employee_termination_schedule(termination, 'company_termination')
             termination.delete()
 
             self.log_action(
@@ -1304,11 +1307,21 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                             company=employee.employee_company
                         )
                         notification_service.send_to_user(final_approval_notification, employee.employee_id)
+
+                        if isinstance(termination_instance, EmployeeResignation):
+                            setup_employee_termination_schedule(termination_instance, 'resignation')
+                        elif isinstance(termination_instance, CompanyTermination):
+                            setup_employee_termination_schedule(termination_instance, 'company_termination')
                         
                     else:
                         # At least one rejected
                         termination_instance.status = 'rejected'
                         termination_instance.save()
+
+                        if isinstance(termination_instance, EmployeeResignation):
+                            disable_employee_termination_schedule(termination_instance, 'resignation')
+                        elif isinstance(termination_instance, CompanyTermination):
+                            disable_employee_termination_schedule(termination_instance, 'company_termination')
                 else:
                     # Send notification to next layer
                     next_pending_approval = pending_approvals.first()

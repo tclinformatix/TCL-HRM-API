@@ -10,11 +10,14 @@ import time
 from .models import AttendanceRecord, AttendanceSettings, WorkShift,BioTime
 from employee.models import EmployeeBasicInformation, EmployeeWorkSchedule
 from business_company.models import Company,Holiday
-import os
+import os,pytz
 from .serializers import AttendanceRecordSerializer
 from service_leave_management.models import LeaveRequest
 from service_payroll.models import OvertimeRecord,OvertimeType,PayPeriod
 from django.core.cache import cache
+import warnings
+warnings.filterwarnings('ignore', message='.*naive datetime.*')
+from collections import defaultdict
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -121,6 +124,48 @@ class BiotimeService:
         
         return [], False
     
+    
+    def calculate_late_minutes(self, employee, check_in_time, attendance_date):
+        """Calculate how many minutes late an employee is beyond workshift grace period."""
+        if not check_in_time:
+            return 0
+        
+        try:
+            # Get employee's work schedule for this date
+            work_schedule = EmployeeWorkSchedule.objects.filter(
+                employee=employee,
+                is_current=True,
+                effective_from__lte=attendance_date,
+                effective_to__gte=attendance_date
+            ).first()
+            
+            if not work_schedule or not work_schedule.workshift:
+                return 0
+            
+            workshift = work_schedule.workshift
+            
+            # Get expected start time
+            expected_start_time = datetime.datetime.combine(attendance_date, workshift.start_time)
+            expected_start_time = timezone.make_aware(
+                expected_start_time, 
+                pytz.timezone(self.attendance_settings.time_zone)
+            )
+            
+            # Add grace period from workshift
+            grace_end_time = expected_start_time + datetime.timedelta(minutes=workshift.grace_period_minutes)
+            
+            # If check-in is after grace period, calculate late minutes
+            if check_in_time > grace_end_time:
+                late_duration = check_in_time - grace_end_time
+                late_minutes = int(late_duration.total_seconds() / 60)
+                return max(0, late_minutes)  # Ensure non-negative
+            
+            return 0
+            
+        except Exception as e:
+            self.logger.error(f"Error calculating late minutes: {str(e)}")
+            return 0
+    
     def fetch_all_records(self, date: str,page_size=100) -> List[Dict]:
         """Fetch all attendance records for a specific date."""
         try:
@@ -130,9 +175,22 @@ class BiotimeService:
                 date_part = date
         except:
             date_part = date
+
+        has_night_shifts = WorkShift.objects.filter(
+            company=self.company,
+            is_night_shift=True
+        ).exists()
         
         start_time = f"{date_part} 00:00:00"
-        end_time = f"{date_part} 23:59:59"
+    
+        if has_night_shifts:
+            # For night shifts, extend to next day to capture complete shift data
+            next_date = (datetime.datetime.strptime(date_part, '%Y-%m-%d') + datetime.timedelta(days=1)).strftime('%Y-%m-%d')
+            # Extend to next day noon to capture night shift punches
+            end_time = f"{next_date} 12:00:00"
+            self.logger.info(f"Night shift detected - extending fetch range to {end_time}")
+        else:
+            end_time = f"{date_part} 23:59:59"
         
         self.logger.info(f"Fetching all records for date: {date_part}")
         
@@ -214,25 +272,37 @@ class BiotimeService:
         is_holiday = Holiday.is_date_off(self.company, attendance_date)
         
         # Group records by employee
-        employee_punches = {}
+        employee_punches = defaultdict(list)
+        seen_punches = set()
         for record in biotime_records:
             emp_code = record.get('emp_code')
             if emp_code:
-                if emp_code not in employee_punches:
-                    employee_punches[emp_code] = []
-                employee_punches[emp_code].append(record)
-
+                # Create a unique identifier for this punch record
+                punch_identifier = (
+                    emp_code,
+                    record.get('punch_time'),
+                    record.get('punch_state'),
+                    record.get('area_alias', '')
+                )
+                
+                # Skip if we've already seen this exact punch
+                if punch_identifier not in seen_punches:
+                    seen_punches.add(punch_identifier)
+                    employee_punches[emp_code].append(record)
+        print("PRINTING PUNCH IDENTIFIERS")
+        print(seen_punches)
         all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
-        
+        processed_employee_ids = set()
         # Process each employee's punches
         with transaction.atomic():
             for emp_code, punches in employee_punches.items():
+                employee = None
                 try:
                     try:
                         employee = self._find_employee_by_numeric_id(emp_code)
-                        all_company_employees.exclude(employee_id=employee.employee_id)
                         if not employee:
                             raise EmployeeBasicInformation.DoesNotExist()
+                        processed_employee_ids.add(employee.employee_id)
                     except EmployeeBasicInformation.DoesNotExist:
                         self.logger.warning(f"Employee {emp_code} not found in database")
                         errors.append({
@@ -254,20 +324,21 @@ class BiotimeService:
                             'employee_id': emp_code,
                             'error': f'Attendance Date: {attendance_date} is locked. Cannot change now'
                         })
-                        print(f'Attendance Date: {attendance_date} is locked. Cannot change now')
                         error_count += 1
                         continue
                     
                     # Filter by company if specified
                     if company_id and str(employee.employee_company.pk) != str(company_id):
+                        processed_employee_ids.discard(employee.employee_id)
                         continue
 
                     lock_key = f"att-processing-{employee.employee_id}-{attendance_date}"
+                    lock_acquired = False
                     if not cache.add(lock_key, True, timeout=300):  # 5-minute lock
                         self.logger.warning(f"Skipping {emp_code} on {attendance_date} - already being processed")
                         continue
                     
-                    # Sort punches by time
+                    lock_acquired = True
                     sorted_punches = sorted(punches, key=lambda x: x['punch_time'])
                     
                     # Get work schedule and shift information
@@ -304,7 +375,19 @@ class BiotimeService:
                     
                     # Calculate grace time
                     grace_time = shift_start_datetime + datetime.timedelta(minutes=grace_period_minutes)
-                    
+
+                    nightshift_punches = []
+
+                    if is_night_shift:
+                        for punch in sorted_punches:
+                            punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                            if timezone.is_naive(punch_time):
+                                punch_time = timezone.make_aware(punch_time)
+                            
+                            if shift_start_datetime <= punch_time <= shift_end_datetime:
+                                nightshift_punches.append(punch)
+                            elif punch_time >= shift_start_datetime - datetime.timedelta(hours=2) and punch_time <= shift_end_datetime:
+                                nightshift_punches.append(punch)     
                     
                     if strict_attendance:
                         # STRICT ATTENDANCE MODE - Handle multiple check-ins/outs with sessions
@@ -337,14 +420,18 @@ class BiotimeService:
                         print(check_outs)
                         
                         check_in_time = check_ins[0] if check_ins else None
-                        
+                        if check_in_time:
+                            late_minutes = self.calculate_late_minutes(employee, check_in_time, attendance_date)
+                        else:
+                            late_minutes = 0
+                                                
                         # Determine attendance status based on work shift
                         status = self.determine_attendance_status_with_shift(
                             employee, attendance_date, check_in_time, shift_start_datetime, 
                             grace_time, is_holiday, work_schedule.workshift if work_schedule else None
                         ) if check_in_time else ('holiday' if is_holiday else 'absent')
 
-                        on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=date, leave_end_date__gte=date, status='Approved').exists()
+                        on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=attendance_date, leave_end_date__gte=attendance_date, status='Approved').exists()
                         if on_leave:
                             status = 'on leave'
 
@@ -455,20 +542,34 @@ class BiotimeService:
                     else:
                         # NON-STRICT ATTENDANCE MODE - Simple first IN, last OUT logic
                         punches_datetime = []
-                        for punch in sorted_punches:
-                            punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
-                            if timezone.is_naive(punch_time):
-                                punch_time = timezone.make_aware(punch_time)
-                            punches_datetime.append(punch_time)
-
+                        if is_night_shift:
+                            for punch in nightshift_punches:
+                                punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                                if timezone.is_naive(punch_time):
+                                    punch_time = timezone.make_aware(punch_time)
+                                punches_datetime.append(punch_time)
+                        else:
+                            for punch in sorted_punches:
+                                punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                                if timezone.is_naive(punch_time):
+                                    punch_time = timezone.make_aware(punch_time)
+                                if punch_time.date() == attendance_date:
+                                    punches_datetime.append(punch_time)
+                                
                         check_in_time = punches_datetime[0] if len(punches_datetime) > 0 else None
+
+                        if check_in_time:
+                            late_minutes = self.calculate_late_minutes(employee, check_in_time, attendance_date)
+                        else:
+                                late_minutes = 0
+
                         # Determine attendance status based on work shift
                         status = self.determine_attendance_status_with_shift(
                             employee, attendance_date, check_in_time, shift_start_datetime, 
                             grace_time, is_holiday, work_schedule.workshift if work_schedule else None
                         ) if check_in_time else ('holiday' if is_holiday else 'absent')
 
-                        on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=date, leave_end_date__gte=date, status='Approved').exists()
+                        on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=attendance_date, leave_end_date__gte=attendance_date, status='Approved').exists()
                         if on_leave:
                             status = 'on leave'
 
@@ -510,7 +611,7 @@ class BiotimeService:
                                 checkout_status = 'Missing - assumed shift end'
                             else:
                                 checkout_status = check_out_time.strftime('%I:%M:%S %p')
-                            notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)} (IN: {check_in_time.strftime('%I:%M:%S %p')}, OUT: {checkout_status}).\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime]}"
+                            notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)} (IN: {check_in_time.strftime('%I:%M:%S %p')}, OUT: {checkout_status}).\n\nShift Starts - {shift_start_datetime.strftime('%Y-%m-%d %I:%M %p %Z')}, Shift Ends - {shift_end_datetime.strftime('%Y-%m-%d %I:%M %p %Z')}.\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime]}"
                             print(notes)
 
                     # Handle half-day detection
@@ -525,6 +626,15 @@ class BiotimeService:
                             if is_holiday:
                                 status = "present"
 
+                    #no punch record according to shift time. So just populating notes with all records found from biotime
+                    if len(punches_datetime) == 0 and is_night_shift:
+                        for punch in sorted_punches:
+                            punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                            if timezone.is_naive(punch_time):
+                                punch_time = timezone.make_aware(punch_time)
+                            punches_datetime.append(punch_time)
+                        notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)}. No CheckIN and CheckOUT record as no punches found according to shift time.\n\nShift Starts - {shift_start_datetime.strftime('%Y-%m-%d %I:%M %p %Z')}, Shift Ends - {shift_end_datetime.strftime('%Y-%m-%d %I:%M %p %Z')}.\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime]}."
+
                     # Create or update attendance record
                     try:
                         with transaction.atomic():
@@ -533,17 +643,21 @@ class BiotimeService:
                                     employee=employee,
                                     date=attendance_date
                                 )
+                                if attendance_record.status != 'exchanged leave':
+                                    attendance_record.status = status
+                                else:
+                                    attendance_record.status ='exchanged leave'
                                 # Update fields
                                 attendance_record.check_in_time = check_in_time
                                 attendance_record.check_out_time = check_out_time
-                                attendance_record.status = status
                                 attendance_record.check_in_method = 'biometric'
                                 attendance_record.check_out_method = 'biometric' if check_out_time else ''
-                                attendance_record.check_in_location = sorted_punches[0].get('area_alias','Unknown') 
-                                attendance_record.check_out_location = sorted_punches[-1].get('area_alias','Unknown')
+                                attendance_record.check_in_location = sorted_punches[0].get('area_alias','Unknown') if len(sorted_punches) > 0 else 'Unknown'
+                                attendance_record.check_out_location = sorted_punches[-1].get('area_alias','Unknown') if len(sorted_punches) > 0 else 'Unknown'
                                 attendance_record.is_regularized = False
                                 attendance_record.workhours = working_hours
                                 attendance_record.overtime_hours = overtime_hours
+                                attendance_record.late_minutes = late_minutes
                                 attendance_record.notes = notes
                                 attendance_record.save()
                                 created = False
@@ -556,11 +670,12 @@ class BiotimeService:
                                     status=status,
                                     check_in_method='biometric',
                                     check_out_method='biometric' if check_out_time else '',
-                                    check_in_location=sorted_punches[0].get('area_alias','Unknown'),
-                                    check_out_location=sorted_punches[-1].get('area_alias','Unknown'),
+                                    check_in_location=sorted_punches[0].get('area_alias','Unknown') if len(sorted_punches) > 0 else 'Unknown',
+                                    check_out_location=sorted_punches[-1].get('area_alias','Unknown') if len(sorted_punches) > 0 else 'Unknown',
                                     is_regularized=False,
                                     workhours=working_hours,
                                     overtime_hours=overtime_hours,
+                                    late_minutes=late_minutes, 
                                     notes=notes
                                 )
                                 created = True
@@ -581,13 +696,17 @@ class BiotimeService:
                         'error': str(e)
                     })
                     error_count += 1
+                finally:
+                    if lock_acquired:
+                        cache.delete(lock_key)
 
             #marking others as absent for the company employees if not holiday
             if not is_holiday:
-                print("length of rest all employees")
-                print(len(all_company_employees))
-                print(all_company_employees)
-                for employee in all_company_employees:
+                remaining_employees = all_company_employees.exclude(employee_id__in=processed_employee_ids)
+                print("length of employees to be marked absent as not present")
+                print(len(remaining_employees))
+                print(remaining_employees)
+                for employee in remaining_employees:
                     work_schedule = EmployeeWorkSchedule.objects.filter(
                         employee=employee,
                         effective_from__lte=attendance_date,
@@ -596,6 +715,20 @@ class BiotimeService:
                     ).first()
                     if not work_schedule:
                         continue
+
+                    on_leave = LeaveRequest.objects.filter(
+                        employee=employee,
+                        leave_start_date__lte=attendance_date, 
+                        leave_end_date__gte=attendance_date, 
+                        status='Approved'
+                    ).exists()
+
+                    if on_leave:
+                        status = 'on leave'
+                        notes = 'Employee on approved leave'
+                    else:
+                        status = 'absent'
+                        notes = 'Auto-marked absent - No punch records found'
 
                     attendance_exists = AttendanceRecord.objects.filter(
                         employee=employee,
@@ -608,17 +741,36 @@ class BiotimeService:
                             date=attendance_date,
                             check_in_time=None,
                             check_out_time=None,
-                            status='absent',
+                            status=status,
                             check_in_method='',
                             check_out_method='',
                             check_in_location='N/A',
                             check_out_location='N/A',
                             workhours=0,
                             overtime_hours=0,
+                            late_minutes=0,
                             is_regularized=False,
-                            notes='Auto-marked absent - No punch records found'
+                            notes=notes
                         )
-        
+                        print(f"absent record created for {employee.employee_id}")
+                    else:
+                        AttendanceRecord.objects.filter(
+                            employee=employee,
+                            date=attendance_date
+                        ).update(
+                            status=status,
+                            check_in_method='',
+                            check_out_method='',
+                            check_in_location='N/A',
+                            check_out_location='N/A',
+                            workhours=0,
+                            overtime_hours=0,
+                            late_minutes=0,
+                            is_regularized=False,
+                            notes=notes
+                        )
+                        print(f"absent record updated for {employee.employee_id}")
+                    
         return {
             'processed_count': processed_count,
             'error_count': error_count,
@@ -921,19 +1073,9 @@ class BiotimeService:
             return []
         
     def _find_employee_by_numeric_id(self, emp_code: str):
-        """
-        Find employee by employee code - handles both numeric IDs and full formatted IDs.
         
-        Args:
-            emp_code: Can be either:
-                    - Just numeric: "123", "001"
-                    - Full format: "ABC-NYC-001", "ABCNYC123", etc.
-        
-        Returns:
-            EmployeeBasicInformation instance or None
-        """
-        from employee.models import EmployeeBasicInformation
-        import re
+        # DEBUG: Always log what we're trying to find
+        print(f"🔍 LOOKUP: Searching for emp_code: '{emp_code}'")
         
         # STEP 1: Try direct lookup first (in case it's already a full employee ID)
         try:
@@ -941,125 +1083,134 @@ class BiotimeService:
                 employee_id=emp_code,
                 employee_company=self.company
             )
+            print(f"✅ DIRECT MATCH: emp_code '{emp_code}' -> {employee.employee_id}")
             return employee
         except EmployeeBasicInformation.DoesNotExist:
-            #looking up with companyprefix and ID only
-            try:
-                employee = EmployeeBasicInformation.objects.get(
-                employee_id=f"{self.company.employee_id_prefix}{emp_code}",
-                employee_company=self.company
-                )
-                return employee
-            except EmployeeBasicInformation.DoesNotExist:
-                pass
+            print(f"❌ NO DIRECT MATCH for '{emp_code}'")
         
-        # STEP 2: Check if it's just a number (no letters/prefixes)
-        if re.match(r'^\d+$', emp_code):
-            # It's just a number - try to build full ID using settings
-            try:
-                id_settings = self.company.employee_id_settings
-                if id_settings and id_settings.is_active:
-                    return self._find_with_id_settings(emp_code, id_settings)
-            except:
-                pass
-            
-            # Fallback to old method for numeric IDs
-            return self._find_employee_fallback(emp_code)
-        
-        # STEP 3: It contains letters/prefixes but wasn't found directly
-        # Try to extract the numeric part and rebuild using settings
-        numbers = re.findall(r'\d+', emp_code)
-        if numbers:
-            # Try with the extracted number
-            extracted_number = numbers[-1]  # Usually the last/longest number
-            try:
-                id_settings = self.company.employee_id_settings
-                if id_settings and id_settings.is_active:
-                    found_employee = self._find_with_id_settings(extracted_number, id_settings)
-                    if found_employee:
-                        return found_employee
-            except:
-                pass
-        
-        # STEP 4: Final fallback - try old prefix method with original emp_code
-        return self._find_employee_fallback(emp_code)
-
-    def _find_with_id_settings(self, numeric_id: str, id_settings):
-        """Find employee using EmployeeIDCreationSettings"""
-        from employee.models import EmployeeBasicInformation
-        from business_company.models import CompanyLocation, CompanyDepartment
-        
-        # Get possible locations and departments
-        locations = list(CompanyLocation.objects.filter(company=self.company))
-        departments = list(CompanyDepartment.objects.filter(company=self.company))
-        
-        # Add None for cases where prefixes aren't used
-        if not id_settings.use_location_prefix:
-            locations = [None]
-        if not id_settings.use_department_prefix:
-            departments = [None]
-        
-        # Try all combinations
-        for location in locations:
-            for department in departments:
-                full_id = self._build_full_employee_id(id_settings, numeric_id, location, department)
-                try:
-                    return EmployeeBasicInformation.objects.get(
-                        employee_id=full_id,
-                        employee_company=self.company
-                    )
-                except EmployeeBasicInformation.DoesNotExist:
-                    continue
-        
-        return None
-
-    def _build_full_employee_id(self, id_settings, numeric_id: str, location=None, department=None):
-        """Build full employee ID using settings"""
-        company_prefix = id_settings.get_company_prefix()
-        location_prefix = id_settings.get_location_prefix(location)
-        department_prefix = id_settings.get_department_prefix(department)
-        
-        # Format numeric part according to settings
-        formatted_number = id_settings.format_number(int(numeric_id))
-        
-        # Apply format template
+        # STEP 2: Try with company prefix
         try:
-            return id_settings.id_format.format(
-                company_prefix=company_prefix,
-                location_prefix=location_prefix,
-                department_prefix=department_prefix,
-                id_number=formatted_number
-            )
-        except (KeyError, ValueError):
-            # Fallback: simple concatenation
-            parts = [p for p in [company_prefix, location_prefix, department_prefix, formatted_number] if p]
-            separator = id_settings.separator or ''
-            return separator.join(parts)
-
-    def _find_employee_fallback(self, emp_code: str):
-        """Fallback to old prefix method - handles both numeric and full IDs"""
-        from employee.models import EmployeeBasicInformation
-        import re
-        
-        # If it's just numbers, try with old company prefix
-        if re.match(r'^\d+$', emp_code):
-            if hasattr(self.company, 'employee_id_prefix') and self.company.employee_id_prefix:
-                full_id = f"{self.company.employee_id_prefix}{emp_code}"
-                try:
-                    return EmployeeBasicInformation.objects.get(
-                        employee_id=full_id,
-                        employee_company=self.company
-                    )
-                except EmployeeBasicInformation.DoesNotExist:
-                    pass
-        
-        # Try the emp_code as-is (works for both numeric and full IDs)
-        try:
-            return EmployeeBasicInformation.objects.get(
-                employee_id=emp_code,
+            full_id = f"{self.company.employee_id_prefix}{emp_code}"
+            print(f"🔍 TRYING PREFIX: '{emp_code}' -> '{full_id}'")
+            employee = EmployeeBasicInformation.objects.get(
+                employee_id=full_id,
                 employee_company=self.company
             )
+            print(f"✅ PREFIX MATCH: emp_code '{emp_code}' -> {employee.employee_id}")
+            return employee
         except EmployeeBasicInformation.DoesNotExist:
-            pass
+            print(f"❌ NO PREFIX MATCH for '{emp_code}' (tried '{full_id}')")
         
+        print(f"❌ NO EMPLOYEE FOUND for emp_code: '{emp_code}'")
         return None
+        
+        # # STEP 2: Check if it's just a number (no letters/prefixes)
+        # if re.match(r'^\d+$', emp_code):
+        #     # It's just a number - try to build full ID using settings
+        #     try:
+        #         id_settings = self.company.employee_id_settings
+        #         if id_settings and id_settings.is_active:
+        #             return self._find_with_id_settings(emp_code, id_settings)
+        #     except:
+        #         pass
+            
+        #     # Fallback to old method for numeric IDs
+        #     return self._find_employee_fallback(emp_code)
+        
+        # # STEP 3: It contains letters/prefixes but wasn't found directly
+        # # Try to extract the numeric part and rebuild using settings
+        # numbers = re.findall(r'\d+', emp_code)
+        # if numbers:
+        #     # Try with the extracted number
+        #     extracted_number = numbers[-1]  # Usually the last/longest number
+        #     try:
+        #         id_settings = self.company.employee_id_settings
+        #         if id_settings and id_settings.is_active:
+        #             found_employee = self._find_with_id_settings(extracted_number, id_settings)
+        #             if found_employee:
+        #                 return found_employee
+        #     except:
+        #         pass
+        
+        # # STEP 4: Final fallback - try old prefix method with original emp_code
+        # return self._find_employee_fallback(emp_code)
+
+    # def _find_with_id_settings(self, numeric_id: str, id_settings):
+    #     """Find employee using EmployeeIDCreationSettings"""
+    #     from employee.models import EmployeeBasicInformation
+    #     from business_company.models import CompanyLocation, CompanyDepartment
+        
+    #     # Get possible locations and departments
+    #     locations = list(CompanyLocation.objects.filter(company=self.company))
+    #     departments = list(CompanyDepartment.objects.filter(company=self.company))
+        
+    #     # Add None for cases where prefixes aren't used
+    #     if not id_settings.use_location_prefix:
+    #         locations = [None]
+    #     if not id_settings.use_department_prefix:
+    #         departments = [None]
+        
+    #     # Try all combinations
+    #     for location in locations:
+    #         for department in departments:
+    #             full_id = self._build_full_employee_id(id_settings, numeric_id, location, department)
+    #             try:
+    #                 return EmployeeBasicInformation.objects.get(
+    #                     employee_id=full_id,
+    #                     employee_company=self.company
+    #                 )
+    #             except EmployeeBasicInformation.DoesNotExist:
+    #                 continue
+        
+    #     return None
+
+    # def _build_full_employee_id(self, id_settings, numeric_id: str, location=None, department=None):
+    #     """Build full employee ID using settings"""
+    #     company_prefix = id_settings.get_company_prefix()
+    #     location_prefix = id_settings.get_location_prefix(location)
+    #     department_prefix = id_settings.get_department_prefix(department)
+        
+    #     # Format numeric part according to settings
+    #     formatted_number = id_settings.format_number(int(numeric_id))
+        
+    #     # Apply format template
+    #     try:
+    #         return id_settings.id_format.format(
+    #             company_prefix=company_prefix,
+    #             location_prefix=location_prefix,
+    #             department_prefix=department_prefix,
+    #             id_number=formatted_number
+    #         )
+    #     except (KeyError, ValueError):
+    #         # Fallback: simple concatenation
+    #         parts = [p for p in [company_prefix, location_prefix, department_prefix, formatted_number] if p]
+    #         separator = id_settings.separator or ''
+    #         return separator.join(parts)
+
+    # def _find_employee_fallback(self, emp_code: str):
+    #     """Fallback to old prefix method - handles both numeric and full IDs"""
+    #     from employee.models import EmployeeBasicInformation
+    #     import re
+        
+    #     # If it's just numbers, try with old company prefix
+    #     if re.match(r'^\d+$', emp_code):
+    #         if hasattr(self.company, 'employee_id_prefix') and self.company.employee_id_prefix:
+    #             full_id = f"{self.company.employee_id_prefix}{emp_code}"
+    #             try:
+    #                 return EmployeeBasicInformation.objects.get(
+    #                     employee_id=full_id,
+    #                     employee_company=self.company
+    #                 )
+    #             except EmployeeBasicInformation.DoesNotExist:
+    #                 pass
+        
+    #     # Try the emp_code as-is (works for both numeric and full IDs)
+    #     try:
+    #         return EmployeeBasicInformation.objects.get(
+    #             employee_id=emp_code,
+    #             employee_company=self.company
+    #         )
+    #     except EmployeeBasicInformation.DoesNotExist:
+    #         pass
+        
+    #     return None

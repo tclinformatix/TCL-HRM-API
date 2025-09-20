@@ -3,7 +3,7 @@ from django.utils import timezone
 from django.db.models import Q
 from service_payroll.models import TaxBracket,PayrollSettings
 from business_company.models import Company
-from employee.models import CompanyTermination
+from employee.models import CompanyTermination,EmployeePersonalInformation
 from datetime import date
 from dateutil.relativedelta import relativedelta
 
@@ -186,7 +186,7 @@ class TaxCalculationService:
 
         return {
             'months_in_fiscal_year': months_in_fiscal,
-            'fiscal_year_amount': Decimal(fiscal_year_amount),
+            'fiscal_year_amount': Decimal(fiscal_year_amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
             'fiscal_year_start': period_start,
             'fiscal_year_end': period_end,
             'joining_date': joining_date,
@@ -205,7 +205,7 @@ class TaxCalculationService:
         }
 
     @staticmethod
-    def calculate_progressive_tax(net_amount, company):
+    def calculate_progressive_tax(employee,net_amount, company):
         bracket_breakdown = []
 
         try:
@@ -216,8 +216,12 @@ class TaxCalculationService:
                 'total_tax': Decimal('0.00'),
                 'bracket_breakdown': bracket_breakdown
             }
-
-        tax_brackets = TaxBracket.objects.filter(company=company).order_by('min_amount')
+        
+        try:
+            gender = EmployeePersonalInformation.objects.get(employee_id=employee).employee_gender
+            tax_brackets = TaxBracket.objects.filter(company=company,gender=gender).order_by('min_amount')
+        except:
+            tax_brackets = TaxBracket.objects.filter(company=company,gender="male").order_by('min_amount')
         total_tax = Decimal('0.00')
         remaining_amount = Decimal(str(net_amount))
         processed_amount = Decimal('0.00')  # Track how much we've processed
@@ -246,14 +250,6 @@ class TaxCalculationService:
             tax_amount = (taxable_amount * rate / 100).quantize(Decimal('1.'), rounding=ROUND_CEILING)
             total_tax += tax_amount
 
-            print(f"Bracket: {bracket.bracket_name}")
-            print(f"Processed so far: {processed_amount}")
-            print(f"Bracket size: {bracket_size if max_amt else 'Unlimited'}")
-            print(f"Taxable amount: {taxable_amount}")
-            print(f"Tax amount: {tax_amount}")
-            print(f"Total tax after this slab: {total_tax}")
-            print("---")
-
             bracket_breakdown.append({
                 'bracket_id': bracket.id,
                 'bracket_name': bracket.bracket_name,
@@ -266,13 +262,6 @@ class TaxCalculationService:
 
             remaining_amount -= taxable_amount
             processed_amount += taxable_amount
-
-            print("Tax")
-            print(tax_amount)
-            print()
-            print("Remaining Amount")
-            print(remaining_amount)
-            print()
             if max_amt:
                 i += 1
 
