@@ -78,6 +78,7 @@ employee_leave_routes = [
 
 # Leave Report routes
 leave_report_routes = [
+    path('download-request-pdf/', EmployeeLeaveViewSet.as_view({'post': 'download_leave_request_pdf'}), name='download-leave-request-pdf'),
     path('employee-summary/', LeaveReportViewSet.as_view({'get': 'employee_leave_summary'}), name='leave-report-employee-summary'),
     path('department-summary/', LeaveReportViewSet.as_view({'get': 'department_leave_summary'}), name='leave-report-department-summary'),
     path('company-summary/', LeaveReportViewSet.as_view({'get': 'company_leave_summary'}), name='leave-report-company-summary'),

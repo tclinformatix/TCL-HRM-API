@@ -105,6 +105,8 @@ class LeaveRequest(models.Model):
         default='Pending',
         choices=STATUS_CHOICES,
     )
+    replacement_employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING, null=True, blank=True, related_name='replacement_for')
+    return_date = models.DateField(null=True, blank=True, help_text="Date the employee is expected to return to work")
     balance_already_updated = models.BooleanField(default=False, editable=False)
     created_by_hr = models.BooleanField(default=False, help_text="Indicates if this leave request was created by HR")
     created_at = models.DateTimeField(auto_now_add=True)
