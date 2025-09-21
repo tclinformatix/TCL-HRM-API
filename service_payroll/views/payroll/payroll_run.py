@@ -1246,10 +1246,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Absent Days':record.days_absent,
                     'Holidays': record.weekly_holidays + record.special_holidays,
                     'Late Days':record.days_late,
-                    'Leave Types':leave_categories,
-                    'Benefits':record.total_allowances,
-                    'Gross Pay':record.gross_salary
+                    'Leave Types':leave_categories
                 }
+                row_data_pdf.update(record.allowances)
+
+                if export_settings['include_bonuses']:
+                    row_data_pdf.update(record.bonuses)
+                if export_settings['include_bonuses']:
+                    row_data_pdf.update(record.bonuses)
+                row_data_pdf['Benefits'] = record.total_allowances
+                row_data_pdf['Gross Pay'] = record.gross_salary
 
                 if system_generated:
                     row_data_pdf['Absent'] = record.line_items_system_generated.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first().amount if record.line_items_system_generated.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first() else 0
@@ -3396,6 +3402,18 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         df=df.drop(columns=['Location'])
         df.rename(columns=lambda x: x.replace("Leave Types.", ""), inplace=True)
 
+        base_order = [
+            'EMP.ID', 'Location', 'Name', 'Designation', 'J.Date',
+            'Gross Salary', 'Work Days', 'Absent Days', 'Holidays',
+            'Late Days', 'Leave Types', 'Benefits', 'Gross Pay',
+            'Absent', 'Late', 'Total Income', 'Adv', 'Loan',
+            'AIT', 'Adjust', 'Total', 'Net Wages', 'Remarks',
+            'Payment Method', 'Bank Name', 'Account Number'
+        ]
+        all_columns = df.columns.tolist()
+        dynamic_keys = [c for c in all_columns if c not in base_order]
+        desired_order = base_order[:5] + dynamic_keys + base_order[5:]
+        df = df.reindex(columns=[c for c in desired_order if c in df.columns])
         #df = pd.DataFrame(df)
         #df = df.drop(columns=[c for c in exclude_fields if c in df.columns])
         

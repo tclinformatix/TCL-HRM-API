@@ -943,9 +943,15 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Holidays': record.weekly_holidays + record.special_holidays,
                     'Late Days':record.days_late,
                     'Leave Types':leave_categories,
-                    'Benefits':record.total_allowances,
-                    'Gross Pay':record.gross_salary
                 }
+                row_data_pdf.update(record.allowances)
+
+                if export_settings['include_bonuses']:
+                    row_data_pdf.update(record.bonuses)
+                if export_settings['include_bonuses']:
+                    row_data_pdf.update(record.bonuses)
+                row_data_pdf['Benefits'] = record.total_allowances
+                row_data_pdf['Gross Pay'] = record.gross_salary
 
                 row_data_pdf['Absent'] = record.line_items.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first().amount if record.line_items.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first() else 0
                 row_data_pdf['Late'] = record.line_items.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first().amount if record.line_items.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first() else 0

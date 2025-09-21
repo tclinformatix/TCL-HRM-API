@@ -2393,13 +2393,7 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
     def get_employee_full_name(self, obj):
         """Get employee's full name"""
         if obj.employee:
-            names = [
-                obj.employee.employee_first_name,
-                obj.employee.employee_middle_name,
-                obj.employee.employee_last_name
-            ]
-            return ' '.join(filter(None, names))
-        return ''
+            return obj.employee.employee_full_name()
 
     def validate_advance_amount(self, value):
         """Validate advance amount is positive"""
@@ -2463,13 +2457,7 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
     def get_employee_name(self, obj):
         """Get employee's full name"""
         if obj.employee:
-            names = [
-                obj.employee.employee_first_name,
-                obj.employee.employee_middle_name,
-                obj.employee.employee_last_name
-            ]
-            return ' '.join(filter(None, names))
-        return ''
+            return obj.employee.employee_full_name()
 
 
 class SalaryAdvanceApprovalSerializer(serializers.ModelSerializer):
