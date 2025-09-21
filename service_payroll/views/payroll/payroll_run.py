@@ -1141,7 +1141,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee_joining_date = employee_obj.employee_joining_date
                 
                 leave_categories = {}
-                all_leave_categories = CompanyLeavePolicy.objects.all()
+                all_leave_categories = CompanyLeavePolicy.objects.filter(company=company)
                 for _ in all_leave_categories:
                     if _.leave_type not in leave_categories:
                         leave_categories[_.leave_type] = 0
@@ -1243,7 +1243,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'J.Date': employee_joining_date,
                     'Gross Salary':record.base_salary,
                     'Work Days':record.total_working_days,
-                    'Absnt Days':record.days_absent,
+                    'Absent Days':record.days_absent,
                     'Holidays': record.weekly_holidays + record.special_holidays,
                     'Late Days':record.days_late,
                     'Leave Types':leave_categories,
@@ -3982,7 +3982,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'EMP.ID', 'Name', 'Loc', 'Designation', 'J.Date', 'Gross Salary', 'Work Days', 
                     'Absent', 'Holidays', 'Late', 'Leave Types', 'Benefits', 'Gross Pay', 
                     'Total Income', 'Adv', 'Loan', 'Adjust', 'Total', 'Net Wages', 'Remarks',
-                    'Absnt Days','Late Days','AIT'
+                    'Absent Days','Late Days','AIT'
                 }
                 for key in record_data.keys():
                     if key not in exclude_fields and isinstance(record_data.get(key), (int, float, Decimal)):
@@ -4190,7 +4190,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 gross_salary_value = f"{record_data.get('Gross Salary', 0):,.0f}"
 
                 working_days = str(record_data.get('Work Days', 0))
-                absent_days = str(record_data.get('Absnt Days', 0))
+                absent_days = str(record_data.get('Absent Days', 0))
                 holidays = str(record_data.get('Holidays', 0))
                 late_days = str(record_data.get('Late Days', 0))
 

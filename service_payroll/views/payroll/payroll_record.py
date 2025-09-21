@@ -17,6 +17,7 @@ from collections import OrderedDict
 from service_payroll.utils.utils_tax import TaxCalculationService
 from service_payroll.utils.utils_payroll import PayrollUtils
 import copy
+from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
 
 class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -807,18 +808,74 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Prepare data for export
+            payroll_settings = PayrollSettings.objects.filter(company=company).first()
+            export_settings = {
+                'include_overtime': payroll_run.include_overtime,
+                'include_bonuses': payroll_run.include_bonuses,
+                'include_loans': payroll_run.include_loans,
+                'include_advances': payroll_run.include_advances,
+                'tax_calculation_enabled': payroll_settings.tax_calculation_enabled
+            }
+            
             export_data = []
+            pdf_export_data = []
+            excel_export_data = []
             for record in payroll_records:
                 # Calculate additional fields
+                total_days_in_month = record.total_days_in_the_month or 0
                 total_working_days = record.total_working_days or 0
-                days_absent = record.days_absent or 0
-                days_on_leave = record.days_on_leave or 0
+                days_worked = record.days_worked or 0
                 days_present = record.days_present
                 days_late = record.days_late
                 days_half_day = record.days_half_day
+                days_absent = record.days_absent or 0
+                days_on_leave = record.days_on_leave or 0
                 
+                employee_obj = record.employee
+                payment_method = PaymentMethod.objects.filter(employee=employee_obj).first()
+
+                employee_joining_date = employee_obj.employee_joining_date
+                
+                leave_categories = {}
+                all_leave_categories = CompanyLeavePolicy.objects.filter(company=company)
+                for _ in all_leave_categories:
+                    if _.leave_type not in leave_categories:
+                        leave_categories[_.leave_type] = 0
+                employee_leaves = LeaveRequest.objects.select_related('leave_policy').filter(employee=employee_obj,leave_start_date__gte=record.payroll_run.pay_period.start_date,leave_end_date__lte=record.payroll_run.pay_period.end_date,
+                                                              status='Approved')
+                for _ in employee_leaves:
+                    leave_categories[_.leave_policy.leave_type] += _.leave_days
+
+                deduction_categories = {}
+                deduction_total = Decimal('0.00')
+                for _,k in record.regular_deductions.items():
+                    deduction_categories[_] = Decimal(k)
+                    deduction_total += Decimal(k)
+
+                try:
+                    if payment_method:
+                        if payment_method.method_type == 'BANK':
+                            bank_info = record.employee.employeebankinformation
+                            bank_name = payment_method.credentials.get('bank_name') or bank_info.bank_name or "Not Available"
+                            account_number = payment_method.credentials.get('account_number') or bank_info.account_number or "Not Available"
+                            payment_method_type = 'BANK'
+                        else:
+                            bank_name = 'Cash'
+                            account_number = '-'
+                            payment_method_type = 'CASH'
+                    else:
+                        bank_info = record.employee.employeebankinformation
+                        bank_name = bank_info.bank_name or "Not Available"
+                        account_number = bank_info.account_number or "Not Available"
+                        payment_method_type = 'BANK'
+                except:
+                    bank_name = "Cash"
+                    account_number = "-"
+                    payment_method_type = 'CASH'
+
                 row_data = OrderedDict()
+                row_data_pdf = {}
+                row_data_excel = {}
                 row_data.update({
                     'Employee ID': record.employee.employee_id,
                     'Employee Name': record.employee.employee_full_name(),
@@ -831,31 +888,84 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Base Salary': float(record.base_salary or 0)
                 })
                 row_data.update(record.allowances)
-                row_data.update(record.overtime)
-                row_data.update(record.bonuses)
+                if export_settings['include_overtime']:
+                    row_data.update(record.overtime)
+                if export_settings['include_bonuses']:
+                    row_data.update(record.bonuses)
                 row_data.update(record.remaining_amount_after_company_tax_policy)
                 row_data.update({'Total Allowances': float(record.total_allowances or 0)})
                 row_data.update({'Gross Salary': float(record.gross_salary or 0)})
                 row_data.update(record.regular_deductions)
-                row_data.update(record.tax_deductions)
-                row_data.update(record.loan_deductions)
-                row_data.update(record.advance_deductions)
+                if export_settings['tax_calculation_enabled']:
+                    row_data.update(record.tax_deductions)
+                if export_settings['include_loans']:
+                    row_data.update(record.loan_deductions)
+                if export_settings['include_advances']:
+                    row_data.update(record.advance_deductions)
                 row_data.update(record.outstanding_deductions)
                 row_data.update(record.attendance_deductions)
                 row_data.update({'Total Deductions': float(record.total_deductions or 0) })
                 row_data.update({
                     'Net Salary': max(0,float(record.net_salary or 0)),
+                    'Total Days in Month': total_days_in_month,
                     'Total Working Days': total_working_days,
                     'Weekly Holidays': record.weekly_holidays,
                     'Special Holidays': record.special_holidays,
+                    'Days Worked': days_worked,
                     'Days Present':days_present,
-                    'Days Half Day':days_half_day,
                     'Days Late':days_late,
+                    'Days Half Day':days_half_day,
                     'Days Absent': days_absent,
                     'Days on Leave': days_on_leave,
-                    'Overtime Hours': float(record.overtime_hours or 0)
+                    'Is Paid': 'Yes' if record.is_paid else 'No',
+                    'Payment Date': record.payment_date.strftime('%Y-%m-%d') if record.payment_date else '',
+                    'Created At': record.created_at.strftime('%Y-%m-%d %H:%M:%S') if record.created_at else '',
+                    'Payment Method': payment_method_type,
+                    'Bank Name': bank_name,
+                    'Account Number': account_number
                 })
-                row_data.update({'PayRoll Record ID (!Do Not Delete This Column!)':record.pk})
+                if export_settings['include_overtime']:
+                    row_data.update({'Overtime Hours': float(record.overtime_hours or 0)})
+                if export_settings['include_overtime']:
+                    row_data.update({'Overtime Amount Dictionary': record.overtime or {}})
+                if export_settings['tax_calculation_enabled']:
+                    row_data.update({'Tax Deduction Dictionary': record.tax_deductions or {}})
+
+                row_data_pdf = {
+                    'EMP.ID':record.employee.employee_id,
+                    'Location':record.employee.employee_working_location.name if record.employee.employee_working_location else '',
+                    'Name':record.employee.employee_full_name(),
+                    'Designation':record.employee.employee_designation.title if record.employee.employee_designation else '',
+                    'J.Date': employee_joining_date,
+                    'Gross Salary':record.base_salary,
+                    'Work Days':record.total_working_days,
+                    'Absent Days':record.days_absent,
+                    'Holidays': record.weekly_holidays + record.special_holidays,
+                    'Late Days':record.days_late,
+                    'Leave Types':leave_categories,
+                    'Benefits':record.total_allowances,
+                    'Gross Pay':record.gross_salary
+                }
+
+                row_data_pdf['Absent'] = record.line_items.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first().amount if record.line_items.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first() else 0
+                row_data_pdf['Late'] = record.line_items.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first().amount if record.line_items.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first() else 0
+                row_data_pdf['Total Income'] = max(0,record.gross_salary - (PayrollRunViewSet.generate_total(record.attendance_deductions) if PayrollRunViewSet.generate_total(record.attendance_deductions) > 0 else 0))
+                row_data_pdf['Adv'] = PayrollRunViewSet.generate_total(record.advance_deductions) if PayrollRunViewSet.generate_total(record.advance_deductions) > 0 else 0
+                row_data_pdf['Loan']=PayrollRunViewSet.generate_total(record.loan_deductions) if PayrollRunViewSet.generate_total(record.loan_deductions) >0 else 0
+                row_data_pdf['AIT'] = PayrollRunViewSet.generate_total(record.tax_deductions) if PayrollRunViewSet.generate_total(record.tax_deductions) >0 else 0
+                row_data_pdf.update(deduction_categories)
+                row_data_pdf['Adjust'] = PayrollRunViewSet.generate_total(record.outstanding_deductions) if PayrollRunViewSet.generate_total(record.outstanding_deductions) >0 else 0
+                row_data_pdf['Total'] =  row_data_pdf['Adv'] + row_data_pdf['Loan'] + deduction_total + row_data_pdf['Adjust'] + row_data_pdf['AIT']
+                row_data_pdf['Net Wages'] = max(0,((record.gross_salary) - record.total_deductions))
+                row_data_pdf['Remarks'] = record.remarks if record.remarks else ''
+
+                row_data_excel = row_data_pdf
+                row_data_excel['Payment Method'] = payment_method_type
+                row_data_excel['Bank Name'] = bank_name
+                row_data_excel['Account Number'] = account_number
+
+                pdf_export_data.append(row_data_pdf)
+                excel_export_data.append(row_data_excel)
                 export_data.append(row_data)
             
             # Generate filename
@@ -882,13 +992,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 }
             )
             
-            # Export based on format
-            if export_format == 'csv':
-                return PayrollRunViewSet._export_csv(export_data, filename_base)
-            elif export_format == 'excel':
-                return PayrollRunViewSet._export_excel(export_data, filename_base)
-            elif export_format == 'pdf':
-                return PayrollRunViewSet._export_pdf(export_data, filename_base)
+            if export_format == 'excel':
+                return PayrollRunViewSet._export_excel(excel_export_data,export_data, filename_base)
 
         except Exception as e:
             # Log export failure
@@ -1088,23 +1193,31 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 # ============================================================================
                 # STEP 3: CALCULATE LEAVE CHANGES MADE. ONLY UPDATING LEAVE BALANCE
                 # ============================================================================
+                from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
 
-                employee_leave_balance = EmployeeLeaveBalance.objects.select_related('leave_policy').filter(employee=employee,year=timezone.now().year)
+                leave_categories = {}
+                all_leave_categories = CompanyLeavePolicy.objects.filter(company=payroll_record.payroll_run.company)
+                for _ in all_leave_categories:
+                    if _.leave_type not in leave_categories:
+                        leave_categories[_.leave_type] = 0
+                employee_leaves = LeaveRequest.objects.select_related('leave_policy').filter(employee=employee,leave_start_date__gte=payroll_run.pay_period.start_date,leave_end_date__lte=payroll_run.pay_period.end_date,
+                                                              status='Approved')
+                for _ in employee_leaves:
+                    leave_categories[_.leave_policy.leave_type] += _.leave_days
+
+                employee_leave_balance = EmployeeLeaveBalance.objects.select_related('leave_policy').filter(employee=employee,year=payroll_run.pay_period.start_date.year)
                 for _ in employee_leave_balance:
                     leave_policy = _.leave_policy
-                    leave_policy_wise_days = leave_policy.leave_days_per_year #14
-                    current_leave_days_used = _.total_used_days #5
-                    remaining_leave_days = _.leave_balance #9
 
-                    modified_leave = int(leave.get(f'{leave_policy.leave_type}'))
-                    if modified_leave != current_leave_days_used:
-                        current_leave_days_used = modified_leave
-                        remaining_leave_days = leave_policy_wise_days - current_leave_days_used
-                        _.total_used_days = current_leave_days_used
-                        _.leave_balance = remaining_leave_days
+                    modified_leave_days_used = int(leave[f'{leave_policy}'])
+                    system_leave_days_used = int(leave_categories[leave_policy])
+
+                    if modified_leave_days_used != system_leave_days_used:
+                        _.total_used_days -= system_leave_days_used
+                        _.total_used_days += modified_leave_days_used
+                        _.leave_balance += system_leave_days_used
+                        _.leave_balance -+ modified_leave_days_used
                         _.save()
-
-
 
                 # ============================================================================
                 # STEP 4: CALCULATE ALLOWANCES AND GROSS SALARY

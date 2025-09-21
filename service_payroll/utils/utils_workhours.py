@@ -20,29 +20,6 @@ def get_working_hours_per_month(company):
 
     return Decimal(net_working_hours_in_a_month)
 
-def get_working_days_per_month(company, payroll_run):
-    try:
-        settings = company.attendance_settings
-    except AttendanceSettings.DoesNotExist:
-        return 0
-
-    start_date = payroll_run.pay_period.start_date
-    end_date = payroll_run.pay_period.end_date
-    
-    working_days = set(settings.working_days)
-    total_working_days = 0
-    current_date = start_date
-    
-    while current_date <= end_date:
-        day_name = current_date.strftime('%A').lower()
-        
-        # Check if it's a working day and not a holiday
-        if day_name in working_days and not Holiday.is_date_off(company, current_date):
-            total_working_days += 1
-
-        current_date += timedelta(days=1)
-
-    return Decimal(total_working_days)
 
 def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,payroll_run):
 
