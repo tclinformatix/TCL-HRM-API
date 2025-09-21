@@ -1216,7 +1216,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         _.total_used_days -= system_leave_days_used
                         _.total_used_days += modified_leave_days_used
                         _.leave_balance += system_leave_days_used
-                        _.leave_balance -+ modified_leave_days_used
+                        _.leave_balance -= modified_leave_days_used
                         _.save()
 
                 # ============================================================================
