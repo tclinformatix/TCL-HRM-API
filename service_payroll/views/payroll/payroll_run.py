@@ -1145,7 +1145,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 for _ in all_leave_categories:
                     if _.leave_type not in leave_categories:
                         leave_categories[_.leave_type] = 0
-                employee_leaves = LeaveRequest.objects.filter(employee=employee_obj,leave_start_date__gte=record.payroll_run.pay_period.start_date,leave_end_date__lte=record.payroll_run.pay_period.end_date,
+                employee_leaves = LeaveRequest.objects.select_related('leave_policy').filter(employee=employee_obj,leave_start_date__gte=record.payroll_run.pay_period.start_date,leave_end_date__lte=record.payroll_run.pay_period.end_date,
                                                               status='Approved')
                 for _ in employee_leaves:
                     leave_categories[_.leave_policy.leave_type] += _.leave_days
@@ -1237,6 +1237,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 row_data_pdf = {
                     'EMP.ID':record.employee.employee_id,
+                    'Location':record.employee.employee_working_location.name if record.employee.employee_working_location else '',
                     'Name':record.employee.employee_full_name(),
                     'Designation':record.employee.employee_designation.title if record.employee.employee_designation else '',
                     'J.Date': employee_joining_date,
@@ -3392,6 +3393,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             exclude_fields.append('Tax Deduction Dictionary')
         
         df = pd.json_normalize(excel_data)
+        df=df.drop(columns=['Location'])
         df.rename(columns=lambda x: x.replace("Leave Types.", ""), inplace=True)
 
         #df = pd.DataFrame(df)
@@ -3658,7 +3660,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # ===== INDIVIDUAL LOCATION SHEETS =====
                 location_groups = {}
-                for row in data:
+                for row in excel_data:
                     location = row.get('Location', 'Unknown')
                     if location not in location_groups:
                         location_groups[location] = []
@@ -3669,7 +3671,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         continue
                         
                     safe_sheet_name = location_name.replace('/', '_').replace('\\', '_')[:31]
-                    location_df = pd.DataFrame(location_data)
+                    location_df = pd.json_normalize(location_data)
                     location_df = location_df.drop(columns=[c for c in exclude_fields if c in df.columns])
                     location_df.to_excel(writer, sheet_name=safe_sheet_name, index=False)
                     
@@ -3977,7 +3979,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Extract deduction types (exclude known fields)
                 exclude_fields = {
-                    'EMP.ID', 'Name', 'Designation', 'J.Date', 'Gross Salary', 'Work Days', 
+                    'EMP.ID', 'Name', 'Loc', 'Designation', 'J.Date', 'Gross Salary', 'Work Days', 
                     'Absent', 'Holidays', 'Late', 'Leave Types', 'Benefits', 'Gross Pay', 
                     'Total Income', 'Adv', 'Loan', 'Adjust', 'Total', 'Net Wages', 'Remarks',
                     'Absnt Days','Late Days','AIT'
