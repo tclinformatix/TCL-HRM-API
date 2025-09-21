@@ -4038,6 +4038,29 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             general_info_cols = ['S/N', 'EMP.ID', 'Name', 'Designation', 'J.Date']
             gross_salary = ['Gross Salary']  # Independent column
             attendance_cols = ['Work Days', 'Absent', 'Holidays', 'Late']
+            attendance_cols_abbreviated = []
+            for col in attendance_cols:
+                wrapped_text = "<br/>".join(col.split(" "))  # wrap on spaces
+                
+                _style = ParagraphStyle(
+                    'attendance_header',
+                    fontSize=7,           # match your table header font size
+                    leading=7,            # slightly > font size
+                    fontName='Helvetica-Bold',
+                    alignment=TA_CENTER,
+                    wordWrap='CJK',       # enable wrapping
+                )
+                
+                attendance_cols_abbreviated.append(Paragraph(wrapped_text, _style))
+
+            total_number_style = ParagraphStyle(
+                'total_number_style',
+                fontSize=6,        # smaller font to fit narrow columns
+                leading=6,
+                fontName='Helvetica-Bold',
+                alignment=TA_CENTER,
+                wordWrap='CJK',    # allows wrapping if needed
+            )
             # leave_cols is now dynamic
             benefit_cols = ['Benefits']
             gross_pay_cols = ['Gross Pay']
@@ -4065,7 +4088,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             header_row_2 = (
                 general_info_cols +
                 gross_salary +
-                attendance_cols +
+                attendance_cols_abbreviated +
                 leave_cols_abbreviated +  # Dynamic leave columns
                 benefit_cols +
                 gross_pay_cols +
@@ -4088,10 +4111,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             'Designation': {'min': 35, 'pref': 45},            
             'J.Date': {'min': 35, 'pref': 42},                 
             'Gross Salary': {'min': 50, 'pref': 65}, 
-            'Work Days': {'min': 30, 'pref': 35},         
-            'Absent': {'min': 30, 'pref': 35},                  
-            'Holidays': {'min': 30, 'pref': 35},               
-            'Late': {'min': 30, 'pref': 35},                    
+            'Work Days': {'min': 25, 'pref': 35},         
+            'Absent': {'min': 25, 'pref': 35},                  
+            'Holidays': {'min': 25, 'pref': 35},               
+            'Late': {'min': 25, 'pref': 35},                    
             'Benefits': {'min': 45, 'pref': 60},               # Increased more for large totals
             'Gross Pay': {'min': 45, 'pref': 60},              # Increased more for large totals
             'Total Income': {'min': 50, 'pref': 65},  
@@ -4287,6 +4310,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 totals['adjust'] += record_data.get('Adjust', 0)
                 totals['total_deduction'] += record_data.get('Total', 0)
                 totals['net_wages'] += record_data.get('Net Wages', 0)
+
+            def wrap_total(value):
+                return Paragraph(f"{value:,.0f}", total_number_style)
             
             # Create total row with dynamic columns
             total_row = [
@@ -4295,7 +4321,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 '',       # Name
                 '',       # Designation
                 '',       # J.Date
-                f"{totals['gross_salary']:,.0f}",     # Gross Salary
+                wrap_total(totals['gross_salary']),     # Gross Salary
                 '',       # Work Days
                 '',       # Absent
                 '',       # Holidays
@@ -4307,26 +4333,26 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Continue with benefit and gross pay totals
             total_row.extend([
-                f"{totals['benefits']:,.0f}",         # Benefits
-                f"{totals['gross_pay']:,.0f}",        # Gross Pay
-                f"{totals['absent_deduction']:,.0f}", # Absent Deduction
-                f"{totals['late_deduction']:,.0f}",   # Late Deduction
-                f"{totals['total_income']:,.0f}",     # Total Income
-                f"{totals['adv']:,.0f}",              # Adv
-                f"{totals['loan']:,.0f}",             # Loan
-                f"{totals['ait']:,.0f}",
+                wrap_total(totals['benefits']),
+                wrap_total(totals['gross_pay']),
+                wrap_total(totals['absent_deduction']),
+                wrap_total(totals['late_deduction']),
+                wrap_total(totals['total_income']),
+                wrap_total(totals['adv']),
+                wrap_total(totals['loan']),
+                wrap_total(totals['ait']),
             ])
-            
+
             # Add dynamic deduction totals
             for deduction_type in dynamic_deduction_cols:
-                total_row.append(f"{totals[f'dynamic_{deduction_type}']:,.0f}")
+                total_row.append(wrap_total(totals[f'dynamic_{deduction_type}']))
             
             # Add final totals
             total_row.extend([
-                f"{totals['adjust']:,.0f}",           # Adjust
-                f"{totals['total_deduction']:,.0f}",  # Total
-                f"{totals['net_wages']:,.0f}",        # Net Wages
-                ''        # Remarks
+                wrap_total(totals['adjust']),
+                wrap_total(totals['total_deduction']),
+                wrap_total(totals['net_wages']),
+                '',  # Remarks
             ])
             
             # Add the total row to table data
