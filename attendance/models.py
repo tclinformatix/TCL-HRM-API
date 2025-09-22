@@ -154,7 +154,7 @@ class AttendanceRecord(models.Model):
     workhours=models.DecimalField(max_digits=5, decimal_places=2,null=True,blank=True)  
     overtime_hours=models.DecimalField(max_digits=5, decimal_places=2,null=True,blank=True)  
     is_regularized=models.BooleanField(default=False)
-    notes=models.TextField(max_length=255,blank=True,null=True)
+    notes=models.TextField(blank=True,null=True)
     
     is_locked = models.BooleanField(default=False, help_text="Is this record in a locked period?")
     locked_at = models.DateTimeField(null=True,blank=True)

@@ -6,7 +6,7 @@ from core_hr.views.document_recieved_viewset import DocumentRecievedViewset
 from core_hr.views.document_file_viewset import DocumentFileViewSet
 from core_hr.views.document_tag_viewset import DocumentTagViewSet
 from core_hr.views.notice_viewset_creator_side import NoticeViewSet
-
+from core_hr.views.test_views import Test
 
 app_name = 'core_hr'
 
@@ -23,7 +23,26 @@ notice_routes=[
     path('fetch-all/', NoticeViewSet.as_view({'get': 'fetch_all_notices'}), name='notice-fetch-all'),
     path('<uuid:pk>/fetch-notice/', NoticeViewSet.as_view({'get': 'fetch_notice'}), name='notice-fetch'),
     path('create/', NoticeViewSet.as_view({'post': 'create_notice'}), name='notice-create'),
+    path('<uuid:pk>/update/', NoticeViewSet.as_view({'put': 'update_notice'}), name='notice-update'),
+    path('<uuid:pk>/delete/', NoticeViewSet.as_view({'delete': 'delete_notice'}), name='notice-delete'),
+    # Notice Publish
+    path('<uuid:pk>/publish/', NoticeViewSet.as_view({'patch': 'publish_notice'}), name='notice-publish'),
 
+    # Notice Attachment
+    path('<uuid:pk>/add-attachment/', NoticeViewSet.as_view({'post': 'add_attachment'}), name='notice-add-attachment'),
+    path('<uuid:pk>/remove-attachment/<int:attachment_id>/', NoticeViewSet.as_view({'delete': 'remove_attachment'}), name='notice-remove-attachment'),
+
+    # Stats path
+    path('statistics/', NoticeViewSet.as_view({'get': 'statistics'}), name='notice-statistics'),
+
+    # Bulk action
+    path('bulk-action/', NoticeViewSet.as_view({'post': 'bulk_action'}), name='bulk-action'),
+    
+    # User notice
+    path('my-notices/', NoticeViewSet.as_view({'get': 'my_notices'}), name='notice-my-notices'),
+
+    # Test
+    path('test/',Test.as_view({'get':'test'}),name='test')
 ]
 
 

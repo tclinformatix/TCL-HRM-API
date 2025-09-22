@@ -60,8 +60,6 @@ class TaxCalculationService:
         fiscal_end_template = payroll_settings.fiscal_end      # July 31 (next year)
 
         joining_date = employee.employee_joining_date
-        print("employee joining date")
-        print(joining_date)
         pay_period_date = pay_period.start_date
 
         def get_current_fiscal_year():
@@ -131,10 +129,6 @@ class TaxCalculationService:
         
         # For pay period, always use current fiscal year (since we're calculating for current payroll)
         payperiod_fiscal_start, payperiod_fiscal_end = current_fiscal_start, current_fiscal_end
-
-        print(f"Current fiscal year (settings): {current_fiscal_start} to {current_fiscal_end}")
-        print(f"Joining fiscal year: {joining_fiscal_start} to {joining_fiscal_end}")
-        print(f"Pay period fiscal year: {payperiod_fiscal_start} to {payperiod_fiscal_end}")
 
         # Get active payroll periods (always based on current fiscal year)
         payperiod_active_start, payperiod_active_end = get_active_payroll_period(payperiod_fiscal_start, payperiod_fiscal_end)
@@ -250,14 +244,6 @@ class TaxCalculationService:
             tax_amount = (taxable_amount * rate / 100).quantize(Decimal('1.'), rounding=ROUND_CEILING)
             total_tax += tax_amount
 
-            print(f"Bracket: {bracket.bracket_name}")
-            print(f"Processed so far: {processed_amount}")
-            print(f"Bracket size: {bracket_size if max_amt else 'Unlimited'}")
-            print(f"Taxable amount: {taxable_amount}")
-            print(f"Tax amount: {tax_amount}")
-            print(f"Total tax after this slab: {total_tax}")
-            print("---")
-
             bracket_breakdown.append({
                 'bracket_id': bracket.id,
                 'bracket_name': bracket.bracket_name,
@@ -270,13 +256,6 @@ class TaxCalculationService:
 
             remaining_amount -= taxable_amount
             processed_amount += taxable_amount
-
-            print("Tax")
-            print(tax_amount)
-            print()
-            print("Remaining Amount")
-            print(remaining_amount)
-            print()
             if max_amt:
                 i += 1
 

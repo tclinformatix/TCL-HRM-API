@@ -289,8 +289,7 @@ class BiotimeService:
                 if punch_identifier not in seen_punches:
                     seen_punches.add(punch_identifier)
                     employee_punches[emp_code].append(record)
-        print("PRINTING PUNCH IDENTIFIERS")
-        print(seen_punches)
+
         all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
         processed_employee_ids = set()
         # Process each employee's punches
@@ -931,70 +930,6 @@ class BiotimeService:
             working_hours = total_working_minutes / 60
             return round(working_hours, 2), 0, 0
 
-    def handle_overnight_attendance(self, employee, punches, attendance_date, next_work_day_start):
-        """Handle attendance that extends past midnight into the next work day."""
-        try:
-            # Filter punches that are within the current work period
-            current_day_start = datetime.datetime.combine(attendance_date, datetime.time(0, 0))
-            next_day_start = current_day_start + datetime.timedelta(days=1)
-            
-            # Separate punches by day
-            current_day_punches = []
-            next_day_punches = []
-            
-            for punch in punches:
-                punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
-                if punch_time.date() == attendance_date:
-                    current_day_punches.append(punch)
-                elif punch_time.date() == attendance_date + datetime.timedelta(days=1):
-                    # Check if punch is before next work day starts
-                    if punch_time < next_work_day_start:
-                        current_day_punches.append(punch)  # Include in current day's work
-                    else:
-                        next_day_punches.append(punch)  # Part of next day's work
-            
-            return current_day_punches, next_day_punches
-            
-        except Exception as e:
-            self.logger.error(f"Error handling overnight attendance: {str(e)}")
-            return punches, []
-
-    def determine_attendance_status(self, employee: EmployeeBasicInformation, date: datetime.date, check_in_time: datetime.datetime) -> str:
-        """Determine attendance status based on employee's work schedule and check-in time."""
-        try:
-            # Get employee's work schedule for the date
-            work_schedule = EmployeeWorkSchedule.objects.filter(
-                employee=employee,
-                effective_from__lte=date,
-                effective_to__gte=date,
-                is_current=True
-            ).first()
-            
-            if not work_schedule:
-                self.logger.warning(f"No work schedule found for employee {employee.employee_id} on {date}")
-                return 'present'  # Default to present if no schedule found
-            
-            workshift = work_schedule.workshift
-            
-            # Get grace period from workshift
-            grace_period_minutes = workshift.grace_period_minutes
-            
-            # Calculate expected check-in time with grace period
-            expected_time = datetime.datetime.combine(date, workshift.start_time)
-            grace_time = expected_time + datetime.timedelta(minutes=grace_period_minutes)
-            
-            # Compare actual check-in with grace time
-            if check_in_time <= grace_time:
-                return 'present'
-            else:
-                if workshift.flexible_hours:
-                    return 'present'
-                else:
-                    return 'late'
-                    
-        except Exception as e:
-            self.logger.error(f"Error determining attendance status: {str(e)}")
-            return 'present'  # Default to present on error
     
     def process_attendance_for_date(self, date: str, company_id: Optional[str] = None) -> Dict:
         """Main method to process attendance for a specific date."""
@@ -1035,42 +970,7 @@ class BiotimeService:
                 'success': False,
                 'error': str(e)
             }
-    
-    def store_employee_first_punch_ho(self, date: str) -> List[Dict]:
-        """Get first punch in HO for all employees on a specific date."""
-        try:
-            records = self.fetch_all_records(date)
-            
-            # Filter HO punches only
-            ho_records = [
-                r for r in records
-                if r.get("area_alias") and r.get("area_alias").strip() == "HO"
-            ]
 
-            self.logger.info(f"Filtered {len(ho_records)} HO records from {len(records)} total records")
-            
-            # Group by employee and get first punch
-            emp_ho_punches = {}
-            for rec in ho_records:
-                emp_code = rec.get("emp_code")
-                if emp_code:
-                    emp_ho_punches.setdefault(emp_code, []).append(rec)
-            
-            # Get earliest HO punch for each employee
-            first_ho_punches = []
-            for emp_code, punches in emp_ho_punches.items():
-                sorted_punches = sorted(punches, key=lambda x: x["punch_time"])
-                first_punch = sorted_punches[0]
-                first_ho_punches.append(first_punch)
-            
-            # Sort by punch time
-            first_ho_punches.sort(key=lambda x: x["punch_time"])
-            
-            return first_ho_punches
-            
-        except Exception as e:
-            self.logger.error(f"Error getting first HO punches: {str(e)}")
-            return []
         
     def _find_employee_by_numeric_id(self, emp_code: str):
         
@@ -1103,114 +1003,4 @@ class BiotimeService:
         
         print(f"❌ NO EMPLOYEE FOUND for emp_code: '{emp_code}'")
         return None
-        
-        # # STEP 2: Check if it's just a number (no letters/prefixes)
-        # if re.match(r'^\d+$', emp_code):
-        #     # It's just a number - try to build full ID using settings
-        #     try:
-        #         id_settings = self.company.employee_id_settings
-        #         if id_settings and id_settings.is_active:
-        #             return self._find_with_id_settings(emp_code, id_settings)
-        #     except:
-        #         pass
-            
-        #     # Fallback to old method for numeric IDs
-        #     return self._find_employee_fallback(emp_code)
-        
-        # # STEP 3: It contains letters/prefixes but wasn't found directly
-        # # Try to extract the numeric part and rebuild using settings
-        # numbers = re.findall(r'\d+', emp_code)
-        # if numbers:
-        #     # Try with the extracted number
-        #     extracted_number = numbers[-1]  # Usually the last/longest number
-        #     try:
-        #         id_settings = self.company.employee_id_settings
-        #         if id_settings and id_settings.is_active:
-        #             found_employee = self._find_with_id_settings(extracted_number, id_settings)
-        #             if found_employee:
-        #                 return found_employee
-        #     except:
-        #         pass
-        
-        # # STEP 4: Final fallback - try old prefix method with original emp_code
-        # return self._find_employee_fallback(emp_code)
-
-    # def _find_with_id_settings(self, numeric_id: str, id_settings):
-    #     """Find employee using EmployeeIDCreationSettings"""
-    #     from employee.models import EmployeeBasicInformation
-    #     from business_company.models import CompanyLocation, CompanyDepartment
-        
-    #     # Get possible locations and departments
-    #     locations = list(CompanyLocation.objects.filter(company=self.company))
-    #     departments = list(CompanyDepartment.objects.filter(company=self.company))
-        
-    #     # Add None for cases where prefixes aren't used
-    #     if not id_settings.use_location_prefix:
-    #         locations = [None]
-    #     if not id_settings.use_department_prefix:
-    #         departments = [None]
-        
-    #     # Try all combinations
-    #     for location in locations:
-    #         for department in departments:
-    #             full_id = self._build_full_employee_id(id_settings, numeric_id, location, department)
-    #             try:
-    #                 return EmployeeBasicInformation.objects.get(
-    #                     employee_id=full_id,
-    #                     employee_company=self.company
-    #                 )
-    #             except EmployeeBasicInformation.DoesNotExist:
-    #                 continue
-        
-    #     return None
-
-    # def _build_full_employee_id(self, id_settings, numeric_id: str, location=None, department=None):
-    #     """Build full employee ID using settings"""
-    #     company_prefix = id_settings.get_company_prefix()
-    #     location_prefix = id_settings.get_location_prefix(location)
-    #     department_prefix = id_settings.get_department_prefix(department)
-        
-    #     # Format numeric part according to settings
-    #     formatted_number = id_settings.format_number(int(numeric_id))
-        
-    #     # Apply format template
-    #     try:
-    #         return id_settings.id_format.format(
-    #             company_prefix=company_prefix,
-    #             location_prefix=location_prefix,
-    #             department_prefix=department_prefix,
-    #             id_number=formatted_number
-    #         )
-    #     except (KeyError, ValueError):
-    #         # Fallback: simple concatenation
-    #         parts = [p for p in [company_prefix, location_prefix, department_prefix, formatted_number] if p]
-    #         separator = id_settings.separator or ''
-    #         return separator.join(parts)
-
-    # def _find_employee_fallback(self, emp_code: str):
-    #     """Fallback to old prefix method - handles both numeric and full IDs"""
-    #     from employee.models import EmployeeBasicInformation
-    #     import re
-        
-    #     # If it's just numbers, try with old company prefix
-    #     if re.match(r'^\d+$', emp_code):
-    #         if hasattr(self.company, 'employee_id_prefix') and self.company.employee_id_prefix:
-    #             full_id = f"{self.company.employee_id_prefix}{emp_code}"
-    #             try:
-    #                 return EmployeeBasicInformation.objects.get(
-    #                     employee_id=full_id,
-    #                     employee_company=self.company
-    #                 )
-    #             except EmployeeBasicInformation.DoesNotExist:
-    #                 pass
-        
-    #     # Try the emp_code as-is (works for both numeric and full IDs)
-    #     try:
-    #         return EmployeeBasicInformation.objects.get(
-    #             employee_id=emp_code,
-    #             employee_company=self.company
-    #         )
-    #     except EmployeeBasicInformation.DoesNotExist:
-    #         pass
-        
-    #     return None
+    

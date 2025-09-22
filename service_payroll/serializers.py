@@ -1750,7 +1750,7 @@ class BonusRecordListSerializer(serializers.ModelSerializer):
     class Meta:
         model = BonusRecord
         fields = [
-            'id', 'employee_id', 'employee_name', 'bonus_type_name', 'pay_period','pay_period_name'
+            'id', 'employee_id', 'employee_name', 'bonus_type_name', 'pay_period','pay_period_name',
             'company_name', 'bonus_amount', 'bonus_date', 'status', 'created_at'
         ]
     
@@ -2393,13 +2393,7 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
     def get_employee_full_name(self, obj):
         """Get employee's full name"""
         if obj.employee:
-            names = [
-                obj.employee.employee_first_name,
-                obj.employee.employee_middle_name,
-                obj.employee.employee_last_name
-            ]
-            return ' '.join(filter(None, names))
-        return ''
+            return obj.employee.employee_full_name()
 
     def validate_advance_amount(self, value):
         """Validate advance amount is positive"""
@@ -2463,13 +2457,7 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
     def get_employee_name(self, obj):
         """Get employee's full name"""
         if obj.employee:
-            names = [
-                obj.employee.employee_first_name,
-                obj.employee.employee_middle_name,
-                obj.employee.employee_last_name
-            ]
-            return ' '.join(filter(None, names))
-        return ''
+            return obj.employee.employee_full_name()
 
 
 class SalaryAdvanceApprovalSerializer(serializers.ModelSerializer):
@@ -2572,6 +2560,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
     approved_by_name = serializers.SerializerMethodField()
     location_names = serializers.SerializerMethodField(read_only=True)
+    apply_rebate_for_employees = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRun
@@ -2581,12 +2570,21 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             'total_gross_pay', 'total_deductions', 'total_net_pay', 'status', 
             'calculation_started_at', 'calculation_completed_at', 'approved_at', 
             'include_overtime','include_bonuses','include_loans','include_advances',
+            'override_rebate_requirement','apply_rebate_for_employees',
             'finalized_at', 'approved_by', 'approved_by_name', 'notes', 
             'created_at', 'updated_at'
         ]
         read_only_fields = [
             'id'
         ]
+
+    def get_apply_rebate_for_employees(self,obj):
+        if obj and obj.apply_rebate_for_employees:
+            return [
+                {"employee_id": emp.employee_id, "name": emp.employee_full_name()}  
+                for emp in obj.apply_rebate_for_employees.all()
+            ]
+
 
     def get_approved_by_name(self, obj):
         if obj.approved_by:
@@ -2770,6 +2768,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_working_location = serializers.CharField(source='employee.employee_working_location', read_only=True)
     employee_designation = serializers.SerializerMethodField()
+    employee_department = serializers.SerializerMethodField()
     employee_joining_date = serializers.SerializerMethodField()
     line_items = serializers.SerializerMethodField()
     outstanding_items = serializers.SerializerMethodField()
@@ -2784,18 +2783,22 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         model = PayrollRecord
         fields = [
             'id', 'payroll_run', 'employee', 'employee_name', 'employee_id_display',
-            'employee_working_location','employee_designation','employee_joining_date','total_days_in_the_month',
+            'employee_working_location','employee_department','employee_designation','employee_joining_date','total_days_in_the_month',
             'allowances','overtime','overtime_hours','bonuses','base_salary','days_worked','days_present','days_absent',
             'days_late','days_half_day','days_on_leave','weekly_holidays','special_holidays','total_holidays',
             'leave','total_allowances','benefits','gross_salary','attendance_deductions','total_income',
             'advance_deductions','loan_deductions','tax_deductions','regular_deductions','outstanding_deductions',
-            'total','net_salary','remarks','total_deductions','total_working_days','remaining_amount_after_company_tax_policy',
+            'total','net_salary','outstanding_deductions_for_current_month','remarks','total_deductions','total_working_days','remaining_amount_after_company_tax_policy',
             'outstanding_items','original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions',
+            'original_tax_deductions','original_outstanding_deductions_for_current_month',
             'is_paid','payment_date', 'line_items', 'created_at', 'updated_at'
         ]
         read_only_fields = [
             'id', 'created_at', 'updated_at'
         ]
+    def get_employee_department(self,obj):
+        if obj:
+            return obj.employee.employee_department.name if obj.employee.employee_department else ''
 
     def get_employee_designation(self,obj):
         if obj:
@@ -2824,7 +2827,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
         leave = {}
         if obj:
-            all_leave_categories = CompanyLeavePolicy.objects.all()
+            all_leave_categories = CompanyLeavePolicy.objects.filter(company=obj.employee.employee_company)
             for _ in all_leave_categories:
                 if _.leave_type not in leave:
                     leave[_.leave_type] = 0
@@ -2969,6 +2972,7 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     location_names = serializers.SerializerMethodField(read_only=True)
     location_count = serializers.SerializerMethodField(read_only=True)
+    apply_rebate_for_employees = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRun
@@ -2976,9 +2980,17 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
             'id', 'company', 'company_name', 'location', 'location_names', 
             'location_count', 'pay_period', 'fiscal_start_year','fiscal_end_year','pay_period_name', 'run_name', 
             'status', 'status_display', 'total_employees', 'total_net_pay', 
+            'override_rebate_requirement','apply_rebate_for_employees',
             'include_overtime','include_bonuses','include_loans','include_advances',
             'created_at'
         ]
+
+    def get_apply_rebate_for_employees(self,obj):
+        if obj and obj.apply_rebate_for_employees:
+            return [
+                {"employee_id": emp.employee_id, "name": emp.employee_full_name()}  
+                for emp in obj.apply_rebate_for_employees.all()
+            ]
 
     def get_location_names(self, obj):
         """Get comma-separated location names"""

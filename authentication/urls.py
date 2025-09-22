@@ -7,7 +7,6 @@ from .views import (
     LoginView,ResendVerificationView,LogoutView,PasswordResetRequestView,PasswordResetConfirmView,
     AuthenticatedUser
 )
-
 app_name='authentication'
 
 urlpatterns = [
@@ -28,6 +27,6 @@ urlpatterns = [
     #auth user details
     path('get-user-details/', AuthenticatedUser.as_view({'get': 'get_user_details'}), name='get_user_details'),
     path('change-password/',AuthenticatedUser.as_view({'post':'change_password'}),name='change_password'),
-    path('update-profile/', AuthenticatedUser.as_view({'post': 'update_profile'}), name='update_profile')
+    path('update-profile/', AuthenticatedUser.as_view({'post': 'update_profile'}), name='update_profile'),
 
 ]
