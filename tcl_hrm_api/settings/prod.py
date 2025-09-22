@@ -2,7 +2,7 @@ from tcl_hrm_api.settings.base import *
 from tcl_hrm_api.settings.base import _as_list
 
 # Debug mode
-DEBUG = False
+DEBUG = True
 
 # Allowed hosts for the development environment
 _raw_hosts=_as_list(os.getenv("PROD_ALLOWED_HOSTS"))
