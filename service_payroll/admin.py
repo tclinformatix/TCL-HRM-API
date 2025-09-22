@@ -310,7 +310,7 @@ class SalaryStructureAdmin(admin.ModelAdmin):  # Removed AuditLogAdminMixin temp
     form = SalaryStructureAdminForm
     
     list_display = [
-        'structure_name', 'company', 'salary_grade', 'base_salary',
+        'id','structure_name', 'company', 'salary_grade', 'base_salary',
         'get_allowance_count', 'get_deduction_count', 'is_active', 'created_at'
     ]
     list_filter = [CompanyFilter, 'salary_grade', ActiveFilter, 'created_at']

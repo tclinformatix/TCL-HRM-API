@@ -2,304 +2,213 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
+from django_filters.rest_framework import DjangoFilterBackend
 from django.shortcuts import get_object_or_404
-from django.db import transaction
-from django.core.exceptions import ValidationError
-from django.template import Template, Context
-from django.utils import timezone
-from audit.utils import AuditLogMixin
-import logging
-
+from django.http import HttpResponse
+from django.template.loader import render_to_string
+from employee.models import EmployeeBasicInformation
 from core_hr.models import EmployeeDocumentType, DocumentTemplate, DocumentGeneration
 from core_hr.serializers import (
     EmployeeDocumentTypeSerializer,
     DocumentTemplateSerializer,
     DocumentGenerationSerializer,
-    DocumentGenerationCreateSerializer,
-    DocumentGenerationUpdateSerializer,
-    DocumentTemplatePreviewSerializer
+    NewEmployeeDocumentGenerationSerializer,
+    ExistingEmployeeDocumentGenerationSerializer,
+    GenerateDocumentSerializer
 )
+from django.db import models
 
 
-class EmployeeDocumentTypeViewSet(AuditLogMixin, viewsets.ModelViewSet):
+class EmployeeDocumentTypeViewSet(viewsets.ModelViewSet):
     """ViewSet for Employee Document Types"""
     
-    permission_classes = [IsAuthenticated]
+    queryset = EmployeeDocumentType.objects.all()
     serializer_class = EmployeeDocumentTypeSerializer
-    
-    def get_queryset(self):
-        queryset = EmployeeDocumentType.objects.all()
-        
-        # Filter by active status if requested
-        if self.request.query_params.get('active_only') == 'true':
-            queryset = queryset.filter(is_active=True)
-        
-        # Filter by category if requested
-        category = self.request.query_params.get('category')
-        if category:
-            queryset = queryset.filter(category=category)
-            
-        return queryset.order_by('category', 'name')
+    permission_classes = [IsAuthenticated]
+    filter_backends = [DjangoFilterBackend]
+    filterset_fields = ['category', 'is_active']
+    search_fields = ['name', 'description']
+    ordering_fields = ['name', 'category', 'created_at']
+    ordering = ['category', 'name']
 
 
-class DocumentTemplateViewSet(AuditLogMixin, viewsets.ModelViewSet):
+class DocumentTemplateViewSet(viewsets.ModelViewSet):
     """ViewSet for Document Templates"""
     
-    permission_classes = [IsAuthenticated]
+    queryset = DocumentTemplate.objects.all()
     serializer_class = DocumentTemplateSerializer
-    
-    def get_queryset(self):
-        queryset = DocumentTemplate.objects.select_related('document_type', 'created_by')
-        
-        # Filter by active status
-        if self.request.query_params.get('active_only') == 'true':
-            queryset = queryset.filter(is_active=True)
-        
-        # Filter by document type
-        document_type = self.request.query_params.get('document_type')
-        if document_type:
-            queryset = queryset.filter(document_type=document_type)
-            
-        return queryset.order_by('-created_at')
-    
-    @action(detail=True, methods=['post'], url_path='preview')
-    def preview_template(self, request, pk=None):
-        """Preview template with sample data"""
-        try:
-            template = get_object_or_404(DocumentTemplate, pk=pk)
-            serializer = DocumentTemplatePreviewSerializer(data=request.data)
-            
-            if serializer.is_valid():
-                sample_data = serializer.validated_data.get('sample_data', {})
-                
-                # Default sample data
-                default_data = {
-                    'employee_name': 'John Doe',
-                    'department': 'IT Department',
-                    'designation': 'Software Developer',
-                    'company_name': 'Sample Company Ltd',
-                    'base_salary': 75000,
-                    'joining_date': '2024-04-01',
-                    'generated_date': timezone.now().strftime('%Y-%m-%d'),
-                    'document_number': 'DOC-PREVIEW-001'
-                }
-                
-                # Merge with provided sample data
-                context_data = {**default_data, **sample_data}
-                
-                # Render template
-                django_template = Template(template.template_content)
-                context = Context(context_data)
-                rendered_content = django_template.render(context)
-                
-                self.log_action(
-                    request=request,
-                    action='READ',
-                    model_name='DocumentTemplate',
-                    record_id=pk
-                )
-                
-                return Response({
-                    "template_name": template.name,
-                    "rendered_content": rendered_content,
-                    "sample_data": context_data
-                }, status=status.HTTP_200_OK)
-            else:
-                return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-                
-        except Exception as e:
-            logging.getLogger('document_generation').error(f"Template preview error: {str(e)}")
+    permission_classes = [IsAuthenticated]
+    filter_backends = [DjangoFilterBackend]
+    filterset_fields = ['document_type', 'is_active', 'is_default']
+    search_fields = ['name', 'document_type__name']
+    ordering_fields = ['name', 'created_at']
+    ordering = ['-created_at']
+
+    @action(detail=False, methods=['get'])
+    def by_document_type(self, request):
+        """Get templates by document type"""
+        document_type_id = request.query_params.get('document_type_id')
+        if not document_type_id:
             return Response(
-                {"error": f"Failed to preview template: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                {"error": "document_type_id parameter is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
             )
+        
+        templates = self.queryset.filter(
+            document_type_id=document_type_id, 
+            is_active=True
+        )
+        serializer = self.get_serializer(templates, many=True)
+        return Response(serializer.data)
 
 
-class DocumentGenerationViewSet(AuditLogMixin, viewsets.ModelViewSet):
+class DocumentGenerationViewSet(viewsets.ModelViewSet):
     """ViewSet for Document Generation"""
     
+    queryset = DocumentGeneration.objects.select_related(
+        'employee', 'template', 'template__document_type', 'generated_by'
+    )
+    serializer_class = DocumentGenerationSerializer
     permission_classes = [IsAuthenticated]
-    
-    def get_queryset(self):
-        queryset = DocumentGeneration.objects.select_related(
-            'employee', 'template__document_type', 'created_by', 'generated_by'
-        ).prefetch_related('template')
+    filter_backends = [DjangoFilterBackend]
+    filterset_fields = ['status', 'employee_type', 'template__document_type']
+    search_fields = [
+        'document_number', 'employee__employee_id', 
+        'employee__employee_first_name', 'employee__employee_last_name'
+    ]
+    ordering_fields = ['created_at', 'generated_at']
+    ordering = ['-created_at']
+
+    @action(detail=False, methods=['post'])
+    def create_for_new_employee(self, request):
+        """Create document generation for new employee"""
+        serializer = NewEmployeeDocumentGenerationSerializer(data=request.data)
+        if serializer.is_valid():
+            document_generation = serializer.save()
+            response_serializer = DocumentGenerationSerializer(document_generation)
+            return Response(response_serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['post'])
+    def create_for_existing_employee(self, request):
+        """Create document generation for existing employee"""
+        serializer = ExistingEmployeeDocumentGenerationSerializer(data=request.data)
+        if serializer.is_valid():
+            document_generation = serializer.save()
+            response_serializer = DocumentGenerationSerializer(document_generation)
+            return Response(response_serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=True, methods=['post'])
+    def generate_document(self, request, pk=None):
+        """Generate the actual document content"""
+        document_generation = get_object_or_404(DocumentGeneration, pk=pk)
         
-        # Filter by employee
-        employee_id = self.request.query_params.get('employee')
-        if employee_id:
-            queryset = queryset.filter(employee_id=employee_id)
+        if not document_generation.can_be_generated():
+            return Response(
+                {"error": "Document cannot be generated in current status"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
         
-        # Filter by status
-        status_filter = self.request.query_params.get('status')
-        if status_filter:
-            queryset = queryset.filter(status=status_filter)
-        
-        # Filter by document type
-        document_type = self.request.query_params.get('document_type')
-        if document_type:
-            queryset = queryset.filter(template__document_type=document_type)
-            
-        return queryset.order_by('-created_at')
-    
-    def get_serializer_class(self):
-        """Use different serializers for different actions"""
-        if self.action == 'create':
-            return DocumentGenerationCreateSerializer
-        elif self.action in ['update', 'partial_update']:
-            return DocumentGenerationUpdateSerializer
-        return DocumentGenerationSerializer
-    
-    @action(detail=True, methods=['patch'], url_path='generate-content')
-    def generate_content(self, request, pk=None):
-        """Generate document content"""
-        try:
-            document_generation = get_object_or_404(DocumentGeneration, pk=pk)
-            
-            if not document_generation.can_be_generated():
+        serializer = GenerateDocumentSerializer(data={'document_generation_id': pk})
+        if serializer.is_valid():
+            try:
+                generated_document = serializer.generate_document(user=request.user)
+                response_serializer = DocumentGenerationSerializer(generated_document)
+                return Response(response_serializer.data, status=status.HTTP_200_OK)
+            except Exception as e:
                 return Response(
-                    {"error": "Document cannot be generated in current status"},
-                    status=status.HTTP_400_BAD_REQUEST
+                    {"error": f"Failed to generate document: {str(e)}"}, 
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
                 )
-            
-            with transaction.atomic():
-                template = document_generation.template
-                
-                # Get effective data using model method
-                context_data = document_generation.get_effective_data()
-                
-                # Add document metadata
-                context_data.update({
-                    'document_number': document_generation.document_number,
-                    'generated_date': timezone.now().strftime('%Y-%m-%d')
-                })
-                
-                # Create employee object for template compatibility
-                employee = document_generation.employee
-                context_data['employee'] = type('obj', (object,), {
-                    'employee_full_name': lambda: context_data.get('employee_name', ''),
-                    'employee_first_name': employee.employee_first_name,
-                    'employee_last_name': employee.employee_last_name,
-                    'employee_joining_date': context_data.get('employee_joining_date'),
-                    'employee_department': type('obj', (object,), {
-                        'department_name': context_data.get('department', 'N/A')
-                    })() if context_data.get('department') else None,
-                    'employee_designation': type('obj', (object,), {
-                        'designation_name': context_data.get('designation', 'N/A')
-                    })() if context_data.get('designation') else None,
-                    'employee_working_location': type('obj', (object,), {
-                        'location_name': context_data.get('working_location', 'N/A')
-                    })() if context_data.get('working_location') else None,
-                    'employee_company': type('obj', (object,), {
-                        'company_name': context_data.get('company_name', '')
-                    })() if context_data.get('company_name') else employee.employee_company
-                })()
-                
-                # Create salary object for template compatibility
-                context_data['salary'] = type('obj', (object,), {
-                    'base_salary': context_data.get('base_salary', 0),
-                    'salary_amount': context_data.get('salary_amount', context_data.get('base_salary', 0)),
-                    'custom_base_salary': context_data.get('custom_base_salary')
-                })()
-                
-                # Render template
-                django_template = Template(template.template_content)
-                context = Context(context_data)
-                rendered_content = django_template.render(context)
-                
-                # Update document using model method
-                document_generation.generated_content = rendered_content
-                document_generation.mark_as_generated(request.user)
-                
-                self.log_action(
-                    request=request,
-                    action='UPDATE',
-                    model_name='DocumentGeneration',
-                    record_id=pk
-                )
-            
-            serializer = DocumentGenerationSerializer(document_generation)
-            return Response({
-                "message": "Document content generated successfully",
-                "data": serializer.data,
-                "employee_type": document_generation.employee_type
-            }, status=status.HTTP_200_OK)
-            
-        except ValidationError as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            logging.getLogger('document_generation').error(
-                f"Error in generate_content: {str(e)}", exc_info=True
-            )
-            return Response(
-                {"error": f"Failed to generate document: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-    
-    @action(detail=True, methods=['patch'], url_path='regenerate')
-    def regenerate_content(self, request, pk=None):
-        """Reset document for regeneration"""
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=True, methods=['get'])
+    def preview(self, request, pk=None):
+        """Preview the document without saving"""
+        document_generation = get_object_or_404(DocumentGeneration, pk=pk)
+        
         try:
-            document_generation = get_object_or_404(DocumentGeneration, pk=pk)
+            # Get context data
+            context_data = document_generation.get_context_data()
             
-            with transaction.atomic():
-                # Update field values if provided
-                new_field_values = request.data.get('field_values')
-                if new_field_values:
-                    document_generation.field_values = new_field_values
-                    document_generation.save()
-                
-                # Reset using model method
-                document_generation.regenerate()
-                
-                self.log_action(
-                    request=request,
-                    action='UPDATE',
-                    model_name='DocumentGeneration',
-                    record_id=pk
-                )
-            
-            serializer = DocumentGenerationSerializer(document_generation)
-            return Response({
-                "message": "Document reset for regeneration successfully",
-                "data": serializer.data
-            }, status=status.HTTP_200_OK)
-            
-        except ValidationError as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            logging.getLogger('document_generation').error(
-                f"Error in regenerate_content: {str(e)}"
-            )
-            return Response(
-                {"error": "Failed to reset document"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-    
-    @action(detail=False, methods=['get'], url_path='by-employee/(?P<employee_id>[^/.]+)')
-    def by_employee(self, request, employee_id=None):
-        """Get all documents for a specific employee"""
-        try:
-            queryset = self.get_queryset().filter(employee_id=employee_id)
-            serializer = DocumentGenerationSerializer(queryset, many=True)
-            
-            self.log_action(
-                request=request,
-                action='READ',
-                model_name='DocumentGeneration',
-                record_id=f'employee-{employee_id}'
-            )
+            # Render template
+            from django.template import Template, Context
+            template_content = document_generation.template.template_content
+            template = Template(template_content)
+            context = Context(context_data)
+            rendered_content = template.render(context)
             
             return Response({
-                "employee_id": employee_id,
-                "documents": serializer.data,
-                "count": queryset.count()
+                "preview_content": rendered_content,
+                "context_data": context_data
             }, status=status.HTTP_200_OK)
             
         except Exception as e:
             return Response(
-                {"error": f"Failed to fetch employee documents: {str(e)}"},
+                {"error": f"Failed to generate preview: {str(e)}"}, 
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-    
- 
+
+    # @action(detail=True, methods=['get'])
+    # def download_pdf(self, request, pk=None):
+    #     """Download generated document as PDF (placeholder)"""
+    #     document_generation = get_object_or_404(DocumentGeneration, pk=pk)
+        
+    #     if document_generation.status != 'generated':
+    #         return Response(
+    #             {"error": "Document must be generated before download"}, 
+    #             status=status.HTTP_400_BAD_REQUEST
+    #         )
+        
+    #     # This is a placeholder - you would implement actual PDF generation here
+    #     # For example, using weasyprint, reportlab, or similar library
+        
+    #     response = HttpResponse(
+    #         document_generation.generated_content, 
+    #         content_type='text/html'
+    #     )
+    #     response['Content-Disposition'] = f'attachment; filename="{document_generation.document_number}.html"'
+    #     return response
+
+    @action(detail=False, methods=['get'])
+    def by_employee(self, request):
+        """Get document generations by employee ID"""
+        employee_id = request.query_params.get('employee_id')
+        if not employee_id:
+            return Response(
+                {"error": "employee_id parameter is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        documents = self.queryset.filter(employee__employee_id=employee_id)
+        page = self.paginate_queryset(documents)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        
+        serializer = self.get_serializer(documents, many=True)
+        return Response(serializer.data)
+
+    @action(detail=False, methods=['get'])
+    def statistics(self, request):
+        """Get document generation statistics"""
+        stats = {
+            'total_documents': self.queryset.count(),
+            'draft_documents': self.queryset.filter(status='draft').count(),
+            'generated_documents': self.queryset.filter(status='generated').count(),
+            'new_employee_documents': self.queryset.filter(employee_type='new').count(),
+            'existing_employee_documents': self.queryset.filter(employee_type='existing').count(),
+        }
+        return Response(stats)
+
+    def destroy(self, request, *args, **kwargs):
+        """Override destroy to only allow deletion of draft documents"""
+        document_generation = self.get_object()
+        if document_generation.status != 'draft':
+            return Response(
+                {"error": "Only draft documents can be deleted"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        return super().destroy(request, *args, **kwargs)
+

@@ -788,6 +788,15 @@ class NoticeRecipientUpdateSerializer(serializers.ModelSerializer):
 
 
 
+from rest_framework import serializers
+from django.utils.text import slugify
+from django.template import Template, Context
+from employee.models import EmployeeBasicInformation
+from business_company.models import Company, CompanyLocation, CompanyDepartment, Designation
+from .models import EmployeeDocumentType, DocumentTemplate, DocumentGeneration
+
+
+
 class EmployeeDocumentTypeSerializer(serializers.ModelSerializer):
     """Serializer for Employee Document Type"""
 
@@ -795,18 +804,16 @@ class EmployeeDocumentTypeSerializer(serializers.ModelSerializer):
         model = EmployeeDocumentType
         fields = [
             'id', 'name', 'slug', 'description', 'category', 
-            'auto_generate_pdf', 'required_fields_schema', 
             'is_active', 'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'slug', 'created_at', 'updated_at']
     
     def validate_name(self, value):
         """Ensure name is unique"""
-        data = EmployeeDocumentType.objects.filter(name__iexact=value)
-
+        qs = EmployeeDocumentType.objects.filter(name__iexact=value)
         if self.instance:
-            data = data.exclude(pk=self.instance.pk)
-        if data.exists():
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
             raise serializers.ValidationError("Name already exists")
         return value
     
@@ -814,32 +821,21 @@ class EmployeeDocumentTypeSerializer(serializers.ModelSerializer):
         """Auto-generate slug on create"""
         validated_data["slug"] = slugify(validated_data["name"])
         return super().create(validated_data)
-    
-    def update(self, instance, validated_data):
-        """Update slug if name changes"""
-        if "name" in validated_data:
-            validated_data["slug"] = slugify(validated_data["name"])
-        return super().update(instance, validated_data)
 
 
 class DocumentTemplateSerializer(serializers.ModelSerializer):
     """Serializer for Document Template"""
 
-    # Read-only fields for display
     document_type_name = serializers.CharField(source='document_type.name', read_only=True)
-    created_by_name = serializers.CharField(source='created_by.username', read_only=True)
 
     class Meta:
         model = DocumentTemplate
         fields = [
             'id', 'document_type', 'document_type_name', 'name', 
-            'template_content', 'fields_schema', 'is_default', 
-            'is_active', 'version', 'created_by', 'created_by_name',
+            'template_content', 'is_default', 'is_active', 
             'created_at', 'updated_at'
         ]
-        read_only_fields = [
-            'id', 'created_by', 'created_by_name', 'created_at', 'updated_at'
-        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
 
     def validate_name(self, value):
         """Ensure name is unique per document_type"""
@@ -851,212 +847,216 @@ class DocumentTemplateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Template with this name already exists for this document type.")
         return value
 
-    def validate_fields_schema(self, value):
-        """Validate fields_schema format"""
-        if not isinstance(value, dict):
-            raise serializers.ValidationError("Fields schema must be a valid JSON object")
-        
-        # Validate schema structure
-        for field_name, field_config in value.items():
-            if not isinstance(field_config, dict):
-                raise serializers.ValidationError(f"Field '{field_name}' configuration must be an object")
-            
-            # Optional: validate known schema properties
-            allowed_keys = ['type', 'required', 'label', 'choices', 'min_value', 'max_value']
-            for key in field_config.keys():
-                if key not in allowed_keys:
-                    # Just a warning, don't fail validation
-                    pass
-        
-        return value
-
-    def create(self, validated_data):
-        """Set created_by user automatically"""
-        request = self.context.get("request")
-        if request and request.user.is_authenticated:
-            validated_data["created_by"] = request.user
-        return super().create(validated_data)
-
 
 class DocumentGenerationSerializer(serializers.ModelSerializer):
-    """Serializer for Document Generation"""
+    """Main serializer for Document Generation"""
 
-    # Read-only fields for display
+    # Read-only display fields
     employee_name = serializers.CharField(source="employee.employee_full_name", read_only=True)
     template_name = serializers.CharField(source="template.name", read_only=True)
     document_type = serializers.CharField(source="template.document_type.name", read_only=True)
-    document_type_category = serializers.CharField(source="template.document_type.category", read_only=True)
-    created_by_name = serializers.CharField(source="created_by.username", read_only=True)
-    generated_by_name = serializers.CharField(source="generated_by.username", read_only=True)
+    generated_by_name = serializers.CharField(source="generated_by.get_full_name", read_only=True)
 
     class Meta:
         model = DocumentGeneration
         fields = [
             "id", "employee", "employee_name", "template", "template_name", 
-            "document_type", "document_type_category", "document_number", 
-            "employee_type", "field_values", "generated_content", 
-            "generated_file", "status", "created_by", "created_by_name",
-            "generated_by", "generated_by_name", "created_at", "generated_at", 
-            "notes"
+            "document_type", "document_number", "employee_type", 
+            "generated_content", "status", "generated_by", "generated_by_name", 
+            "created_at", "generated_at", "notes"
         ]
         read_only_fields = [
-            "id", "document_number", "employee_type", "generated_content", 
-            "generated_file", "status", "generated_at", "created_by", 
-            "generated_by", "employee_name", "template_name", "document_type",
-            "document_type_category", "created_by_name", "generated_by_name"
+            "id", "document_number", "generated_content", "status", 
+            "generated_at", "generated_by"
         ]
 
-    def validate_field_values(self, value):
-        """Validate field_values against template.fields_schema"""
-        if not isinstance(value, dict):
-            raise serializers.ValidationError("Field values must be a valid JSON object")
-        
-        template = self.initial_data.get("template")
-        if template:
-            try:
-                tmpl = DocumentTemplate.objects.get(id=template)
-                schema = tmpl.fields_schema or {}
-                
-                # Check required fields
-                missing_fields = []
-                for field, rules in schema.items():
-                    if rules.get("required") and field not in value:
-                        missing_fields.append(field)
-                
-                if missing_fields:
-                    raise serializers.ValidationError(
-                        f"Missing required fields: {', '.join(missing_fields)}"
-                    )
-                
-                # Validate field types if specified
-                for field, field_value in value.items():
-                    if field in schema:
-                        field_rules = schema[field]
-                        field_type = field_rules.get('type')
-                        
-                        if field_type == 'number' and not isinstance(field_value, (int, float)):
-                            try:
-                                float(field_value)
-                            except (ValueError, TypeError):
-                                raise serializers.ValidationError(
-                                    f"Field '{field}' must be a number"
-                                )
-                        
-                        elif field_type == 'date' and isinstance(field_value, str):
-                            from datetime import datetime
-                            try:
-                                datetime.strptime(field_value, '%Y-%m-%d')
-                            except ValueError:
-                                raise serializers.ValidationError(
-                                    f"Field '{field}' must be a valid date (YYYY-MM-DD)"
-                                )
-                        
-                        # Check choices if specified
-                        if 'choices' in field_rules and field_value not in field_rules['choices']:
-                            raise serializers.ValidationError(
-                                f"Field '{field}' must be one of: {', '.join(field_rules['choices'])}"
-                            )
-                
-            except DocumentTemplate.DoesNotExist:
-                raise serializers.ValidationError("Invalid template ID")
-        
-        return value
-
-    def validate(self, data):
-        """Cross-field validation"""
-        employee = data.get('employee')
-        template = data.get('template')
-        
-        # Validate employee exists
-        if employee and not hasattr(employee, 'employee_id'):
-            raise serializers.ValidationError("Invalid employee")
-        
-        # Validate template is active
-        if template and not template.is_active:
-            raise serializers.ValidationError("Selected template is not active")
-        
-        return data
-
-    def create(self, validated_data):
-        """Set created_by user automatically"""
-        request = self.context.get("request")
-        if request and request.user.is_authenticated:
-            validated_data["created_by"] = request.user
-        return super().create(validated_data)
-
     def to_representation(self, instance):
-        """Customize output representation"""
+        """Add computed fields to output"""
         data = super().to_representation(instance)
-        
-        # Add computed fields
         data['can_be_generated'] = instance.can_be_generated()
-        data['effective_data_preview'] = instance.get_effective_data() if instance.employee_type else {}
-        
-        # Format dates
-        if data['created_at']:
-            try:
-                from datetime import datetime
-                created_at = datetime.fromisoformat(data['created_at'].replace('Z', '+00:00'))
-                data['created_at_formatted'] = created_at.strftime('%Y-%m-%d %H:%M')
-            except:
-                pass
-        
-        if data['generated_at']:
-            try:
-                from datetime import datetime
-                generated_at = datetime.fromisoformat(data['generated_at'].replace('Z', '+00:00'))
-                data['generated_at_formatted'] = generated_at.strftime('%Y-%m-%d %H:%M')
-            except:
-                pass
-        
+        data['context_preview'] = instance.get_context_data()
         return data
 
 
-class DocumentGenerationCreateSerializer(serializers.ModelSerializer):
-    """Simplified serializer for creating document generations"""
+from service_payroll.models import EmployeeSalaryStructure,SalaryStructure
+from business_company.models import EmployeeIDCreationSettings
+from utils.employee_id import EmployeeID
+class NewEmployeeDocumentGenerationSerializer(serializers.Serializer):
+    """Serializer for creating document generation for NEW employees"""
     
-    class Meta:
-        model = DocumentGeneration
-        fields = ["employee", "template", "field_values", "notes"]
+    # Employee basic info
+    employee_id = serializers.CharField(max_length=20, required=False, allow_blank=True)  # generated automatically
+    employee_first_name = serializers.CharField(max_length=100)
+    employee_middle_name = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    employee_last_name = serializers.CharField(max_length=100)
     
-    def validate_field_values(self, value):
-        """Simplified validation for creation"""
-        if not isinstance(value, dict):
-            raise serializers.ValidationError("Field values must be a valid JSON object")
-        return value
+    # Company and location info
+    employee_company = serializers.PrimaryKeyRelatedField(queryset=Company.objects.all())
+    employee_department = serializers.PrimaryKeyRelatedField(queryset=CompanyDepartment.objects.all())
+    employee_designation = serializers.PrimaryKeyRelatedField(queryset=Designation.objects.all())
+    employee_working_location = serializers.PrimaryKeyRelatedField(queryset=CompanyLocation.objects.all())
+    employee_appointment_location = serializers.PrimaryKeyRelatedField(
+        queryset=CompanyLocation.objects.all(), 
+        required=False, 
+        allow_null=True
+    )
 
-    def create(self, validated_data):
-        """Create with automatic user assignment"""
-        request = self.context.get("request")
-        if request and request.user.is_authenticated:
-            validated_data["created_by"] = request.user
-        return super().create(validated_data)
+    # Salary fields 
+    salary_structure = serializers.PrimaryKeyRelatedField(queryset=SalaryStructure.objects.all())
+    custom_base_salary = serializers.DecimalField(max_digits=15, decimal_places=2, required=False, allow_null=True)
 
-
-class DocumentGenerationUpdateSerializer(serializers.ModelSerializer):
-    """Serializer for updating document generations (only draft status)"""
+    # Dates
+    employee_joining_date = serializers.DateField()
+    employee_hiring_date = serializers.DateField(required=False, allow_null=True)
     
-    class Meta:
-        model = DocumentGeneration
-        fields = ["field_values", "notes"]
+    # Template for letter
+    template = serializers.PrimaryKeyRelatedField(queryset=DocumentTemplate.objects.all())
+    
+    # Optional notes
+    notes = serializers.CharField(required=False, allow_blank=True)
     
     def validate(self, data):
-        """Only allow updates for draft status"""
-        if self.instance and self.instance.status != 'draft':
-            raise serializers.ValidationError("Only draft documents can be updated")
+        """Additional validations"""
+        hiring_date = data.get('employee_hiring_date')
+        joining_date = data.get('employee_joining_date')
+        
+        if hiring_date and joining_date and hiring_date > joining_date:
+            raise serializers.ValidationError("Hiring date cannot be after joining date")
+        
         return data
+    
+    def create(self, validated_data):
+        """Create new employee and document generation"""
+
+        template = validated_data.pop('template')
+        notes = validated_data.pop('notes', '')
+        salary_structure = validated_data.pop('salary_structure')
+        custom_base_salary = validated_data.pop('custom_base_salary', None)
+
+        # Generate employee ID if not provided
+        if not validated_data.get('employee_id'):
+            try:
+                # Get the correct settings instance for the employee's company
+                settings_instance = EmployeeIDCreationSettings.objects.get(
+                    company=validated_data['employee_company'],
+                    is_active=True
+                )
+
+                generated_employee_id = EmployeeID.generate_employee_id(
+                    settings=settings_instance,
+                    location=validated_data.get('employee_working_location'),
+                    department=validated_data.get('employee_department')
+                )
+                validated_data['employee_id'] = generated_employee_id
+
+            except EmployeeIDCreationSettings.DoesNotExist:
+                raise serializers.ValidationError("No active EmployeeIDCreationSettings found for this company")
+            except Exception as e:
+                raise serializers.ValidationError(f"Failed to generate employee ID: {str(e)}")
+
+        # Set default hiring date
+        if not validated_data.get('employee_hiring_date'):
+            validated_data['employee_hiring_date'] = validated_data['employee_joining_date']
+
+        # Create new employee FIRST
+        employee = EmployeeBasicInformation.objects.create(**validated_data)
+
+        # Then create salary assignment
+        try:
+            salary_assignment_data = {
+                'employee': employee,
+                'salary_structure': salary_structure,
+                'effective_from': employee.employee_joining_date,  # Add this required field
+                'is_active': True
+            }
+            
+            # Add custom base salary if provided
+            if custom_base_salary is not None:
+                salary_assignment_data['custom_base_salary'] = custom_base_salary
+            
+            employee_salary_structure = EmployeeSalaryStructure.objects.create(**salary_assignment_data)
+            
+        except Exception as e:
+            # If salary assignment creation fails, delete the employee to maintain consistency
+            employee.delete()
+            raise serializers.ValidationError(f"Failed to create salary assignment: {str(e)}")
+
+        # Create document generation
+        document_generation = DocumentGeneration.objects.create(
+            employee=employee,
+            template=template,
+            employee_type='new',
+            notes=notes
+        )
+
+        return document_generation
 
 
-class DocumentTemplatePreviewSerializer(serializers.Serializer):
-    """Serializer for template preview requests"""
+class ExistingEmployeeDocumentGenerationSerializer(serializers.Serializer):
+    """Serializer for creating document generation for EXISTING employees"""
     
-    sample_data = serializers.JSONField(
-        required=False,
-        help_text="Sample data to use for template preview"
-    )
+    employee_id = serializers.CharField(max_length=20)
+    template = serializers.PrimaryKeyRelatedField(queryset=DocumentTemplate.objects.all())
+    notes = serializers.CharField(required=False, allow_blank=True)
     
-    def validate_sample_data(self, value):
-        """Validate sample data format"""
-        if value and not isinstance(value, dict):
-            raise serializers.ValidationError("Sample data must be a valid JSON object")
-        return value or {}
+    def validate_employee_id(self, value):
+        """Check if employee exists"""
+        try:
+            employee = EmployeeBasicInformation.objects.get(employee_id=value)
+            return value
+        except EmployeeBasicInformation.DoesNotExist:
+            raise serializers.ValidationError("Employee with this ID does not exist")
+    
+    def create(self, validated_data):
+        """Create document generation for existing employee"""
+        employee_id = validated_data['employee_id']
+        template = validated_data['template']
+        notes = validated_data.get('notes', '')
+        
+        # Get existing employee
+        employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+        
+        # Create document generation
+        document_generation = DocumentGeneration.objects.create(
+            employee=employee,
+            template=template,
+            employee_type='existing',
+            notes=notes
+        )
+        
+        return document_generation
+
+
+class GenerateDocumentSerializer(serializers.Serializer):
+    """Serializer for generating the actual document content"""
+    
+    document_generation_id = serializers.IntegerField()
+    
+    def validate_document_generation_id(self, value):
+        """Validate document generation exists and can be generated"""
+        try:
+            document_generation = DocumentGeneration.objects.get(id=value)
+            if not document_generation.can_be_generated():
+                raise serializers.ValidationError("Document cannot be generated in current status")
+            return value
+        except DocumentGeneration.DoesNotExist:
+            raise serializers.ValidationError("Document generation not found")
+    
+    def generate_document(self, user=None):
+        """Generate the document content"""
+        document_generation = DocumentGeneration.objects.get(id=self.validated_data['document_generation_id'])
+        
+        # Get context data
+        context_data = document_generation.get_context_data()
+        
+        # Render template
+        template_content = document_generation.template.template_content
+        template = Template(template_content)
+        context = Context(context_data)
+        rendered_content = template.render(context)
+        
+        # Update document generation
+        document_generation.generated_content = rendered_content
+        document_generation.mark_as_generated(user)
+        
+        return document_generation

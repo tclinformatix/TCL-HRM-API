@@ -1,63 +1,194 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Employee Salary Details</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Appointment Letter</title>
     <style>
         body {
             font-family: Arial, sans-serif;
-            margin: 30px;
+            margin: 40px;
+            line-height: 1.6;
+            color: #333;
         }
-        table {
-            width: 80%;
-            border-collapse: collapse;
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+            border-bottom: 2px solid #333;
+            padding-bottom: 20px;
+        }
+        .company-logo {
+            max-width: 200px;
+            margin-bottom: 10px;
+        }
+        .document-title {
+            font-size: 24px;
+            font-weight: bold;
+            margin: 20px 0;
+            text-decoration: underline;
+        }
+        .document-info {
+            text-align: right;
+            margin-bottom: 30px;
+        }
+        .content {
+            margin-bottom: 30px;
+        }
+        .signature-section {
+            margin-top: 50px;
+        }
+        .signature-box {
+            border: 1px solid #ccc;
+            height: 80px;
+            width: 200px;
             margin-top: 20px;
         }
+        .footer {
+            margin-top: 50px;
+            font-size: 12px;
+            color: #666;
+            border-top: 1px solid #ccc;
+            padding-top: 20px;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+        }
         th, td {
-            border: 1px solid #aaa;
-            padding: 10px;
+            border: 1px solid #ddd;
+            padding: 12px;
             text-align: left;
         }
         th {
-            background-color: #f0f0f0;
+            background-color: #f2f2f2;
+            font-weight: bold;
         }
-        .header {
-            font-size: 22px;
+        .salary-highlight {
+            background-color: #f9f9f9;
             font-weight: bold;
         }
     </style>
 </head>
 <body>
-    <div class="header">Employee Salary Details</div>
-    <table>
-        <tr>
-            <th>Employee Name</th>
-            <th>Designation</th>
-            <th>Department</th>
-            <th>Salary</th>
-        </tr>
-        <tr>
-            <td></td>
-            <td>
-                
-                    Software Developer
-                
-            </td>
-            <td>
-                
-                    Engineering Department
-                
-            </td>
-            <td>
-                
-                    $75000.00
-                
-            </td>
-        </tr>
-    </table>
-    
-    <p><strong>Employee ID:</strong> </p>
-    <p><strong>Document Number:</strong> APP-202509-0001</p>
-    <p><strong>Generated Date:</strong> 2025-09-20</p>
+    <!-- Company Header -->
+    <div class="header">
+        <h1>Tanvir Constructions Limited</h1>
+        
+        <p>Head Office</p>
+        
+        <p>Phone: +880-XXX-XXXXXX | Email: hr@company.com</p>
+    </div>
+
+    <!-- Document Information -->
+    <div class="document-info">
+        <p><strong>Document No:</strong> TCL/INF-1-1/20250921/1</p>
+        <p><strong>Date:</strong> 2025-09-21</p>
+    </div>
+
+    <!-- Document Title -->
+    <div class="document-title">
+        APPOINTMENT LETTER
+    </div>
+
+    <!-- Main Content -->
+    <div class="content">
+        <p><strong>To,</strong></p>
+        <p>Sadman Ankara</p>
+        <p>Employee ID: </p>
+
+        <p>Dear Sadman,</p>
+
+        <p>We are pleased to inform you that you have been selected for employment with <strong>Tanvir Constructions Limited</strong>. We would like to offer you the position of <strong>Software Engineer</strong> in the <strong>Information and Technology (IT)</strong> department.</p>
+
+        <p>The terms and conditions of your employment are as follows:</p>
+
+        <table>
+            <tr>
+                <th>Position</th>
+                <td>Software Engineer</td>
+            </tr>
+            <tr>
+                <th>Department</th>
+                <td>Information and Technology (IT)</td>
+            </tr>
+            <tr>
+                <th>Reporting Location</th>
+                <td>Head Office</td>
+            </tr>
+            <tr>
+                <th>Date of Joining</th>
+                <td>October 01, 2025</td>
+            </tr>
+            
+            <tr>
+                <th>Hiring Date</th>
+                <td>September 15, 2025</td>
+            </tr>
+            
+            <tr>
+                <th>Employment Type</th>
+                <td>Full-time</td>
+            </tr>
+            
+            <tr class="salary-highlight">
+                <th>Base Salary</th>
+                <td>BDT 70000 per month</td>
+            </tr>
+            
+        </table>
+
+        <p><strong>Duties and Responsibilities:</strong></p>
+        <ul>
+            <li>Perform duties assigned by your immediate supervisor</li>
+            <li>Maintain confidentiality of company information</li>
+            <li>Adhere to company policies and procedures</li>
+            <li>Contribute to achieving departmental and organizational goals</li>
+        </ul>
+
+        <p><strong>Terms of Employment:</strong></p>
+        <ul>
+            <li>Your employment is subject to satisfactory completion of probationary period</li>
+            <li>You will be governed by the company's HR policies and procedures</li>
+            <li>This appointment is subject to medical fitness certification</li>
+            
+            <li>Your starting salary is BDT 70000 per month as detailed above</li>
+            
+        </ul>
+
+        <p>Please confirm your acceptance of this offer by signing and returning a copy of this letter by [DATE]. We look forward to welcoming you to our team.</p>
+
+        <p>Should you have any questions, please feel free to contact the Human Resources department.</p>
+
+        <p>Congratulations and welcome to Tanvir Constructions Limited!</p>
+
+        <p>Sincerely,</p>
+    </div>
+
+    <!-- Signature Section -->
+    <div class="signature-section">
+        <table style="border: none;">
+            <tr style="border: none;">
+                <td style="border: none; width: 50%;">
+                    <p><strong>HR Manager</strong></p>
+                    <div class="signature-box"></div>
+                    <p></p>
+                    <p>Date: 2025-09-21</p>
+                </td>
+                <td style="border: none; width: 50%;">
+                    <p><strong>Employee Acknowledgment</strong></p>
+                    <div class="signature-box"></div>
+                    <p>Sadman Ankara</p>
+                    <p>Date: ________________</p>
+                </td>
+            </tr>
+        </table>
+    </div>
+
+    <!-- Footer -->
+    <div class="footer">
+        <p>This is a computer-generated document. No signature required for authenticity.</p>
+        <p>Tanvir Constructions Limited - Confidential Document</p>
+    </div>
 </body>
 </html>
