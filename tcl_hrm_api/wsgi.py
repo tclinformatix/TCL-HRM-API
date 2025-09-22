@@ -11,9 +11,6 @@ import os
 
 from django.core.wsgi import get_wsgi_application
 
-if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-    os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'tcl_hrm_api.settings')
-else:
-    os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'tcl_hrm_api.settings.prod')
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'tcl_hrm_api.settings')
 
 application = get_wsgi_application()
