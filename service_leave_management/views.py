@@ -1,6 +1,7 @@
 from django.forms import ValidationError
 from django.shortcuts import get_object_or_404
 from django.db import transaction
+from django.http import Http404,HttpResponse
 from django.utils import timezone
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -25,6 +26,8 @@ from .serializers import (
     LeaveRequestApprovalSerializer,
     EmployeeLeaveBalanceSerializer
 )
+from .report_generators.generate_pdf_leave_requests import LeaveRequestPDFGenerator
+
 from .audit_utils import AuditLogMixin
 from system_manager.utils import PrivateUserData
 from notification.service import notification_service
@@ -2171,6 +2174,24 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(serializer.data)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=False, methods=['post'])
+    def download_leave_request_pdf(self,request,pk=None):
+        try:
+            leave_request_id = request.data.get('leave_request_id')
+            if not leave_request_id:
+                return Response({"error": "Leave Request ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                leave_request=LeaveRequest.objects.get(id=leave_request_id)
+                pdf_generator = LeaveRequestPDFGenerator(request=request)
+                response=pdf_generator.generate_pdf(leave_request=leave_request)
+                return response
+            except LeaveRequest.DoesNotExist:
+                return Response({"error": "Leave Request with id not found"}, status=status.HTTP_404_NOT_FOUND)
+            
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
 
 class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
     """
