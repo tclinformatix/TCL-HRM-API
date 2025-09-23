@@ -724,28 +724,48 @@ class PayrollUtils:
         weekly_holidays = 0
         special_holidays = 0
         settings = employee.employee_company.attendance_settings
+        total_days_in_the_month = (pay_period.end_date - pay_period.start_date).days + 1
 
+        todays_date = timezone.now().date()
+        end_date = None
+        if todays_date > pay_period.end_date:
+            end_date = pay_period.end_date
+            number_of_days_to_be_marked_absent = 0 
+        else:
+            end_date = todays_date
+            next_day = todays_date + timedelta(days=1)
+            pay_roll_end_date = pay_period.end_date
+            working_days = settings.working_days
+            working_days_lower = [day.lower() for day in working_days] if working_days else []
+            number_of_days_to_be_marked_absent = 0 
+            while next_day <= pay_roll_end_date:
+                day_name = next_day.strftime('%A').lower()
+                
+                if day_name in working_days_lower:
+                    number_of_days_to_be_marked_absent += 1
+                
+                next_day += timedelta(days=1)
 
         on_leave_records = AttendanceRecord.objects.filter(
             employee=employee,
-            date__range=[pay_period.start_date, pay_period.end_date],
+            date__range=[pay_period.start_date, end_date],
             status__in=['on leave']
         )
 
         absent_records = AttendanceRecord.objects.filter(
             employee=employee,
-            date__range=[pay_period.start_date, pay_period.end_date],
+            date__range=[pay_period.start_date, end_date],
             status__in=['absent']
         )
 
         # Get attendance records
         attendance_records = AttendanceRecord.objects.filter(
             employee=employee,
-            date__range=[pay_period.start_date, pay_period.end_date],
+            date__range=[pay_period.start_date, end_date],
             status__in=['present', 'late', 'half day']
         )
 
-        absent_days = len(absent_records)
+        absent_days = len(absent_records) + number_of_days_to_be_marked_absent
         on_leave_days = len(on_leave_records)
         worked_days = len(attendance_records)
 
@@ -764,7 +784,7 @@ class PayrollUtils:
 
         return {
             'total_working_days': len(attendance_records),
-            'total_days_in_the_month':(pay_period.end_date - pay_period.start_date).days + 1,
+            'total_days_in_the_month':total_days_in_the_month,
             'weekly_holidays':weekly_holidays,
             'special_holidays':special_holidays,
             'days_late': AttendanceRecord.objects.filter(employee=employee,date__range=[pay_period.start_date, pay_period.end_date],status='late').count(),

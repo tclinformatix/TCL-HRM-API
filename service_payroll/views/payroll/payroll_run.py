@@ -449,7 +449,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee_filter = Q(
                     employee_company=payroll_run.company,
                     employee_working_location__in=payroll_locations,
-                    employee_status='Active'
+                    employee_status='Active',
+                    employee_joining_date__lte=payroll_run.pay_period.end_date
+                )&(
+                    Q(employee_termination_date__isnull=True) |
+                    Q(employee_termination_date__gte=payroll_run.pay_period.start_date)
                 )
                 
                 if employee_ids:
