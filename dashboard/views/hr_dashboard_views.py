@@ -1391,7 +1391,23 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                     'average_used_per_employee': round(avg_used, 2),
                     'utilization_percentage': round((total_used / total_allocated) * 100, 2) if total_allocated > 0 else 0
                 }
-                balances_summary.append(policy_summary)
+            else:
+                policy_summary = {
+                    'leave_type': policy.leave_type,
+                    'policy_id': policy.id,
+                    'days_per_year': policy.leave_days_per_year,
+                    'max_carry_forward': policy.max_carry_forward_days,
+                    'is_paid': policy.is_paid,
+                    'total_employees': total_employees,
+                    'employees_with_balance': employees_with_balance,
+                    'total_allocated_days': 0,
+                    'total_used_days': 0,
+                    'total_available_days': 0,
+                    'average_used_per_employee': round(0, 2),
+                    'utilization_percentage': 0
+                }
+            balances_summary.append(policy_summary)
+
         
         return balances_summary
 

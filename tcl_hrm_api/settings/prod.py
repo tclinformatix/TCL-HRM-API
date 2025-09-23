@@ -11,7 +11,7 @@ ALLOWED_HOSTS = [h for h in _raw_hosts if h]
 # CORS Allowed origins for development
 _raw_cors=_as_list(os.getenv('PROD_CORS_ALLOWED_ORIGINS'))
 CORS_ALLOWED_ORIGINS = [h for h in _raw_cors if h]
-CORS_ALLOW_ALL_ORIGINS = False
+CORS_ALLOW_ALL_ORIGINS = True
 
 # Database configuration for development
 DATABASES = {
