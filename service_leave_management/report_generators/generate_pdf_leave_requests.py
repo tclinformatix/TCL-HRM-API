@@ -132,65 +132,48 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
     def _get_company_logo(self, company: Company, width=100, height=100) -> Optional[Image]:
         """
         Get company logo for PDF header.
-
-        Args:
-            company: Company instance
-            width: logo width
-            height: logo height
-
-        Returns:
-            ReportLab Image object or None if not found
         """
-        logo = None
-        if company.logo:
-            try:
-                logo_path = os.path.normpath(company.logo.path)
-                print(f"Trying to load logo from database path: {logo_path}")
-
-                if os.path.exists(logo_path):
-                    logo = Image(logo_path, width=80, height=80)  # bigger size
-                    logo.hAlign = 'LEFT'
-                    print("Logo loaded successfully from database")
-                else:
-                    print("Logo file not found at path")
-                    logo = None
-
-            except Exception as e:
-                print(f"Error loading company logo from database: {e}")
-                logo = None
-        else:
+        if not company.logo:
             print("No logo found in company database record")
-            logo = None
+            return None
 
-    def _create_header_table(self, company: Company, logo_image: Optional[ImageReader]) -> Table:
+        try:
+            logo_path = company.logo.path
+            print(f"Trying to load logo from: {logo_path}")
+
+            if os.path.exists(logo_path):
+                logo = Image(logo_path, width=width, height=height)
+                logo.hAlign = 'LEFT'
+                print("Logo loaded successfully")
+                return logo
+            else:
+                print("Logo file not found at path:", logo_path)
+                return None
+
+        except Exception as e:
+            print(f"Error loading company logo: {e}")
+            return None
+
+    def _create_header_table(self, company: Company, logo_image: Optional[Image]) -> Table:
         """
         Create the header section with company logo and information.
-        
-        Args:
-            company: Company instance
-            logo_image: Logo image reader
-            
-        Returns:
-            Table object for header
         """
         if logo_image:
-            # Create a table with logo and company info
-            logo_cell = Image(logo_image, width=self.LOGO_MAX_WIDTH, height=self.LOGO_MAX_HEIGHT)
             company_info = [
                 Paragraph(f"<b>{company.name.upper()}</b>", self.FORM_STYLES['company_header']),
                 Paragraph("First Class Government Contractor", self.FORM_STYLES['sub_company_header'])
             ]
             
-            header_data = [[logo_cell, company_info]]
-            header_table = Table(header_data, colWidths=[2*inch, 4*inch])
+            header_data = [[logo_image, '', company_info]]
+            header_table = Table(header_data, colWidths=[1.2*inch, None, None])
             header_table.setStyle(TableStyle([
-                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),    # logo pinned left
+                ('ALIGN', (2, 0), (2, 0), 'CENTER'),  # company info centered
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('LEFTPADDING', (0, 0), (-1, -1), 10),
-                ('RIGHTPADDING', (0, 0), (-1, -1), 10),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (2, 0), 30),
             ]))
         else:
-            # Header without logo
             company_info = Paragraph(
                 f"<b>{company.name.upper()}</b><br/>First Class Government Contractor",
                 self.FORM_STYLES['company_header']
@@ -398,7 +381,7 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
         # Table to align Date and Signature - compensate for document margin
         signature_table = Table(
             [[date_para, signature_para]],
-            colWidths=[2.5 * inch, 3.5 * inch]
+            colWidths=[None, 4.5 * inch]
         )
 
         signature_table.setStyle(TableStyle([
@@ -407,8 +390,7 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             ('ALIGN', (1, 0), (1, 0), 'LEFT'),   # Signature aligned left in its column
             ('BOTTOMPADDING', (0, 0), (-1, -1), 10),
             ('TOPPADDING', (0, 0), (-1, -1), 10),
-            ('LEFTPADDING', (0, 0), (0, 0), -0.3*inch),  # Negative padding to compensate for document margin
-            ('LEFTPADDING', (1, 0), (1, 0), 0),   # No extra padding for signature
+            ('LEFTPADDING', (0, 0), (-1, -1), 0), 
             ('RIGHTPADDING', (0, 0), (-1, -1), 0),
         ]))
 
@@ -645,7 +627,7 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
         """
         try:            
             company = leave_request.leave_policy.company
-            logo_image = self._get_company_logo(company)
+            logo_image = self._get_company_logo(company, width=self.LOGO_MAX_WIDTH, height=self.LOGO_MAX_HEIGHT)
             
             # Create PDF buffer
             buffer = io.BytesIO()
