@@ -1,4 +1,3 @@
-from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -11,13 +10,9 @@ from service_payroll.serializers import PayrollRunSerializer
 from django.db.models import Q
 import re
 from django.http import HttpResponse
-from collections import OrderedDict
 import pandas as pd
-from reportlab.lib.pagesizes import A4, landscape
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak, Image
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib import colors
+from django.utils import timezone
 
 
 class TaxViewSet(AuditLogMixin, viewsets.ViewSet):

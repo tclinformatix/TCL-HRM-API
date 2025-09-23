@@ -966,9 +966,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_pdf['Remarks'] = record.remarks if record.remarks else ''
 
                 row_data_excel = row_data_pdf
-                row_data_excel['Payment Method'] = payment_method_type
-                row_data_excel['Bank Name'] = bank_name
-                row_data_excel['Account Number'] = account_number
 
                 pdf_export_data.append(row_data_pdf)
                 excel_export_data.append(row_data_excel)
