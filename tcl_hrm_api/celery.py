@@ -1,7 +1,7 @@
 from celery import Celery
 import os
 
-os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'tcl_hrm_api.settings')
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'tcl_hrm_api.settings.base')
 
 app = Celery('tcl_hrm_api')
 
