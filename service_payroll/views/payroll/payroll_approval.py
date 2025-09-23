@@ -315,7 +315,8 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                         repayment_date=payroll_run.pay_period.payment_date,
                         amount_paid=item.amount,
                         principal_amount=item.amount,
-                        interest_amount=Decimal('0.00')
+                        interest_amount=Decimal('0.00'),
+                        payroll_record = record
                     ))
 
             # Process advance deductions

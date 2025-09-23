@@ -193,24 +193,18 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             # Define columns to ignore during update (read-only columns)
             ignored_columns = {
                 'PayRoll Record ID (!Do Not Delete This Column!)',
-                'Employee ID',
-                'Employee Name', 
-                'Company',
-                'Location',
-                'Department',
+                'S/N',
+                'EMP.ID',
+                'Name', 
                 'Designation',
-                'Pay Period',
-                'Payroll Run',
-                'Base Salary',
-                'Total Allowances',
+                'J.Date',
                 'Gross Salary',
-                'Total Deductions',
-                'Net Salary',
-                'Total Working Days',
-                'Attendance Deduction',
-                'Overtime Hours',
-                'Weekly Holidays',
-                'Special Holidays',
+                'Holidays',
+                'Benefits',
+                'Gross Pay',
+                'Total Income',
+                'Adjust'
+
             }
             
             results = {
@@ -221,7 +215,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'updated_records': []
             }
             
-            payroll_runs_to_recalculate = set()
             
             with transaction.atomic():
                 # Pre-fetch column category mapping for efficiency
@@ -238,7 +231,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                             continue
                     
                     # Fetch sample records from these payroll runs to build category mapping
-                    sample_records = PayrollRecord.objects.filter(
+                    sample_records = PayrollRecord.objects.select_related('payroll_run','employee').filter(
                         payroll_run_id__in=payroll_run_ids
                     )
                     
@@ -297,6 +290,11 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                             for col in sample_record.outstanding_deductions.keys():
                                 if col not in column_category_cache:
                                     column_category_cache[col] = 'outstanding_deductions'
+
+                        if sample_record.outstanding_deductions_for_current_month:
+                            for col in sample_record.outstanding_deductions_for_current_month.keys():
+                                if col not in column_category_cache:
+                                    column_category_cache[col] = 'outstanding_deductions_for_current_month'
                         
                         # Check attendance_deductions
                         if sample_record.attendance_deductions:
@@ -334,6 +332,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         current_loan_deductions = payroll_record.loan_deductions or {}
                         current_advance_deductions = payroll_record.advance_deductions or {}
                         current_outstanding_deductions = payroll_record.outstanding_deductions or {}
+                        current_outstanding_deductions_for_current_month = payroll_record.outstanding_deductions_for_current_month or {}
                         current_attendance_deductions = payroll_record.attendance_deductions or {}
                         
                         # Prepare record data structure
@@ -348,11 +347,13 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                             'loan_deductions': current_loan_deductions.copy(),
                             'advance_deductions': current_advance_deductions.copy(),
                             'outstanding_deductions': current_outstanding_deductions.copy(),
+                            'current_outstanding_deductions_for_current_month':current_outstanding_deductions_for_current_month.copy(),
                             'attendance_deductions': current_attendance_deductions.copy(),
                             'total_days_in_the_month': payroll_record.total_days_in_the_month or 0,
                             'total_working_days': payroll_record.total_working_days or 0,
                             'weekly_holidays': payroll_record.weekly_holidays or 0,
                             'special_holidays': payroll_record.special_holidays or 0,
+                            'holidays': (payroll_record.weekly_holidays or 0) + (payroll_record.special_holidays or 0),
                             'days_worked': payroll_record.days_worked or 0,
                             'days_absent': payroll_record.days_absent or 0,
                             'days_on_leave': payroll_record.days_on_leave or 0,
@@ -374,17 +375,11 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                 old_value = None
                                 
                                 # Handle working days fields
-                                if column in ['Days Worked', 'Days Absent','Days Present','Days Late','Days Half Day', 'Days on Leave','Weekly Holidays','Special Holidays','Total Days in Month']:
+                                if column in ['Work Days','Absent Days','Late Days']:
                                     field_map = {
-                                        'Days Worked': 'days_worked',
-                                        'Days Present': 'days_present',
-                                        'Days Late': 'days_late',
-                                        'Days Half Day': 'days_half_day',
-                                        'Days Absent': 'days_absent', 
-                                        'Days on Leave': 'days_on_leave',
-                                        'Weekly Holidays': 'weekly_holidays',
-                                        'Special Holidays': 'special_holidays',
-                                        'Total Days in Month': 'total_days_in_the_month'
+                                        'Work Days': 'days_worked',
+                                        'Absent Days': 'days_absent',
+                                        'Late Days': 'days_late'
                                     }
                                     field_name = field_map[column]
                                     old_value = record_data[field_name]
@@ -426,6 +421,19 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                             continue
                                         if old_value != new_value:
                                             record_data['overtime'][column] = new_value
+                                            updated_fields.append({'field': column, 'old_value': old_value, 'new_value': new_value})
+                                        dict_found = True
+
+                                    # Check overtime
+                                    elif column in current_outstanding_deductions_for_current_month:
+                                        old_value = current_overtime[column]
+                                        try:
+                                            new_value = float(new_value) if pd.notna(new_value) else 0.0
+                                        except (ValueError, TypeError):
+                                            results['errors'].append(f"Row {index + 2}: Invalid decimal value for {column}")
+                                            continue
+                                        if old_value != new_value:
+                                            record_data['current_outstanding_deductions_for_current_month'][column] = new_value
                                             updated_fields.append({'field': column, 'old_value': old_value, 'new_value': new_value})
                                         dict_found = True
                                     
@@ -539,10 +547,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         if updated_fields:
                             try:
                                 # Validate attendance days sum
-                                if ((record_data.get('days_present', 0) + record_data.get('days_late', 0) + record_data.get('days_half_day', 0) + record_data.get('days_absent', 0) + 
-                                    record_data.get('days_on_leave', 0)) + (record_data.get('weekly_holidays', 0) + record_data.get('special_holidays', 0)) > record_data.get('total_working_days', 0)):
+                                if ((record_data.get('days_present', 0) + record_data.get('days_late', 0) + record_data.get('days_half_day', 0))> record_data.get('total_working_days', 0)):
                                     results['errors'].append(
-                                        f"Row {index + 2}: Attendance mismatch - sum of days exceeds total working days"
+                                        f"Row {index + 2}: Attendance mismatch - sum of Present, Late and Half-day exceeds total working days"
                                     )
                                     results['failed'] += 1
                                     continue
@@ -580,14 +587,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     except Exception as e:
                         results['errors'].append(f"Row {index + 2}: Unexpected error: {str(e)}")
                         results['failed'] += 1
-                
-                # Recalculate payroll run totals for affected runs
-                # for payroll_run_id in payroll_runs_to_recalculate:
-                #     try:
-                #         payroll_run = PayrollRun.objects.get(id=payroll_run_id)
-                #         self._recalculate_payroll_run_totals(payroll_run)
-                #     except Exception as e:
-                #         results['errors'].append(f"Error recalculating totals for payroll run {payroll_run_id}: {str(e)}")
             
             # Log the bulk update action
             self.log_action(
@@ -820,6 +819,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             export_data = []
             pdf_export_data = []
             excel_export_data = []
+            s_n=1
             for record in payroll_records:
                 # Calculate additional fields
                 total_days_in_month = record.total_days_in_the_month or 0
@@ -932,6 +932,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     row_data.update({'Tax Deduction Dictionary': record.tax_deductions or {}})
 
                 row_data_pdf = {
+                    'S/N':s_n,
                     'EMP.ID':record.employee.employee_id,
                     'Location':record.employee.employee_working_location.name if record.employee.employee_working_location else '',
                     'Name':record.employee.employee_full_name(),
@@ -961,12 +962,15 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_pdf['AIT'] = PayrollRunViewSet.generate_total(record.tax_deductions) if PayrollRunViewSet.generate_total(record.tax_deductions) >0 else 0
                 row_data_pdf.update(deduction_categories)
                 row_data_pdf['Adjust'] = PayrollRunViewSet.generate_total(record.outstanding_deductions) if PayrollRunViewSet.generate_total(record.outstanding_deductions) >0 else 0
-                row_data_pdf['Total'] =  row_data_pdf['Adv'] + row_data_pdf['Loan'] + deduction_total + row_data_pdf['Adjust'] + row_data_pdf['AIT']
+                row_data_pdf['Total Deductions'] =  row_data_pdf['Adv'] + row_data_pdf['Loan'] + deduction_total + row_data_pdf['Adjust'] + row_data_pdf['AIT']
                 row_data_pdf['Net Wages'] = max(0,((record.gross_salary) - record.total_deductions))
+                row_data_pdf['Outstanding'] = record.outstanding_deductions_for_current_month
                 row_data_pdf['Remarks'] = record.remarks if record.remarks else ''
+                row_data_pdf['PayRoll Record ID (!Do Not Delete This Column!)'] = record.pk
 
                 row_data_excel = row_data_pdf
 
+                s_n += 1
                 pdf_export_data.append(row_data_pdf)
                 excel_export_data.append(row_data_excel)
                 export_data.append(row_data)
@@ -996,7 +1000,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             )
             
             if export_format == 'excel':
-                return PayrollRunViewSet._export_excel(excel_export_data,export_data, filename_base)
+                return PayrollRunViewSet._export_excel(excel_export_data,export_data, filename_base,edit=True)
 
         except Exception as e:
             # Log export failure
