@@ -129,6 +129,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll runs"""
+        from service_payroll.serializers import PayrollRunListSerializer
         try:
             queryset = self.get_queryset(request)
 
@@ -1124,6 +1125,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             export_data = []
             pdf_export_data = []
             excel_export_data = []
+            s_n = 1
             for record in payroll_records:
                 # Calculate additional fields
                 total_days_in_month = record.total_days_in_the_month or 0
@@ -1236,6 +1238,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     row_data.update({'Tax Deduction Dictionary': record.tax_deductions or {}})
 
                 row_data_pdf = {
+                    'S/N':s_n,
                     'EMP.ID':record.employee.employee_id,
                     'Location':record.employee.employee_working_location.name if record.employee.employee_working_location else '',
                     'Name':record.employee.employee_full_name(),
@@ -1278,6 +1281,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_excel['Bank Name'] = bank_name
                 row_data_excel['Account Number'] = account_number
 
+                s_n += 1
                 pdf_export_data.append(row_data_pdf)
                 excel_export_data.append(row_data_excel)
                 export_data.append(row_data)
@@ -3383,7 +3387,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         return response
 
     @staticmethod
-    def _export_excel(excel_data,data, filename_base, totals_data=None, location_wise_summary=False):
+    def _export_excel(excel_data,data, filename_base, totals_data=None, location_wise_summary=False,edit=None):
 
         export_settings = totals_data.get('export_settings', {}) if totals_data else {}
             
@@ -3401,15 +3405,26 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         df = pd.json_normalize(excel_data)
         df=df.drop(columns=['Location'])
         df.rename(columns=lambda x: x.replace("Leave Types.", ""), inplace=True)
+        if edit:
+            df.rename(columns=lambda x: x.replace("Outstanding.", ""), inplace=True)
+        else:
+            df = df.drop(columns=[c for c in df.columns if c.startswith("Outstanding.")])
 
         base_order = [
-            'EMP.ID', 'Location', 'Name', 'Designation', 'J.Date',
+            'S/N','EMP.ID', 'Location', 'Name', 'Designation', 'J.Date',
             'Gross Salary', 'Work Days', 'Absent Days', 'Holidays',
             'Late Days', 'Leave Types', 'Benefits', 'Gross Pay',
             'Absent', 'Late', 'Total Income', 'Adv', 'Loan',
             'AIT', 'Adjust', 'Total', 'Net Wages', 'Remarks',
             'Payment Method', 'Bank Name', 'Account Number'
         ]
+        if edit == True:
+            base_order.append('PayRoll Record ID (!Do Not Delete This Column!)')
+            base_order = [
+                'Total Deductions' if col == 'Total' else col
+                for col in base_order
+            ]
+        
         all_columns = df.columns.tolist()
         dynamic_keys = [c for c in all_columns if c not in base_order]
         desired_order = base_order[:5] + dynamic_keys + base_order[5:]
