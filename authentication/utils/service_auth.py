@@ -1,0 +1,340 @@
+"""
+Cross-Backend Service Authentication Module for HRM System
+
+This module provides secure service-to-service authentication capabilities
+for the HRM backend, allowing other services (like ERP) to validate JWT tokens
+through a dedicated API endpoint with HMAC-based security.
+
+Key Features:
+- HMAC-SHA256 signature validation for service requests
+- JWT token validation with comprehensive user data response
+- Redis caching for performance optimization
+- Timestamp-based replay attack prevention
+- Service whitelist for authorization control
+
+Security Model:
+- Service requests must include X-Service-Name, X-Service-Signature, and X-Timestamp headers
+- HMAC signature is generated using: service_name:timestamp:request_body
+- Timestamps must be within 5-minute window to prevent replay attacks
+- Only whitelisted services are allowed to make requests
+"""
+
+import jwt
+import hashlib
+import hmac
+import time
+import logging
+import json
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.http import JsonResponse
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_http_methods
+from django.utils.decorators import method_decorator
+from rest_framework.views import APIView
+from rest_framework.permissions import AllowAny
+
+# Initialize Django User model
+User = get_user_model()
+
+# Configure logging for authentication events
+logger = logging.getLogger(__name__)
+
+
+class ServiceAuthMixin:
+    """
+    Mixin class providing service-to-service authentication functionality
+    
+    This mixin validates incoming requests from other services using HMAC
+    signatures to ensure request authenticity and prevent unauthorized access.
+    
+    Security Features:
+    - HMAC-SHA256 signature validation
+    - Timestamp validation with 5-minute window
+    - Service whitelist verification
+    - Request body integrity checking
+    """
+    
+    def validate_service_request(self, request):
+        """
+        Validate incoming service-to-service authentication request
+        
+        This method performs comprehensive validation of service requests including:
+        1. Header presence validation
+        2. Timestamp validation for replay attack prevention
+        3. Service whitelist verification
+        4. HMAC signature validation for request integrity
+        
+        Args:
+            request (HttpRequest): Django HTTP request object containing:
+                - X-Service-Name: Name of the requesting service
+                - X-Service-Signature: HMAC-SHA256 signature
+                - X-Timestamp: Unix timestamp of the request
+                - Body: JSON payload to be validated
+        
+        Returns:
+            tuple: (is_valid: bool, error_message: str or None)
+                - (True, None) if validation passes
+                - (False, error_message) if validation fails
+        
+        Raises:
+            Exception: Logs but doesn't re-raise exceptions for security
+        """
+        try:
+            # Extract required headers from request
+            service_name = request.headers.get('X-Service-Name')
+            service_signature = request.headers.get('X-Service-Signature')
+            timestamp = request.headers.get('X-Timestamp')
+            
+            # Validate presence of required authentication headers
+            if not all([service_name, service_signature, timestamp]):
+                logger.warning(f"Service auth failed: Missing headers. Service: {service_name}")
+                return False, "Missing authentication headers"
+            
+            # Validate timestamp to prevent replay attacks
+            # Requests must be made within 5 minutes (300 seconds) of timestamp
+            try:
+                request_time = float(timestamp)
+                current_time = time.time()
+                time_diff = abs(current_time - request_time)
+                
+                if time_diff > 300:  # 5 minutes in seconds
+                    logger.warning(f"Service auth failed: Expired request. Service: {service_name}, "
+                                 f"Time diff: {time_diff}s")
+                    return False, "Request expired"
+            except (ValueError, TypeError) as e:
+                logger.warning(f"Service auth failed: Invalid timestamp format. Service: {service_name}, "
+                             f"Timestamp: {timestamp}")
+                return False, "Invalid timestamp"
+            
+            # Verify service is in whitelist
+            # Only pre-approved services can make authentication requests
+            allowed_services = getattr(settings, 'ALLOWED_SERVICES', [])
+            if service_name not in allowed_services:
+                logger.warning(f"Service auth failed: Unauthorized service. Service: {service_name}")
+                return False, "Unauthorized service"
+            
+            # Validate HMAC signature for request integrity
+            # Signature is computed over: service_name:timestamp:request_body
+            service_secret = getattr(settings, 'SERVICE_AUTH_SECRET', '')
+            
+            if not service_secret:
+                logger.error("SERVICE_AUTH_SECRET not configured")
+                return False, "Service configuration error"
+            
+            try:
+                request_body = request.body.decode('utf-8')
+            except UnicodeDecodeError:
+                logger.warning(f"Service auth failed: Invalid request body encoding. Service: {service_name}")
+                return False, "Invalid request body"
+            
+            # Generate expected signature for comparison
+            message = f"{service_name}:{timestamp}:{request_body}"
+            expected_signature = hmac.new(
+                service_secret.encode(),
+                message.encode(),
+                hashlib.sha256
+            ).hexdigest()
+            
+            # Use constant-time comparison to prevent timing attacks
+            if not hmac.compare_digest(service_signature, expected_signature):
+                logger.warning(f"Service auth failed: Invalid signature. Service: {service_name}")
+                return False, "Invalid signature"
+            
+            # All validations passed
+            logger.info(f"Service auth successful. Service: {service_name}")
+            return True, None
+            
+        except Exception as e:
+            # Log unexpected errors but don't expose internal details
+            logger.error(f"Service auth error: {str(e)}", exc_info=True)
+            return False, "Authentication service error"
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+@method_decorator(require_http_methods(["POST"]), name='dispatch')
+class TokenValidationView(APIView, ServiceAuthMixin):
+    """
+    API endpoint for validating JWT tokens from other services
+    
+    This view provides secure token validation services for external systems
+    like ERP backends. It validates both the service request authentication
+    and the JWT token, returning comprehensive user information.
+    
+    Endpoint: POST /api/auth/service/validate-token/
+    
+    Request Headers (Required for service authentication):
+        X-Service-Name: Name of requesting service (must be in ALLOWED_SERVICES)
+        X-Service-Signature: HMAC-SHA256 signature of request
+        X-Timestamp: Unix timestamp of request (max 5 minutes old)
+    
+    Request Body:
+        {
+            "token": "jwt_token_string"
+        }
+    
+    Response (Success):
+        {
+            "valid": true,
+            "user_id": 123,
+            "username": "john.doe",
+            "employee_id": "EMP001",
+            "is_admin": false,
+            "is_blocked": false,
+            "is_verified": true,
+            "is_staff": false,
+            "is_superuser": false,
+            "is_active": true,
+            "permissions": ["perm1", "perm2"],
+            "groups": ["group1", "group2"]
+        }
+    
+    Response (Error):
+        {
+            "valid": false,
+            "error": "error_description"
+        }
+    
+    Caching:
+        - Successful validations are cached for 5 minutes using SHA256(token) as key
+        - Cache prevents redundant database queries and JWT validations
+        - Cache key format: "token_validation:{sha256_hash}"
+    """
+    
+    permission_classes = [AllowAny]  # Service auth handled by mixin
+    
+    def post(self, request):
+        """
+        Handle JWT token validation requests from authenticated services
+        
+        Process Flow:
+        1. Validate service authentication (HMAC signature, timestamp, whitelist)
+        2. Extract JWT token from request body
+        3. Check cache for previous validation result
+        4. Validate JWT token structure and claims
+        5. Retrieve user from database and verify status
+        6. Build comprehensive user data response
+        7. Cache successful validation result
+        8. Return user data or error response
+        
+        Args:
+            request (HttpRequest): HTTP POST request containing token to validate
+        
+        Returns:
+            JsonResponse: User data if valid, error message if invalid
+        """
+        
+        # Step 1: Validate service-to-service authentication
+        is_valid, error = self.validate_service_request(request)
+        if not is_valid:
+            logger.warning(f"Token validation failed at service auth: {error}")
+            return JsonResponse({'error': error}, status=401)
+        
+        try:
+            # Step 2: Parse request body and extract token
+            try:
+                data = json.loads(request.body)
+                token = data.get('token')
+            except json.JSONDecodeError as e:
+                logger.warning(f"Token validation failed: Invalid JSON in request body")
+                return JsonResponse({
+                    'valid': False,
+                    'error': 'Invalid JSON format'
+                }, status=400)
+            
+            if not token:
+                logger.warning("Token validation failed: No token provided")
+                return JsonResponse({
+                    'valid': False,
+                    'error': 'Token required'
+                }, status=400)
+            
+            # Step 3: Check cache for previous validation result
+            # Cache key is SHA256 hash of token for security and uniqueness
+            cache_key = f"token_validation:{hashlib.sha256(token.encode()).hexdigest()}"
+            cached_result = cache.get(cache_key)
+            
+            if cached_result:
+                logger.debug(f"Token validation cache hit for user: {cached_result.get('username', 'unknown')}")
+                return JsonResponse(cached_result)
+            
+            # Step 4: Validate JWT token structure and claims
+            try:
+                # Decode JWT token using application secret key
+                payload = jwt.decode(
+                    token,
+                    settings.SECRET_KEY,
+                    algorithms=['HS256']
+                )
+                
+                user_id = payload.get('user_id')
+                if not user_id:
+                    logger.warning("Token validation failed: Missing user_id in token payload")
+                    return JsonResponse({
+                        'valid': False,
+                        'error': 'Invalid token payload'
+                    }, status=401)
+                    
+            except jwt.ExpiredSignatureError:
+                logger.info(f"Token validation failed: Token expired")
+                return JsonResponse({
+                    'valid': False,
+                    'error': 'Token expired'
+                }, status=401)
+                
+            except jwt.InvalidTokenError as e:
+                logger.warning(f"Token validation failed: Invalid token structure - {str(e)}")
+                return JsonResponse({
+                    'valid': False,
+                    'error': 'Invalid token'
+                }, status=401)
+            
+            # Step 5: Retrieve user from database and verify status
+            try:
+                user = User.objects.get(id=user_id, is_active=True)
+            except User.DoesNotExist:
+                logger.warning(f"Token validation failed: User not found or inactive. User ID: {user_id}")
+                return JsonResponse({
+                    'valid': False,
+                    'error': 'User not found or inactive'
+                }, status=401)
+            
+            # Step 6: Build comprehensive user data response
+            # This response contains all necessary user information for ERP system
+            user_data = {
+                'valid': True,
+                'user_id': user.id,
+                'username': user.username,
+                'email': getattr(user, 'email', ''),  # Safe attribute access
+                'employee_id': (
+                    user.employee_profile.employee_id 
+                    if hasattr(user, 'employee_profile') and user.employee_profile 
+                    else None
+                ),
+                'is_admin': getattr(user, 'is_admin', False),
+                'is_blocked': getattr(user, 'is_blocked', False),
+                'is_verified': getattr(user, 'is_verified', False),
+                'is_staff': user.is_staff,
+                'is_superuser': user.is_superuser,
+                'is_active': user.is_active,
+                # Get user permissions as list of permission codenames
+                'permissions': list(user.user_permissions.values_list('codename', flat=True)),
+                # Get user groups as list of group names
+                'groups': list(user.groups.values_list('name', flat=True))
+            }
+            
+            # Step 7: Cache successful validation result
+            # Cache for 5 minutes to improve performance for repeated requests
+            cache.set(cache_key, user_data, 300)
+            
+            logger.info(f"Token validation successful for user: {user.username} (ID: {user.id})")
+            return JsonResponse(user_data)
+            
+        except Exception as e:
+            # Step 8: Handle unexpected errors
+            logger.error(f"Unexpected error during token validation: {str(e)}", exc_info=True)
+            return JsonResponse({
+                'valid': False,
+                'error': 'Token validation service error'
+            }, status=500)

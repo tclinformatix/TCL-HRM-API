@@ -60,6 +60,8 @@ INSTALLED_APPS = [
     'core_hr'
 ]
 
+# Service Authentication
+SERVICE_AUTH_SECRET = os.environ.get('SERVICE_AUTH_SECRET')
 _raw_services=_as_list(os.getenv('ALLOWED_SERVICES'))
 ALLOWED_SERVICES = [h for h in _raw_services if h]
 
