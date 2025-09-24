@@ -902,8 +902,8 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
             text_width = (available_width - logo_width) * 0.85   # Remaining space for text
 
             header_table = Table(
-                [[logo, '', title_content]], 
-                colWidths=[logo_width, spacer_width, text_width],  # Logo | small spacer | text
+                [[logo, title_content,'']], 
+                colWidths=[logo_width, text_width,spacer_width ],  # Logo | small spacer | text
                 hAlign='LEFT'
             )
 
