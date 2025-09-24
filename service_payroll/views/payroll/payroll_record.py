@@ -235,6 +235,12 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         payroll_run_id__in=payroll_run_ids
                     )
                     
+                    first_record = sample_records.first()
+                    all_leave_categories = CompanyLeavePolicy.objects.filter(company=first_record.employee.employee_company)
+                    for _ in all_leave_categories:
+                        if _.leave_type not in ignored_columns:
+                            ignored_columns.add(_.leave_type)
+                    
                     # Build the category mapping once
                     for sample_record in sample_records:
                         # Check allowances
@@ -1170,11 +1176,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                             original_attendance_dict['Attendance Deduction'] = float(0)
                         original_attendance_dict['Attendance Deduction'] += float(item['amount'])
 
-                print("ORIGINAL DEDUCTION AMOUNTS:")
-                print(f"Regular: {original_regular_deduction_dict}")
-                print(f"Loans: {original_loan_dict}")
-                print(f"Advances: {original_advance_dict}")
-                print(f"Attendance: {original_attendance_dict}")
 
                 # ============================================================================
                 # STEP 2: GET USER-MODIFIED AMOUNTS FROM REQUEST DATA
@@ -1195,39 +1196,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 remaining_tax_dict = record_data.get('remaining_amount_after_company_tax_policy', {}) if payroll_settings.tax_calculation_enabled else {}
                 overtime_hours = Decimal(str(record_data.get('overtime_hours', '0.00')))
 
-                leave = record_data.get('leave', {})
-
                 # ============================================================================
-                # STEP 3: CALCULATE LEAVE CHANGES MADE. ONLY UPDATING LEAVE BALANCE
-                # ============================================================================
-                from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
-
-                leave_categories = {}
-                all_leave_categories = CompanyLeavePolicy.objects.filter(company=payroll_record.payroll_run.company)
-                for _ in all_leave_categories:
-                    if _.leave_type not in leave_categories:
-                        leave_categories[_.leave_type] = 0
-                employee_leaves = LeaveRequest.objects.select_related('leave_policy').filter(employee=employee,leave_start_date__gte=payroll_run.pay_period.start_date,leave_end_date__lte=payroll_run.pay_period.end_date,
-                                                              status='Approved')
-                for _ in employee_leaves:
-                    leave_categories[_.leave_policy.leave_type] += _.leave_days
-
-                employee_leave_balance = EmployeeLeaveBalance.objects.select_related('leave_policy').filter(employee=employee,year=payroll_run.pay_period.start_date.year)
-                for _ in employee_leave_balance:
-                    leave_policy = _.leave_policy
-
-                    modified_leave_days_used = int(leave[f'{leave_policy}'])
-                    system_leave_days_used = int(leave_categories[leave_policy])
-
-                    if modified_leave_days_used != system_leave_days_used:
-                        _.total_used_days -= system_leave_days_used
-                        _.total_used_days += modified_leave_days_used
-                        _.leave_balance += system_leave_days_used
-                        _.leave_balance -= modified_leave_days_used
-                        _.save()
-
-                # ============================================================================
-                # STEP 4: CALCULATE ALLOWANCES AND GROSS SALARY
+                # STEP 3: CALCULATE ALLOWANCES AND GROSS SALARY
                 # ============================================================================
 
                 monthly_salary = Decimal(base_salary)
@@ -1253,7 +1223,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 print(f"Monthly Gross Salary: {monthly_gross_salary}")
 
                 # ============================================================================
-                # STEP 5: APPLY DEDUCTION LOGIC WITH NET SALARY LIMITATIONS
+                # STEP 4: APPLY DEDUCTION LOGIC WITH NET SALARY LIMITATIONS
                 # ============================================================================
 
                 # Start with gross minus tax
@@ -1389,7 +1359,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 attendance_line_items = [i for i in attendance_line_items if i not in items_to_remove]
 
                 # ============================================================================
-                # STEP 6: BUILD PAID DEDUCTION DICTIONARIES
+                # STEP 5: BUILD PAID DEDUCTION DICTIONARIES
                 # ============================================================================
 
                 # Build actually paid deduction dictionaries
@@ -1419,7 +1389,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         paid_attendance_dict['Attendance Deduction'] += float(item['amount'])
 
                 # ============================================================================
-                # STEP 7: HANDLE PREVIOUSLY OUTSTANDING DEDUCTIONS
+                # STEP 6: HANDLE PREVIOUSLY OUTSTANDING DEDUCTIONS
                 # ============================================================================
 
                 line_items = []
@@ -1479,14 +1449,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     outstanding_deduction_dict[f"Paid {item['description']}"] += float(item['amount'])
 
                 # ============================================================================
-                # STEP 8: VALIDATE CALCULATION AND UPDATE RECORD
+                # STEP 7: VALIDATE CALCULATION AND UPDATE RECORD
                 # ============================================================================
-
-                print(f"Final calculation check:")
-                print(f"Monthly Gross Salary: {monthly_gross_salary}")
-                print(f"Total Deductions: {total_deductions}")
-                print(f"Net Salary: {net_salary}")
-                print(f"Calculation: {monthly_gross_salary} - {total_deductions} = {monthly_gross_salary - total_deductions}")
 
                 # Verify the equation holds
                 calculated_net = monthly_gross_salary - total_deductions
@@ -1680,12 +1644,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     )
                     for item_data in all_line_items
                 ])
-
-                print(f"UPDATED PAYROLL RECORD FOR {employee.employee_id}")
-                print(f"Original Regular Deductions: {sum(original_regular_deduction_dict.values())}")
-                print(f"Paid Regular Deductions: {sum(paid_regular_deduction_dict.values())}")
-                print(f"Total Outstanding: {total_outstanding}")
-                print(f"Final Net Salary: {payroll_record.net_salary}")
 
                 return payroll_record
 
