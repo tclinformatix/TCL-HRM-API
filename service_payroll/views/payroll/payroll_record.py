@@ -1126,7 +1126,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             ordered_columns.append('Gross Salary')
         
         # 3. Attendance
-        attendance_cols = ['Total Days', 'Work Days', 'Present', 'Half Day', 'Late', 'Absent', 'Holiday', 'Overtime Hours']
+        attendance_cols = ['Total Days', 'Work Days', 'Present', 'Half Day', 'Late', 'Absent', 'Holiday']
+        if 'Overtime Hours' in all_columns:
+            attendance_cols.append('Overtime Hours')
         for col in attendance_cols:
             if col in all_columns:
                 ordered_columns.append(col)
