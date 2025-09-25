@@ -235,6 +235,12 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         payroll_run_id__in=payroll_run_ids
                     )
                     
+                    first_record = sample_records.first()
+                    all_leave_categories = CompanyLeavePolicy.objects.filter(company=first_record.employee.employee_company)
+                    for _ in all_leave_categories:
+                        if _.leave_type not in ignored_columns:
+                            ignored_columns.add(_.leave_type)
+                    
                     # Build the category mapping once
                     for sample_record in sample_records:
                         # Check allowances
@@ -1165,16 +1171,10 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 original_attendance_dict = {}
                 for item in monthly_salary_line_items:
-                    if item['description'] == 'Attendance Deduction':
-                        if 'Attendance Deduction' not in original_attendance_dict:
-                            original_attendance_dict['Attendance Deduction'] = float(0)
-                        original_attendance_dict['Attendance Deduction'] += float(item['amount'])
+                    if item['description'] not in original_attendance_dict:
+                        original_attendance_dict[item['description']] = float(0)
+                    original_attendance_dict[item['description']] += float(item['amount'])
 
-                print("ORIGINAL DEDUCTION AMOUNTS:")
-                print(f"Regular: {original_regular_deduction_dict}")
-                print(f"Loans: {original_loan_dict}")
-                print(f"Advances: {original_advance_dict}")
-                print(f"Attendance: {original_attendance_dict}")
 
                 # ============================================================================
                 # STEP 2: GET USER-MODIFIED AMOUNTS FROM REQUEST DATA
@@ -1190,44 +1190,16 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 user_loan_deductions = record_data.get('loan_deductions', {}) if payroll_run.include_loans else {}
                 user_advance_deductions = record_data.get('advance_deductions', {}) if payroll_run.include_advances else {}
                 user_outstanding_deduction_for_current_month = record_data.get('outstanding_deductions_for_current_month',{})
+                user_absent_late_deductions = record_data.get('attendance_deductions',{})
                 
                 tax_deductions_dict = record_data.get('tax_deductions', {}) if payroll_settings.tax_calculation_enabled else {}
                 remaining_tax_dict = record_data.get('remaining_amount_after_company_tax_policy', {}) if payroll_settings.tax_calculation_enabled else {}
                 overtime_hours = Decimal(str(record_data.get('overtime_hours', '0.00')))
 
-                leave = record_data.get('leave', {})
+                remarks = record_data.get('remarks','')
 
                 # ============================================================================
-                # STEP 3: CALCULATE LEAVE CHANGES MADE. ONLY UPDATING LEAVE BALANCE
-                # ============================================================================
-                from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
-
-                leave_categories = {}
-                all_leave_categories = CompanyLeavePolicy.objects.filter(company=payroll_record.payroll_run.company)
-                for _ in all_leave_categories:
-                    if _.leave_type not in leave_categories:
-                        leave_categories[_.leave_type] = 0
-                employee_leaves = LeaveRequest.objects.select_related('leave_policy').filter(employee=employee,leave_start_date__gte=payroll_run.pay_period.start_date,leave_end_date__lte=payroll_run.pay_period.end_date,
-                                                              status='Approved')
-                for _ in employee_leaves:
-                    leave_categories[_.leave_policy.leave_type] += _.leave_days
-
-                employee_leave_balance = EmployeeLeaveBalance.objects.select_related('leave_policy').filter(employee=employee,year=payroll_run.pay_period.start_date.year)
-                for _ in employee_leave_balance:
-                    leave_policy = _.leave_policy
-
-                    modified_leave_days_used = int(leave[f'{leave_policy}'])
-                    system_leave_days_used = int(leave_categories[leave_policy])
-
-                    if modified_leave_days_used != system_leave_days_used:
-                        _.total_used_days -= system_leave_days_used
-                        _.total_used_days += modified_leave_days_used
-                        _.leave_balance += system_leave_days_used
-                        _.leave_balance -= modified_leave_days_used
-                        _.save()
-
-                # ============================================================================
-                # STEP 4: CALCULATE ALLOWANCES AND GROSS SALARY
+                # STEP 3: CALCULATE ALLOWANCES AND GROSS SALARY
                 # ============================================================================
 
                 monthly_salary = Decimal(base_salary)
@@ -1253,7 +1225,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 print(f"Monthly Gross Salary: {monthly_gross_salary}")
 
                 # ============================================================================
-                # STEP 5: APPLY DEDUCTION LOGIC WITH NET SALARY LIMITATIONS
+                # STEP 4: APPLY DEDUCTION LOGIC WITH NET SALARY LIMITATIONS
                 # ============================================================================
 
                 # Start with gross minus tax
@@ -1360,36 +1332,75 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 advance_line_items = [i for i in advance_line_items if i not in items_to_remove]
 
                 # Process attendance deductions
-                attendance_line_items = monthly_salary_line_items
+                attendance_line_items = monthly_salary_line_items.copy()
+                if user_absent_late_deductions:
+                    user_to_system_mapping = {
+                        'Absent Deduction': 'Absent Deduction',
+                        'Late Deduction': 'Late Deduction'
+                    }
+                    for i, item in enumerate(attendance_line_items):
+                        description = item['description']
+                        
+                        # Check if this item has a user override
+                        user_override_amount = None
+                        for user_key, system_desc in user_to_system_mapping.items():
+                            if description == system_desc and user_key in user_absent_late_deductions:
+                                user_override_amount = Decimal(str(user_absent_late_deductions[user_key]))
+                                break
+                        
+                        if user_override_amount is not None:
+                            # Update the line item with user-provided amount
+                            original_amount = item['amount']
+                            attendance_line_items[i] = {
+                                **item,  # Keep all existing properties
+                                'amount': user_override_amount,
+                                'explanation': f'Manually updated by user. Original system calculated amount: {original_amount}',
+                                'formula': f'User specified amount: {user_override_amount}'
+                            }
+                    existing_descriptions = [item['description'] for item in attendance_line_items]
+                    for user_key, amount in user_absent_late_deductions.items():
+                        if amount > 0:  # Only process positive amounts
+                            system_desc = user_to_system_mapping.get(user_key)
+                            if system_desc and system_desc not in existing_descriptions:
+                                # Add new line item for user-provided deduction that wasn't system-calculated
+                                new_line_item = {
+                                    'line_item_type': f'MONTHLY-ATTENDANCE-USER-OVERRIDE-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                                    'description': system_desc,
+                                    'amount': Decimal(str(amount)),
+                                    'calculation_type': 'USER_OVERRIDE',
+                                    'explanation': 'Manually specified by user (no system calculation applied)',
+                                    'formula': f'User specified amount: {amount}',
+                                    'created_at': timezone.now()
+                                }
+                                attendance_line_items.append(new_line_item)
+
                 items_to_remove = []
                 for item in attendance_line_items:
                     if not carry_forward and net_salary > Decimal('0.00'):
-                        if item['description'] == 'Attendance Deduction':
-                            if net_salary - item['amount'] < Decimal('0.00'):
-                                actual_amount = item['amount']
-                                amount_paid = net_salary
-                                item['amount'] = amount_paid
-                                item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
-                                item['formula'] = None
-                                carry_forward = True
-                                total_deductions += amount_paid
-                                net_salary -= amount_paid
-                                
-                                outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
-                                total_outstanding += Decimal(actual_amount - amount_paid)
-                            else:
-                                net_salary -= item['amount']
-                                total_deductions += item['amount']
+                        if net_salary - item['amount'] < Decimal('0.00'):
+                            actual_amount = item['amount']
+                            amount_paid = net_salary
+                            item['amount'] = amount_paid
+                            item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
+                            item['formula'] = None
+                            carry_forward = True
+                            total_deductions += amount_paid
+                            net_salary -= amount_paid
+                            
+                            outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
+                            total_outstanding += Decimal(actual_amount - amount_paid)
+                        else:
+                            net_salary -= item['amount']
+                            total_deductions += item['amount']
                     else:
-                        if item['description'] == 'Attendance Deduction':
-                            outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
-                            total_outstanding += item['amount']
-                            items_to_remove.append(item)
+                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
+                        total_outstanding += item['amount']
+                        items_to_remove.append(item)
 
                 attendance_line_items = [i for i in attendance_line_items if i not in items_to_remove]
 
                 # ============================================================================
-                # STEP 6: BUILD PAID DEDUCTION DICTIONARIES
+                # STEP 5: BUILD PAID DEDUCTION DICTIONARIES
                 # ============================================================================
 
                 # Build actually paid deduction dictionaries
@@ -1413,13 +1424,12 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 paid_attendance_dict = {}
                 for item in attendance_line_items:
-                    if item['description'] == 'Attendance Deduction':
-                        if 'Attendance Deduction' not in paid_attendance_dict:
-                            paid_attendance_dict['Attendance Deduction'] = float(0)
-                        paid_attendance_dict['Attendance Deduction'] += float(item['amount'])
+                    if item['description'] not in paid_attendance_dict:
+                        paid_attendance_dict[item['description']] = float(0)
+                    paid_attendance_dict[item['description']] += float(item['amount'])
 
                 # ============================================================================
-                # STEP 7: HANDLE PREVIOUSLY OUTSTANDING DEDUCTIONS
+                # STEP 6: HANDLE PREVIOUSLY OUTSTANDING DEDUCTIONS
                 # ============================================================================
 
                 line_items = []
@@ -1479,14 +1489,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     outstanding_deduction_dict[f"Paid {item['description']}"] += float(item['amount'])
 
                 # ============================================================================
-                # STEP 8: VALIDATE CALCULATION AND UPDATE RECORD
+                # STEP 7: VALIDATE CALCULATION AND UPDATE RECORD
                 # ============================================================================
-
-                print(f"Final calculation check:")
-                print(f"Monthly Gross Salary: {monthly_gross_salary}")
-                print(f"Total Deductions: {total_deductions}")
-                print(f"Net Salary: {net_salary}")
-                print(f"Calculation: {monthly_gross_salary} - {total_deductions} = {monthly_gross_salary - total_deductions}")
 
                 # Verify the equation holds
                 calculated_net = monthly_gross_salary - total_deductions
@@ -1653,6 +1657,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 payroll_record.days_late = working_data['days_late']
                 payroll_record.days_half_day = working_data['days_half_day']
                 payroll_record.overtime_hours = overtime_hours
+                payroll_record.remarks = remarks
 
                 payroll_record.save(skip_recalculate=True)
 
@@ -1680,12 +1685,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     )
                     for item_data in all_line_items
                 ])
-
-                print(f"UPDATED PAYROLL RECORD FOR {employee.employee_id}")
-                print(f"Original Regular Deductions: {sum(original_regular_deduction_dict.values())}")
-                print(f"Paid Regular Deductions: {sum(paid_regular_deduction_dict.values())}")
-                print(f"Total Outstanding: {total_outstanding}")
-                print(f"Final Net Salary: {payroll_record.net_salary}")
 
                 return payroll_record
 

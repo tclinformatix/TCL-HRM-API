@@ -438,9 +438,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 override_rebate_requirement = calc_data.get('override_rebate_requirement',False)
                 selected_employee_ids_for_rebate = []
 
-                if override_rebate_requirement == 'true':
+                if override_rebate_requirement:
                     override_rebate_requirement = True
-                    selected_employee_ids_for_rebate = calc_data.get('selected_employees_for_rebate',[])
+                    selected_employee_ids_for_rebate = calc_data.get('apply_rebate_for_employees',[])
                 else:
                     override_rebate_requirement = False
 
@@ -522,7 +522,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 #rebate checking
                 if override_rebate_requirement:
                     payroll_run.override_rebate_requirement = True
-                    payroll_run.apply_rebate_for_employees = EmployeeBasicInformation.objects.filter(employee_id__in=selected_employee_ids_for_rebate)
+                    payroll_run.apply_rebate_for_employees.set(EmployeeBasicInformation.objects.filter(employee_id__in=selected_employee_ids_for_rebate))
                 else:
                     payroll_run.override_rebate_requirement = False
                 
