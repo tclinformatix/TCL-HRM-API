@@ -946,7 +946,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data['Late'] = record.days_late or 0
                 row_data['Absent'] = record.days_absent or 0
                 row_data['Holiday'] = (record.weekly_holidays or 0) + (record.special_holidays or 0)
-                row_data['Overtime Hours'] = float(record.overtime_hours or 0)
+                if export_settings['include_overtime']:
+                    row_data['Overtime Hours'] = float(record.overtime_hours or 0)
                 
                 # Leave (dynamic columns)
                 for leave_type in sorted(all_leave_types):
