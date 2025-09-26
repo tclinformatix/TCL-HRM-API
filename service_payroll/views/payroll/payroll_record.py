@@ -1103,7 +1103,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         }
         
         # Add non-editable patterns
-        non_editable_patterns = ['Paid Outstanding']
+        non_editable_patterns = ['Paid Outstanding','Leave']
         
         if not hierarchical_data:
             return Response({"error": "No data to export"}, status=status.HTTP_400_BAD_REQUEST)
