@@ -518,7 +518,7 @@ class PayrollRecordInline(admin.TabularInline):
 class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
         'id','run_name', 'company', 'pay_period', 'total_employees','fiscal_start_year','fiscal_end_year',
-        'id','run_name', 'company', 'pay_period', 'total_employees',
+        'override_rebate_requirement',
         'total_gross_pay', 'total_net_pay', 'status', 'created_at',
         'total_employees_system_generated','total_gross_pay_system_generated',
         'total_deductions_system_generated','total_net_pay_system_generated'
@@ -538,7 +538,7 @@ class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
 
     fieldsets = (
         ('Basic Information', {
-            'fields': ('company', 'location','pay_period', 'run_name')
+            'fields': ('company', 'location','pay_period', 'run_name','override_rebate_requirement')
         }),
         ('Summary', {
             'fields': ('total_employees', 'total_gross_pay', 'total_deductions', 'total_net_pay'),

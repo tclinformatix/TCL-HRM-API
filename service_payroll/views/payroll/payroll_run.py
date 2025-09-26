@@ -438,9 +438,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 override_rebate_requirement = calc_data.get('override_rebate_requirement',False)
                 selected_employee_ids_for_rebate = []
 
-                if override_rebate_requirement == 'true':
+                if override_rebate_requirement:
                     override_rebate_requirement = True
-                    selected_employee_ids_for_rebate = calc_data.get('selected_employees_for_rebate',[])
+                    selected_employee_ids_for_rebate = calc_data.get('apply_rebate_for_employees',[])
                 else:
                     override_rebate_requirement = False
 
@@ -449,7 +449,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee_filter = Q(
                     employee_company=payroll_run.company,
                     employee_working_location__in=payroll_locations,
-                    employee_status='Active'
+                    employee_status='Active',
+                    employee_joining_date__lte=payroll_run.pay_period.end_date
+                )&(
+                    Q(employee_termination_date__isnull=True) |
+                    Q(employee_termination_date__gte=payroll_run.pay_period.start_date)
                 )
                 
                 if employee_ids:
@@ -518,7 +522,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 #rebate checking
                 if override_rebate_requirement:
                     payroll_run.override_rebate_requirement = True
-                    payroll_run.apply_rebate_for_employees = EmployeeBasicInformation.objects.filter(employee_id__in=selected_employee_ids_for_rebate)
+                    payroll_run.apply_rebate_for_employees.set(EmployeeBasicInformation.objects.filter(employee_id__in=selected_employee_ids_for_rebate))
                 else:
                     payroll_run.override_rebate_requirement = False
                 
@@ -1253,8 +1257,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 }
                 row_data_pdf.update(record.allowances)
 
-                if export_settings['include_bonuses']:
-                    row_data_pdf.update(record.bonuses)
+                if export_settings['include_overtime']:
+                    row_data_pdf.update(record.overtime)
+                    row_data_pdf.update({'Overtime Hours':record.overtime_hours})
                 if export_settings['include_bonuses']:
                     row_data_pdf.update(record.bonuses)
                 row_data_pdf['Benefits'] = record.total_allowances
@@ -1327,6 +1332,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     f"MONTHLY-ATTENDANCE-LATE-DEDUCTION-{month}-{year}",
                     f"MONTHLY-TAX-{month}-{year}",
                     f"MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{month}-{year}",
+                    f"MONTHLY-ATTENDANCE-USER-OVERRIDE-{month}-{year}",
                 ]
 
                 if system_generated:
@@ -3387,7 +3393,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         return response
 
     @staticmethod
-    def _export_excel(excel_data,data, filename_base, totals_data=None, location_wise_summary=False,edit=None):
+    def _export_excel(excel_data,data, filename_base, totals_data=None, location_wise_summary=False):
 
         export_settings = totals_data.get('export_settings', {}) if totals_data else {}
             
@@ -3405,10 +3411,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         df = pd.json_normalize(excel_data)
         df=df.drop(columns=['Location'])
         df.rename(columns=lambda x: x.replace("Leave Types.", ""), inplace=True)
-        if edit:
-            df.rename(columns=lambda x: x.replace("Outstanding.", ""), inplace=True)
-        else:
-            df = df.drop(columns=[c for c in df.columns if c.startswith("Outstanding.")])
+        df = df.drop(columns=[c for c in df.columns if c.startswith("Outstanding.")])
 
         base_order = [
             'S/N','EMP.ID', 'Location', 'Name', 'Designation', 'J.Date',
@@ -3418,16 +3421,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             'AIT', 'Adjust', 'Total', 'Net Wages', 'Remarks',
             'Payment Method', 'Bank Name', 'Account Number'
         ]
-        if edit == True:
-            base_order.append('PayRoll Record ID (!Do Not Delete This Column!)')
-            base_order = [
-                'Total Deductions' if col == 'Total' else col
-                for col in base_order
+        base_order = [
+            'Total Deductions' if col == 'Total' else col
+            for col in base_order
             ]
-        
         all_columns = df.columns.tolist()
         dynamic_keys = [c for c in all_columns if c not in base_order]
-        desired_order = base_order[:5] + dynamic_keys + base_order[5:]
+        desired_order = base_order[:10] + dynamic_keys + base_order[10:]
         df = df.reindex(columns=[c for c in desired_order if c in df.columns])
         #df = pd.DataFrame(df)
         #df = df.drop(columns=[c for c in exclude_fields if c in df.columns])
