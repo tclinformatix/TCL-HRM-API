@@ -13,6 +13,8 @@ from django.http import HttpResponse
 import pandas as pd
 from reportlab.lib import colors
 from django.utils import timezone
+from reportlab.platypus import Image
+import os
 
 
 class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -394,7 +396,13 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             fiscal_start_year = request.query_params.get('fiscal_start_year')
             fiscal_end_year = request.query_params.get('fiscal_end_year')
-            export_format = request.query_params.get('format', 'excel').lower()
+            export_format = request.query_params.get('export_format', 'excel').lower()
+            company_id = request.query_params.get('company_id','')
+
+            try:
+                company = Company.objects.get(pk=company_id)
+            except:
+                return Response({'error':'No company found with the given company ID'})
 
             if not fiscal_start_year or not fiscal_end_year:
                 return Response(
@@ -427,14 +435,14 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Total Net Salary': float(payroll_run['total_net_salary']),
                     'Total Tax Deducted': float(payroll_run['total_tax_deducted'])
                 })
-
             # Prepare totals data
             totals_data = {
                 'fiscal_period': f"{fiscal_data['fiscal_year']['start_date']} to {fiscal_data['fiscal_year']['end_date']}",
                 'total_payroll_runs': fiscal_data['payroll_runs_count'],
                 'total_net_salary': float(fiscal_data['total_net_salary']),
                 'total_tax_deducted': float(fiscal_data['total_tax_deducted']),
-                'export_date': timezone.now().strftime('%Y-%m-%d %H:%M:%S')
+                'export_date': timezone.now().strftime('%Y-%m-%d %H:%M:%S'),
+                'company_obj':company
             }
 
             filename_base = f"Tax_Summary_FY_{fiscal_start_year}_to_{fiscal_end_year}_{timezone.now().strftime('%Y%m%d_%H%M%S')}"
@@ -454,8 +462,14 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
     def export_payroll_run_summary(self, request, pk=None):
         """Export payroll run tax summary to Excel or PDF"""
         try:
-            export_format = request.query_params.get('format', 'excel').lower()
+            export_format = request.query_params.get('export_format', 'excel').lower()
             include_employee_details = request.query_params.get('include_employees', 'false').lower() == 'true'
+            company_id = request.query_params.get('company_id','')
+
+            try:
+                company = Company.objects.get(pk=company_id)
+            except:
+                return Response({'error':'No company found with the given company ID'})
 
             if export_format not in ['excel', 'pdf']:
                 return Response(
@@ -504,6 +518,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
             totals_data = {
                 'payroll_run_name': summary_data['payroll_run']['run_name'],
                 'company': summary_data['payroll_run']['company'],
+                'company_obj':company,
                 'pay_period': summary_data['payroll_run']['pay_period'] or 'N/A',
                 'fiscal_start': summary_data['payroll_run']['fiscal_start_year'],
                 'fiscal_end': summary_data['payroll_run']['fiscal_end_year'],
@@ -533,7 +548,13 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             payroll_run_id = request.query_params.get('payroll_run_id')
             employee_id = request.query_params.get('employee_id')
-            export_format = request.query_params.get('format', 'excel').lower()
+            export_format = request.query_params.get('export_format', 'excel').lower()
+            company_id = request.query_params.get('company_id','')
+
+            try:
+                company = Company.objects.get(pk=company_id)
+            except:
+                return Response({'error':'No company found with the given company ID'})
 
             if not payroll_run_id or not employee_id:
                 return Response(
@@ -577,6 +598,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
             totals_data = {
                 'employee_id': details_data['employee']['employee_id'],
                 'employee_name': details_data['employee']['name'],
+                'company_obj':company,
                 'payroll_run_name': details_data['payroll_run']['run_name'],
                 'pay_period': details_data['payroll_run']['pay_period'] or 'N/A',
                 'net_salary': float(details_data['net_salary']),
@@ -773,6 +795,14 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
         
         elements = []
         styles = getSampleStyleSheet()
+
+        company = totals_data['company_obj']
+
+        if company.logo and os.path.exists(company.logo.path):
+            logo = Image(company.logo.path, width=120, height=120)
+            logo.hAlign = 'LEFT'
+        else:
+            logo = Spacer(1, 80)
         
         # Custom styles
         title_style = ParagraphStyle(
@@ -804,6 +834,22 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
             textColor=colors.grey,
             fontName='Helvetica'
         )
+
+        company_name = title = Paragraph(f"{company.name.upper()}<br/>",title_style)
+        header_table = Table(
+                [[logo, company_name, '']],
+                colWidths=[90, doc.width - 180, 90] 
+            )
+        header_table.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),  # center title
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+        elements.append(header_table)
+        elements.append(Spacer(1,5))
 
         # Title and metadata
         if export_type == 'fiscal_year':
