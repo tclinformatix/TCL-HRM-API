@@ -20,29 +20,6 @@ def get_working_hours_per_month(company):
 
     return Decimal(net_working_hours_in_a_month)
 
-def get_working_days_per_month(company, payroll_run):
-    try:
-        settings = company.attendance_settings
-    except AttendanceSettings.DoesNotExist:
-        return 0
-
-    start_date = payroll_run.pay_period.start_date
-    end_date = payroll_run.pay_period.end_date
-    
-    working_days = set(settings.working_days)
-    total_working_days = 0
-    current_date = start_date
-    
-    while current_date <= end_date:
-        day_name = current_date.strftime('%A').lower()
-        
-        # Check if it's a working day and not a holiday
-        if day_name in working_days and not Holiday.is_date_off(company, current_date):
-            total_working_days += 1
-
-        current_date += timedelta(days=1)
-
-    return Decimal(total_working_days)
 
 def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,payroll_run):
 
@@ -99,17 +76,6 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
 
 
     total_penalty = Decimal(salary_deducted_for_absent_days + total_late_penalty).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
-    
-    # if total_penalty > Decimal('0.00'):
-    #     line_items.append({
-    #             'line_item_type': f'MONTHLY-ATTENDANCE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-    #             'description': f'Attendance Deduction',
-    #             'amount': total_penalty,
-    #             'calculation_type': 'ATTENDANCE PENALTY',
-    #             'explanation': f'Penalty due to Absent days + Penalty due to late days',
-    #             'formula': f'{salary_deducted_for_absent_days:.2f} + {total_late_penalty:.2f} = {total_penalty:.2f}',
-    #             'created_at':timezone.now()
-    #         })
 
     return {
         'line_items': {

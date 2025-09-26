@@ -49,7 +49,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return EmployeeBasicInformation.objects.filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
+        return EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employees"""
@@ -285,7 +285,7 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return EmployeePersonalInformation.objects.filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
+        return EmployeePersonalInformation.objects.select_related('employee_id').filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
     
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
@@ -649,7 +649,7 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return EmployeeEducationalInformation.objects.filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
+        return EmployeeEducationalInformation.objects.select_related('employee_id').filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
     
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
@@ -802,7 +802,7 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
     
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return EmployeeWorkExperience.objects.filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
+        return EmployeeWorkExperience.objects.select_related('employee_id').filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
@@ -932,7 +932,7 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
 
     def get_queryset(self, request):
         companies, locations = PrivateUserData._get_user_company_and_location(request)
-        return EmployeeNationalityInformation.objects.filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
+        return EmployeeNationalityInformation.objects.select_related('employee_id').filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
@@ -1072,7 +1072,7 @@ class EmployeeContactInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     
     def get_queryset(self, request):
         companies, locations = PrivateUserData._get_user_company_and_location(request)
-        return EmployeeContactInformation.objects.filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
+        return EmployeeContactInformation.objects.select_related('employee_id').filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
@@ -1399,7 +1399,7 @@ class EmployeeMedicalHistoryViewSet(AuditLogMixin, viewsets.ViewSet):
 
     def get_queryset(self, request):
         companies, locations = PrivateUserData._get_user_company_and_location(request)
-        return EmployeeMedicalHistory.objects.filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
+        return EmployeeMedicalHistory.objects.select_related('employee_id').filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
@@ -1523,7 +1523,7 @@ class EmployeePoliceCaseInformationViewSet(AuditLogMixin, viewsets.ViewSet):
 
     def get_queryset(self, request):
         companies, locations = PrivateUserData._get_user_company_and_location(request)
-        return EmployeePoliceCaseInformation.objects.filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
+        return EmployeePoliceCaseInformation.objects.select_related('employee_id').filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
@@ -1647,7 +1647,7 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
 
     def get_queryset(self, request):
         companies, locations = PrivateUserData._get_user_company_and_location(request)
-        return EmployeeBankInformation.objects.filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
+        return EmployeeBankInformation.objects.select_related('employee_id').filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
 
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
@@ -1936,7 +1936,7 @@ class EmployeeEmergencyContactInformationViewSet(AuditLogMixin, viewsets.ViewSet
         except EmployeeBasicInformation.DoesNotExist:
             return Response({'error': 'Employee not found'}, status=status.HTTP_404_NOT_FOUND)
         
-        queryset = EmployeeEmergencyContactInformation.objects.filter(employee_id=employee)
+        queryset = EmployeeEmergencyContactInformation.objects.select_related('employee_id').filter(employee_id=employee)
         if queryset:
             serializer = EmployeeEmergencyContactInformationSerializer(queryset, many=True)
         else:

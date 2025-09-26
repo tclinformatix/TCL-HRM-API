@@ -310,7 +310,7 @@ class SalaryStructureAdmin(admin.ModelAdmin):  # Removed AuditLogAdminMixin temp
     form = SalaryStructureAdminForm
     
     list_display = [
-        'structure_name', 'company', 'salary_grade', 'base_salary',
+        'id','structure_name', 'company', 'salary_grade', 'base_salary',
         'get_allowance_count', 'get_deduction_count', 'is_active', 'created_at'
     ]
     list_filter = [CompanyFilter, 'salary_grade', ActiveFilter, 'created_at']
@@ -518,7 +518,7 @@ class PayrollRecordInline(admin.TabularInline):
 class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
         'id','run_name', 'company', 'pay_period', 'total_employees','fiscal_start_year','fiscal_end_year',
-        'id','run_name', 'company', 'pay_period', 'total_employees',
+        'override_rebate_requirement',
         'total_gross_pay', 'total_net_pay', 'status', 'created_at',
         'total_employees_system_generated','total_gross_pay_system_generated',
         'total_deductions_system_generated','total_net_pay_system_generated'
@@ -538,7 +538,7 @@ class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
 
     fieldsets = (
         ('Basic Information', {
-            'fields': ('company', 'location','pay_period', 'run_name')
+            'fields': ('company', 'location','pay_period', 'run_name','override_rebate_requirement')
         }),
         ('Summary', {
             'fields': ('total_employees', 'total_gross_pay', 'total_deductions', 'total_net_pay'),
@@ -1689,7 +1689,7 @@ class LoanTypeAdmin(admin.ModelAdmin):
         """Display count of active loans for this loan type"""
         count = obj.employeeloan_set.filter(status__in=['PENDING', 'APPROVED', 'ACTIVE']).count()
         if count > 0:
-            url = reverse('admin:payroll_employeeloan_changelist')
+            url = reverse('admin:service_payroll_employeeloan_changelist')
             return format_html(
                 '<a href="{}?loan_type__id__exact={}">{}</a>',
                 url, obj.id, count
@@ -1771,7 +1771,7 @@ class EmployeeLoanAdmin(admin.ModelAdmin):
         """Display total number of repayments"""
         count = obj.repayments.count()
         if count > 0:
-            url = reverse('admin:payroll_loanrepayment_changelist')
+            url = reverse('admin:service_payroll_loanrepayment_changelist')
             return format_html(
                 '<a href="{}?loan__id__exact={}">{}</a>',
                 url, obj.id, count
@@ -1858,7 +1858,7 @@ class LoanRepaymentAdmin(admin.ModelAdmin):
     fieldsets = (
         ('Repayment Information', {
             'fields': (
-                'loan', 'pay_period', 'repayment_date'
+                'loan', 'pay_period', 'repayment_date','payroll_record',
             )
         }),
         ('Payment Details', {
@@ -1885,7 +1885,8 @@ class LoanRepaymentAdmin(admin.ModelAdmin):
         """Display loan information with link"""
         try:
             if obj.loan and obj.loan.employee and obj.loan.loan_type:
-                url = reverse('admin:payroll_employeeloan_change', args=[obj.loan.id])
+                # Fixed: Changed from 'admin:payroll_employeeloan_change' to 'admin:service_payroll_employeeloan_change'
+                url = reverse('admin:service_payroll_employeeloan_change', args=[obj.loan.id])
                 return format_html(
                     '<a href="{}">{} - {}</a>',
                     url, 
@@ -2058,7 +2059,6 @@ class LoanRepaymentAdmin(admin.ModelAdmin):
         )
 
     recalculate_loan_balances.short_description = "Recalculate loan balances"
-
 
 @admin.register(PayrollSignatoryLayer)
 class PayrollSignatoryLayerAdmin(admin.ModelAdmin):

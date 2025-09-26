@@ -81,6 +81,9 @@ MIDDLEWARE = [
 
 ROOT_URLCONF = 'tcl_hrm_api.urls'
 
+CORS_ALLOW_ALL_ORIGINS = True
+CORS_EXPOSE_HEADERS = ["Content-Disposition", "X-Custom-Header"]
+
 # CORS Configuration
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_METHODS = [

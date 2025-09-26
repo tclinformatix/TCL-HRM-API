@@ -17,6 +17,7 @@ from collections import OrderedDict
 from service_payroll.utils.utils_tax import TaxCalculationService
 from service_payroll.utils.utils_payroll import PayrollUtils
 import copy
+from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
 
 class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -182,34 +183,34 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             except Exception as e:
                 return Response({"error": f"Failed to read Excel file: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
             
-            # Validate required columns exist
-            if 'PayRoll Record ID (!Do Not Delete This Column!)' not in df.columns:
-                return Response({"error": "PayRoll Record ID column is required"}, status=status.HTTP_400_BAD_REQUEST)
+            # Validate required columns exist - FIXED column name to match export
+            if 'Payroll Record ID (!Do Not Delete This Column!)' not in df.columns:
+                return Response({"error": "Payroll Record ID column is required"}, status=status.HTTP_400_BAD_REQUEST)
             
-            # Remove empty rows
-            df = df.dropna(subset=['PayRoll Record ID (!Do Not Delete This Column!)'])
+            # Remove empty rows - FIXED column name to match export
+            df = df.dropna(subset=['Payroll Record ID (!Do Not Delete This Column!)'])
             
-            # Define columns to ignore during update (read-only columns)
+            # Define columns to ignore during update (read-only columns) - UPDATED to match export
             ignored_columns = {
-                'PayRoll Record ID (!Do Not Delete This Column!)',
+                'Payroll Record ID (!Do Not Delete This Column!)',  # Fixed capitalization
+                'S/N',
                 'Employee ID',
-                'Employee Name', 
-                'Company',
-                'Location',
-                'Department',
+                'Name', 
                 'Designation',
-                'Pay Period',
-                'Payroll Run',
-                'Base Salary',
-                'Total Allowances',
+                'Joining Date',
                 'Gross Salary',
-                'Total Deductions',
-                'Net Salary',
-                'Total Working Days',
-                'Attendance Deduction',
+                'Total Days',
+                'Work Days',
+                'Holiday',
+                'Total Benefits',
                 'Overtime Hours',
-                'Weekly Holidays',
-                'Special Holidays',
+                'Gross Pay',
+                'Total Income',
+                'Adjust',
+                'Total Deductions',
+                'Net Wages',
+                'Total Leave',
+                'Total Outstanding',
             }
             
             results = {
@@ -220,95 +221,108 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'updated_records': []
             }
             
-            payroll_runs_to_recalculate = set()
             
             with transaction.atomic():
                 # Pre-fetch column category mapping for efficiency
                 column_category_cache = {}
                 try:
-                    # Get all unique payroll runs from the Excel data
+                    # Get all unique payroll runs from the Excel data - FIXED column name
                     payroll_run_ids = set()
                     for _, row in df.iterrows():
                         try:
-                            record_id = str(row['PayRoll Record ID (!Do Not Delete This Column!)']).strip()
+                            record_id = str(row['Payroll Record ID (!Do Not Delete This Column!)']).strip()
                             temp_record = PayrollRecord.objects.get(id=record_id)
                             payroll_run_ids.add(temp_record.payroll_run.id)
                         except:
                             continue
                     
                     # Fetch sample records from these payroll runs to build category mapping
-                    sample_records = PayrollRecord.objects.filter(
+                    sample_records = PayrollRecord.objects.select_related('payroll_run','employee').filter(
                         payroll_run_id__in=payroll_run_ids
                     )
                     
-                    # Build the category mapping once
-                    for sample_record in sample_records:
-                        # Check allowances
-                        if sample_record.allowances:
-                            for col in sample_record.allowances.keys():
-                                if col not in column_category_cache:
-                                    column_category_cache[col] = 'allowances'
+                    first_record = sample_records.first()
+                    if first_record:
+                        all_leave_categories = CompanyLeavePolicy.objects.filter(company=first_record.employee.employee_company)
+                        for _ in all_leave_categories:
+                            if _.leave_type not in ignored_columns:
+                                ignored_columns.add(_.leave_type)
+                        ignored_columns.add('Total Leave')
                         
-                        # Check regular_deductions  
-                        if sample_record.regular_deductions:
-                            for col in sample_record.regular_deductions.keys():
-                                if col not in column_category_cache:
-                                    column_category_cache[col] = 'regular_deductions'
-                        
-                        # Check bonuses
-                        if sample_record.bonuses:
-                            for col in sample_record.bonuses.keys():
-                                if col not in column_category_cache:
-                                    column_category_cache[col] = 'bonuses'
-                        
-                        # Check overtime
-                        if sample_record.overtime:
-                            for col in sample_record.overtime.keys():
-                                if col not in column_category_cache:
-                                    column_category_cache[col] = 'overtime'
-                        
-                        # Check tax_deductions
-                        if sample_record.tax_deductions:
-                            for col in sample_record.tax_deductions.keys():
-                                if col not in column_category_cache:
-                                    column_category_cache[col] = 'tax_deductions'
-                        
-                        # Check loan_deductions
-                        if sample_record.loan_deductions:
-                            for col in sample_record.loan_deductions.keys():
-                                if col not in column_category_cache:
-                                    column_category_cache[col] = 'loan_deductions'
-                        
-                        # Check advance_deductions
-                        if sample_record.advance_deductions:
-                            for col in sample_record.advance_deductions.keys():
-                                if col not in column_category_cache:
-                                    column_category_cache[col] = 'advance_deductions'
-                        
-                        # Check remaining_amount_after_company_tax_policy
-                        if sample_record.remaining_amount_after_company_tax_policy:
-                            for col in sample_record.remaining_amount_after_company_tax_policy.keys():
-                                if col not in column_category_cache:
-                                    column_category_cache[col] = 'remaining_amount_after_company_tax_policy'
-                        
-                        # Check outstanding_deductions
-                        if sample_record.outstanding_deductions:
-                            for col in sample_record.outstanding_deductions.keys():
-                                if col not in column_category_cache:
-                                    column_category_cache[col] = 'outstanding_deductions'
-                        
-                        # Check attendance_deductions
-                        if sample_record.attendance_deductions:
-                            for col in sample_record.attendance_deductions.keys():
-                                if col not in column_category_cache:
-                                    column_category_cache[col] = 'attendance_deductions'
+                        # Build the category mapping once
+                        for sample_record in sample_records:
+                            # Check allowances
+                            if sample_record.allowances:
+                                for col in sample_record.allowances.keys():
+                                    if col not in column_category_cache:
+                                        column_category_cache[col] = 'allowances'
+                            
+                            # Check regular_deductions  
+                            if sample_record.regular_deductions:
+                                for col in sample_record.regular_deductions.keys():
+                                    if col not in column_category_cache:
+                                        column_category_cache[col] = 'regular_deductions'
+                            
+                            # Check bonuses
+                            if sample_record.bonuses:
+                                for col in sample_record.bonuses.keys():
+                                    if col not in column_category_cache:
+                                        column_category_cache[col] = 'bonuses'
+                            
+                            # Check overtime
+                            if sample_record.overtime:
+                                for col in sample_record.overtime.keys():
+                                    if col not in column_category_cache:
+                                        column_category_cache[col] = 'overtime'
+                            
+                            # Check tax_deductions
+                            if sample_record.tax_deductions:
+                                for col in sample_record.tax_deductions.keys():
+                                    if col not in column_category_cache:
+                                        column_category_cache[col] = 'tax_deductions'
+                            
+                            # Check loan_deductions
+                            if sample_record.loan_deductions:
+                                for col in sample_record.loan_deductions.keys():
+                                    if col not in column_category_cache:
+                                        column_category_cache[col] = 'loan_deductions'
+                            
+                            # Check advance_deductions
+                            if sample_record.advance_deductions:
+                                for col in sample_record.advance_deductions.keys():
+                                    if col not in column_category_cache:
+                                        column_category_cache[col] = 'advance_deductions'
+                            
+                            # Check remaining_amount_after_company_tax_policy
+                            if sample_record.remaining_amount_after_company_tax_policy:
+                                for col in sample_record.remaining_amount_after_company_tax_policy.keys():
+                                    if col not in column_category_cache:
+                                        column_category_cache[col] = 'remaining_amount_after_company_tax_policy'
+                            
+                            # Check outstanding_deductions
+                            if sample_record.outstanding_deductions:
+                                for col in sample_record.outstanding_deductions.keys():
+                                    if col not in column_category_cache:
+                                        column_category_cache[col] = 'outstanding_deductions'
+
+                            if sample_record.outstanding_deductions_for_current_month:
+                                for col in sample_record.outstanding_deductions_for_current_month.keys():
+                                    if col not in column_category_cache:
+                                        column_category_cache[col] = 'outstanding_deductions_for_current_month'
+                            
+                            # Check attendance_deductions
+                            if sample_record.attendance_deductions:
+                                for col in sample_record.attendance_deductions.keys():
+                                    if col not in column_category_cache:
+                                        column_category_cache[col] = 'attendance_deductions'
 
                 except Exception as e:
                     print(f"Error building column category cache: {str(e)}")
                 
                 for index, row in df.iterrows():
                     try:
-                        payroll_record_id = str(row['PayRoll Record ID (!Do Not Delete This Column!)']).strip()
+                        # FIXED column name to match export
+                        payroll_record_id = str(row['Payroll Record ID (!Do Not Delete This Column!)']).strip()
                         
                         # Find payroll record by ID
                         try:
@@ -333,6 +347,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         current_loan_deductions = payroll_record.loan_deductions or {}
                         current_advance_deductions = payroll_record.advance_deductions or {}
                         current_outstanding_deductions = payroll_record.outstanding_deductions or {}
+                        current_outstanding_deductions_for_current_month = payroll_record.outstanding_deductions_for_current_month or {}
                         current_attendance_deductions = payroll_record.attendance_deductions or {}
                         
                         # Prepare record data structure
@@ -347,17 +362,20 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                             'loan_deductions': current_loan_deductions.copy(),
                             'advance_deductions': current_advance_deductions.copy(),
                             'outstanding_deductions': current_outstanding_deductions.copy(),
+                            'outstanding_deductions_for_current_month':current_outstanding_deductions_for_current_month.copy(),
                             'attendance_deductions': current_attendance_deductions.copy(),
                             'total_days_in_the_month': payroll_record.total_days_in_the_month or 0,
                             'total_working_days': payroll_record.total_working_days or 0,
                             'weekly_holidays': payroll_record.weekly_holidays or 0,
                             'special_holidays': payroll_record.special_holidays or 0,
+                            'holidays': (payroll_record.weekly_holidays or 0) + (payroll_record.special_holidays or 0),
                             'days_worked': payroll_record.days_worked or 0,
                             'days_absent': payroll_record.days_absent or 0,
                             'days_on_leave': payroll_record.days_on_leave or 0,
                             'days_present': payroll_record.days_present or 0,
                             'days_late': payroll_record.days_late or 0,
                             'days_half_day': payroll_record.days_half_day or 0,
+                            'remarks': payroll_record.remarks or '',
                         }
                         
                         updated_fields = []
@@ -372,18 +390,14 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                 new_value = row[column]
                                 old_value = None
                                 
-                                # Handle working days fields
-                                if column in ['Days Worked', 'Days Absent','Days Present','Days Late','Days Half Day', 'Days on Leave','Weekly Holidays','Special Holidays','Total Days in Month']:
+                                # FIXED: Handle working days fields with correct column names from export
+                                if column in ['Work Days', 'Late', 'Absent', 'Present', 'Half Day']:  # Updated to match export column names
                                     field_map = {
-                                        'Days Worked': 'days_worked',
-                                        'Days Present': 'days_present',
-                                        'Days Late': 'days_late',
-                                        'Days Half Day': 'days_half_day',
-                                        'Days Absent': 'days_absent', 
-                                        'Days on Leave': 'days_on_leave',
-                                        'Weekly Holidays': 'weekly_holidays',
-                                        'Special Holidays': 'special_holidays',
-                                        'Total Days in Month': 'total_days_in_the_month'
+                                        'Work Days': 'days_worked',
+                                        'Late': 'days_late',      # Fixed to match export
+                                        'Absent': 'days_absent',  # Fixed to match export
+                                        'Present': 'days_present',  # Add mapping for Present
+                                        'Half Day': 'days_half_day',  # Add mapping for Half Day
                                     }
                                     field_name = field_map[column]
                                     old_value = record_data[field_name]
@@ -395,6 +409,14 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                     
                                     if old_value != new_value:
                                         record_data[field_name] = new_value
+                                        updated_fields.append({'field': column, 'old_value': old_value, 'new_value': new_value})
+                                
+                                # Handle Remarks field specifically
+                                elif column == 'Remarks':
+                                    old_value = record_data['remarks']
+                                    new_value = str(new_value) if pd.notna(new_value) else ''
+                                    if old_value != new_value:
+                                        record_data['remarks'] = new_value
                                         updated_fields.append({'field': column, 'old_value': old_value, 'new_value': new_value})
                                 
                                 # Map to appropriate dictionary based on existing structure
@@ -425,6 +447,19 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                             continue
                                         if old_value != new_value:
                                             record_data['overtime'][column] = new_value
+                                            updated_fields.append({'field': column, 'old_value': old_value, 'new_value': new_value})
+                                        dict_found = True
+
+                                    # Check outstanding deductions for current month
+                                    elif column in current_outstanding_deductions_for_current_month:
+                                        old_value = current_outstanding_deductions_for_current_month[column]
+                                        try:
+                                            new_value = float(new_value) if pd.notna(new_value) else 0.0
+                                        except (ValueError, TypeError):
+                                            results['errors'].append(f"Row {index + 2}: Invalid decimal value for {column}")
+                                            continue
+                                        if old_value != new_value:
+                                            record_data['outstanding_deductions_for_current_month'][column] = new_value
                                             updated_fields.append({'field': column, 'old_value': old_value, 'new_value': new_value})
                                         dict_found = True
                                     
@@ -506,6 +541,19 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                             updated_fields.append({'field': column, 'old_value': old_value, 'new_value': new_value})
                                         dict_found = True
                                     
+                                    # Check attendance deductions
+                                    elif column in current_attendance_deductions:
+                                        old_value = current_attendance_deductions[column]
+                                        try:
+                                            new_value = float(new_value) if pd.notna(new_value) else 0.0
+                                        except (ValueError, TypeError):
+                                            results['errors'].append(f"Row {index + 2}: Invalid decimal value for {column}")
+                                            continue
+                                        if old_value != new_value:
+                                            record_data['attendance_deductions'][column] = new_value
+                                            updated_fields.append({'field': column, 'old_value': old_value, 'new_value': new_value})
+                                        dict_found = True
+                                    
                                     # Handle new columns using cached category discovery
                                     else:
                                         # Use cached category or default to allowances
@@ -538,16 +586,14 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         if updated_fields:
                             try:
                                 # Validate attendance days sum
-                                if ((record_data.get('days_present', 0) + record_data.get('days_late', 0) + record_data.get('days_half_day', 0) + record_data.get('days_absent', 0) + 
-                                    record_data.get('days_on_leave', 0)) + (record_data.get('weekly_holidays', 0) + record_data.get('special_holidays', 0)) > record_data.get('total_working_days', 0)):
+                                attendance_sum = record_data.get('days_present', 0) + record_data.get('days_late', 0) + record_data.get('days_half_day', 0)
+                                total_working_days = record_data.get('total_working_days', 0)
+                                if attendance_sum != total_working_days:
                                     results['errors'].append(
-                                        f"Row {index + 2}: Attendance mismatch - sum of days exceeds total working days"
+                                        f"Row {index + 2}: Attendance mismatch - sum of Present ({record_data.get('days_present', 0)}), Late ({record_data.get('days_late', 0)}) and Half-day ({record_data.get('days_half_day', 0)}) = {attendance_sum} does not match total working days ({total_working_days})"
                                     )
                                     results['failed'] += 1
                                     continue
-                                
-                                # Use the helper function to update the record
-                                #updated_record = PayrollRecordViewSet.update_payroll_record_calculation(record_data)
                                 
                                 results['updated_records'].append({
                                     'payroll_record_id': payroll_record_id,
@@ -556,7 +602,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                     'updated_fields': updated_fields
                                 })
                                 
-                                #payroll_runs_to_recalculate.add(updated_record.payroll_run.id)
                                 results['successful'] += 1
                                 
                                 # Log the update action
@@ -579,14 +624,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     except Exception as e:
                         results['errors'].append(f"Row {index + 2}: Unexpected error: {str(e)}")
                         results['failed'] += 1
-                
-                # Recalculate payroll run totals for affected runs
-                # for payroll_run_id in payroll_runs_to_recalculate:
-                #     try:
-                #         payroll_run = PayrollRun.objects.get(id=payroll_run_id)
-                #         self._recalculate_payroll_run_totals(payroll_run)
-                #     except Exception as e:
-                #         results['errors'].append(f"Error recalculating totals for payroll run {payroll_run_id}: {str(e)}")
             
             # Log the bulk update action
             self.log_action(
@@ -648,10 +685,10 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             f"Gross: {payroll_run.total_gross_pay}, Net: {payroll_run.total_net_pay}")
 
 
-    @action(detail=False,methods=['get'])
+    @action(detail=False, methods=['get'])
     def export_template(self, request):
         """
-        Export payroll data in CSV, Excel, or PDF format
+        Export payroll data in CSV, Excel, or PDF format with hierarchical structure
         
         Query Parameters:
         - type: csv, excel, or pdf (default: excel)
@@ -699,13 +736,10 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             # Get user's accessible companies and locations
             companies, user_locations = PrivateUserData._get_user_company_and_location(request)
             
-            # Build query
+            # Build query (same as before)
             query = Q()
-            
-            # Filter by user's accessible companies
             query &= Q(employee__employee_company__in=companies)
             
-            # Filter by specific company if provided
             if company_id:
                 try:
                     company = Company.objects.get(id=company_id)
@@ -721,14 +755,10 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         status=status.HTTP_404_NOT_FOUND
                     )
             
-            # Filter by specific locations if provided
-            if location_ids and location_ids[0]:  # Check if not empty
+            if location_ids and location_ids[0]:
                 try:
-                    # Convert to integers and filter
                     location_ids = [int(lid) for lid in location_ids if lid.strip()]
                     locations = CompanyLocation.objects.filter(id__in=location_ids)
-                    
-                    # Check if user has access to these locations
                     accessible_location_ids = [loc.id for loc in user_locations]
                     for location in locations:
                         if location.id not in accessible_location_ids:
@@ -736,7 +766,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                 {"error": f"You don't have access to location: {location.name}"},
                                 status=status.HTTP_403_FORBIDDEN
                             )
-                    
                     query &= Q(employee__employee_working_location__in=locations)
                 except (ValueError, CompanyLocation.DoesNotExist):
                     return Response(
@@ -744,7 +773,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         status=status.HTTP_400_BAD_REQUEST
                     )
             
-            # Filter by specific payroll run if provided
             if payroll_run_id:
                 try:
                     payroll_run = PayrollRun.objects.get(id=payroll_run_id)
@@ -755,7 +783,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         status=status.HTTP_404_NOT_FOUND
                     )
 
-            # Filter by employee ID if provided
             if employee_id:
                 try:
                     employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
@@ -766,7 +793,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         status=status.HTTP_404_NOT_FOUND
                     )
 
-            # Filter by date range if provided
             if start_date:
                 try:
                     start_date = datetime.strptime(start_date, '%Y-%m-%d').date()
@@ -807,60 +833,205 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Prepare data for export
-            export_data = []
+            # Get company and payroll settings
+            first_record = payroll_records.first()
+            company = first_record.employee.employee_company
+            payroll_settings = PayrollSettings.objects.filter(company=company).first()
+            
+            export_settings = {
+                'include_overtime': payroll_run.include_overtime,
+                'include_bonuses': payroll_run.include_bonuses,
+                'include_loans': payroll_run.include_loans,
+                'include_advances': payroll_run.include_advances,
+                'tax_calculation_enabled': payroll_settings.tax_calculation_enabled if payroll_settings else False
+            }
+            
+            # Collect all dynamic column names
+            all_leave_types = set()
+            all_allowances = set()
+            all_deductions = set()
+            all_outstanding = set()
+            all_attendance_deductions = set()
+            
             for record in payroll_records:
-                # Calculate additional fields
-                total_working_days = record.total_working_days or 0
-                days_absent = record.days_absent or 0
-                days_on_leave = record.days_on_leave or 0
-                days_present = record.days_present
-                days_late = record.days_late
-                days_half_day = record.days_half_day
+                # Collect leave types
+                all_leave_categories = CompanyLeavePolicy.objects.filter(company=company)
+                for leave_policy in all_leave_categories:
+                    all_leave_types.add(leave_policy.leave_type)
                 
+                # Collect allowances
+                if record.allowances:
+                    all_allowances.update(record.allowances.keys())
+                if record.bonuses and export_settings['include_bonuses']:
+                    all_allowances.update(record.bonuses.keys())
+                if record.overtime and export_settings['include_overtime']:
+                    all_allowances.update(record.overtime.keys())
+                
+                # Collect deductions
+                if record.regular_deductions:
+                    all_deductions.update(record.regular_deductions.keys())
+                if record.tax_deductions and export_settings['tax_calculation_enabled']:
+                    all_deductions.update(record.tax_deductions.keys())
+                if record.loan_deductions and export_settings['include_loans']:
+                    all_deductions.update(record.loan_deductions.keys())
+                if record.advance_deductions and export_settings['include_advances']:
+                    all_deductions.update(record.advance_deductions.keys())
+                
+                # Collect outstanding deductions
+                if record.outstanding_deductions_for_current_month:
+                    for key in record.outstanding_deductions_for_current_month.keys():
+                        all_outstanding.add(f"Outstanding {key.replace('Outstanding ', '')}")
+                
+                # Collect attendance deductions
+                if record.attendance_deductions:
+                    all_attendance_deductions.update(record.attendance_deductions.keys())
+            
+            # Build hierarchical export data
+            hierarchical_export_data = []
+            s_n = 1
+            
+            for record in payroll_records:
+                employee_obj = record.employee
+                payment_method = PaymentMethod.objects.filter(employee=employee_obj).first()
+                
+                # Get leave data
+                leave_data = {}
+                for leave_type in all_leave_types:
+                    leave_data[leave_type] = 0
+                
+                employee_leaves = LeaveRequest.objects.select_related('leave_policy').filter(
+                    employee=employee_obj,
+                    leave_start_date__gte=record.payroll_run.pay_period.start_date,
+                    leave_end_date__lte=record.payroll_run.pay_period.end_date,
+                    status='Approved'
+                )
+                
+                total_leave = 0
+                for leave_req in employee_leaves:
+                    leave_data[leave_req.leave_policy.leave_type] += leave_req.leave_days
+                    total_leave += leave_req.leave_days
+                
+                # Calculate paid outstanding totals for Adjust column
+                paid_outstanding_total = 0
+                if record.outstanding_deductions:
+                    for key, value in record.outstanding_deductions.items():
+                        if key.startswith('Paid Outstanding'):
+                            paid_outstanding_total += float(value)
+                
+                # Calculate total outstanding for current month
+                total_outstanding_current = 0
+                if record.outstanding_deductions_for_current_month:
+                    for value in record.outstanding_deductions_for_current_month.values():
+                        total_outstanding_current += float(value)
+                
+                # Build row data with hierarchical structure
                 row_data = OrderedDict()
-                row_data.update({
-                    'Employee ID': record.employee.employee_id,
-                    'Employee Name': record.employee.employee_full_name(),
-                    'Company': record.employee.employee_company.name if record.employee.employee_company else '',
-                    'Location': record.employee.employee_working_location.name if record.employee.employee_working_location else '',
-                    'Department': record.employee.employee_department.name if record.employee.employee_department else '',
-                    'Designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
-                    'Pay Period': record.payroll_run.pay_period.period_name if record.payroll_run.pay_period else '',
-                    'Payroll Run': record.payroll_run.run_name,
-                    'Base Salary': float(record.base_salary or 0)
-                })
-                row_data.update(record.allowances)
-                row_data.update(record.overtime)
-                row_data.update(record.bonuses)
-                row_data.update(record.remaining_amount_after_company_tax_policy)
-                row_data.update({'Total Allowances': float(record.total_allowances or 0)})
-                row_data.update({'Gross Salary': float(record.gross_salary or 0)})
-                row_data.update(record.regular_deductions)
-                row_data.update(record.tax_deductions)
-                row_data.update(record.loan_deductions)
-                row_data.update(record.advance_deductions)
-                row_data.update(record.outstanding_deductions)
-                row_data.update(record.attendance_deductions)
-                row_data.update({'Total Deductions': float(record.total_deductions or 0) })
-                row_data.update({
-                    'Net Salary': max(0,float(record.net_salary or 0)),
-                    'Total Working Days': total_working_days,
-                    'Weekly Holidays': record.weekly_holidays,
-                    'Special Holidays': record.special_holidays,
-                    'Days Present':days_present,
-                    'Days Half Day':days_half_day,
-                    'Days Late':days_late,
-                    'Days Absent': days_absent,
-                    'Days on Leave': days_on_leave,
-                    'Overtime Hours': float(record.overtime_hours or 0)
-                })
-                row_data.update({'PayRoll Record ID (!Do Not Delete This Column!)':record.pk})
-                export_data.append(row_data)
+                
+                # General Information
+                row_data['S/N'] = s_n
+                row_data['Employee ID'] = record.employee.employee_id
+                row_data['Name'] = record.employee.employee_full_name()
+                row_data['Designation'] = record.employee.employee_designation.title if record.employee.employee_designation else ''
+                row_data['Joining Date'] = employee_obj.employee_joining_date
+                
+                # Gross Salary
+                row_data['Gross Salary'] = float(record.base_salary or 0)
+                
+                # Attendance
+                row_data['Total Days'] = record.total_days_in_the_month or 0
+                row_data['Work Days'] = record.total_working_days or 0
+                row_data['Present'] = record.days_present or 0
+                row_data['Half Day'] = record.days_half_day or 0
+                row_data['Late'] = record.days_late or 0
+                row_data['Absent'] = record.days_absent or 0
+                row_data['Holiday'] = (record.weekly_holidays or 0) + (record.special_holidays or 0)
+                if export_settings['include_overtime']:
+                    row_data['Overtime Hours'] = float(record.overtime_hours or 0)
+                
+                # Leave (dynamic columns)
+                for leave_type in sorted(all_leave_types):
+                    row_data[leave_type] = leave_data.get(leave_type, 0)
+                row_data['Total Leave'] = total_leave
+                
+                # Allowances and Benefits (dynamic columns)
+                for allowance_name in sorted(all_allowances):
+                    value = 0
+                    if record.allowances and allowance_name in record.allowances:
+                        value += float(record.allowances[allowance_name])
+                    if record.bonuses and allowance_name in record.bonuses:
+                        value += float(record.bonuses[allowance_name])
+                    if record.overtime and allowance_name in record.overtime:
+                        value += float(record.overtime[allowance_name])
+                    row_data[allowance_name] = value
+                
+                row_data['Total Benefits'] = float(record.total_allowances or 0)
+                
+                # Gross Pay
+                row_data['Gross Pay'] = float(record.gross_salary or 0)
+                
+                # Attendance Deductions
+                for att_ded_name in sorted(all_attendance_deductions):
+                    value = 0
+                    if record.attendance_deductions and att_ded_name in record.attendance_deductions:
+                        value = float(record.attendance_deductions[att_ded_name])
+                    row_data[att_ded_name] = value
+                
+                # Total Income
+                attendance_deduction_total = sum(float(v) for v in (record.attendance_deductions or {}).values())
+                row_data['Total Income'] = max(0, float(record.gross_salary or 0) - attendance_deduction_total)
+                
+                # Other Deductions (dynamic columns)
+                for deduction_name in sorted(all_deductions):
+                    value = 0
+                    if record.regular_deductions and deduction_name in record.regular_deductions:
+                        value += float(record.regular_deductions[deduction_name])
+                    if record.tax_deductions and deduction_name in record.tax_deductions:
+                        value += float(record.tax_deductions[deduction_name])
+                    if record.loan_deductions and deduction_name in record.loan_deductions:
+                        value += float(record.loan_deductions[deduction_name])
+                    if record.advance_deductions and deduction_name in record.advance_deductions:
+                        value += float(record.advance_deductions[deduction_name])
+                    row_data[deduction_name] = value
+                
+                # Add Paid Outstanding columns
+                if record.outstanding_deductions:
+                    for key, value in record.outstanding_deductions.items():
+                        row_data[key] = float(value)
+                
+                # Adjust (sum of all Paid Outstanding)
+                row_data['Adjust'] = paid_outstanding_total
+                
+                # Total Deductions
+                row_data['Total Deductions'] = float(record.total_deductions or 0)
+                
+                # Net Wages
+                row_data['Net Wages'] = max(0, float(record.net_salary or 0))
+                
+                # Outstanding This Month (dynamic columns)
+                for outstanding_name in sorted(all_outstanding):
+                    value = 0
+                    if record.outstanding_deductions_for_current_month:
+                        # Map the outstanding name to the actual key in the dictionary
+                        for key, val in record.outstanding_deductions_for_current_month.items():
+                            if outstanding_name in key or key in outstanding_name:
+                                value = float(val)
+                                break
+                    row_data[outstanding_name] = value
+                
+                row_data['Total Outstanding'] = total_outstanding_current
+                
+                # Remarks
+                row_data['Remarks'] = record.remarks if record.remarks else ''
+                
+                # Payroll Record ID
+                row_data['Payroll Record ID (!Do Not Delete This Column!)'] = record.pk
+                
+                hierarchical_export_data.append(row_data)
+                s_n += 1
             
             # Generate filename
             timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
-            filename_base = f"Payroll_{payroll_run.run_name.replace(' ', '_')}_export_{timestamp}"
+            filename_base = f"Payroll_{payroll_run.run_name.replace(' ', '_')}_hierarchical_export_{timestamp}"
             
             # Log successful export
             self.log_action(
@@ -870,7 +1041,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 record_id='bulk_export_success',
                 changes={
                     'export_format': export_format,
-                    'records_exported': len(export_data),
+                    'records_exported': len(hierarchical_export_data),
                     'filename': filename_base,
                     'filters_applied': {
                         'company_id': company_id,
@@ -882,13 +1053,11 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 }
             )
             
-            # Export based on format
-            if export_format == 'csv':
-                return PayrollRunViewSet._export_csv(export_data, filename_base)
-            elif export_format == 'excel':
-                return PayrollRunViewSet._export_excel(export_data, filename_base)
-            elif export_format == 'pdf':
-                return PayrollRunViewSet._export_pdf(export_data, filename_base)
+            if export_format == 'excel':
+                return self._export_hierarchical_excel(hierarchical_export_data, filename_base)
+            
+            # For other formats, you can adapt the data as needed
+            return Response({"message": "Export format not yet implemented for hierarchical structure"})
 
         except Exception as e:
             # Log export failure
@@ -914,6 +1083,216 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Export failed: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+
+    def _export_hierarchical_excel(self, hierarchical_data, filename_base):
+        """
+        Export payroll data to Excel with single header row for bulk update compatibility
+        """
+        from django.http import HttpResponse
+        import pandas as pd
+        from io import BytesIO
+        from openpyxl.styles import Font, PatternFill, Border, Side, Alignment
+        from openpyxl.utils import get_column_letter
+        
+        # Define non-editable columns for bulk update
+        non_editable_columns = {
+            'S/N', 'Employee ID', 'Name', 'Designation', 'Joining Date',
+            'Gross Salary', 'Total Days', 'Work Days', 'Holiday', 'Overtime Hours',
+            'Total Benefits', 'Gross Pay', 'Total Income', 'Adjust',
+            'Total Deductions', 'Net Wages', 'Total Leave', 'Total Outstanding'
+        }
+        
+        # Add non-editable patterns
+        non_editable_patterns = ['Paid Outstanding','Leave']
+        
+        if not hierarchical_data:
+            return Response({"error": "No data to export"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        sample_row = hierarchical_data[0]
+        all_columns = list(sample_row.keys())
+        
+        # Build ordered column list based on logical grouping (same order as hierarchical but flat)
+        ordered_columns = []
+        
+        # 1. General Information
+        general_info_cols = ['S/N', 'Employee ID', 'Name', 'Designation', 'Joining Date']
+        for col in general_info_cols:
+            if col in all_columns:
+                ordered_columns.append(col)
+        
+        # 2. Base Salary
+        if 'Gross Salary' in all_columns:
+            ordered_columns.append('Gross Salary')
+        
+        # 3. Attendance
+        attendance_cols = ['Total Days', 'Work Days', 'Present', 'Half Day', 'Late', 'Absent', 'Holiday']
+        if 'Overtime Hours' in all_columns:
+            attendance_cols.append('Overtime Hours')
+        for col in attendance_cols:
+            if col in all_columns:
+                ordered_columns.append(col)
+        
+        # 4. Leave (dynamic)
+        leave_cols = []
+        for col in all_columns:
+            if (col.endswith('Leave') and col != 'Total Leave') or col in ['Annual Leave', 'Casual Leave', 'Sick Leave']:
+                leave_cols.append(col)
+        leave_cols = sorted(leave_cols)
+        if 'Total Leave' in all_columns:
+            leave_cols.append('Total Leave')
+        ordered_columns.extend(leave_cols)
+        
+        # 5. Allowances and Benefits (dynamic)
+        allowance_cols = []
+        for col in all_columns:
+            if col in ['Mobile Allowance', 'Non-Paid Overtime', 'Happy Bonus']:
+                allowance_cols.append(col)
+            elif any(keyword in col.lower() for keyword in ['allowance', 'bonus']) and \
+                col not in ['Total Benefits', 'Overtime Hours'] and \
+                col not in ordered_columns:
+                allowance_cols.append(col)
+            elif 'Overtime' in col and col not in ['Overtime Hours'] and col != 'Non-Paid Overtime' and col not in ordered_columns:
+                allowance_cols.append(col)
+        
+        allowance_cols = sorted(allowance_cols)
+        if 'Total Benefits' in all_columns:
+            allowance_cols.append('Total Benefits')
+        ordered_columns.extend(allowance_cols)
+        
+        # 6. Gross Pay
+        if 'Gross Pay' in all_columns:
+            ordered_columns.append('Gross Pay')
+        
+        # 7. Attendance Deductions
+        attendance_ded_cols = []
+        for col in all_columns:
+            if col in ['Absent Deduction', 'Late Deduction']:
+                attendance_ded_cols.append(col)
+        ordered_columns.extend(sorted(attendance_ded_cols))
+        
+        # 8. Total Income
+        if 'Total Income' in all_columns:
+            ordered_columns.append('Total Income')
+        
+        # 9. Other Deductions (dynamic)
+        other_deductions_cols = []
+        for col in all_columns:
+            if col in ['Monthly Tax', 'Personal Loan', 'Mess Fooding']:
+                other_deductions_cols.append(col)
+            elif col.startswith('Paid Outstanding'):
+                other_deductions_cols.append(col)
+            elif any(keyword in col.lower() for keyword in ['tax', 'loan', 'mess', 'deduction']) and \
+                col not in attendance_ded_cols and col not in ['Total Deductions'] and col not in ordered_columns:
+                other_deductions_cols.append(col)
+        
+        other_deductions_cols = sorted(other_deductions_cols)
+        if 'Adjust' in all_columns:
+            other_deductions_cols.append('Adjust')
+        ordered_columns.extend(other_deductions_cols)
+        
+        # 10. Total Deductions
+        if 'Total Deductions' in all_columns:
+            ordered_columns.append('Total Deductions')
+        
+        # 11. Net Wages
+        if 'Net Wages' in all_columns:
+            ordered_columns.append('Net Wages')
+        
+        # 12. Outstanding This Month (dynamic)
+        outstanding_cols = []
+        for col in all_columns:
+            if col.startswith('Outstanding') and col != 'Total Outstanding':
+                outstanding_cols.append(col)
+        outstanding_cols = sorted(outstanding_cols)
+        if 'Total Outstanding' in all_columns:
+            outstanding_cols.append('Total Outstanding')
+        ordered_columns.extend(outstanding_cols)
+        
+        # 13. Additional Info
+        if 'Remarks' in all_columns:
+            ordered_columns.append('Remarks')
+        if 'Payroll Record ID (!Do Not Delete This Column!)' in all_columns:
+            ordered_columns.append('Payroll Record ID (!Do Not Delete This Column!)')
+        
+        # Reorder DataFrame columns
+        df = pd.DataFrame(hierarchical_data)
+        df = df.reindex(columns=ordered_columns)
+        
+        # Create Excel file with simple single header
+        output = BytesIO()
+        with pd.ExcelWriter(output, engine='openpyxl') as writer:
+            # Write to worksheet with single header row
+            worksheet_name = 'Payroll Data'
+            df.to_excel(writer, sheet_name=worksheet_name, index=False)
+            
+            workbook = writer.book
+            worksheet = writer.sheets[worksheet_name]
+            
+            # Create styles
+            header_font = Font(bold=True, color='FFFFFF')
+            header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
+            non_editable_fill = PatternFill(start_color='F2F2F2', end_color='F2F2F2', fill_type='solid')
+            editable_fill = PatternFill(start_color='FFFFFF', end_color='FFFFFF', fill_type='solid')
+            border = Border(left=Side(style='thin'), right=Side(style='thin'), 
+                        top=Side(style='thin'), bottom=Side(style='thin'))
+            center_align = Alignment(horizontal='center', vertical='center')
+            
+            # Style header row
+            for col_num in range(1, len(ordered_columns) + 1):
+                cell = worksheet.cell(row=1, column=col_num)
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.border = border
+                cell.alignment = center_align
+            
+            # Style data cells and mark non-editable ones
+            for row_num in range(2, len(hierarchical_data) + 2):
+                for col_num in range(1, len(ordered_columns) + 1):
+                    cell = worksheet.cell(row=row_num, column=col_num)
+                    col_name = ordered_columns[col_num - 1]
+                    
+                    # Check if column is non-editable
+                    is_non_editable = (col_name in non_editable_columns or 
+                                    any(pattern in col_name for pattern in non_editable_patterns))
+                    
+                    if is_non_editable:
+                        cell.fill = non_editable_fill
+                    else:
+                        cell.fill = editable_fill
+                    
+                    cell.border = border
+            
+            # Auto-adjust column widths
+            for col_num in range(1, worksheet.max_column + 1):
+                max_length = 0
+                column_letter = get_column_letter(col_num)
+                
+                for row_num in range(1, worksheet.max_row + 1):
+                    cell = worksheet.cell(row=row_num, column=col_num)
+                    try:
+                        if hasattr(cell, 'value') and cell.value is not None:
+                            if len(str(cell.value)) > max_length:
+                                max_length = len(str(cell.value))
+                    except:
+                        pass
+                
+                adjusted_width = min(max(max_length + 2, 10), 50)
+                worksheet.column_dimensions[column_letter].width = adjusted_width
+            
+            # Freeze first row and first 5 columns for easier navigation
+            worksheet.freeze_panes = 'F2'
+        
+        output.seek(0)
+        
+        # Create HTTP response
+        response = HttpResponse(
+            output.read(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        response['Content-Disposition'] = f'attachment; filename="{filename_base}.xlsx"'
+        
+        return response
+
     @staticmethod 
     def update_payroll_record_calculation(record_data):
         from service_payroll.utils.utils_workhours import get_employee_salary_for_the_month
@@ -1053,16 +1432,10 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 original_attendance_dict = {}
                 for item in monthly_salary_line_items:
-                    if item['description'] == 'Attendance Deduction':
-                        if 'Attendance Deduction' not in original_attendance_dict:
-                            original_attendance_dict['Attendance Deduction'] = float(0)
-                        original_attendance_dict['Attendance Deduction'] += float(item['amount'])
+                    if item['description'] not in original_attendance_dict:
+                        original_attendance_dict[item['description']] = float(0)
+                    original_attendance_dict[item['description']] += float(item['amount'])
 
-                print("ORIGINAL DEDUCTION AMOUNTS:")
-                print(f"Regular: {original_regular_deduction_dict}")
-                print(f"Loans: {original_loan_dict}")
-                print(f"Advances: {original_advance_dict}")
-                print(f"Attendance: {original_attendance_dict}")
 
                 # ============================================================================
                 # STEP 2: GET USER-MODIFIED AMOUNTS FROM REQUEST DATA
@@ -1078,36 +1451,16 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 user_loan_deductions = record_data.get('loan_deductions', {}) if payroll_run.include_loans else {}
                 user_advance_deductions = record_data.get('advance_deductions', {}) if payroll_run.include_advances else {}
                 user_outstanding_deduction_for_current_month = record_data.get('outstanding_deductions_for_current_month',{})
+                user_absent_late_deductions = record_data.get('attendance_deductions',{})
                 
                 tax_deductions_dict = record_data.get('tax_deductions', {}) if payroll_settings.tax_calculation_enabled else {}
                 remaining_tax_dict = record_data.get('remaining_amount_after_company_tax_policy', {}) if payroll_settings.tax_calculation_enabled else {}
                 overtime_hours = Decimal(str(record_data.get('overtime_hours', '0.00')))
 
-                leave = record_data.get('leave', {})
+                remarks = record_data.get('remarks','')
 
                 # ============================================================================
-                # STEP 3: CALCULATE LEAVE CHANGES MADE. ONLY UPDATING LEAVE BALANCE
-                # ============================================================================
-
-                employee_leave_balance = EmployeeLeaveBalance.objects.filter(employee=employee,year=timezone.now().year).select_related('leave_policy')
-                for _ in employee_leave_balance:
-                    leave_policy = _.leave_policy
-                    leave_policy_wise_days = leave_policy.leave_days_per_year #14
-                    current_leave_days_used = _.total_used_days #5
-                    remaining_leave_days = _.leave_balance #9
-
-                    modified_leave = int(leave.get(f'{leave_policy.leave_type}'))
-                    if modified_leave != current_leave_days_used:
-                        current_leave_days_used = modified_leave
-                        remaining_leave_days = leave_policy_wise_days - current_leave_days_used
-                        _.total_used_days = current_leave_days_used
-                        _.leave_balance = remaining_leave_days
-                        _.save()
-
-
-
-                # ============================================================================
-                # STEP 4: CALCULATE ALLOWANCES AND GROSS SALARY
+                # STEP 3: CALCULATE ALLOWANCES AND GROSS SALARY
                 # ============================================================================
 
                 monthly_salary = Decimal(base_salary)
@@ -1133,7 +1486,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 print(f"Monthly Gross Salary: {monthly_gross_salary}")
 
                 # ============================================================================
-                # STEP 5: APPLY DEDUCTION LOGIC WITH NET SALARY LIMITATIONS
+                # STEP 4: APPLY DEDUCTION LOGIC WITH NET SALARY LIMITATIONS
                 # ============================================================================
 
                 # Start with gross minus tax
@@ -1240,36 +1593,76 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 advance_line_items = [i for i in advance_line_items if i not in items_to_remove]
 
                 # Process attendance deductions
-                attendance_line_items = monthly_salary_line_items
+                attendance_line_items = monthly_salary_line_items.copy()
+                if user_absent_late_deductions:
+                    user_to_system_mapping = {
+                        'Absent Deduction': 'Absent Deduction',
+                        'Late Deduction': 'Late Deduction'
+                    }
+                    for i, item in enumerate(attendance_line_items):
+                        description = item['description']
+                        
+                        # Check if this item has a user override
+                        user_override_amount = None
+                        for user_key, system_desc in user_to_system_mapping.items():
+                            if description == system_desc and user_key in user_absent_late_deductions:
+                                user_override_amount = Decimal(str(user_absent_late_deductions[user_key]))
+                                break
+                        
+                        if user_override_amount is not None:
+                            # Update the line item with user-provided amount
+                            original_amount = item['amount']
+                            attendance_line_items[i] = {
+                                **item,  # Keep all existing properties
+                                'amount': user_override_amount,
+                                'explanation': f'Manually updated by user. Original system calculated amount: {original_amount}',
+                                'formula': f'User specified amount: {user_override_amount}'
+                            }
+                    existing_descriptions = [item['description'] for item in attendance_line_items]
+                    for user_key, amount in user_absent_late_deductions.items():
+                        if amount > 0:  # Only process positive amounts
+                            system_desc = user_to_system_mapping.get(user_key)
+                            if system_desc and system_desc not in existing_descriptions:
+                                # Add new line item for user-provided deduction that wasn't system-calculated
+                                new_line_item = {
+                                    'line_item_type': f'MONTHLY-ATTENDANCE-USER-OVERRIDE-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                                    'description': system_desc,
+                                    'amount': Decimal(str(amount)),
+                                    'calculation_type': 'USER_OVERRIDE',
+                                    'explanation': 'Manually specified by user (no system calculation applied)',
+                                    'formula': f'User specified amount: {amount}',
+                                    'created_at': timezone.now()
+                                }
+                                attendance_line_items.append(new_line_item)
+
                 items_to_remove = []
                 for item in attendance_line_items:
                     if not carry_forward and net_salary > Decimal('0.00'):
-                        if item['description'] == 'Attendance Deduction':
-                            if net_salary - item['amount'] < Decimal('0.00'):
-                                actual_amount = item['amount']
-                                amount_paid = net_salary
-                                item['amount'] = amount_paid
-                                item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
-                                item['formula'] = None
-                                carry_forward = True
-                                total_deductions += amount_paid
-                                net_salary -= amount_paid
-                                
-                                outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
-                                total_outstanding += Decimal(actual_amount - amount_paid)
-                            else:
-                                net_salary -= item['amount']
-                                total_deductions += item['amount']
+                        if net_salary - item['amount'] < Decimal('0.00'):
+                            actual_amount = item['amount']
+                            amount_paid = net_salary
+                            item['amount'] = amount_paid
+                            item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
+                            item['formula'] = None
+                            carry_forward = True
+                            total_deductions += amount_paid
+                            net_salary -= amount_paid
+                            
+                            outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
+                            total_outstanding += Decimal(actual_amount - amount_paid)
+                        else:
+                            net_salary -= item['amount']
+                            total_deductions += item['amount']
                     else:
-                        if item['description'] == 'Attendance Deduction':
-                            outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
-                            total_outstanding += item['amount']
-                            items_to_remove.append(item)
+                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
+                        total_outstanding += item['amount']
+                        items_to_remove.append(item)
 
                 attendance_line_items = [i for i in attendance_line_items if i not in items_to_remove]
 
+
                 # ============================================================================
-                # STEP 6: BUILD PAID DEDUCTION DICTIONARIES
+                # STEP 5: BUILD PAID DEDUCTION DICTIONARIES
                 # ============================================================================
 
                 # Build actually paid deduction dictionaries
@@ -1293,13 +1686,12 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 paid_attendance_dict = {}
                 for item in attendance_line_items:
-                    if item['description'] == 'Attendance Deduction':
-                        if 'Attendance Deduction' not in paid_attendance_dict:
-                            paid_attendance_dict['Attendance Deduction'] = float(0)
-                        paid_attendance_dict['Attendance Deduction'] += float(item['amount'])
+                    if item['description'] not in paid_attendance_dict:
+                        paid_attendance_dict[item['description']] = float(0)
+                    paid_attendance_dict[item['description']] += float(item['amount'])
 
                 # ============================================================================
-                # STEP 7: HANDLE PREVIOUSLY OUTSTANDING DEDUCTIONS
+                # STEP 6: HANDLE PREVIOUSLY OUTSTANDING DEDUCTIONS
                 # ============================================================================
 
                 line_items = []
@@ -1359,14 +1751,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     outstanding_deduction_dict[f"Paid {item['description']}"] += float(item['amount'])
 
                 # ============================================================================
-                # STEP 8: VALIDATE CALCULATION AND UPDATE RECORD
+                # STEP 7: VALIDATE CALCULATION AND UPDATE RECORD
                 # ============================================================================
-
-                print(f"Final calculation check:")
-                print(f"Monthly Gross Salary: {monthly_gross_salary}")
-                print(f"Total Deductions: {total_deductions}")
-                print(f"Net Salary: {net_salary}")
-                print(f"Calculation: {monthly_gross_salary} - {total_deductions} = {monthly_gross_salary - total_deductions}")
 
                 # Verify the equation holds
                 calculated_net = monthly_gross_salary - total_deductions
@@ -1415,6 +1801,10 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         payroll_run=payroll_run,
                         employee=employee
                     ).delete()
+
+                    override_rebate=False
+                    if payroll_run.apply_rebate_for_employees.filter(employee_id=employee).exists():
+                        override_rebate=True
                     
                     # Recalculate full tax breakdown
                     tax_data = PayrollUtils._calculate_tax(
@@ -1427,7 +1817,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         fiscal_start_year=fiscal_start_year, 
                         fiscal_end_year=fiscal_end_year, 
                         months_in_fiscal_year=months_in_fiscal_year, 
-                        annual=True
+                        annual=True,
+                        override_rebate=override_rebate
                     )
 
                     original_tax_dict = {}
@@ -1496,6 +1887,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     payroll_record.advance_deductions = paid_advance_dict
                 payroll_record.outstanding_deductions = outstanding_deduction_dict
                 payroll_record.attendance_deductions = paid_attendance_dict
+                payroll_record.outstanding_deductions_for_current_month = outstanding_dict
                 
                 # ORIGINAL amounts (what should have been deducted) - Add these fields to your model if not present
                 payroll_record.original_regular_deductions = original_regular_deduction_dict
@@ -1506,7 +1898,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 payroll_record.original_outstanding_deductions_for_current_month = outstanding_dict
                 
                 #overriding with user_outstanding deductions for current month
-                if user_outstanding_deduction_for_current_month:
+                if outstanding_dict and user_outstanding_deduction_for_current_month:
                     total_outstanding = Decimal('0.00')
                     for _,v in user_outstanding_deduction_for_current_month.items():
                         total_outstanding += Decimal(v)
@@ -1528,6 +1920,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 payroll_record.days_late = working_data['days_late']
                 payroll_record.days_half_day = working_data['days_half_day']
                 payroll_record.overtime_hours = overtime_hours
+                payroll_record.remarks = remarks
 
                 payroll_record.save(skip_recalculate=True)
 
@@ -1555,12 +1948,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     )
                     for item_data in all_line_items
                 ])
-
-                print(f"UPDATED PAYROLL RECORD FOR {employee.employee_id}")
-                print(f"Original Regular Deductions: {sum(original_regular_deduction_dict.values())}")
-                print(f"Paid Regular Deductions: {sum(paid_regular_deduction_dict.values())}")
-                print(f"Total Outstanding: {total_outstanding}")
-                print(f"Final Net Salary: {payroll_record.net_salary}")
 
                 return payroll_record
 

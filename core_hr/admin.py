@@ -629,3 +629,110 @@ NoticeStatisticsAdmin.actions = [update_statistics_bulk]
 admin.site.site_header = "Notice Management System"
 admin.site.site_title = "Notice Admin"
 admin.site.index_title = "Welcome to Notice Management"
+
+
+
+
+@admin.register(EmployeeDocumentType)
+class EmployeeDocumentTypeAdmin(admin.ModelAdmin):
+    list_display = ("id", "name", "slug", "description", "category", "is_active", "created_at")
+    list_filter = ("category", "is_active", "created_at")
+    search_fields = ("name", "slug", "category")
+    ordering = ("category", "name")
+    readonly_fields = ("slug", "created_at", "updated_at")
+    
+    fieldsets = (
+        (None, {
+            'fields': ('name', 'slug', 'description', 'category', 'is_active')
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        }),
+    )
+
+
+@admin.register(DocumentTemplate)
+class DocumentTemplateAdmin(admin.ModelAdmin):
+    list_display = ("id", "name", "document_type", "is_default", "is_active", "created_at")
+    list_filter = ("document_type", "is_default", "is_active", "created_at")
+    search_fields = ("name", "document_type__name")
+    ordering = ("-created_at",)
+    readonly_fields = ("created_at", "updated_at")
+    
+    fieldsets = (
+        (None, {
+            'fields': ('document_type', 'name', 'is_default', 'is_active')
+        }),
+        ('Template Content', {
+            'fields': ('template_content',),
+            'classes': ('wide',)
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        }),
+    )
+
+
+@admin.register(DocumentGeneration)
+class DocumentGenerationAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "document_number",
+        "employee",
+        "get_employee_name",
+        "template",
+        "employee_type",
+        "status",
+        "generated_by",
+        "created_at",
+        "generated_at",
+    )
+    list_filter = ("status", "employee_type", "template__document_type", "created_at", "generated_at")
+    search_fields = (
+        "document_number",
+        "employee__employee_id",
+        "employee__employee_first_name",
+        "employee__employee_last_name",
+        "template__name",
+    )
+    ordering = ("-created_at",)
+    readonly_fields = ("document_number", "generated_at", "created_at")
+    
+    fieldsets = (
+        (None, {
+            'fields': ('employee', 'template', 'employee_type', 'status')
+        }),
+        ('Document Details', {
+            'fields': ('document_number', 'notes'),
+        }),
+        ('Generated Content', {
+            'fields': ('generated_content',),
+            'classes': ('collapse',)
+        }),
+        ('Tracking', {
+            'fields': ('generated_by', 'created_at', 'generated_at'),
+            'classes': ('collapse',)
+        }),
+    )
+
+    def get_queryset(self, request):
+        """Optimize queryset with select_related for performance"""
+        qs = super().get_queryset(request)
+        return qs.select_related("employee", "template", "template__document_type", "generated_by")
+    
+    def get_employee_name(self, obj):
+        """Display employee full name"""
+        return obj.employee.employee_full_name()
+    get_employee_name.short_description = 'Employee Name'
+    
+
+    
+    actions = ['mark_as_draft']
+    
+    def mark_as_draft(self, request, queryset):
+        """Admin action to mark selected documents as draft"""
+        updated = queryset.filter(status='generated').update(status='draft')
+        self.message_user(request, f'{updated} documents marked as draft.')
+    mark_as_draft.short_description = "Mark selected documents as draft"
