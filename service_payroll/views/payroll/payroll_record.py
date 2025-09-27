@@ -211,8 +211,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'Net Wages',
                 'Total Leave',
                 'Total Outstanding',
-                'Present',  # Added as non-editable
-                'Half Day',  # Added as non-editable
             }
             
             results = {
@@ -393,11 +391,13 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                 old_value = None
                                 
                                 # FIXED: Handle working days fields with correct column names from export
-                                if column in ['Work Days', 'Late', 'Absent']:  # Updated to match export column names
+                                if column in ['Work Days', 'Late', 'Absent', 'Present', 'Half Day']:  # Updated to match export column names
                                     field_map = {
                                         'Work Days': 'days_worked',
                                         'Late': 'days_late',      # Fixed to match export
                                         'Absent': 'days_absent',  # Fixed to match export
+                                        'Present': 'days_present',  # Add mapping for Present
+                                        'Half Day': 'days_half_day',  # Add mapping for Half Day
                                     }
                                     field_name = field_map[column]
                                     old_value = record_data[field_name]
@@ -586,15 +586,14 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         if updated_fields:
                             try:
                                 # Validate attendance days sum
-                                if ((record_data.get('days_present', 0) + record_data.get('days_late', 0) + record_data.get('days_half_day', 0)) > record_data.get('total_working_days', 0)):
+                                attendance_sum = record_data.get('days_present', 0) + record_data.get('days_late', 0) + record_data.get('days_half_day', 0)
+                                total_working_days = record_data.get('total_working_days', 0)
+                                if attendance_sum != total_working_days:
                                     results['errors'].append(
-                                        f"Row {index + 2}: Attendance mismatch - sum of Present, Late and Half-day exceeds total working days"
+                                        f"Row {index + 2}: Attendance mismatch - sum of Present ({record_data.get('days_present', 0)}), Late ({record_data.get('days_late', 0)}) and Half-day ({record_data.get('days_half_day', 0)}) = {attendance_sum} does not match total working days ({total_working_days})"
                                     )
                                     results['failed'] += 1
                                     continue
-                                
-                                # Use the helper function to update the record
-                                updated_record = PayrollRecordViewSet.update_payroll_record_calculation(record_data)
                                 
                                 results['updated_records'].append({
                                     'payroll_record_id': payroll_record_id,
@@ -1104,7 +1103,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         }
         
         # Add non-editable patterns
-        non_editable_patterns = ['Paid Outstanding']
+        non_editable_patterns = ['Paid Outstanding','Leave']
         
         if not hierarchical_data:
             return Response({"error": "No data to export"}, status=status.HTTP_400_BAD_REQUEST)
