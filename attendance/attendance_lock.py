@@ -50,18 +50,6 @@ class AttendanceLock:
                 lock_year = today.year
                 lock_month = today.month - 1
             
-            # Check if any records for this period are already locked
-            already_locked = AttendanceRecord.objects.filter(
-                employee__employee_company=company,
-                date__year=lock_year,
-                date__month=lock_month,
-                is_locked=True
-            ).exists()
-            
-            if already_locked:
-                print(f"Period {lock_month}/{lock_year} already locked for {company.name}")
-                continue
-            
             # Lock all attendance records for the previous month
             updated_count = AttendanceRecord.objects.filter(
                 employee__employee_company=company,
