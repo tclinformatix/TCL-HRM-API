@@ -258,7 +258,7 @@ class BiotimeService:
         
         return deduped_records
     
-    def process_employee_attendance(self, biotime_records: List[Dict], date: str, company_id: Optional[str] = None, strict_attendance=False):
+    def process_employee_attendance(self, biotime_records: List[Dict], date: str, company_id: Optional[str] = None, strict_attendance=False,location=None):
         """Process BioTime records and create/update AttendanceRecord entries with work shift logic."""
         processed_count = 0
         error_count = 0
@@ -269,7 +269,7 @@ class BiotimeService:
         current_date = datetime.datetime.now().date()
         current_time = timezone.now()
         # Check if the date is a holiday
-        is_holiday = Holiday.is_date_off(self.company, attendance_date)
+        is_holiday = Holiday.is_date_off(self.company,attendance_date,location)
         
         # Group records by employee
         employee_punches = defaultdict(list)
@@ -290,7 +290,10 @@ class BiotimeService:
                     seen_punches.add(punch_identifier)
                     employee_punches[emp_code].append(record)
 
-        all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
+        if location:
+            all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active',employee_working_location = location)
+        else:
+            all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
         processed_employee_ids = set()
         # Process each employee's punches
         with transaction.atomic():
@@ -309,6 +312,9 @@ class BiotimeService:
                             'error': 'Employee not found in database'
                         })
                         error_count += 1
+                        continue
+
+                    if location and employee.employee_working_location != location:
                         continue
 
                     existing_record = AttendanceRecord.objects.filter(
@@ -931,7 +937,7 @@ class BiotimeService:
             return round(working_hours, 2), 0, 0
 
     
-    def process_attendance_for_date(self, date: str, company_id: Optional[str] = None) -> Dict:
+    def process_attendance_for_date(self, date: str, company_id: Optional[str] = None,location=None) -> Dict:
         """Main method to process attendance for a specific date."""
         try:
             # Authenticate if needed
@@ -954,7 +960,7 @@ class BiotimeService:
                 }
             
             # Process the records
-            result = self.process_employee_attendance(biotime_records, date, company_id,self.attendance_settings.strict_attendance)
+            result = self.process_employee_attendance(biotime_records, date, company_id,self.attendance_settings.strict_attendance,location)
             
             return {
                 'success': True,
