@@ -36,6 +36,7 @@ class AttendanceRecordAdmin(admin.ModelAdmin):
         'is_regularized',
         'late_minutes'
     ]
+   date_hierarchy = 'date'
 
 @admin.register(AttendanceRegularizationRequest)
 class AttendanceRegularizationRequestAdmin(admin.ModelAdmin):
