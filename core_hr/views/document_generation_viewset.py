@@ -150,26 +150,65 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    # @action(detail=True, methods=['get'])
-    # def download_pdf(self, request, pk=None):
-    #     """Download generated document as PDF (placeholder)"""
-    #     document_generation = get_object_or_404(DocumentGeneration, pk=pk)
-        
-    #     if document_generation.status != 'generated':
-    #         return Response(
-    #             {"error": "Document must be generated before download"}, 
-    #             status=status.HTTP_400_BAD_REQUEST
-    #         )
-        
-    #     # This is a placeholder - you would implement actual PDF generation here
-    #     # For example, using weasyprint, reportlab, or similar library
-        
-    #     response = HttpResponse(
-    #         document_generation.generated_content, 
-    #         content_type='text/html'
-    #     )
-    #     response['Content-Disposition'] = f'attachment; filename="{document_generation.document_number}.html"'
-    #     return response
+
+    @action(detail=True, methods=['get'])
+    def download_pdf(self, request, pk=None):
+        """Download generated document as PDF"""
+        document_generation = get_object_or_404(DocumentGeneration, pk=pk)
+
+        if document_generation.status != 'generated':
+            return Response(
+                {"error": "Document must be generated before download"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Assume generated_content is HTML content
+        html_content = document_generation.generated_content
+
+        import weasyprint
+        # Convert HTML to PDF using WeasyPrint
+        pdf_file = weasyprint.HTML(string=html_content).write_pdf()
+
+        # Return PDF as response
+        response = HttpResponse(pdf_file, content_type="application/pdf")
+        response['Content-Disposition'] = f'attachment; filename="{document_generation.document_number}.pdf"'
+        return response
+
+    @action(detail=True, methods=['get'])
+    def download_docx(self, request, pk=None):
+        """Download generated document as DOCX"""
+        document_generation = get_object_or_404(DocumentGeneration, pk=pk)
+
+        if document_generation.status != 'generated':
+            return Response(
+                {"error": "Document must be generated before download"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        from htmldocx import HtmlToDocx
+        from docx import Document
+        from io import BytesIO
+        # Get HTML content
+        html_content = document_generation.generated_content
+
+        # Create a new Word document
+        doc = Document()
+        parser = HtmlToDocx()
+
+        # Parse HTML into the docx
+        parser.add_html_to_document(html_content, doc)
+
+        # Save to memory
+        doc_io = BytesIO()
+        doc.save(doc_io)
+        doc_io.seek(0)
+
+        # Return DOCX as response
+        response = HttpResponse(
+            doc_io.read(),
+            content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        )
+        response['Content-Disposition'] = f'attachment; filename="{document_generation.document_number}.docx"'
+        return response
 
     @action(detail=False, methods=['get'])
     def by_employee(self, request):
