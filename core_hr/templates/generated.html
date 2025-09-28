@@ -3,192 +3,229 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Appointment Letter</title>
+    <title>Appointment Letter - Sadman Ankara</title>
     <style>
         body {
-            font-family: Arial, sans-serif;
+            font-family: 'Times New Roman', serif;
+            font-size: 12pt;
+            line-height: 1.4;
             margin: 40px;
-            line-height: 1.6;
-            color: #333;
+            color: #000;
+            background: white;
         }
+        
         .header {
-            text-align: center;
-            margin-bottom: 30px;
-            border-bottom: 2px solid #333;
-            padding-bottom: 20px;
+            margin-bottom: 20px;
         }
-        .company-logo {
-            max-width: 200px;
-            margin-bottom: 10px;
+        
+        .reference {
+            font-weight: bold;
         }
-        .document-title {
-            font-size: 24px;
+        
+        .date {
+            margin-top: 10px;
+        }
+        
+        .recipient {
+            margin: 20px 0;
+            line-height: 1.6;
+        }
+        
+        .recipient-name {
+            font-size: 14pt;
+        }
+        
+        .subject {
             font-weight: bold;
             margin: 20px 0;
+        }
+        
+        .section-header {
+            font-weight: bold;
+            text-decoration: underline;
+            margin: 20px 0 10px 0;
+        }
+        
+        .terms-list {
+            list-style-type: decimal;
+            margin: 10px 0;
+            padding-left: 20px;
+        }
+        
+        .terms-list li {
+            margin: 8px 0;
+            line-height: 1.5;
+        }
+        
+        .job-details {
+            margin: 10px 0 30px 0;
+        }
+        
+        .job-detail-item {
+            margin: 8px 0;
+            line-height: 1.5;
+        }
+        
+        .job-detail-label {
+            font-weight: bold;
+            display: inline-block;
+            width: 200px;
+            vertical-align: top;
+        }
+        
+        .job-detail-value {
+            display: inline-block;
+            width: calc(100% - 220px);
+            vertical-align: top;
+        }
+        
+        .signature-section {
+            margin-top: 120px;
+            text-align: right;
+        }
+        
+        .signature-line {
+            margin: 5px 0;
+        }
+        
+        .acceptance-section {
+            margin-top: 40px;
+            text-align: center;
+            font-weight: bold;
+            font-size: 22px;
+        }
+        
+        .acceptance-section strong {
             text-decoration: underline;
         }
-        .document-info {
-            text-align: right;
-            margin-bottom: 30px;
+        
+        .contact-info {
+            margin: 15px 0;
         }
-        .content {
-            margin-bottom: 30px;
+        
+        .page-break {
+            page-break-before: always;
         }
-        .signature-section {
-            margin-top: 50px;
+        
+        .acceptance-line {
+            border-top: 2px solid #000;
+            width: 300px;
+            margin: 20px auto 15px auto;
         }
-        .signature-box {
-            border: 1px solid #ccc;
-            height: 80px;
-            width: 200px;
-            margin-top: 20px;
-        }
-        .footer {
-            margin-top: 50px;
-            font-size: 12px;
-            color: #666;
-            border-top: 1px solid #ccc;
-            padding-top: 20px;
-        }
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            margin: 20px 0;
-        }
-        th, td {
-            border: 1px solid #ddd;
-            padding: 12px;
-            text-align: left;
-        }
-        th {
-            background-color: #f2f2f2;
-            font-weight: bold;
-        }
-        .salary-highlight {
-            background-color: #f9f9f9;
-            font-weight: bold;
+        
+        .acceptance-text {
+            font-size: 18px;
+            font-weight: 200;
+            margin-top: 10px;
         }
     </style>
 </head>
 <body>
-    <!-- Company Header -->
     <div class="header">
-        <h1>Tanvir Constructions Limited</h1>
+        <div class="reference"><strong>Reference: TCL / INF-1-1 / 20250928/2</strong></div>
+        <div class="date"><strong>Date:</strong> </div>
+    </div>
+
+    <div class="recipient">
+        <div class="recipient-name">SADMAN ANKARA</div>
         
-        <p>Head Office</p>
         
-        <p>Phone: +880-XXX-XXXXXX | Email: hr@company.com</p>
     </div>
 
-    <!-- Document Information -->
-    <div class="document-info">
-        <p><strong>Document No:</strong> TCL / INF-1-1 / 20250928/1</p>
-        <p><strong>Date:</strong> 2025-09-28</p>
+    <div class="subject">
+        <strong>Subject: Appointment as Software Engineer.</strong>
     </div>
 
-    <!-- Document Title -->
-    <div class="document-title">
-        APPOINTMENT LETTER
+    <p>Dear Sadman,</p>
+
+    <p>In trail to your curriculum vitae and subsequent interview for the above position in our company, we are pleased to inform you that, the management of the company has decided to appoint you on the following terms & conditions.</p>
+
+    <div class="section-header"><strong>Terms & Conditions:</strong></div>
+
+    <ol class="terms-list">
+        <li><strong>Commencement of employment:</strong> Your employment will commence from <strong>01.10.2025.</strong></li>
+        
+        <li><strong>Job Responsibilities:</strong> Will work directly under supervision of your designated supervisor.</li>
+        
+        <li><strong>Place of posting:</strong> Primarily you will be posted at <strong>Head Office.</strong> any place of Bangladesh which the company has, or later require.</li>
+        
+        <li><strong>Probation period:</strong> During probation period <strong>of 6 (Six) months</strong> from the date of joining, your service may be terminated at any time without giving any prior notice. However, after the probation period, your service may be terminated with 2 (two) months of prior notice from either side.</li>
+        
+        <li><strong>Employment clearance in case of resign or termination:</strong> Must obtain and submit necessary clearance from site office/head office before final payment.</li>
+        
+        <li><strong>Special Condition:</strong> You have to serve this company at least 2 (two) years continuously from your joining date.</li>
+        
+        <li><strong>Legal action:</strong> If you leave the company without prior notice or disobey the conditions then you may have to face legal actions.</li>
+    </ol>
+
+    <!-- Page Break for Job Details -->
+    <div class="page-break"></div>
+
+    <div class="section-header"><strong>Job Details:</strong></div>
+
+    <div class="job-details">
+        <div class="job-detail-item">
+            <span class="job-detail-label">Position:</span>
+            <span class="job-detail-value">Software Engineer</span>
+        </div>
+        <div class="job-detail-item">
+            <span class="job-detail-label">Department:</span>
+            <span class="job-detail-value">Information and Technology (IT)</span>
+        </div>
+        
+        <div class="job-detail-item">
+            <span class="job-detail-label">Start Date:</span>
+            <span class="job-detail-value">01/10/2025</span>
+        </div>
+        <div class="job-detail-item">
+            <span class="job-detail-label">Employment Type:</span>
+            <span class="job-detail-value">Full time</span>
+        </div>
+        
+        <div class="job-detail-item">
+            <span class="job-detail-label">Salary:</span>
+            <span class="job-detail-value">BDT. 70000tk only per month</span>
+        </div>
+        
+        <div class="job-detail-item">
+            <span class="job-detail-label">Location:</span>
+            <span class="job-detail-value">Head Office (primarily at Head Office)</span>
+        </div>
+        <div class="job-detail-item">
+            <span class="job-detail-label">Overtime:</span>
+            <span class="job-detail-value">No overtime is considered</span>
+        </div>
+        <div class="job-detail-item">
+            <span class="job-detail-label">Eid Bonus:</span>
+            <span class="job-detail-value">50% of salary (will not be eligible without completing the probation period)</span>
+        </div>
+        
+        <div class="job-detail-item">
+            <span class="job-detail-label">Transportation:</span>
+            <span class="job-detail-value">No transportation will be provided for regular office purpose. However, visits or travel for the purpose of company interest will be bearded by company</span>
+        </div>
     </div>
 
-    <!-- Main Content -->
-    <div class="content">
-        <p><strong>To,</strong></p>
-        <p>Safuan Alam Saifee</p>
-        <p>Employee ID: </p>
+    <p>Please sign and return a copy of this letter to indicate your acceptance of these terms and conditions. If you have any questions or concerns, please feel free to contact</p>
 
-        <p>Dear Safuan,</p>
-
-        <p>We are pleased to inform you that you have been selected for employment with <strong>Tanvir Constructions Limited</strong>. We would like to offer you the position of <strong>Software Engineer</strong> in the <strong>Information and Technology (IT)</strong> department.</p>
-
-        <p>The terms and conditions of your employment are as follows:</p>
-
-        <table>
-            <tr>
-                <th>Position</th>
-                <td>Software Engineer</td>
-            </tr>
-            <tr>
-                <th>Department</th>
-                <td>Information and Technology (IT)</td>
-            </tr>
-            <tr>
-                <th>Reporting Location</th>
-                <td>Head Office</td>
-            </tr>
-            <tr>
-                <th>Date of Joining</th>
-                <td>February 08, 2025</td>
-            </tr>
-            
-            <tr>
-                <th>Hiring Date</th>
-                <td>February 08, 2025</td>
-            </tr>
-            
-            <tr>
-                <th>Employment Type</th>
-                <td>Full-time</td>
-            </tr>
-            
-            <tr class="salary-highlight">
-                <th>Base Salary</th>
-                <td>BDT 50000 per month</td>
-            </tr>
-            
-        </table>
-
-        <p><strong>Duties and Responsibilities:</strong></p>
-        <ul>
-            <li>Perform duties assigned by your immediate supervisor</li>
-            <li>Maintain confidentiality of company information</li>
-            <li>Adhere to company policies and procedures</li>
-            <li>Contribute to achieving departmental and organizational goals</li>
-        </ul>
-
-        <p><strong>Terms of Employment:</strong></p>
-        <ul>
-            <li>Your employment is subject to satisfactory completion of probationary period</li>
-            <li>You will be governed by the company's HR policies and procedures</li>
-            <li>This appointment is subject to medical fitness certification</li>
-            
-            <li>Your starting salary is BDT 50000 per month as detailed above</li>
-            
-        </ul>
-
-        <p>Please confirm your acceptance of this offer by signing and returning a copy of this letter by [DATE]. We look forward to welcoming you to our team.</p>
-
-        <p>Should you have any questions, please feel free to contact the Human Resources department.</p>
-
-        <p>Congratulations and welcome to Tanvir Constructions Limited!</p>
-
-        <p>Sincerely,</p>
+    <div class="contact-info">
+        HR Department.
     </div>
 
-    <!-- Signature Section -->
+    <p>We look forward to welcoming you at Tanvir Constructions Limited and are excited about the contributions you will make to our team. Once again, congratulations on your appointment.</p>
+
     <div class="signature-section">
-        <table style="border: none;">
-            <tr style="border: none;">
-                <td style="border: none; width: 50%;">
-                    <p><strong>HR Manager</strong></p>
-                    <div class="signature-box"></div>
-                    <p></p>
-                    <p>Date: 2025-09-28</p>
-                </td>
-                <td style="border: none; width: 50%;">
-                    <p><strong>Employee Acknowledgment</strong></p>
-                    <div class="signature-box"></div>
-                    <p>Safuan Alam Saifee</p>
-                    <p>Date: ________________</p>
-                </td>
-            </tr>
-        </table>
+        
+        <div class="signature-line">Managing Director</div>
+        <div class="signature-line">Tanvir Constructions Limited</div>
     </div>
 
-    <!-- Footer -->
-    <div class="footer">
-        <p>This is a computer-generated document. No signature required for authenticity.</p>
-        <p>Tanvir Constructions Limited - Confidential Document</p>
+    <div class="acceptance-section">
+        <strong>Acceptance of Employee</strong>
+        
+        <div class="acceptance-line"></div>
+        <div class="acceptance-text">I hereby accept the terms and conditions outlined in this offer of employment.</div>
     </div>
+
 </body>
 </html>
