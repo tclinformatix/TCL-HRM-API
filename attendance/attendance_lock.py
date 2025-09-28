@@ -22,8 +22,7 @@ class AttendanceLock:
                 try:
                     attendance_settings = AttendanceSettings.objects.filter(company=company).first()
                     if attendance_settings and attendance_settings.auto_lock_enabled:
-                        if attendance_settings.lock_day_of_month == today.day:
-                            auto_lock_enabled_companies.append(company)
+                        auto_lock_enabled_companies.append(company)
                 except AttendanceSettings.DoesNotExist:
                     print(f"No attendance settings found for company {company.name}, skipping auto-lock check.")
 
