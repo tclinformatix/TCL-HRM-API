@@ -469,9 +469,10 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
                 continue
                 
             p = doc.add_paragraph()
+            p.paragraph_format.left_indent = Inches(0.4)
+            p.paragraph_format.first_line_indent = Inches(-0.25)
             p.paragraph_format.space_before = Pt(0)
             p.paragraph_format.space_after = Pt(0)
-            p.paragraph_format.left_indent = Inches(0.4)
             
             run = p.add_run(f"{label} ")
             run.font.name = 'Times New Roman'
