@@ -8,11 +8,15 @@ from django.db.models import Count, Q
 from django.utils.dateparse import parse_date
 from datetime import datetime, timedelta
 from calendar import monthrange
-from attendance.models import AttendanceRecord
+from attendance.models import AttendanceRecord,AttendanceRegularizationRequest
 from business_company.models import Company, CompanyLocation
 from employee.models import EmployeeBasicInformation
 from system_manager.utils import PrivateUserData
-
+from service_leave_management.models import LeaveRequestApproval
+import os
+from manage_permissions.models import Permission
+from manage_permissions.utils import ManagePermission
+from service_payroll.models import PayrollSignatoryApprovalLayer
 
 class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
 
@@ -725,6 +729,89 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             
             return Response(response_data, status=status.HTTP_200_OK)
             
+        except Exception as e:
+            return Response({
+                'error': f'An error occurred: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    @action(detail=False, methods=['GET'], url_name='pending-requests', url_path='pending-requests')
+    def pending_requests(self, request):
+        
+        try:
+
+            logged_in_username = request.user.username
+            try:
+                current_employee = EmployeeBasicInformation.objects.get(employee_id=logged_in_username)
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            
+
+            leave_request_dic = []
+            #leave request pending if any
+            leave_requests = LeaveRequestApproval.objects.select_related('signatory','leave_request','leave_request__leave_policy','leave_request__employee').filter(signatory__signatory=current_employee,status='Pending').order_by('-leave_request__pk')
+            for _ in leave_requests:
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    url = 'http://localhost:3000/leave-management/leave-approval'
+                    detailed_url = f'http://localhost:3000/leave-management/leave-approval/{_.pk}'
+                else:
+                    url = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
+                    detailed_url = f'https://hrm.tclinformatix.com/leave-management/leave-approval/{_.pk}'
+                leave_request_dic.append({
+                    'pk':_.pk,
+                    'leave_type':_.leave_request.leave_policy.leave_type,
+                    'start_date':_.leave_request.leave_start_date,
+                    'end_date':_.leave_request.leave_end_date,
+                    'number_of_days':_.leave_request.leave_days,
+                    'leave_taken_by':_.leave_request.employee.employee_full_name(),
+                    'url':url,
+                    'detailed_url':detailed_url
+                })
+
+            #attendance regularization requests
+            attendance_regularization_request_dic = []
+            permissions = Permission.objects.filter(
+                feature__name='attendance-regularization-request',
+                actions__name__in=['approve', 'reject']
+            )
+            users = ManagePermission.get_users_with_permission(permissions)
+            if request.user in users:
+                regularization_requests = AttendanceRegularizationRequest.objects.select_related('employee').filter(status='pending').order_by('-pk')
+                for _ in regularization_requests:
+                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                        url = 'http://localhost:3000/attendance/attendance-regularization-request'
+                        detailed_url = f'http://localhost:3000/attendance/attendance-regularization-request/{_.pk}'
+                    else:
+                        url = 'https://hrm.tclinformatix.com/attendance/attendance-regularization-request'
+                        detailed_url = f'https://hrm.tclinformatix.com/attendance/attendance-regularization-request/{_.pk}'
+                    attendance_regularization_request_dic.append({
+                    'pk':_.pk,
+                    'requested_by':_.employee.employee_full_name(),
+                    'date':_.date,
+                    'reason':_.reason,
+                    'url':url,
+                    'detailed_url':detailed_url
+                    })
+
+            #payroll requests if any
+            payroll_requests_dic = []
+            pending_payroll_approvals = PayrollSignatoryApprovalLayer.objects.filter(status='Pending',signatory__signatory=current_employee).select_related('payroll_run', 'signatory').order_by('-payroll_run__pk')
+            for approval in pending_payroll_approvals:
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    url = 'http://localhost:3000/payroll/payroll-approval/'
+                    detailed_url = f'http://localhost:3000/payroll/payroll-approval/{_.pk}'
+                else:
+                    url = 'https://hrm.tclinformatix.com/payroll/payroll-approval/'
+                    detailed_url = f'https://hrm.tclinformatix.com/payroll/payroll-approval/{_.pk}'
+                
+                payroll_requests_dic.append({
+                    'pk': approval.pk,
+                    'payroll_run_id': approval.payroll_run.id,
+                    'company': approval.payroll_run.company.name,
+                    'url': url,
+                    'detailed_url': detailed_url
+                })
+        
         except Exception as e:
             return Response({
                 'error': f'An error occurred: {str(e)}'
@@ -1523,3 +1610,5 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             'updated_at': leave_request.updated_at.strftime('%Y-%m-%d %H:%M:%S')
         }
 
+
+    
