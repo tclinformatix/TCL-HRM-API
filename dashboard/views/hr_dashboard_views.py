@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from calendar import monthrange
 from attendance.models import AttendanceRecord,AttendanceRegularizationRequest
 from business_company.models import Company, CompanyLocation
-from employee.models import EmployeeBasicInformation
+from employee.models import EmployeeBasicInformation,InvestmentSignatoryApproval
 from system_manager.utils import PrivateUserData
 from service_leave_management.models import LeaveRequestApproval
 import os
@@ -811,6 +811,31 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                     'url': url,
                     'detailed_url': detailed_url
                 })
+
+            #investments approval
+            investment_requests_dic = []
+            investment_approval_layer = InvestmentSignatoryApproval.objects.filter(approval_status='Pending',signatory_layer__signatory_employee=current_employee).select_related('investment', 'signatory_layer','investment__employee').order_by('-investment__pk')
+            for approval in investment_approval_layer:
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    url = ''
+                    detailed_url = f''
+                else:
+                    url = ''
+                    detailed_url = f''
+                
+                payroll_requests_dic.append({
+                    'pk': approval.pk,
+                    'employee': approval.investment.employee.employee_full_name(),
+                    'url': url,
+                    'detailed_url': detailed_url
+                })
+
+            return Response({'data':{
+                'leave_request':leave_request_dic,
+                'regularization_requests':attendance_regularization_request_dic,
+                'payroll_requests':payroll_requests_dic,
+                'investment_requests':investment_requests_dic
+            }},status=status.HTTP_200_OK)
         
         except Exception as e:
             return Response({
