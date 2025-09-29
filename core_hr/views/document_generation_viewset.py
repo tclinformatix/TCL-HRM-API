@@ -387,27 +387,46 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         
         for i, term in enumerate(terms, 1):
             p = doc.add_paragraph()
+            p.paragraph_format.left_indent = Inches(0.4)
+            p.paragraph_format.first_line_indent = Inches(-0.25)
             p.paragraph_format.space_before = Pt(0)
             p.paragraph_format.space_after = Pt(0)
-            p.paragraph_format.left_indent = Inches(0.4)
-            p.paragraph_format.first_line_indent = Inches(0)
             
             # Add number manually for better control
-            run = p.add_run(f"{i}. ")
+            run = p.add_run(f"{i}.  ")
             run.font.name = 'Times New Roman'
             run.font.size = Pt(12)
+            run.font.bold = True
             
-            run = p.add_run(term)
-            run.font.name = 'Times New Roman'
-            run.font.size = Pt(12)
+            # Split term at the first colon
+            if ':' in term:
+                label, rest = term.split(':', 1)
+                label += ':'  # include colon
+                rest = rest.lstrip()  # remove leading space
+            else:
+                label, rest = term, ''
+
+            # Label run (bold)
+            run_label = p.add_run(label + ' ')
+            run_label.font.name = 'Times New Roman'
+            run_label.font.size = Pt(12)
+            run_label.bold = True
+
+            # Rest run (normal)
+            if rest:
+                run_rest = p.add_run(rest)
+                run_rest.font.name = 'Times New Roman'
+                run_rest.font.size = Pt(12)
+                run_rest.bold = False
         
         doc.add_page_break()
         
         # Job Details section header
         p = doc.add_paragraph()
+        p.paragraph_format.left_indent = Inches(0.4)
+        p.paragraph_format.first_line_indent = Inches(-0.25)
         p.paragraph_format.space_before = Pt(12)
         p.paragraph_format.space_after = Pt(12)
-        p.paragraph_format.left_indent = Inches(0.4)
         run = p.add_run("Job Details:")
         run.font.name = 'Times New Roman'
         run.font.size = Pt(12)
