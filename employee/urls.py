@@ -211,7 +211,7 @@ employee_investments = [
     path('<int:pk>/fetch-investment/',EmployeeInvestmentsViewSet.as_view({'get': 'fetch_investment'}), name='fetch_investment'),
     path('create-request/',EmployeeInvestmentsViewSet.as_view({'post': 'create_employee_investment'}), name='create-employee-investment'),
     path('<int:pk>/update-request/',EmployeeInvestmentsViewSet.as_view({'put': 'update_employee_investment'}), name='update-employee-investment'),
-    path('<int:pk>/delete-request/',EmployeeInvestmentsViewSet.as_view({'put': 'delete_employee_investment'}), name='delete-employee-investment'),
+    path('<int:pk>/delete-request/',EmployeeInvestmentsViewSet.as_view({'delete': 'delete_employee_investment'}), name='delete-employee-investment'),
 
 ]
 
