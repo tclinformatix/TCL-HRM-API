@@ -67,7 +67,7 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
 
         # Get approvals where user is signatory
         queryset = self.get_queryset(request).filter(
-            signatory_layer__signatory__in=[employee]
+            signatory_layer__signatory_employee__in=[employee]
         )
         
         # If user is highest layer or superuser, show all approvals
