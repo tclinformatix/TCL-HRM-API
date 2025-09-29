@@ -275,6 +275,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         from docx.shared import Pt
         from docx.enum.text import WD_ALIGN_PARAGRAPH
         from docx.shared import Inches
+        from docx.enum.text import WD_TAB_ALIGNMENT
 
         section = doc.sections[0]
         section.top_margin = Inches(1.75)    # more space for letterhead
@@ -387,27 +388,51 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         
         for i, term in enumerate(terms, 1):
             p = doc.add_paragraph()
+            p.paragraph_format.left_indent = Inches(0.4)
+            p.paragraph_format.first_line_indent = Inches(-0.25)
             p.paragraph_format.space_before = Pt(0)
             p.paragraph_format.space_after = Pt(0)
-            p.paragraph_format.left_indent = Inches(0.4)
-            p.paragraph_format.first_line_indent = Inches(0)
             
             # Add number manually for better control
-            run = p.add_run(f"{i}. ")
+            run = p.add_run(f"{i}.  ")
             run.font.name = 'Times New Roman'
             run.font.size = Pt(12)
+            run.font.bold = True
             
-            run = p.add_run(term)
-            run.font.name = 'Times New Roman'
-            run.font.size = Pt(12)
+            # Split term at the first colon
+            if ':' in term:
+                label, rest = term.split(':', 1)
+                label += ':'  # include colon
+                rest = rest.lstrip()  # remove leading space
+            else:
+                label, rest = term, ''
+
+            # Label run (bold)
+            run_label = p.add_run(label + ' ')
+            run_label.font.name = 'Times New Roman'
+            run_label.font.size = Pt(12)
+            run_label.bold = True
+
+            # Rest run (normal)
+            if rest:
+                run_rest = p.add_run(rest)
+                run_rest.font.name = 'Times New Roman'
+                run_rest.font.size = Pt(12)
+                run_rest.bold = False
         
         doc.add_page_break()
+        section = doc.sections[0]
+        section.top_margin = Inches(1)    # more space for letterhead
+        section.bottom_margin = Inches(1)
+        section.left_margin = Inches(1.2)   
+        section.right_margin = Inches(1)
         
         # Job Details section header
         p = doc.add_paragraph()
+        p.paragraph_format.left_indent = Inches(0.4)
+        p.paragraph_format.first_line_indent = Inches(-0.25)
         p.paragraph_format.space_before = Pt(12)
         p.paragraph_format.space_after = Pt(12)
-        p.paragraph_format.left_indent = Inches(0.4)
         run = p.add_run("Job Details:")
         run.font.name = 'Times New Roman'
         run.font.size = Pt(12)
@@ -448,17 +473,26 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         for label, value in job_details:
             if not value:
                 continue
-                
+            
             p = doc.add_paragraph()
+            
+            # Set up tab stop at 2 inches for value alignment
+            tab_stops = p.paragraph_format.tab_stops
+            tab_stops.add_tab_stop(Inches(2.0), WD_TAB_ALIGNMENT.LEFT)
+            
+            # Set indents so wrapped lines align under the value, not the label
+            p.paragraph_format.left_indent = Inches(2.0)      # Wrapped lines start here
+            p.paragraph_format.first_line_indent = Inches(-1.6)  # First line pulls back to 0.4"
             p.paragraph_format.space_before = Pt(0)
             p.paragraph_format.space_after = Pt(0)
-            p.paragraph_format.left_indent = Inches(0.4)
             
-            run = p.add_run(f"{label} ")
+            # Add label (bold)
+            run = p.add_run(f"{label}\t")  # Add tab after label
             run.font.name = 'Times New Roman'
             run.font.size = Pt(12)
             run.font.bold = True
             
+            # Add value (normal)
             run = p.add_run(str(value))
             run.font.name = 'Times New Roman'
             run.font.size = Pt(12)
@@ -499,33 +533,37 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         # Congratulations paragraph
         p = doc.add_paragraph()
         p.paragraph_format.space_before = Pt(6)
-        p.paragraph_format.space_after = Pt(24)
+        p.paragraph_format.space_after = Pt(26)
         run = p.add_run(f"We look forward to welcoming you at {context['company_name']} and are excited about the contributions you will make to our team. Once again, congratulations on your appointment.")
         run.font.name = 'Times New Roman'
         run.font.size = Pt(12)
         
+        p = doc.add_paragraph()
         # Managing Director's name (if available)
         if context.get('md_name'):
             p = doc.add_paragraph()
-            p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            p.alignment = WD_ALIGN_PARAGRAPH.LEFT  # Text is left-aligned
+            p.paragraph_format.left_indent = Inches(4)  # Push the block to the right
             p.paragraph_format.space_before = Pt(36)
             p.paragraph_format.space_after = Pt(0)
             run = p.add_run(context['md_name'])
             run.font.name = 'Times New Roman'
             run.font.size = Pt(12)
-        
+
         # Managing Director title
         p = doc.add_paragraph()
-        p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        p.alignment = WD_ALIGN_PARAGRAPH.LEFT  # Text is left-aligned
+        p.paragraph_format.left_indent = Inches(4)  # Push the block to the right
         p.paragraph_format.space_before = Pt(0) if context.get('md_name') else Pt(36)
         p.paragraph_format.space_after = Pt(0)
         run = p.add_run("Managing Director")
         run.font.name = 'Times New Roman'
         run.font.size = Pt(12)
-        
+
         # Company name
         p = doc.add_paragraph()
-        p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        p.alignment = WD_ALIGN_PARAGRAPH.LEFT  # Text is left-aligned
+        p.paragraph_format.left_indent = Inches(4)  # Push the block to the right
         p.paragraph_format.space_before = Pt(0)
         p.paragraph_format.space_after = Pt(24)
         run = p.add_run(context['company_name'])
