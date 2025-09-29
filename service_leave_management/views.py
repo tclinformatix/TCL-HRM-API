@@ -27,6 +27,7 @@ from .serializers import (
     EmployeeLeaveBalanceSerializer
 )
 from .report_generators.generate_pdf_leave_requests import LeaveRequestPDFGenerator
+from .report_generators.generate_leave_summary import LeaveSummaryPDFGenerator,LeaveSummaryCanvas
 
 from .audit_utils import AuditLogMixin
 from system_manager.utils import PrivateUserData
@@ -2192,6 +2193,55 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @action(detail=False, methods=['post'])
+    def download_leave_request_summary(self, request, pk=None):
+        try:
+            selected_date = request.data.get('selected_date')
+            start_date = request.data.get('start_date')
+            end_date = request.data.get('end_date')
+            company_id = request.data.get('company_id')
+            
+            # Get company if provided
+            company = None
+            if company_id:
+                try:
+                    company = Company.objects.get(id=company_id)
+                except Company.DoesNotExist:
+                    return Response({"error": "Company not found"}, status=status.HTTP_404_NOT_FOUND)
+            
+            # Convert date strings to date objects if provided
+            if selected_date:
+                try:
+                    selected_date = datetime.strptime(selected_date, '%Y-%m-%d').date()
+                except ValueError:
+                    return Response({"error": "Invalid selected_date format. Use YYYY-MM-DD"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            if start_date:
+                try:
+                    start_date = datetime.strptime(start_date, '%Y-%m-%d').date()
+                except ValueError:
+                    return Response({"error": "Invalid start_date format. Use YYYY-MM-DD"}, status=status.HTTP_400_BAD_REQUEST)
+                    
+            if end_date:
+                try:
+                    end_date = datetime.strptime(end_date, '%Y-%m-%d').date()
+                except ValueError:
+                    return Response({"error": "Invalid end_date format. Use YYYY-MM-DD"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Generate PDF
+            pdf_generator = LeaveSummaryPDFGenerator()
+            response = pdf_generator.generate_leave_summary_pdf(
+                selected_date=selected_date,
+                start_date=start_date,
+                end_date=end_date,
+                company=company
+            )
+            return response
+            
+        except ValidationError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)   
 
 class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
     """

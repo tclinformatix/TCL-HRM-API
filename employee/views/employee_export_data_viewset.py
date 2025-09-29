@@ -1044,9 +1044,23 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                 alignment=1,  
                 wordWrap='CJK'  
             )
+            cell_style_center = ParagraphStyle(
+                'CellStyleCenter',
+                fontSize=9,
+                leading=12,
+                alignment=1,  # Center
+                wordWrap='CJK'
+            )
+
+            cell_style_left = ParagraphStyle(
+                'CellStyleLeft',
+                fontSize=9,
+                leading=12,
+                alignment=0,  # Left
+                wordWrap='CJK'
+            )
             
-            table_data = [headers]
-            
+            table_data = [headers]            
             for employee in processed_data:
                 row = [
                     employee.get('Employee ID', ''),
@@ -1064,7 +1078,13 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                 ]
                 
                 # Convert to Paragraphs for wrapping
-                processed_row = [Paragraph(str(value), cell_style) for value in row]
+                processed_row = []
+                for i, value in enumerate(row):
+                    if i in [1, 2, 3]:  # Name, Department, Designation (indexes 1, 2, 3)
+                        processed_row.append(Paragraph(str(value), cell_style_left))
+                    else:
+                        processed_row.append(Paragraph(str(value), cell_style_center))
+                
                 table_data.append(processed_row)
             
             table = Table(table_data, colWidths=col_widths, repeatRows=1)
@@ -1072,31 +1092,25 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Header style
                 ('BACKGROUND', (0, 0), (-1, 0), colors.green),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),  # Headers center-aligned
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, 0), (-1, 0), 10),
                 ('BOTTOMPADDING', (0, 0), (-1, 0), 4),
                 ('TOPPADDING', (0, 0), (-1, 0), 4),
                 
-                # Data style
+                # Data style - NO table alignment rules for data rows
                 ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
                 ('TEXTCOLOR', (0, 1), (-1, -1), colors.black),
                 ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-                ('ALIGN', (0, 1), (-1, -1), 'CENTER'),
                 ('FONTSIZE', (0, 1), (-1, -1), 6),
                 ('BOTTOMPADDING', (0, 1), (-1, -1), 3),
                 ('TOPPADDING', (0, 1), (-1, -1), 3),
                 ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
-                
-                # Alternating row colors
                 ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.lightgrey]),
-                
-                # Alignment
                 ('VALIGN', (0, 0), (-1, -1), 'TOP'),
                 ('LEFTPADDING', (0, 0), (-1, -1), 2),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 2),
             ]))
-            
             table.hAlign = 'LEFT'
             table.splitByRow = True
             
