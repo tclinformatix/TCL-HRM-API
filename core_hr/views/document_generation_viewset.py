@@ -385,7 +385,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         
         # Job details table with better formatting
         table = doc.add_table(rows=0, cols=2)
-        table.style = 'Table Grid'
+        table.style = 'Table Normal'
         
         # Set table width
         table.autofit = False
