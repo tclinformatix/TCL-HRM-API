@@ -8,10 +8,11 @@ from django.utils import timezone
 from django.core.validators import FileExtensionValidator
 from django.db.models.signals import post_save, post_delete, m2m_changed
 from django.dispatch import receiver
-from employee.models import EmployeeBasicInformation,EmployeeEducationalInformation,EmployeeWorkExperience,EmployeeAdditionalDocuments
+from employee.models import EmployeeBasicInformation,EmployeeEducationalInformation,EmployeeWorkExperience,EmployeeAdditionalDocuments,EmployeeReportingHierarchy
 from authentication.models import HRMUser
 from business_company.models import Company, CompanyDepartment, CompanyLocation
 from django.conf import settings
+from business_company.models import Designation,CompanyDepartment
 
 User=get_user_model()
 
@@ -903,13 +904,41 @@ class DocumentGeneration(models.Model):
     
     def get_context_data(self):
         """Get data for template rendering"""
+
+        try:
+            reports_to = EmployeeReportingHierarchy.objects.select_related('employee','employee__employee_designation').filter(employee=self.employee).first().manager.employee_designation.title
+        except:
+            reports_to = None
+        try:
+            employee_contactinformation= self.employee.employeecontactinformation
+        except:
+            employee_contactinformation = None
+        if employee_contactinformation:
+            employee_address = employee_contactinformation.employee_present_address
+            employee_phone = employee_contactinformation.employee_personal_contact_no
+            employee_email = employee_contactinformation.employee_office_contact_no
+        else:
+            employee_address = ''
+            employee_phone = ''
+            employee_email = ''
+        
+        md_department = CompanyDepartment.objects.filter(name='Top Management').first()
+        md = Designation.objects.filter(title='Managing Director (MD)',department=md_department).first()
+        hr_department = CompanyDepartment.objects.filter(name='HR & Admin').first()
+        hr_designation = Designation.objects.filter(title='General Manager (GM)',department=hr_department).first()
+        hr = EmployeeBasicInformation.objects.filter(employee_designation=hr_designation,employee_company=self.employee.employee_company).first()
         current_salary_assignment = self.employee.salary_assignments.filter(is_active=True).first()
         context_data = {
             'employee_full_name': self.employee.employee_full_name(),
             'employee_first_name': self.employee.employee_first_name,
             'employee_last_name': self.employee.employee_last_name,
+            'employee_address': employee_address,
+            'employee_phone': employee_phone,
+            'employee_email': employee_email,
             'department': self.employee.employee_department.name if self.employee.employee_department else '',
             'designation': self.employee.employee_designation.title if self.employee.employee_designation else '',
+            'reports_to': reports_to if reports_to else '',
+            'mobile_bill':1000,
             'working_location': self.employee.employee_working_location.name if self.employee.employee_working_location else '',
             'appointment_location': self.employee.employee_appointment_location.name if self.employee.employee_appointment_location else '',
             'company_name': self.employee.employee_company.name if self.employee.employee_company else '',
@@ -918,8 +947,11 @@ class DocumentGeneration(models.Model):
             'document_number': self.document_number,
             'generated_date': datetime.now().strftime('%Y-%m-%d'),
             'generated_by': self.generated_by.id if self.generated_by else '',
-
+            'hr_name':hr.employee_full_name(),
+            'hr_email':'hr@tcl-bd.com',
+            'hr_phone':'09638993333 (extension-1003)',
             'custom_base_salary': current_salary_assignment.custom_base_salary if current_salary_assignment else None,
+            'md_name': EmployeeBasicInformation.objects.filter(employee_designation=md,employee_company=self.employee.employee_company).first().employee_full_name() if md else ''
         }
         
         return context_data

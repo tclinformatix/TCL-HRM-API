@@ -275,17 +275,24 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         from docx.shared import Pt
         from docx.enum.text import WD_ALIGN_PARAGRAPH
         from docx.shared import Inches
+
+        section = doc.sections[0]
+        section.top_margin = Inches(1.75)    # more space for letterhead
+        section.bottom_margin = Inches(1)
+        section.left_margin = Inches(1.2)   
+        section.right_margin = Inches(1)
+
         
         # Set default paragraph spacing to reduce gaps
         style = doc.styles['Normal']
         style.paragraph_format.space_before = Pt(0)
-        style.paragraph_format.space_after = Pt(6)  # Small space after paragraphs
-        style.paragraph_format.line_spacing = 1.2   # Reduced line spacing
+        style.paragraph_format.space_after = Pt(6)
+        style.paragraph_format.line_spacing = 1.2
         
         # Header section - Start immediately, no extra paragraphs
         p = doc.add_paragraph()
-        p.paragraph_format.space_before = Pt(0)  # No space before first paragraph
-        p.paragraph_format.space_after = Pt(3)
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(12)
         run = p.add_run(f"Reference: {context['document_number']}")
         run.font.name = 'Times New Roman'
         run.font.size = Pt(12)
@@ -293,20 +300,44 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         
         p = doc.add_paragraph()
         p.paragraph_format.space_before = Pt(0)
-        p.paragraph_format.space_after = Pt(12)  # Slightly more space after date
+        p.paragraph_format.space_after = Pt(12)
         run = p.add_run(f"Date: {context['generated_date']}")
         run.font.name = 'Times New Roman'
         run.font.size = Pt(12)
         run.font.bold = True
         
-        # Recipient section
+        # Recipient section - Employee name
         p = doc.add_paragraph()
         p.paragraph_format.space_before = Pt(6)
         p.paragraph_format.space_after = Pt(3)
         run = p.add_run(context['employee_full_name'].upper())
         run.font.name = 'Times New Roman'
-        run.font.size = Pt(14)
-        run.font.bold = True
+        run.font.size = Pt(12)
+        
+        # Employee address
+        if context.get('employee_address'):
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(0)
+            run = p.add_run(context['employee_address'])
+            run.font.name = 'Times New Roman'
+            run.font.size = Pt(12)
+        
+        # Phone and email
+        if context.get('employee_phone') or context.get('employee_email'):
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(0)
+            phone = context.get('employee_phone', '')
+            email = context.get('employee_email', '')
+            contact_line = []
+            if phone:
+                contact_line.append(f"Phone: {phone}")
+            if email:
+                contact_line.append(f"e-mail: {email}")
+            run = p.add_run(", ".join(contact_line))
+            run.font.name = 'Times New Roman'
+            run.font.size = Pt(12)
         
         # Subject
         p = doc.add_paragraph()
@@ -336,7 +367,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         # Terms & Conditions header
         p = doc.add_paragraph()
         p.paragraph_format.space_before = Pt(12)
-        p.paragraph_format.space_after = Pt(6)
+        p.paragraph_format.space_after = Pt(10)
         run = p.add_run("Terms & Conditions:")
         run.font.name = 'Times New Roman'
         run.font.size = Pt(12)
@@ -346,7 +377,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         # Terms list with better formatting
         terms = [
             f"Commencement of employment: Your employment will commence from {context['joining_date']}.",
-            "Job Responsibilities: Will work directly under supervision of your designated supervisor.",
+            f"Job Responsibilities: Will work directly under supervision of {context.get('reports_to', 'your designated supervisor')}.",
             f"Place of posting: Primarily you will be posted at {context['working_location']}. May however be required to work at any place of Bangladesh which the company has, or later require.",
             "Probation period: During probation period of 6 (Six) months from the date of joining, your service may be terminated at any time without giving any prior notice. However, after the probation period, your service may be terminated with 2 (two) months of prior notice from either side.",
             "Employment clearance in case of resign or termination: Must obtain and submit necessary clearance from site office/head office before final payment.",
@@ -356,104 +387,143 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         
         for i, term in enumerate(terms, 1):
             p = doc.add_paragraph()
-            p.paragraph_format.space_before = Pt(3)
-            p.paragraph_format.space_after = Pt(3)
-            p.paragraph_format.left_indent = Inches(0.3)  # Indent for list items
-            p.paragraph_format.first_line_indent = Inches(-0.3)  # Hanging indent
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(0)
+            p.paragraph_format.left_indent = Inches(0.4)
+            p.paragraph_format.first_line_indent = Inches(0)
             
             # Add number manually for better control
             run = p.add_run(f"{i}. ")
             run.font.name = 'Times New Roman'
             run.font.size = Pt(12)
-            run.font.bold = True
             
             run = p.add_run(term)
             run.font.name = 'Times New Roman'
             run.font.size = Pt(12)
         
-        # Job Details section
         doc.add_page_break()
         
+        # Job Details section header
         p = doc.add_paragraph()
-        p.paragraph_format.space_before = Pt(0)  # No space at top of new page
+        p.paragraph_format.space_before = Pt(12)
         p.paragraph_format.space_after = Pt(12)
+        p.paragraph_format.left_indent = Inches(0.4)
         run = p.add_run("Job Details:")
         run.font.name = 'Times New Roman'
         run.font.size = Pt(12)
         run.font.bold = True
         run.font.underline = True
         
-        # Job details table with better formatting
-        table = doc.add_table(rows=0, cols=2)
-        table.style = 'Table Normal'
+        # Job details as indented paragraphs (matching document format)
+        job_details = []
         
-        # Set table width
-        table.autofit = False
-        table.columns[0].width = Inches(2.5)  # Label column
-        table.columns[1].width = Inches(4.0)  # Value column
+        # Build job details list conditionally
+        job_details.append(('Position:', context['designation']))
+        job_details.append(('Department:', context['department']))
         
-        job_details = [
-            ('Position:', context['designation']),
-            ('Department:', context['department']),
-            ('Start Date:', context['joining_date']),
-            ('Employment Type:', 'Full time'),
-            ('Location:', context['working_location']),
-            ('Overtime:', 'No overtime is considered'),
-            ('Eid Bonus:', '50% of salary (will not be eligible without completing the probation period)'),
-            ('Transportation:', 'No transportation will be provided for regular office purpose. However, visits or travel for the purpose of company interest will be bearded by company')
-        ]
+        if context.get('reports_to'):
+            job_details.append(('Reports to:', context['reports_to']))
+        
+        job_details.append(('Start Date:', context['joining_date']))
+        job_details.append(('Employment Type:', 'Full time'))
         
         if context.get('custom_base_salary'):
-            job_details.insert(4, ('Salary:', f"BDT. {context['custom_base_salary']} only per month"))
+            job_details.append(('Salary:', f"BDT. {context['custom_base_salary']} only per month"))
         
+        # Format location with primary location if available
+        location_text = context['working_location']
+        if context.get('primary_location') and context.get('primary_location') != context['working_location']:
+            location_text = f"{context['working_location']} (primarily at {context['primary_location']})"
+        job_details.append(('Location:', location_text))
+        
+        job_details.append(('Overtime:', 'No overtime is considered'))
+        job_details.append(('Eid Bonus:', '50% of salary (will not be eligible without completing the probation period)'))
+        
+        if context.get('mobile_bill'):
+            job_details.append(('Mobile Bill:', context['mobile_bill']))
+        
+        job_details.append(('Transportation:', 'No transportation will be provided for regular office purpose. However, visits or travel for the purpose of company interest will be bearded by company'))
+        
+        # Render job details as indented paragraphs
         for label, value in job_details:
-            row = table.add_row()
+            if not value:
+                continue
+                
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(0)
+            p.paragraph_format.left_indent = Inches(0.4)
             
-            # Set cell content and formatting
-            label_cell = row.cells[0]
-            value_cell = row.cells[1]
+            run = p.add_run(f"{label} ")
+            run.font.name = 'Times New Roman'
+            run.font.size = Pt(12)
+            run.font.bold = True
             
-            label_cell.text = label
-            value_cell.text = str(value)
-            
-            # Format cells with reduced padding
-            for cell in [label_cell, value_cell]:
-                cell.vertical_alignment = 0  # Top alignment
-                for paragraph in cell.paragraphs:
-                    paragraph.paragraph_format.space_before = Pt(3)
-                    paragraph.paragraph_format.space_after = Pt(3)
-                    for run in paragraph.runs:
-                        run.font.name = 'Times New Roman'
-                        run.font.size = Pt(12)
-            
-            # Make label bold
-            for run in label_cell.paragraphs[0].runs:
-                run.font.bold = True
+            run = p.add_run(str(value))
+            run.font.name = 'Times New Roman'
+            run.font.size = Pt(12)
         
-        # Closing paragraphs
+        # Closing paragraph with contact information
         p = doc.add_paragraph()
         p.paragraph_format.space_before = Pt(12)
         p.paragraph_format.space_after = Pt(6)
-        run = p.add_run("Please sign and return a copy of this letter to indicate your acceptance of these terms and conditions. If you have any questions or concerns, please feel free to contact HR Department.")
+        
+        contact_text = f'''Please sign and return a copy of this letter to indicate your acceptance of these terms and conditions. If you have any questions or concerns, please feel free to contact.
+
+{context['hr_name']} at {context['hr_email']} or {context['hr_phone']}'''
+        
+        contact_parts = []
+        if context.get('contact_person_name'):
+            contact_parts.append(context['contact_person_name'])
+        
+        if context.get('contact_email') or context.get('contact_phone'):
+            contact_details = []
+            if context.get('contact_email'):
+                contact_details.append(context['contact_email'])
+            if context.get('contact_phone'):
+                contact_details.append(context['contact_phone'])
+            
+            if contact_parts:
+                contact_text += f" {contact_parts[0]} at {' or '.join(contact_details)}"
+            else:
+                contact_text += f" at {' or '.join(contact_details)}"
+        elif contact_parts:
+            contact_text += f" {contact_parts[0]}"
+        
+        contact_text += "."
+        
+        run = p.add_run(contact_text)
         run.font.name = 'Times New Roman'
         run.font.size = Pt(12)
         
+        # Congratulations paragraph
         p = doc.add_paragraph()
         p.paragraph_format.space_before = Pt(6)
-        p.paragraph_format.space_after = Pt(24)  # More space before signature
+        p.paragraph_format.space_after = Pt(24)
         run = p.add_run(f"We look forward to welcoming you at {context['company_name']} and are excited about the contributions you will make to our team. Once again, congratulations on your appointment.")
         run.font.name = 'Times New Roman'
         run.font.size = Pt(12)
         
-        # Signature section
+        # Managing Director's name (if available)
+        if context.get('md_name'):
+            p = doc.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            p.paragraph_format.space_before = Pt(36)
+            p.paragraph_format.space_after = Pt(0)
+            run = p.add_run(context['md_name'])
+            run.font.name = 'Times New Roman'
+            run.font.size = Pt(12)
+        
+        # Managing Director title
         p = doc.add_paragraph()
         p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-        p.paragraph_format.space_before = Pt(36)  # Space for signature
+        p.paragraph_format.space_before = Pt(0) if context.get('md_name') else Pt(36)
         p.paragraph_format.space_after = Pt(0)
         run = p.add_run("Managing Director")
         run.font.name = 'Times New Roman'
         run.font.size = Pt(12)
         
+        # Company name
         p = doc.add_paragraph()
         p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
         p.paragraph_format.space_before = Pt(0)
@@ -462,7 +532,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         run.font.name = 'Times New Roman'
         run.font.size = Pt(12)
         
-        # Acceptance section
+        # Acceptance section header
         p = doc.add_paragraph()
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p.paragraph_format.space_before = Pt(24)
@@ -473,14 +543,16 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         run.font.bold = True
         run.font.underline = True
         
+        # Signature line
         p = doc.add_paragraph()
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p.paragraph_format.space_before = Pt(12)
+        p.paragraph_format.space_before = Pt(36)
         p.paragraph_format.space_after = Pt(6)
-        run = p.add_run("_" * 50)  # Signature line
+        run = p.add_run("_" * 50)
         run.font.name = 'Times New Roman'
         run.font.size = Pt(12)
         
+        # Acceptance text
         p = doc.add_paragraph()
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p.paragraph_format.space_before = Pt(6)
