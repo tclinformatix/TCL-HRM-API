@@ -9,7 +9,8 @@ from authentication.models import HRMUser
 from utils.services.email.automated_email_service import AutomatedEmailService
 from core_hr.models import EmployeeDocumentType, DocumentTemplate,DocumentGeneration
 from django.utils.text import slugify    
-
+from service_payroll.models import AllowanceType,EmployeeAllowance
+from decimal import Decimal
 
 
 User = get_user_model()
@@ -889,6 +890,13 @@ class NewEmployeeDocumentGenerationSerializer(serializers.Serializer):
     employee_first_name = serializers.CharField(max_length=100)
     employee_middle_name = serializers.CharField(max_length=100, required=False, allow_blank=True)
     employee_last_name = serializers.CharField(max_length=100)
+    employee_personal_phone_no = serializers.CharField(max_length=100)
+    reports_to = serializers.PrimaryKeyRelatedField(queryset=EmployeeBasicInformation.objects.all())
+
+    employee_email = serializers.EmailField(required=False, allow_blank=True)
+    employee_present_address = serializers.CharField(required=False, allow_blank=True)
+    mobile_bill = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, allow_null=True)
+    overtime = serializers.CharField(max_length=255, required=False, allow_blank=True,default="No overtime is considered")
     
     # Company and location info
     employee_company = serializers.PrimaryKeyRelatedField(queryset=Company.objects.all())
@@ -933,6 +941,12 @@ class NewEmployeeDocumentGenerationSerializer(serializers.Serializer):
         salary_structure = validated_data.pop('salary_structure')
         custom_base_salary = validated_data.pop('custom_base_salary', None)
 
+        reports_to = validated_data.pop('reports_to', None)
+        employee_email = validated_data.pop('employee_email', None)
+        employee_present_address = validated_data.pop('employee_present_address', None)
+        mobile_bill = validated_data.pop('mobile_bill', None)
+        overtime = validated_data.pop('overtime', 'No overtime is considered')
+
         # Generate employee ID if not provided
         if not validated_data.get('employee_id'):
             try:
@@ -961,6 +975,23 @@ class NewEmployeeDocumentGenerationSerializer(serializers.Serializer):
         # Create new employee FIRST
         employee = EmployeeBasicInformation.objects.create(**validated_data)
 
+        if reports_to:
+            EmployeeReportingHierarchy.objects.create(
+                employee=employee,
+                manager=reports_to,
+                hierarchy_level=1,
+                is_active=True
+            )
+
+        if employee_email or employee_present_address:
+            EmployeeContactInformation.objects.create(
+                employee_id=employee,
+                employee_personal_contact_no=validated_data.get('employee_personal_phone_no', ''),
+                employee_personal_email=employee_email or '',
+                employee_present_address=employee_present_address or '',
+                employee_permanent_address=employee_present_address or ''  
+            )
+
         # Then create salary assignment
         try:
             salary_assignment_data = {
@@ -988,6 +1019,16 @@ class NewEmployeeDocumentGenerationSerializer(serializers.Serializer):
             employee_type='new',
             notes=notes
         )
+        custom_data = {}
+        if mobile_bill:
+            custom_data['mobile_bill'] = mobile_bill
+        if overtime:
+            custom_data['overtime'] = overtime
+        
+        if custom_data:
+            import json
+            document_generation.notes = f"{notes}\n\nCustom Data: {json.dumps(custom_data)}"
+            document_generation.save()
 
         return document_generation
 
