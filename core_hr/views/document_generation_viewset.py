@@ -422,7 +422,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         
         doc.add_page_break()
         section = doc.add_section()
-        section.top_margin = Inches(1)   
+        section.top_margin = Inches(1.3)   
         section.bottom_margin = Inches(1)
         section.left_margin = Inches(1.2)   
         section.right_margin = Inches(1)
@@ -461,7 +461,8 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
             location_text = f"{context['working_location']} (primarily at {context['primary_location']})"
         job_details.append(('Location:', location_text))
         
-        job_details.append(('Overtime:', context.get('overtime', 'No overtime is considered')))
+        if context.get('overtime'):
+            job_details.append(('Overtime:', context.get('overtime')))
         job_details.append(('Eid Bonus:', '50% of salary (will not be eligible without completing the probation period)'))
         
         if context.get('mobile_bill'):

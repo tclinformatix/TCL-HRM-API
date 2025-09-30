@@ -1050,6 +1050,8 @@ class NewEmployeeDocumentGenerationSerializer(serializers.Serializer):
             )
         
         custom_data = {}
+        if mobile_bill:
+            custom_data['mobile_bill'] = mobile_bill
         if overtime:
             custom_data['overtime'] = overtime
         
