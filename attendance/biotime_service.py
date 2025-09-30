@@ -299,6 +299,7 @@ class BiotimeService:
         with transaction.atomic():
             for emp_code, punches in employee_punches.items():
                 employee = None
+                lock_acquired = False
                 try:
                     try:
                         employee = self._find_employee_by_numeric_id(emp_code)
@@ -338,7 +339,6 @@ class BiotimeService:
                         continue
 
                     lock_key = f"att-processing-{employee.employee_id}-{attendance_date}"
-                    lock_acquired = False
                     if not cache.add(lock_key, True, timeout=300):  # 5-minute lock
                         self.logger.warning(f"Skipping {emp_code} on {attendance_date} - already being processed")
                         continue
