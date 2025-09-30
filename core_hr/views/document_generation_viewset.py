@@ -278,7 +278,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         from docx.enum.text import WD_TAB_ALIGNMENT
 
         section = doc.sections[0]
-        section.top_margin = Inches(1.75)    # more space for letterhead
+        section.top_margin = Inches(2)    # more space for letterhead
         section.bottom_margin = Inches(1)
         section.left_margin = Inches(1.2)   
         section.right_margin = Inches(1)
@@ -421,16 +421,16 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
                 run_rest.bold = False
         
         doc.add_page_break()
-        section = doc.sections[0]
-        section.top_margin = Inches(1)    # more space for letterhead
+        section = doc.add_section()
+        section.top_margin = Inches(1)   
         section.bottom_margin = Inches(1)
         section.left_margin = Inches(1.2)   
         section.right_margin = Inches(1)
         
         # Job Details section header
         p = doc.add_paragraph()
-        p.paragraph_format.left_indent = Inches(0.4)
-        p.paragraph_format.first_line_indent = Inches(-0.25)
+        p.paragraph_format.left_indent = Inches(0.4) 
+        p.paragraph_format.first_line_indent = Inches(0)
         p.paragraph_format.space_before = Pt(12)
         p.paragraph_format.space_after = Pt(12)
         run = p.add_run("Job Details:")
@@ -461,7 +461,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
             location_text = f"{context['working_location']} (primarily at {context['primary_location']})"
         job_details.append(('Location:', location_text))
         
-        job_details.append(('Overtime:', 'No overtime is considered'))
+        job_details.append(('Overtime:', context.get('overtime', 'No overtime is considered')))
         job_details.append(('Eid Bonus:', '50% of salary (will not be eligible without completing the probation period)'))
         
         if context.get('mobile_bill'):
@@ -481,8 +481,8 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
             tab_stops.add_tab_stop(Inches(2.0), WD_TAB_ALIGNMENT.LEFT)
             
             # Set indents so wrapped lines align under the value, not the label
-            p.paragraph_format.left_indent = Inches(2.0)      # Wrapped lines start here
-            p.paragraph_format.first_line_indent = Inches(-1.6)  # First line pulls back to 0.4"
+            p.paragraph_format.left_indent = Inches(2.0)      # Wrapped lines start at 2.0"
+            p.paragraph_format.first_line_indent = Inches(-1.6) # First line pulls back to 0.4"
             p.paragraph_format.space_before = Pt(0)
             p.paragraph_format.space_after = Pt(0)
             

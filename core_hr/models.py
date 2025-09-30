@@ -13,6 +13,7 @@ from authentication.models import HRMUser
 from business_company.models import Company, CompanyDepartment, CompanyLocation
 from django.conf import settings
 from business_company.models import Designation,CompanyDepartment
+from service_payroll.models import EmployeeAllowance,AllowanceType
 
 User=get_user_model()
 
@@ -928,6 +929,24 @@ class DocumentGeneration(models.Model):
         hr_designation = Designation.objects.filter(title='General Manager (GM)',department=hr_department).first()
         hr = EmployeeBasicInformation.objects.filter(employee_designation=hr_designation,employee_company=self.employee.employee_company).first()
         current_salary_assignment = self.employee.salary_assignments.filter(is_active=True).first()
+        allowance_type = AllowanceType.objects.filter(company=self.employee.employee_company,allowance_name='Mobile Allowance').first()
+        employee_allowance = EmployeeAllowance.objects.filter(employee=self.employee,allowance_type=allowance_type).first()
+        
+        if employee_allowance and employee_allowance.amount:
+            mobile_bill = employee_allowance.amount
+        else:
+            mobile_bill = allowance_type.default_amount
+        overtime = "No overtime is considered"
+
+        if self.notes:
+            try:
+                import json
+                if "Custom Data:" in self.notes:
+                    custom_data_str = self.notes.split("Custom Data:")[1].strip()
+                    custom_data = json.loads(custom_data_str.split('\n')[0])
+                    overtime = custom_data.get('overtime', 'No overtime is considered')
+            except:
+                pass
         context_data = {
             'employee_full_name': self.employee.employee_full_name(),
             'employee_first_name': self.employee.employee_first_name,
@@ -938,7 +957,8 @@ class DocumentGeneration(models.Model):
             'department': self.employee.employee_department.name if self.employee.employee_department else '',
             'designation': self.employee.employee_designation.title if self.employee.employee_designation else '',
             'reports_to': reports_to if reports_to else '',
-            'mobile_bill':1000,
+            'mobile_bill':mobile_bill or 1000,
+            'overtime': overtime,
             'working_location': self.employee.employee_working_location.name if self.employee.employee_working_location else '',
             'appointment_location': self.employee.employee_appointment_location.name if self.employee.employee_appointment_location else '',
             'company_name': self.employee.employee_company.name if self.employee.employee_company else '',
