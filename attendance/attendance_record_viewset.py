@@ -3512,6 +3512,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     ).values_list('employee', flat=True)
                     
                     employee_queryset = employee_queryset.filter(pk__in=employees_with_status)
+            
             # Order by employee_id
             employee_queryset = employee_queryset.order_by('employee_id')
             
@@ -3534,7 +3535,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     strict_attendance = False
                     biotime_service = None
             
-            # Check if target date is a holiday or weekend
+            # Check if target date is a weekend for the company
             is_weekend = False
             company_weekend_days = list(self.get_company_non_working_days(company))
             for days in company_weekend_days:
@@ -3542,42 +3543,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     is_weekend = True
                     break
             
-            is_holiday = Holiday.is_date_off(company, target_date)
-            
-            # Get holiday details if it's a holiday
-            holiday_info = None
-            if is_holiday:
-                from django.db.models import Q
-                holiday_record = Holiday.objects.filter(
-                    company=company
-                ).filter(
-                    Q(date=target_date, end_date__isnull=True) | 
-                    Q(date__lte=target_date, end_date__gte=target_date) |
-                    Q(is_recurring_monthly=True, date__day=target_date.day) |
-                    Q(is_recurring_yearly=True, date__day=target_date.day, date__month=target_date.month)
-                ).first()
-                
-                if not holiday_record:
-                    day_name = target_date.strftime('%A').lower()
-                    holiday_record = Holiday.objects.filter(
-                        company=company,
-                        is_recurring_weekly=True,
-                        non_working_days__icontains=day_name
-                    ).first()
-                
-                if holiday_record:
-                    holiday_type = 'weekly' if holiday_record.is_recurring_weekly else \
-                                'monthly' if holiday_record.is_recurring_monthly else \
-                                'yearly' if holiday_record.is_recurring_yearly else 'one-time'
-                    
-                    holiday_info = {
-                        'name': holiday_record.name,
-                        'type': holiday_type,
-                        'description': holiday_record.description or ''
-                    }
-            
             # Helper function to check if employee should be included based on status filter
-            def should_include_employee(attendance_record, status_filter, is_holiday, is_weekend):
+            def should_include_employee(attendance_record, status_filter, is_employee_holiday, is_weekend):
                 if not status_filter:
                     return True
                     
@@ -3597,8 +3564,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     date=target_date
                 ).first()
                 
-                if should_include_employee(attendance_record, status_filter, is_holiday, is_weekend):
-                    filtered_employees.append((employee, attendance_record))
+                # Check holiday for this specific employee's location
+                employee_location = employee.employee_working_location
+                is_employee_holiday = Holiday.is_date_off(company, target_date, employee_location)
+                
+                if should_include_employee(attendance_record, status_filter, is_employee_holiday, is_weekend):
+                    filtered_employees.append((employee, attendance_record, is_employee_holiday))
             
             # Calculate total late minutes and hours for the filtered employees
             attendance_records_ids = [emp[1].id for emp in filtered_employees if emp[1] is not None]
@@ -3645,11 +3616,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             cell.alignment = center_alignment
             
             row += 2
-            # Report details
+            # Report details (removed Holiday info from here as it's now per-employee)
             status_filter_display = f" (Filtered by: {status_filter.upper()})" if status_filter else ""
             report_info = [
                 ['Company:', company.name, 'Date:', target_date.strftime('%Y-%m-%d (%A)')],
-                ['Location:', location.name if location else 'All Locations', 'Holiday:', holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'N/A')],
+                ['Location:', location.name if location else 'All Locations', 'Weekend:', 'Yes' if is_weekend else 'No'],
                 ['Department:', department.name if department else 'All Departments', 'Status Filter:', status_filter.upper() if status_filter else 'All Statuses'],
                 ['Total Employees:', len(employee_queryset), 'Filtered Results:', len(filtered_employees) if status_filter else 'N/A'],
                 ['Total Late Hours:', self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints", 'Late Days Count:', late_days_count]
@@ -3696,7 +3667,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             total_late_hours_sum = 0.0
             
             # Helper function to get status display and color
-            def get_status_info(attendance_record, is_holiday, is_weekend):
+            def get_status_info(attendance_record, is_employee_holiday, is_weekend):
                 if attendance_record:
                     status_map = {
                         'present': ('PRESENT', '90EE90'),
@@ -3707,14 +3678,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'exchanged leave': ('EXCHANGED LEAVE', '90EE90')
                     }
                     return status_map.get(attendance_record.status, (attendance_record.status.upper(), 'FFFFFF'))
-                elif is_holiday:
+                elif is_employee_holiday:
                     return ('HOLIDAY', 'FFE4E1')
                 elif is_weekend:
                     return ('WEEKEND', 'E6E6FA')
                 else:
                     return ('NO RECORD', 'F0F0F0')
             
-            for index, (employee, attendance_record) in enumerate(filtered_employees, start=1):
+            for index, (employee, attendance_record, is_employee_holiday) in enumerate(filtered_employees, start=1):
                 total_employees += 1
                 
                 # Initialize data
@@ -3727,8 +3698,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     employee.employee_working_location.name if employee.employee_working_location else 'N/A'
                 ]
                 
-                # Get status info
-                status_display, status_color = get_status_info(attendance_record, is_holiday, is_weekend)
+                # Get status info (using employee-specific holiday status)
+                status_display, status_color = get_status_info(attendance_record, is_employee_holiday, is_weekend)
                 
                 # Calculate late hours for this employee
                 employee_late_hours = 0.0
@@ -3801,7 +3772,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         employee_data.extend([0, 'No punch data'])
                 else:
                     # No attendance record - count appropriately
-                    if is_holiday:
+                    if is_employee_holiday:
                         holiday_count += 1
                     elif is_weekend:
                         weekend_count += 1
@@ -4037,8 +4008,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     
                     employee_queryset = employee_queryset.filter(pk__in=employees_with_status)
 
-            
-
             # Order by employee_id
             employee_queryset = employee_queryset.order_by('employee_id')
             
@@ -4060,40 +4029,13 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     strict_attendance = False
                     biotime_service = None
             
-            # Check if target date is a holiday or weekend
+            # Check if target date is a weekend
             is_weekend = False
             company_weekend_days = list(self.get_company_non_working_days(company))
             for days in company_weekend_days:
                 if target_date.weekday() == self.get_week_day_number(days):
                     is_weekend = True
                     break
-            
-            is_holiday = Holiday.is_date_off(company, target_date)
-            
-            # Get holiday details if it's a holiday
-            holiday_info = None
-            if is_holiday:
-                from django.db.models import Q
-                holiday_record = Holiday.objects.filter(company=company).filter(
-                    Q(date=target_date, end_date__isnull=True) | 
-                    Q(date__lte=target_date, end_date__gte=target_date) |
-                    Q(is_recurring_monthly=True, date__day=target_date.day) |
-                    Q(is_recurring_yearly=True, date__day=target_date.day, date__month=target_date.month)
-                ).first()
-                
-                if not holiday_record:
-                    day_name = target_date.strftime('%A').lower()
-                    holiday_record = Holiday.objects.filter(
-                        company=company,
-                        is_recurring_weekly=True,
-                        non_working_days__icontains=day_name
-                    ).first()
-                
-                if holiday_record:
-                    holiday_info = {
-                        'name': holiday_record.name,
-                        'description': holiday_record.description or ''
-                    }
             
             # Helper function to check if employee should be included based on status filter
             def should_include_employee(attendance_record, status_filter):
@@ -4104,7 +4046,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 else:
                     return False
             
-            # Filter employees based on status
+            # Filter employees based on status (check holiday per employee)
             filtered_employees = []
             for employee in employee_queryset:
                 attendance_record = AttendanceRecord.objects.filter(
@@ -4112,8 +4054,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     date=target_date
                 ).first()
                 
+                # Check holiday for this specific employee's location
+                employee_location = employee.employee_working_location
+                is_employee_holiday = Holiday.is_date_off(company, target_date, employee_location)
+                
                 if should_include_employee(attendance_record, status_filter):
-                    filtered_employees.append((employee, attendance_record))
+                    filtered_employees.append((employee, attendance_record, is_employee_holiday))
             
             if not filtered_employees:
                 filter_msg = f" with status '{status_filter}'" if status_filter else ""
@@ -4185,10 +4131,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             elements.append(Spacer(1, 5))
             
             
-            # Company info
+            # Company info (removed holiday info as it's now per-employee)
             info_data = [
                 ['Date', ':', target_date.strftime('%Y-%m-%d (%A)')],
                 ['Location', ':', location.name if location else 'All Locations'],
+                ['Weekend', ':', 'Yes' if is_weekend else 'No'],
                 ['Status Applied', ':', status_filter.upper() if status_filter else 'All Statuses'],
                 ['Total Employees', ':', str(len(employee_queryset))]
             ]
@@ -4222,11 +4169,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             status_counters = {s: 0 for s in ['present','absent','late','half day','on leave','exchanged leave','no record']}
             table_data = []
             
-            def get_status_display(attendance_record, is_holiday, is_weekend):
+            def get_status_display(attendance_record, is_employee_holiday, is_weekend):
                 if attendance_record:
                     # Check if present but no times - flag as inconsistent
                     if not attendance_record.check_in_time:
-                        return 'ABSENT'  # Add asterisk to flag inconsistency
+                        return 'ABSENT'
                     return attendance_record.status.upper()
                 else:
                     return 'NO RECORD'
@@ -4240,10 +4187,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 wordWrap='CJK'  # Enables word wrapping
             )
 
-            for idx, (employee, attendance_record) in enumerate(filtered_employees, start=1):
+            for idx, (employee, attendance_record, is_employee_holiday) in enumerate(filtered_employees, start=1):
                 late_hours = (attendance_record.late_minutes or 0)/60 if attendance_record else 0
                 total_employees += 1
-                status_display = get_status_display(attendance_record, is_holiday, is_weekend)
+                status_display = get_status_display(attendance_record, is_employee_holiday, is_weekend)
                 status_key = status_display.lower()
                 status_counters[status_key] = status_counters.get(status_key,0)+1
                 location_name = employee.employee_working_location.name if employee.employee_working_location else 'N/A'
@@ -4292,12 +4239,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 
                 table_data.append(row_data)
             
-            # Add summary row
-            # summary_row = ['', 'SUMMARY'] + [f"{k.replace('_',' ').title()}: {v}" for k,v in status_counters.items()]
-            # if strict_attendance:
-            #     summary_row.extend(['',''])
-            # table_data.append(summary_row)
-
             # Column widths
             if strict_attendance:
                 col_widths = [0.4*inch,0.8*inch,1.6*inch,1.6*inch,1.9*inch,0.7*inch,0.7*inch,0.7*inch,0.7*inch,0.7*inch,0.8*inch,0.6*inch,1.2*inch]
@@ -4376,7 +4317,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             elements.append(Spacer(1, 10))
             
             # Create summary table
-            # Create a more compact horizontal summary
             present_count = status_counters.get('present', 0)
             late_count = status_counters.get('late', 0)
             absent_count = status_counters.get('absent', 0)
@@ -4423,13 +4363,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Keep summary together and add to main elements
             elements.append(KeepTogether(summary_elements))
-            # self.add_pdf_footer(elements)
             doc.build(elements,canvasmaker=NumberedCanvas)
             
             buffer.seek(0)
             pdf_data = buffer.getvalue()
             response = HttpResponse(pdf_data, content_type='application/pdf')
-            response['Content-Length'] = str(len(pdf_data))  # Add this line
+            response['Content-Length'] = str(len(pdf_data))
             filename_parts = [company.name.replace(' ','_')]
             if location:
                 filename_parts.append(location.name.replace(' ','_'))
@@ -4565,7 +4504,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         is_weekend = True
                         break
                 
-                is_holiday = Holiday.is_date_off(company, current_date)
+                is_holiday = Holiday.is_date_off(company, current_date,employee.employee_working_location)
                 is_non_working_day = is_weekend or is_holiday
                 
                 if not is_non_working_day:
@@ -5005,7 +4944,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             is_weekend = True
                             break
                     
-                    is_holiday = Holiday.is_date_off(company, current_date)
+                    is_holiday = Holiday.is_date_off(company, current_date,employee.employee_working_location)
                     if not (is_weekend or is_holiday):
                         working_days_count += 1
                     
@@ -5471,7 +5410,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             is_weekend = True
                             break
                     
-                    is_holiday = Holiday.is_date_off(company, current_date)
+                    is_holiday = Holiday.is_date_off(company, current_date,employee.employee_working_location)
                     if not (is_weekend or is_holiday):
                         working_days_count += 1
                     
@@ -5911,7 +5850,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     strict_attendance = False
                     biotime_service = None
             
-            # Calculate working days, holidays, and weekends for the period
+            # Calculate working days, holidays, and weekends for the period (company-wide for general stats)
             working_days_list = []
             holiday_days_list = []
             weekend_days_list = []
@@ -5926,7 +5865,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         is_weekend = True
                         break
                 
-                # Check if it's a holiday
+                # Check if it's a holiday (company-wide for general period info)
                 is_holiday = Holiday.is_date_off(company, current_date)
                 
                 if is_weekend:
@@ -6013,15 +5952,17 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             is_weekend = True
                             break
                     
-                    # Check if it's a company holiday
-                    is_holiday = Holiday.is_date_off(company, current_date)
+                    # Check if it's a holiday for this employee's location
+                    employee_location = employee.employee_working_location
+                    is_holiday = Holiday.is_date_off(company, current_date, employee_location)
                     
                     # Get holiday details if it's a holiday
                     holiday_info = None
                     if is_holiday:
                         from django.db.models import Q
+                        
                         holiday_record = Holiday.objects.filter(
-                            company=company
+                            company=company,location=employee_location
                         ).filter(
                             Q(date=current_date, end_date__isnull=True) | 
                             Q(date__lte=current_date, end_date__gte=current_date) |
@@ -6030,11 +5971,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         ).first()
                         
                         if not holiday_record:
-                            day_name = current_date.strftime('%A').lower()
                             holiday_record = Holiday.objects.filter(
                                 company=company,
                                 is_recurring_weekly=True,
-                                non_working_days__icontains=day_name
+                                location=employee_location
                             ).first()
                         
                         if holiday_record:
@@ -6437,14 +6377,15 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         break
                 
                 # Check if it's a company holiday
-                is_holiday = Holiday.is_date_off(company, current_date)
+                employee_location = employee.employee_working_location
+                is_holiday = Holiday.is_date_off(company, current_date,employee_location)
                 
                 # Get holiday details if it's a holiday
                 holiday_info = None
                 if is_holiday:
                     from django.db.models import Q
                     holiday_record = Holiday.objects.filter(
-                        company=company
+                        company=company,location=employee_location
                     ).filter(
                         Q(date=current_date, end_date__isnull=True) | 
                         Q(date__lte=current_date, end_date__gte=current_date) |
@@ -6453,11 +6394,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     ).first()
                     
                     if not holiday_record:
-                        day_name = current_date.strftime('%A').lower()
                         holiday_record = Holiday.objects.filter(
                             company=company,
                             is_recurring_weekly=True,
-                            non_working_days__icontains=day_name
+                            location=employee_location
                         ).first()
                     
                     if holiday_record:
@@ -6844,7 +6784,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     strict_attendance = False
                     biotime_service = None
             
-            # Calculate working days for the period
+            # Calculate working days for the period (company-wide for general period info)
             working_days_count = 0
             current_date = start_date
             while current_date <= end_date:
@@ -7079,6 +7019,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Process detailed records for each employee
             for employee in employee_queryset:
+                # Get employee's working location for holiday checking
+                employee_location = employee.employee_working_location
+                
                 # Get attendance records for this employee
                 attendance_records = AttendanceRecord.objects.filter(
                     employee=employee,
@@ -7090,7 +7033,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     attendance_record = attendance_records.filter(date=current_date).first()
                     weekday = current_date.strftime('%A')
                     
-                    # Check weekend/holiday status
+                    # Check weekend status
                     is_weekend = False
                     company_weekend_days = list(self.get_company_non_working_days(company))
                     for days in company_weekend_days:
@@ -7098,7 +7041,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             is_weekend = True
                             break
                     
-                    is_holiday = Holiday.is_date_off(company, current_date)
+                    # Check holiday status for this employee's location
+                    is_holiday = Holiday.is_date_off(company, current_date, employee_location)
                     
                     if attendance_record:
                         worked_hours = attendance_record.workhours or 0
@@ -7320,22 +7264,26 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Calculate working days for the period
-            working_days_count = 0
-            current_date = start_date
-            while current_date <= end_date:
-                is_weekend = False
-                company_weekend_days = list(self.get_company_non_working_days(company))
-                for days in company_weekend_days:
-                    if current_date.weekday() == self.get_week_day_number(days):
-                        is_weekend = True
-                        break
-                
-                is_holiday = Holiday.is_date_off(company, current_date)
-                if not (is_weekend or is_holiday):
-                    working_days_count += 1
-                
-                current_date += timedelta(days=1)
+            # Helper function to calculate working days for a specific employee location
+            def calculate_employee_working_days(employee_location):
+                """Calculate working days for an employee based on their location's holidays."""
+                working_days = 0
+                current_date = start_date
+                while current_date <= end_date:
+                    is_weekend = False
+                    company_weekend_days = list(self.get_company_non_working_days(company))
+                    for days in company_weekend_days:
+                        if current_date.weekday() == self.get_week_day_number(days):
+                            is_weekend = True
+                            break
+                    
+                    # Check holiday for this specific location
+                    is_holiday = Holiday.is_date_off(company, current_date, employee_location)
+                    if not (is_weekend or is_holiday):
+                        working_days += 1
+                    
+                    current_date += timedelta(days=1)
+                return working_days
             
             def wrap_hours_text_for_pdf(hours_text, max_length=10):
                 """Wrap or truncate hours text for PDF table cells with proper formatting."""
@@ -7525,12 +7473,18 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 'total_half_day': 0,
                 'total_on_leave': 0,
                 'total_worked_hours': 0,
-                'total_overtime_hours': 0
+                'total_overtime_hours': 0,
+                'total_working_days': 0  # Sum of all employee working days
             }
             
             # Process each employee for summary
             for index, employee in enumerate(employee_queryset, start=1):
                 company_totals['total_employees'] += 1
+                
+                # Calculate working days for this employee based on their location
+                employee_location = employee.employee_working_location
+                employee_working_days = calculate_employee_working_days(employee_location)
+                company_totals['total_working_days'] += employee_working_days
                 
                 # Get attendance records for this employee
                 attendance_records = AttendanceRecord.objects.filter(
@@ -7552,7 +7506,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 total_worked_hours = sum(record.workhours or 0 for record in attendance_records)
                 total_overtime_hours = sum(record.overtime_hours or 0 for record in attendance_records)
                 
-                attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
+                # Use employee-specific working days for attendance percentage
+                attendance_percentage = (present_days / employee_working_days * 100) if employee_working_days > 0 else 0
                 
                 # Determine status
                 if attendance_percentage >= 95:
@@ -7592,7 +7547,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     employee.employee_id,
                     emp_name,
                     desig_name,
-                    str(working_days_count),
+                    str(employee_working_days),  # Use employee-specific working days
                     str(present_days),
                     str(absent_days),
                     str(late_days),
@@ -7609,8 +7564,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Add company total row
             company_attendance_percentage = (company_totals['total_present'] / 
-                                        (company_totals['total_employees'] * working_days_count) * 100) \
-                                        if working_days_count > 0 and company_totals['total_employees'] > 0 else 0
+                                        company_totals['total_working_days'] * 100) \
+                                        if company_totals['total_working_days'] > 0 else 0
             
             # Format company total hours with PDF wrapping
             company_worked_hours_formatted = format_hours_for_pdf(company_totals['total_worked_hours']) if company_totals['total_worked_hours'] else "0h 0m"
@@ -7618,7 +7573,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             total_row = [
                 '', 'TOTAL', f"{company_totals['total_employees']} Emps", '',
-                str(working_days_count * company_totals['total_employees']),
+                str(company_totals['total_working_days']),  # Total of all employee working days
                 str(company_totals['total_present']),
                 str(company_totals['total_absent']),
                 str(company_totals['total_late']),
@@ -7722,7 +7677,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
+    
     @action(detail=False, methods=['GET'], url_path='employee-custom-range-pdf')
     def employee_custom_range_pdf(self, request):
         """Generate PDF report for custom date range attendance for a single employee."""
@@ -8226,14 +8181,15 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         break
                 
                 # Check if it's a company holiday
-                is_holiday = Holiday.is_date_off(company, current_date)
+                employee_location=employee.employee_working_location
+                is_holiday = Holiday.is_date_off(company, current_date,employee_location)
                 
                 # Get holiday details if it's a holiday
                 holiday_info = None
                 if is_holiday:
                     from django.db.models import Q
                     holiday_record = Holiday.objects.filter(
-                        company=company
+                        company=company,location=employee_location
                     ).filter(
                         Q(date=current_date, end_date__isnull=True) | 
                         Q(date__lte=current_date, end_date__gte=current_date) |
@@ -8242,11 +8198,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     ).first()
                     
                     if not holiday_record:
-                        day_name = current_date.strftime('%A').lower()
                         holiday_record = Holiday.objects.filter(
                             company=company,
                             is_recurring_weekly=True,
-                            non_working_days__icontains=day_name
+                        location=employee_location
                         ).first()
                     
                     if holiday_record:
