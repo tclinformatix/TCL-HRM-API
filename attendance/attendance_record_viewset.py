@@ -212,6 +212,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             department_id = request.query_params.get('department_id')
             status_filter = request.query_params.get('status')
             company_id = request.query_params.get('company_id')
+            location_id = request.query_params.get('location_id',None)
+            location = None
             
             if not date_str:
                 return Response(
@@ -246,6 +248,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 queryset = queryset.filter(employee__employee_department__id=department_id)
             if status_filter:
                 queryset = queryset.filter(status=status_filter)
+            if location_id:
+                location = CompanyLocation.objects.filter(pk=location_id).first()
             
             # Order by check-in time, then by employee name
             # queryset = queryset.order_by('check_in_time', 'employee__employee_first_name')
@@ -262,27 +266,28 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             if company_id:
                 try:
                     company = Company.objects.get(id=company_id)
-                    is_holiday = Holiday.is_date_off(company, target_date)
+                    is_holiday = Holiday.is_date_off(company, target_date,location)
                     if is_holiday:
                         # Try to get holiday details
                         from django.db.models import Q
+                        if location:
+                            location_filter = Q(location=location)
+                        else:
+                            location_filter = Q(location__isnull=True)
                         holiday = Holiday.objects.filter(
-                            company_id=company_id
-                        ).filter(
-                            Q(date=target_date, end_date__isnull=True) | 
+                            Q(company=company) & location_filter &
+                            (Q(date=target_date, end_date__isnull=True) | 
                             Q(date__lte=target_date, end_date__gte=target_date) |
                             Q(is_recurring_monthly=True, date__day=target_date.day) |
                             Q(is_recurring_yearly=True, date__day=target_date.day, date__month=target_date.month)
-                        ).first()
+                        )).first()
                         
                         # If not found, check weekly recurring holidays
                         if not holiday:
-                            day_name = target_date.strftime('%A').lower()
                             holiday = Holiday.objects.filter(
-                                company_id=company_id,
+                                company=company,
                                 is_recurring_weekly=True,
-                                non_working_days__icontains=day_name
-                            ).first()
+                            ).filter(location_filter).first()
                         
                         if holiday:
                             holiday_name = holiday.name
@@ -1030,7 +1035,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                                 while current_date <= before_end:
                                     if leave_type.include_holidays:
                                         before_working_days += 1
-                                    elif not Holiday.is_date_off(company, current_date):
+                                    elif not Holiday.is_date_off(company, current_date,employee.employee_working_location):
                                         before_working_days += 1
                                     current_date += timedelta(days=1)
                                 
@@ -1059,7 +1064,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                                 while current_date <= after_end:
                                     if leave_type.include_holidays:
                                         after_working_days += 1
-                                    elif not Holiday.is_date_off(company, current_date):
+                                    elif not Holiday.is_date_off(company, current_date, employee.employee_working_location):
                                         after_working_days += 1
                                     current_date += timedelta(days=1)
                                 
@@ -1461,7 +1466,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         is_weekend = True
                         break
                 # Check if it's a company holiday
-                is_holiday = Holiday.is_date_off(company, current_date)
+                location = employee.employee_working_location
+                is_holiday = Holiday.is_date_off(company, current_date,location)
                 
                 # Get holiday details if it's a holiday
                 holiday_info = None
@@ -1469,7 +1475,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     # Find the specific holiday record
                     from django.db.models import Q
                     holiday_record = Holiday.objects.filter(
-                        company=company
+                        company=company,
+                        location=location
                     ).filter(
                         # Single or multi-day holiday matches
                         Q(date=current_date, end_date__isnull=True) | 
@@ -1482,11 +1489,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     
                     # If not found, check weekly recurring holidays
                     if not holiday_record:
-                        day_name = current_date.strftime('%A').lower()
                         holiday_record = Holiday.objects.filter(
                             company=company,
                             is_recurring_weekly=True,
-                            non_working_days__icontains=day_name
+                            location=location
                         ).first()
                     
                     if holiday_record:
@@ -1903,7 +1909,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         break
                 
                 # Check if it's a company holiday
-                is_holiday = Holiday.is_date_off(company, current_date)
+                location = employee.employee_working_location
+                is_holiday = Holiday.is_date_off(company, current_date,location)
                 
                 # Get holiday details if it's a holiday
                 holiday_info = None
@@ -1911,7 +1918,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     # Find the specific holiday record
                     from django.db.models import Q
                     holiday_record = Holiday.objects.filter(
-                        company=company
+                        company=company,
+                        location=location
                     ).filter(
                         # Single or multi-day holiday matches
                         Q(date=current_date, end_date__isnull=True) | 
@@ -1924,11 +1932,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     
                     # If not found, check weekly recurring holidays
                     if not holiday_record:
-                        day_name = current_date.strftime('%A').lower()
                         holiday_record = Holiday.objects.filter(
                             company=company,
                             is_recurring_weekly=True,
-                            non_working_days__icontains=day_name
+                            location=location
                         ).first()
                     
                     if holiday_record:
@@ -2716,7 +2723,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         break
                 
                 # Check if it's a company holiday
-                is_holiday = Holiday.is_date_off(company, current_date)
+                location=employee.employee_working_location
+                is_holiday = Holiday.is_date_off(company, current_date,location)
                 is_non_working_day = is_weekend or is_holiday
                 
                 # Count working days
@@ -3079,14 +3087,16 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         break
                 
                 # Check if it's a company holiday
-                is_holiday = Holiday.is_date_off(company, current_date)
+                location=employee.employee_working_location
+                is_holiday = Holiday.is_date_off(company, current_date,location)
                 
                 # Get holiday details if it's a holiday
                 holiday_info = None
                 if is_holiday:
                     from django.db.models import Q
                     holiday_record = Holiday.objects.filter(
-                        company=company
+                        company=company,
+                        location=location
                     ).filter(
                         Q(date=current_date, end_date__isnull=True) | 
                         Q(date__lte=current_date, end_date__gte=current_date) |
@@ -3095,11 +3105,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     ).first()
                     
                     if not holiday_record:
-                        day_name = current_date.strftime('%A').lower()
                         holiday_record = Holiday.objects.filter(
                             company=company,
                             is_recurring_weekly=True,
-                            non_working_days__icontains=day_name
+                            location=location
                         ).first()
                     
                     if holiday_record:

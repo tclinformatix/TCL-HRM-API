@@ -119,7 +119,7 @@ employee_bank_info_routes = [
 employee_work_schedule_routes = [
    
     path('<str:employee_code>/create/', EmployeeWorkScheduleViewSet.as_view({'post': 'create_employee_schedule'}), name='employee-schedule-create'),
-    path('<str:employee_code>/update/', EmployeeWorkScheduleViewSet.as_view({'patch': 'update_employee_schedule'}), name='employee-schedule-update-by-employee'),
+    path('<str:employee_code>/update/', EmployeeWorkScheduleViewSet.as_view({'put': 'update_employee_schedule'}), name='employee-schedule-update-by-employee'),
     path('<str:employee_code>/delete/', EmployeeWorkScheduleViewSet.as_view({'delete': 'delete_employee_schedule'}), name='employee-schedule-delete-by-employee'),
     path('<str:employee_code>/current/', EmployeeWorkScheduleViewSet.as_view({'get': 'get_current_schedule'}), name='employee-current-schedule'),
     path('all-employees-schedules/', EmployeeWorkScheduleViewSet.as_view({'get': 'get_all_employees_schedules'}), name='company-all-schedules'),

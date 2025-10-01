@@ -118,7 +118,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
                 return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
     
-    @action(detail=False, methods=['patch'], url_path='(?P<employee_code>[^/.]+)/update')
+    @action(detail=False, methods=['put'], url_path='(?P<employee_code>[^/.]+)/update')
     def update_employee_schedule(self, request, employee_code=None):
         """Update an existing employee work schedule using employee code."""
         try:

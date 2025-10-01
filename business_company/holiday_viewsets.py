@@ -11,6 +11,7 @@ from . models import Holiday
 from audit.models import CRUDLog
 from . models import Company
 from system_manager.utils import PrivateUserData
+from business_company.models import CompanyLocation
 
 class HolidayViewset(viewsets.ModelViewSet):
     """
@@ -880,19 +881,24 @@ class HolidayViewset(viewsets.ModelViewSet):
         Check if a specific date is a holiday for a company
         """
         company_id = request.data.get('company_id')
+        location_id = request.data.get('location_id')
         date_str = request.data.get('date')
+        location = None
         
         if not company_id or not date_str:
             return Response(
                 {"error": "company_id and date are required"}, 
                 status=status.HTTP_400_BAD_REQUEST
             )
+        
+        if location_id:
+            location = CompanyLocation.objects.filter(pk=location_id).first()
             
         try:
             check_date = datetime.datetime.strptime(date_str, '%Y-%m-%d').date()
             company = Company.objects.get(id=company_id)
             
-            is_off = Holiday.is_date_off(company, check_date)
+            is_off = Holiday.is_date_off(company, check_date,location)
             
             # Log action
             self.create_log(
