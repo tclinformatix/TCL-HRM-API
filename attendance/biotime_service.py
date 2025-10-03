@@ -320,7 +320,7 @@ class BiotimeService:
                     if location and employee.employee_working_location != location:
                         continue
 
-                    if not location and Holiday.is_date_off(self.company,attendance_date,employee.employee_working_location):
+                    if not location and Holiday.is_date_off(employee.employee_company,attendance_date,employee.employee_working_location):
                         excluded_ids.add(employee.employee_id)
                         continue
 
@@ -713,9 +713,7 @@ class BiotimeService:
 
             #marking others as absent for the company employees if not holiday
             if not is_holiday:
-                remaining_employees = all_company_employees.exclude(employee_id__in=processed_employee_ids)
-                remaining_employees = remaining_employees.exclude(employee_id__in=excluded_ids)
-                
+                remaining_employees = all_company_employees.exclude(employee_id__in=(set(processed_employee_ids) | set(excluded_ids)))
                 for employee in remaining_employees:
                     work_schedule = EmployeeWorkSchedule.objects.filter(
                         employee=employee,
