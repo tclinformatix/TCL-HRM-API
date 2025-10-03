@@ -294,6 +294,8 @@ class BiotimeService:
             all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active',employee_working_location = location)
         else:
             all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
+
+        excluded_ids = set()
         processed_employee_ids = set()
         # Process each employee's punches
         with transaction.atomic():
@@ -319,6 +321,7 @@ class BiotimeService:
                         continue
 
                     if not location and Holiday.is_date_off(self.company,attendance_date,employee.employee_working_location):
+                        excluded_ids.add(employee.employee_id)
                         continue
 
                     existing_record = AttendanceRecord.objects.filter(
@@ -711,9 +714,8 @@ class BiotimeService:
             #marking others as absent for the company employees if not holiday
             if not is_holiday:
                 remaining_employees = all_company_employees.exclude(employee_id__in=processed_employee_ids)
-                print("length of employees to be marked absent as not present")
-                print(len(remaining_employees))
-                print(remaining_employees)
+                remaining_employees = remaining_employees.exclude(employee_id__in=excluded_ids)
+                
                 for employee in remaining_employees:
                     work_schedule = EmployeeWorkSchedule.objects.filter(
                         employee=employee,
@@ -760,7 +762,7 @@ class BiotimeService:
                             is_regularized=False,
                             notes=notes
                         )
-                        print(f"absent record created for {employee.employee_id}")
+                        
                     else:
                         AttendanceRecord.objects.filter(
                             employee=employee,
@@ -777,7 +779,7 @@ class BiotimeService:
                             is_regularized=False,
                             notes=notes
                         )
-                        print(f"absent record updated for {employee.employee_id}")
+                        
                     
         return {
             'processed_count': processed_count,
