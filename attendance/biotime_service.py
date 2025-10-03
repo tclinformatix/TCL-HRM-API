@@ -294,8 +294,6 @@ class BiotimeService:
             all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active',employee_working_location = location)
         else:
             all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
-
-        excluded_ids = set()
         processed_employee_ids = set()
         # Process each employee's punches
         with transaction.atomic():
@@ -318,10 +316,6 @@ class BiotimeService:
                         continue
 
                     if location and employee.employee_working_location != location:
-                        continue
-
-                    if not location and Holiday.is_date_off(employee.employee_company,attendance_date,employee.employee_working_location):
-                        excluded_ids.add(employee.employee_id)
                         continue
 
                     existing_record = AttendanceRecord.objects.filter(
@@ -713,7 +707,7 @@ class BiotimeService:
 
             #marking others as absent for the company employees if not holiday
             if not is_holiday:
-                remaining_employees = all_company_employees.exclude(employee_id__in=(set(processed_employee_ids) | set(excluded_ids)))
+                remaining_employees = all_company_employees.exclude(employee_id__in=processed_employee_ids)
                 for employee in remaining_employees:
                     work_schedule = EmployeeWorkSchedule.objects.filter(
                         employee=employee,
@@ -735,6 +729,8 @@ class BiotimeService:
                         status = 'on leave'
                         notes = 'Employee on approved leave'
                     else:
+                        if Holiday.is_date_off(employee.employee_company,attendance_date,employee.employee_working_location):
+                            continue
                         status = 'absent'
                         notes = 'Auto-marked absent - No punch records found'
 
