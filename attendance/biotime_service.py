@@ -318,6 +318,9 @@ class BiotimeService:
                     if location and employee.employee_working_location != location:
                         continue
 
+                    if not location and Holiday.is_date_off(self.company,attendance_date,employee.employee_working_location):
+                        continue
+
                     existing_record = AttendanceRecord.objects.filter(
                         employee=employee,
                         date=attendance_date,

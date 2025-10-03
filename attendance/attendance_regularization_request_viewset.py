@@ -916,10 +916,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     attendance_record.check_in_time = final_approved_check_in
                     attendance_record.check_out_time = final_approved_check_out
                     attendance_record.status = final_approved_status
-                    attendance_record.is_regularized = True
-
-                    attendance_date = datetime.strptime(str(attendance_record.date), '%Y-%m-%d').date()
-                    is_holiday = Holiday.is_date_off(attendance_record.employee.employee_company, attendance_date)
+                    attendance_record.is_regularized = True                    
                     
                     # Calculate work hours based on new times (only if not on leave)
                     if final_approved_status != 'on leave' and attendance_record.check_in_time and attendance_record.check_out_time:
@@ -1367,6 +1364,8 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
             department_id = request.query_params.get('department_id')
             status_filter = request.query_params.get('status')
             company_id = request.query_params.get('company_id')
+            location_id = request.query_params.get('location_id')
+            location=None
             
             if not date_str:
                 return Response(
@@ -1404,6 +1403,8 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 queryset = queryset.filter(employee__employee_department__id=department_id)
             if status_filter:
                 queryset = queryset.filter(status=status_filter)
+            if location_id:
+                location = CompanyLocation.objects.filter(pk=location_id).first()
             
             # Order by check-in time, then by employee name
             # queryset = queryset.order_by('check_in_time', 'employee__employee_first_name')
@@ -1420,27 +1421,28 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
             if company_id:
                 try:
                     company = Company.objects.get(id=company_id)
-                    is_holiday = Holiday.is_date_off(company, target_date)
+                    is_holiday = Holiday.is_date_off(company, target_date,location)
                     if is_holiday:
                         # Try to get holiday details
                         from django.db.models import Q
+                        if location:
+                            location_filter = Q(location=location)
+                        else:
+                            location_filter = Q(location__isnull=True)
                         holiday = Holiday.objects.filter(
-                            company_id=company_id
-                        ).filter(
-                            Q(date=target_date, end_date__isnull=True) | 
+                            Q(company=company) & location_filter &
+                            (Q(date=target_date, end_date__isnull=True) | 
                             Q(date__lte=target_date, end_date__gte=target_date) |
                             Q(is_recurring_monthly=True, date__day=target_date.day) |
                             Q(is_recurring_yearly=True, date__day=target_date.day, date__month=target_date.month)
-                        ).first()
+                        )).first()
                         
                         # If not found, check weekly recurring holidays
                         if not holiday:
-                            day_name = target_date.strftime('%A').lower()
                             holiday = Holiday.objects.filter(
-                                company_id=company_id,
+                                company=company,
                                 is_recurring_weekly=True,
-                                non_working_days__icontains=day_name
-                            ).first()
+                            ).filter(location_filter).first()
                         
                         if holiday:
                             holiday_name = holiday.name
