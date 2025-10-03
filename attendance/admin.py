@@ -38,6 +38,12 @@ class AttendanceRecordAdmin(admin.ModelAdmin):
     ]
    date_hierarchy = 'date'
 
+   list_filter = [
+        'status',
+        'is_locked',
+        ('employee__employee_working_location', admin.RelatedOnlyFieldListFilter),
+    ]
+
 @admin.register(AttendanceRegularizationRequest)
 class AttendanceRegularizationRequestAdmin(admin.ModelAdmin):
    list_display = [
