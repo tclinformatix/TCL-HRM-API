@@ -1235,6 +1235,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         try:
             date_str = request.data.get('date')
             company_id = request.data.get('company_id',None)
+            location_id = request.data.get('location_id',None)
+            location=None
+
+            if location_id:
+                location = CompanyLocation.objects.filter(pk=location_id).first()
+
             
             if not date_str:
                 return Response(
@@ -1247,7 +1253,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             biotime_service = BiotimeService(company_id)
             
             # Fetch and process attendance
-            result = biotime_service.process_attendance_for_date(date_str, company_id)
+            result = biotime_service.process_attendance_for_date(date_str, company_id,location)
             
             # Log the sync action
             self.create_log(
