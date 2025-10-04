@@ -54,6 +54,7 @@ class Action(models.Model):
         ('reverse', 'Reverse'),
         ('return-item', 'Return Item'),
         ('excel_export', 'Excel Export'),
+        ('bulk_upload','Bulk Upload'),
         ('export-system-generated','Export System Generated'),
     )
 
