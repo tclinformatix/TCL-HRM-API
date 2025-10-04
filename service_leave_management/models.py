@@ -353,7 +353,7 @@ class LeaveRequest(models.Model):
         while current_date <= self.leave_end_date:
             if include_holidays:
                 working_days += 1
-            elif not Holiday.is_date_off(company, current_date):
+            elif not Holiday.is_date_off(company, current_date,self.employee.employee_working_location):
                 working_days += 1
             current_date += timedelta(days=1)
         
@@ -369,7 +369,7 @@ class LeaveRequest(models.Model):
         current_date = self.leave_start_date
         
         while current_date <= self.leave_end_date:
-            if Holiday.is_date_off(company, current_date):
+            if Holiday.is_date_off(company, current_date,self.employee.employee_working_location):
                 non_working_dates.append(current_date)
             current_date += timedelta(days=1)
         

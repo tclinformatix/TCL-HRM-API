@@ -708,9 +708,6 @@ class BiotimeService:
             #marking others as absent for the company employees if not holiday
             if not is_holiday:
                 remaining_employees = all_company_employees.exclude(employee_id__in=processed_employee_ids)
-                print("length of employees to be marked absent as not present")
-                print(len(remaining_employees))
-                print(remaining_employees)
                 for employee in remaining_employees:
                     work_schedule = EmployeeWorkSchedule.objects.filter(
                         employee=employee,
@@ -732,6 +729,8 @@ class BiotimeService:
                         status = 'on leave'
                         notes = 'Employee on approved leave'
                     else:
+                        if Holiday.is_date_off(employee.employee_company,attendance_date,employee.employee_working_location):
+                            continue
                         status = 'absent'
                         notes = 'Auto-marked absent - No punch records found'
 
@@ -757,7 +756,7 @@ class BiotimeService:
                             is_regularized=False,
                             notes=notes
                         )
-                        print(f"absent record created for {employee.employee_id}")
+                        
                     else:
                         AttendanceRecord.objects.filter(
                             employee=employee,
@@ -774,7 +773,7 @@ class BiotimeService:
                             is_regularized=False,
                             notes=notes
                         )
-                        print(f"absent record updated for {employee.employee_id}")
+                        
                     
         return {
             'processed_count': processed_count,
