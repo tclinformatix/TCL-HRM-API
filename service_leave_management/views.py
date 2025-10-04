@@ -34,7 +34,7 @@ from system_manager.utils import PrivateUserData
 from notification.service import notification_service
 import os,io
 from datetime import datetime
-from business_company.models import Company
+from business_company.models import Company,Holiday
 from attendance.models import AttendanceRecord
 from datetime import timedelta
 
@@ -1798,23 +1798,33 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     current_date = leave_request.leave_start_date
                     while current_date <= leave_request.leave_end_date:
-                        AttendanceRecord.objects.update_or_create(
-                            employee=leave_request.employee,
-                            date=current_date,
-                            defaults={
-                                'status': 'on leave',
-                                'check_in_time': None,
-                                'check_out_time': None,
-                                'check_in_method': 'manual',
-                                'check_out_method': 'manual',
-                                'check_in_location': 'N/A',
-                                'check_out_location': 'N/A',
-                                'workhours': 0,
-                                'overtime_hours': 0,
-                                'late_minutes': 0,
-                                'notes': f'On approved leave: {leave_request.leave_policy.leave_type}',
-                            }
+                        is_holiday = Holiday.is_date_off(
+                            employee.employee_company,
+                            current_date,
+                            employee.employee_working_location
                         )
+                        should_create_record = (
+                            not is_holiday or 
+                            leave_request.leave_policy.include_holidays
+                        )
+                        if should_create_record:
+                            AttendanceRecord.objects.update_or_create(
+                                employee=leave_request.employee,
+                                date=current_date,
+                                defaults={
+                                    'status': 'on leave',
+                                    'check_in_time': None,
+                                    'check_out_time': None,
+                                    'check_in_method': 'manual',
+                                    'check_out_method': 'manual',
+                                    'check_in_location': 'N/A',
+                                    'check_out_location': 'N/A',
+                                    'workhours': 0,
+                                    'overtime_hours': 0,
+                                    'late_minutes': 0,
+                                    'notes': f'On approved leave: {leave_request.leave_policy.leave_type}',
+                                }
+                            )
                         current_date += timedelta(days=1)
                     
                     created_requests.append(leave_request)
