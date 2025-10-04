@@ -35,6 +35,8 @@ from notification.service import notification_service
 import os,io
 from datetime import datetime
 from business_company.models import Company
+from attendance.models import AttendanceRecord
+from datetime import timedelta
 
 class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -1793,6 +1795,27 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                             total_used_days=leave_request.leave_days,
                             carry_forward_balance=0
                         )
+                    
+                    current_date = leave_request.leave_start_date
+                    while current_date <= leave_request.leave_end_date:
+                        AttendanceRecord.objects.update_or_create(
+                            employee=leave_request.employee,
+                            date=current_date,
+                            defaults={
+                                'status': 'on leave',
+                                'check_in_time': None,
+                                'check_out_time': None,
+                                'check_in_method': 'manual',
+                                'check_out_method': 'manual',
+                                'check_in_location': 'N/A',
+                                'check_out_location': 'N/A',
+                                'workhours': 0,
+                                'overtime_hours': 0,
+                                'late_minutes': 0,
+                                'notes': f'On approved leave: {leave_request.leave_policy.leave_type}',
+                            }
+                        )
+                        current_date += timedelta(days=1)
                     
                     created_requests.append(leave_request)
             
