@@ -341,8 +341,8 @@ class LeaveSummaryPDFGenerator:
                 # No previous leave found
                 last_leave_text = (
                     f"<b>Last Leave Date:</b> "
-                    f"Not Available &nbsp;&nbsp; "
-                    f"Not Available &nbsp;&nbsp; "
+                    f"From: Not Available &nbsp;&nbsp; "
+                    f"To: Not Available &nbsp;&nbsp; "
                     f"Total Days: 0"
                 )
                 
