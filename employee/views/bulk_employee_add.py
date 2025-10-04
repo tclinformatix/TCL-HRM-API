@@ -1,233 +1,640 @@
 import io
 from datetime import datetime
-from openpyxl import Workbook,load_workbook
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill
 
-from ..models import EmployeeBasicInformation
+from ..models import (
+    EmployeeBasicInformation,
+    EmployeePersonalInformation,
+    EmployeeContactInformation,
+    EmployeeBankInformation
+)
 from utils.date_conversion import DateConversion
-from business_company.models import Company,CompanyDepartment,CompanyLocation,Designation
+from business_company.models import Company, CompanyDepartment, CompanyLocation, Designation
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django.http import HttpResponse
 from audit.utils import AuditLogMixin
+from django.db import transaction
 import logging
 from django.contrib.auth import get_user_model
-User=get_user_model()
+import re
 
+User = get_user_model()
 logger = logging.getLogger(__name__)
 
-class BulkEmployeeAddViewset(AuditLogMixin,viewsets.ViewSet):
-    '''ViewSet for uploading and managing bulk employee add option'''
+
+class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
+    '''ViewSet for uploading and managing bulk employee add option with all related information'''
     
-    permission_classes=[IsAuthenticated]
+    permission_classes = [IsAuthenticated]
     
     def get_queryset(self):
         return EmployeeBasicInformation.objects.select_related(
-            'employee_company','employee_appointment_location','employee_working_location','employee_designation','employee_department'
+            'employee_company', 'employee_appointment_location', 
+            'employee_working_location', 'employee_designation', 'employee_department'
         )
     
-    @action(detail=False,methods=['get'])
-    def download_template_file(self,request):
-
+    @action(detail=False, methods=['get'])
+    def download_template_file(self, request):
         try:
-            company_pk=request.query_params.get('company_pk')
+            company_pk = request.query_params.get('company_pk')
             if company_pk is None:
                 return Response(
-                    data={'error':"Company information is missing in the request!"},
+                    data={'error': "Company information is missing in the request!"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
+            
             # Fetch the Company Object
-            company_obj=Company.objects.get(pk=company_pk)
-            # Fetch All Designations of the Company - Name and Code
-            all_company_designations=Designation.objects.filter(company=company_obj).values('title','designation_code','department__name','department__location__name')
-            # Fetch all department of the company - Name and Code
-            all_company_departments=CompanyDepartment.objects.filter(company=company_obj).values('name','department_code','location__name')
-            # Fetch all location of the company - Name and code
-            all_company_location=CompanyLocation.objects.filter(company=company_obj).values('name','location_code')
+            company_obj = Company.objects.get(pk=company_pk)
+            
+            # Fetch All Designations of the Company
+            all_company_designations = Designation.objects.filter(
+                company=company_obj
+            ).values('title', 'designation_code', 'department__name', 'department__location__name')
+            
+            # Fetch all departments
+            all_company_departments = CompanyDepartment.objects.filter(
+                company=company_obj
+            ).values('name', 'department_code', 'location__name')
+            
+            # Fetch all locations
+            all_company_location = CompanyLocation.objects.filter(
+                company=company_obj
+            ).values('name', 'location_code')
             
             # Create workbook
-            wb=Workbook()
+            wb = Workbook()
             
-            # 1) Template sheet
+            # ==================== 1) MAIN TEMPLATE SHEET ====================
             ws = wb.active
             ws.title = 'Template - Bulk Employee Add'
-            headers = [
-                'Employee ID','Employee First Name', 'Employee Middle Name', 'Employee Last Name',
-                'Department Code', 'Designation Code',
-                'Appointment Location Code', 'Working Location Code',
-                'Employee Hiring Date','Employee Joining Date'
-            ]
-            ws.append(headers)
             
-            # 2) Designations sheet
-            ws_desig = wb.create_sheet('Designations')
+            # Define all headers
+            headers = [
+                # Basic Information (Required)
+                'Employee ID*', 'First Name', 'Middle Name', 'Last Name',
+                'Department Code*', 'Designation Code*',
+                'Appointment Location Code*', 'Working Location Code*',
+                'Hiring Date*', 'Joining Date*',
+                
+                # Personal Information (Optional)
+                'Gender', 'Fathers Name', 'Mothers Name',
+                'Marital Status', 'Spouse Name', 'Blood Group',
+                'Date of Birth',
+                
+                # Contact Information (Optional)
+                'Personal Contact', 'Alternative Contact', 'Office Contact',
+                'Personal Email', 'Office Email',
+                'Present Address', 'Permanent Address',
+                
+                # Bank Information (Optional)
+                'Bank Name', 'Branch Name', 'Bank Address',
+                'Account Holder Name', 'Account Number', 'Account Type'
+            ]
+            
+            # Add headers with formatting
+            ws.append(headers)
+            header_fill = PatternFill(start_color="00B050", end_color="00B050", fill_type="solid")
+            header_font = Font(bold=True, color="FFFFFF")
+            
+            for cell in ws[1]:
+                cell.fill = header_fill
+                cell.font = header_font
+            
+            # Add sample data row
+            sample_data = [
+                # Basic Info
+                'EMP001', 'John', 'Michael', 'Doe',
+                'DEPT001', 'DES001',
+                'LOC001', 'LOC001',
+                '2024-01-15', '2024-01-20',
+                
+                # Personal Info
+                'male', 'John Doe Sr.', 'Jane Doe',
+                'Single', '', 'A+',
+                '1990-01-15',
+                
+                # Contact Info
+                '+1234567890', '+0987654321', '+1111111111',
+                'john.doe@email.com', 'john.doe@company.com',
+                '123 Main St, City, State, 12345', '456 Home St, Hometown, State, 67890',
+                
+                # Bank Info
+                'Sample Bank', 'Main Branch', '123 Bank Street, City',
+                'John Doe', '1234567890', 'Salary'
+            ]
+            ws.append(sample_data)
+            
+            # Add instructions
+            ws.append([])
+            ws.append(['INSTRUCTIONS:'])
+            ws.append(['* Fields marked with asterisk (*) are REQUIRED'])
+            ws.append(['* All other fields are OPTIONAL - leave blank if not available'])
+            ws.append(['* Date Format: YYYY-MM-DD (e.g., 2024-01-15)'])
+            ws.append(['* Refer to reference sheets for valid codes and options'])
+            ws.append(['* For choice fields, use exact values from reference sheets'])
+            
+            # ==================== 2) DESIGNATIONS REFERENCE SHEET ====================
+            ws_desig = wb.create_sheet('Designations Reference')
             ws_desig.append(['Designation Code', 'Title', 'Department Name', 'Location Name'])
             for d in all_company_designations:
-                ws_desig.append([d['designation_code'], d['title'], d['department__name'], d['department__location__name']])
+                ws_desig.append([
+                    d['designation_code'], 
+                    d['title'], 
+                    d['department__name'], 
+                    d['department__location__name']
+                ])
             
-            # 3) Departments sheet
-            ws_dept = wb.create_sheet('Departments')
+            # Format header
+            for cell in ws_desig[1]:
+                cell.fill = header_fill
+                cell.font = header_font
+            
+            # ==================== 3) DEPARTMENTS REFERENCE SHEET ====================
+            ws_dept = wb.create_sheet('Departments Reference')
             ws_dept.append(['Department Code', 'Name', 'Location Name'])
             for d in all_company_departments:
                 ws_dept.append([d['department_code'], d['name'], d['location__name']])
             
-            # 4) Location Sheet
-            ws_location=wb.create_sheet('Working Locations')
-            ws_location.append(['Working Location Code', 'Name'])
+            for cell in ws_dept[1]:
+                cell.fill = header_fill
+                cell.font = header_font
+            
+            # ==================== 4) LOCATIONS REFERENCE SHEET ====================
+            ws_location = wb.create_sheet('Locations Reference')
+            ws_location.append(['Location Code', 'Name'])
             for d in all_company_location:
-                ws_location.append([d['location_code'],d['name']])
+                ws_location.append([d['location_code'], d['name']])
+            
+            for cell in ws_location[1]:
+                cell.fill = header_fill
+                cell.font = header_font
+            
+            # ==================== 5) CHOICE FIELDS REFERENCE SHEET ====================
+            ws_choices = wb.create_sheet('Choice Fields Reference')
+            
+            # Gender options
+            ws_choices.append(['GENDER OPTIONS'])
+            ws_choices.append(['Value'])
+            for choice in EmployeePersonalInformation.GENDER_CHOICE_LIST:
+                ws_choices.append([choice[0]])
+            ws_choices.append([])
+            
+            # Marital Status options
+            ws_choices.append(['MARITAL STATUS OPTIONS'])
+            ws_choices.append(['Value'])
+            for choice in EmployeePersonalInformation.MARITAL_STATUS_CHOICE_LIST:
+                ws_choices.append([choice[0]])
+            ws_choices.append([])
+            
+            # Blood Group options
+            ws_choices.append(['BLOOD GROUP OPTIONS'])
+            ws_choices.append(['Value'])
+            for choice in EmployeePersonalInformation.BLOOD_GROUP_CHOICE_LIST:
+                ws_choices.append([choice[0]])
+            ws_choices.append([])
+            
+            # Account Type options
+            ws_choices.append(['ACCOUNT TYPE OPTIONS'])
+            ws_choices.append(['Value'])
+            for choice in EmployeeBankInformation.ACCOUNT_TYPE:
+                ws_choices.append([choice[0]])
+            
+            # Format headers in choice fields sheet
+            choice_header_fill = PatternFill(start_color="00B050", end_color="00B050", fill_type="solid")
+            for row in ws_choices.iter_rows():
+                if row[0].value and 'OPTIONS' in str(row[0].value):
+                    row[0].fill = choice_header_fill
+                    row[0].font = Font(bold=True, color="FFFFFF")
             
             # Save in-memory buffer
-            output=io.BytesIO()
+            output = io.BytesIO()
             wb.save(output)
             output.seek(0)
             
-            filename=f"{company_obj.name.replace(' ','_')}_bulk_employee_add_template.xlsx"
-
-            response=HttpResponse(output,content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-
+            filename = f"{company_obj.name.replace(' ', '_')}_comprehensive_employee_template.xlsx"
+            
+            response = HttpResponse(
+                output,
+                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            )
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
-
+            
             self.log_action(
                 request=request,
-                action='CREATE',
-                operation='DOWNLOAD',
+                action='DOWNLOAD',
+                operation='TEMPLATE_DOWNLOAD',
                 model_name='EmployeeBasicInformation',
                 record_id=company_pk
             )
             
             return response
+            
+        except Company.DoesNotExist:
+            return Response(
+                {"error": "Company not found"}, 
+                status=status.HTTP_404_NOT_FOUND
+            )
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            logger.error(f"Error generating template: {str(e)}")
+            return Response(
+                {"error": f"Error generating template: {str(e)}"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
     
-    @action(detail=False,methods=['post'])
-    def bulk_add_employee(self,request):
-
+    @action(detail=False, methods=['post'])
+    def bulk_add_employee(self, request):
         try:
             company_pk = request.data.get('company_pk')
             file_obj = request.FILES.get('file')
-
+            
             if not company_pk:
-                return Response({'error': 'company_pk is required'}, status=status.HTTP_400_BAD_REQUEST)
+                return Response(
+                    {'error': 'company_pk is required'}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             if not file_obj:
-                return Response({'error': 'Excel file is required'}, status=status.HTTP_400_BAD_REQUEST)
-
+                return Response(
+                    {'error': 'Excel file is required'}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
             try:
                 company = Company.objects.get(pk=company_pk)
             except Company.DoesNotExist:
-                return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
-
-            # load workbook from the uploaded file
-            wb=load_workbook(filename=io.BytesIO(file_obj.read()),data_only=True)
+                return Response(
+                    {'error': 'Company not found'}, 
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Load workbook
+            wb = load_workbook(filename=io.BytesIO(file_obj.read()), data_only=True)
             
             try:
-                ws=wb['Template - Bulk Employee Add']
+                ws = wb['Template - Bulk Employee Add']
             except KeyError:
                 return Response(
-                    data={'error':"Template sheet not found in the uploaded file!"},
+                    data={'error': "Template sheet 'Employee Bulk Upload' not found!"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
-            employees_to_create = []
-            employees_to_create_ids=[]
-            errors = []
             
-            # skip the header row
-            for index,row in enumerate(ws.iter_rows(min_row=2,values_only=True),start=2):
-                (
-                    employee_id,employee_first_name, employee_middle_name, employee_last_name,
-                    department_code, designation_code,
-                    appointment_location_code, working_location_code,
-                    employee_hiring_date,employee_joining_date
-                )=row
-                # Validate required fields
-                if not employee_id or not department_code or not designation_code or not working_location_code:
-                    errors.append(f"Row {index}: employee_id, department_code, designation_code, working_location_code are required.")
-                    continue
+            employees_to_create = []
+            personal_info_to_create = []
+            contact_info_to_create = []
+            bank_info_to_create = []
+            
+            created_employee_ids = []
+            errors = []
+            success_count = 0
+            
+            # Email validation pattern
+            email_pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+            
+            # Get valid choice values
+            gender_choices = [choice[0] for choice in EmployeePersonalInformation.GENDER_CHOICE_LIST]
+            marital_status_choices = [choice[0] for choice in EmployeePersonalInformation.MARITAL_STATUS_CHOICE_LIST]
+            blood_group_choices = [choice[0] for choice in EmployeePersonalInformation.BLOOD_GROUP_CHOICE_LIST]
+            account_type_choices = [choice[0] for choice in EmployeeBankInformation.ACCOUNT_TYPE]
+
+            # Process rows (skip header and sample)
+            for index, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+                # Skip empty rows and instruction rows
                 
-                # look up related objects
                 try:
-                    department = CompanyDepartment.objects.get(
-                        company=company, department_code=department_code
-                    )
-                    designation = Designation.objects.get(
-                        company=company, designation_code=designation_code
-                    )
-                    print("Appointment Location Code:", appointment_location_code)
-                    appointment_loc = CompanyLocation.objects.get(
-                        company=company, location_code=appointment_location_code
-                    )
-                    print("Working Location Code:", working_location_code)
-                    working_loc = CompanyLocation.objects.get(
-                        company=company, location_code=working_location_code
-                    )
-                except CompanyDepartment.DoesNotExist:
-                    errors.append(f"Row {index}: Department code '{department_code}' not found")
-                    continue
-                except Designation.DoesNotExist:
-                    errors.append(f"Row {index}: Designation code '{designation_code}' not found")
-                    continue
-                except CompanyLocation.DoesNotExist:
-                    errors.append(f"Row {index}: Invalid location code on row {index}")
-                    continue
-                
-                # parse dates (adjust format as needed)
-                try:
-                    employee_hiring_date = DateConversion.convert_to_date(employee_hiring_date)
-                    employee_joining_date = DateConversion.convert_to_date(employee_joining_date)
+                    # ========== BASIC INFORMATION (REQUIRED) ==========
+                    employee_id = str(row[0]).strip() if row[0] else None
+                    employee_first_name = str(row[1]).strip() if row[1] else None
+                    employee_middle_name = str(row[2]).strip() if row[2] else None
+                    employee_last_name = str(row[3]).strip() if row[3] else None
+                    department_code = str(row[4]).strip() if row[4] else None
+                    designation_code = str(row[5]).strip() if row[5] else None
+                    appointment_location_code = str(row[6]).strip() if row[6] else None
+                    working_location_code = str(row[7]).strip() if row[7] else None
+                    employee_hiring_date = row[8]
+                    employee_joining_date = row[9]
                     
-                except ValueError:
-                    errors.append(f"Row {index}: Invalid date format, the correct format is YYYY-MM-DD")
-                    continue
-                
-                # Prepare Instance to create employee data
-                employee = EmployeeBasicInformation(
-                    employee_id=employee_id,
-                    employee_first_name=employee_first_name,
-                    employee_middle_name=employee_middle_name,
-                    employee_last_name=employee_last_name,
-                    employee_department=department,
-                    employee_designation=designation,
-                    employee_appointment_location=appointment_loc,
-                    employee_working_location=working_loc,
-                    employee_hiring_date=employee_hiring_date,
-                    employee_joining_date=employee_joining_date,
-                    employee_company = company
-                )
-                if EmployeeBasicInformation.objects.filter(employee_id=employee_id).exists():
-                    errors.append(f"Row {index}: Employee with ID '{employee_id}' already exists.")
-                    continue
-
-                if not User.objects.filter(username=employee.employee_id).exists():
-                    user = User(
-                        username=employee.employee_id,
-                        employee_profile=employee,
-                        is_active=True,
-                        is_verified=True
+                    # ========== PERSONAL INFORMATION (OPTIONAL) ==========
+                    gender = str(row[10]).strip().lower() if row[10] else None
+                    fathers_name = str(row[11]).strip() if row[11] else None
+                    mothers_name = str(row[12]).strip() if row[12] else None
+                    marital_status = str(row[13]).strip() if row[13] else None
+                    spouse_name = str(row[14]).strip() if row[14] else None
+                    blood_group = str(row[15]).strip() if row[15] else None
+                    date_of_birth = row[16]
+                    
+                    # ========== CONTACT INFORMATION (OPTIONAL) ==========
+                    personal_contact = str(row[17]).strip() if row[17] else None
+                    alternative_contact = str(row[18]).strip() if row[18] else None
+                    office_contact = str(row[19]).strip() if row[19] else None
+                    personal_email = str(row[20]).strip() if row[20] else None
+                    office_email = str(row[21]).strip() if row[21] else None
+                    present_address = str(row[22]).strip() if row[22] else None
+                    permanent_address = str(row[23]).strip() if row[23] else None
+                    
+                    # ========== BANK INFORMATION (OPTIONAL) ==========
+                    bank_name = str(row[24]).strip() if row[24] else None
+                    branch_name = str(row[25]).strip() if row[25] else None
+                    bank_address = str(row[26]).strip() if row[26] else None
+                    account_holder_name = str(row[27]).strip() if row[27] else None
+                    account_number = str(row[28]).strip() if row[28] else None
+                    account_type = str(row[29]).strip() if row[29] else None
+                    
+                    # ========== VALIDATE REQUIRED BASIC FIELDS ==========
+                    if not all([employee_id, department_code, designation_code, 
+                               working_location_code, appointment_location_code]):
+                        errors.append(
+                            f"Row {index}: Missing required fields (Employee ID, Department, "
+                            f"Designation, Locations)"
+                        )
+                        continue
+                    
+                    # Check if employee already exists
+                    if EmployeeBasicInformation.objects.filter(employee_id=employee_id).exists():
+                        errors.append(f"Row {index}: Employee '{employee_id}' already exists")
+                        continue
+                    
+                    # ========== LOOKUP RELATED OBJECTS ==========
+                    try:
+                        department = CompanyDepartment.objects.get(
+                            company=company, department_code=department_code
+                        )
+                        designation = Designation.objects.get(
+                            company=company, designation_code=designation_code
+                        )
+                        appointment_loc = CompanyLocation.objects.get(
+                            company=company, location_code=appointment_location_code
+                        )
+                        working_loc = CompanyLocation.objects.get(
+                            company=company, location_code=working_location_code
+                        )
+                    except CompanyDepartment.DoesNotExist:
+                        errors.append(f"Row {index}: Department '{department_code}' not found")
+                        continue
+                    except Designation.DoesNotExist:
+                        errors.append(f"Row {index}: Designation '{designation_code}' not found")
+                        continue
+                    except CompanyLocation.DoesNotExist:
+                        errors.append(f"Row {index}: Invalid location code")
+                        continue
+                    
+                    # ========== PARSE DATES ==========
+                    try:
+                        hiring_date = DateConversion.convert_to_date(employee_hiring_date)
+                        joining_date = DateConversion.convert_to_date(employee_joining_date)
+                    except (ValueError, TypeError):
+                        errors.append(
+                            f"Row {index}: Invalid date format. Use YYYY-MM-DD"
+                        )
+                        continue
+                    
+                    # ========== CREATE BASIC EMPLOYEE OBJECT ==========
+                    employee = EmployeeBasicInformation(
+                        employee_id=employee_id,
+                        employee_first_name=employee_first_name,
+                        employee_middle_name=employee_middle_name,
+                        employee_last_name=employee_last_name,
+                        employee_department=department,
+                        employee_designation=designation,
+                        employee_appointment_location=appointment_loc,
+                        employee_working_location=working_loc,
+                        employee_hiring_date=hiring_date,
+                        employee_joining_date=joining_date,
+                        employee_company=company
                     )
-                    pre_fix = employee.employee_company.employee_id_prefix
-                    user.set_password(f"{pre_fix}@{employee.employee_id}")
-                    user.save()
-
-                employees_to_create.append(employee)
-                employees_to_create_ids.append(employee_id)
-                
-            # Bulk Create Employees
-            created_employees = EmployeeBasicInformation.objects.bulk_create(employees_to_create)
-            self.log_action(
-                request=request,
-                action='CREATE',
-                operation='Created Bulk Employee Using Excel File',
-                model_name='EmployeeBasicInformation',
-                record_id=employees_to_create_ids
-            )
-            return Response(
-                data={
-                    'msg': f"Successfully created {len(created_employees)} employees.",
-                    'errors': errors
+                    employees_to_create.append(employee)
+                    
+                    # ========== PROCESS PERSONAL INFORMATION (IF PROVIDED) ==========
+                    has_personal_info = any([
+                        fathers_name, mothers_name, date_of_birth
+                    ])
+                    
+                    if has_personal_info:
+                        # Validate choice fields
+                        if gender and gender not in gender_choices:
+                            errors.append(
+                                f"Row {index}: Invalid gender '{gender}'. "
+                                f"Valid options: {', '.join(gender_choices)}"
+                            )
+                            continue
+                        
+                        if marital_status and marital_status not in marital_status_choices:
+                            errors.append(
+                                f"Row {index}: Invalid marital status '{marital_status}'"
+                            )
+                            continue
+                        
+                        if blood_group and blood_group not in blood_group_choices:
+                            errors.append(
+                                f"Row {index}: Invalid blood group '{blood_group}'"
+                            )
+                            continue
+                        
+                        # Validate required personal fields if any personal info is provided
+                        if not all([fathers_name, mothers_name, date_of_birth]):
+                            errors.append(
+                                f"Row {index}: If providing personal info, Father's Name, "
+                                f"Mother's Name, and Date of Birth are required"
+                            )
+                            continue
+                        
+                        # Parse date of birth
+                        try:
+                            dob = DateConversion.convert_to_date(date_of_birth)
+                        except (ValueError, TypeError):
+                            errors.append(
+                                f"Row {index}: Invalid date of birth format"
+                            )
+                            continue
+                        
+                        # Validate spouse name for married status
+                        if marital_status == 'Married' and not spouse_name:
+                            errors.append(
+                                f"Row {index}: Spouse name required for married employees"
+                            )
+                            continue
+                        
+                        personal_info_to_create.append({
+                            'employee_id': employee_id,
+                            'employee_gender': gender or 'male',
+                            'employee_fathers_name': fathers_name,
+                            'employee_mothers_name': mothers_name,
+                            'employee_marital_status': marital_status or 'Single',
+                            'employee_spouse_name': spouse_name if marital_status == 'Married' else None,
+                            'employee_blood_group': blood_group or 'A+',
+                            'employee_date_of_birth': dob
+                        })
+                    
+                    # ========== PROCESS CONTACT INFORMATION (IF PROVIDED) ==========
+                    has_contact_info = any([
+                        personal_contact, personal_email, present_address, permanent_address
+                    ])
+                    
+                    if has_contact_info:
+                        # Validate required contact fields
+                        if not all([personal_contact, personal_email, present_address, permanent_address]):
+                            errors.append(
+                                f"Row {index}: If providing contact info, Personal Contact, "
+                                f"Personal Email, Present Address, and Permanent Address are required"
+                            )
+                            continue
+                        
+                        # Validate email formats
+                        if not re.match(email_pattern, personal_email):
+                            errors.append(
+                                f"Row {index}: Invalid personal email format '{personal_email}'"
+                            )
+                            continue
+                        
+                        if office_email and not re.match(email_pattern, office_email):
+                            errors.append(
+                                f"Row {index}: Invalid office email format '{office_email}'"
+                            )
+                            continue
+                        
+                        contact_info_to_create.append({
+                            'employee_id': employee_id,
+                            'employee_personal_contact_no': personal_contact,
+                            'employee_alternative_contact_no': alternative_contact,
+                            'employee_office_contact_no': office_contact,
+                            'employee_personal_email': personal_email,
+                            'employee_office_email': office_email,
+                            'employee_present_address': present_address,
+                            'employee_permanent_address': permanent_address
+                        })
+                    
+                    # ========== PROCESS BANK INFORMATION (IF PROVIDED) ==========
+                    has_bank_info = any([
+                        bank_name, account_number, account_holder_name
+                    ])
+                    
+                    if has_bank_info:
+                        # Validate account type
+                        if account_type and account_type not in account_type_choices:
+                            errors.append(
+                                f"Row {index}: Invalid account type '{account_type}'"
+                            )
+                            continue
+                        
+                        bank_info_to_create.append({
+                            'employee_id': employee_id,
+                            'bank_name': bank_name,
+                            'branch_name': branch_name,
+                            'bank_address': bank_address,
+                            'account_holder_name': account_holder_name,
+                            'account_number': account_number,
+                            'account_type': account_type or 'Salary'
+                        })
+                    
+                    success_count += 1
+                    created_employee_ids.append(employee_id)
+                    
+                except Exception as row_error:
+                    errors.append(f"Row {index}: {str(row_error)}")
+                    continue
+            
+            # ========== BULK CREATE ALL RECORDS ==========
+            if employees_to_create:
+                with transaction.atomic():
+                    # Create employees
+                    created_employees = EmployeeBasicInformation.objects.bulk_create(
+                        employees_to_create
+                    )
+                    
+                    # Create users for employees
+                    users_to_create = []
+                    for employee in created_employees:
+                        if not User.objects.filter(username=employee.employee_id).exists():
+                            user = User(
+                                username=employee.employee_id,
+                                employee_profile=employee,
+                                is_active=True,
+                                is_verified=True
+                            )
+                            pre_fix = employee.employee_company.employee_id_prefix
+                            user.set_password(f"{pre_fix}@{employee.employee_id}")
+                            users_to_create.append(user)
+                    
+                    if users_to_create:
+                        User.objects.bulk_create(users_to_create)
+                    
+                    # Create personal information
+                    if personal_info_to_create:
+                        personal_objects = []
+                        for info in personal_info_to_create:
+                            emp = EmployeeBasicInformation.objects.get(
+                                employee_id=info['employee_id']
+                            )
+                            info['employee_id'] = emp
+                            personal_objects.append(EmployeePersonalInformation(**info))
+                        
+                        EmployeePersonalInformation.objects.bulk_create(personal_objects)
+                    
+                    # Create contact information
+                    if contact_info_to_create:
+                        contact_objects = []
+                        for info in contact_info_to_create:
+                            emp = EmployeeBasicInformation.objects.get(
+                                employee_id=info['employee_id']
+                            )
+                            info['employee_id'] = emp
+                            contact_objects.append(EmployeeContactInformation(**info))
+                        
+                        EmployeeContactInformation.objects.bulk_create(contact_objects)
+                    
+                    # Create bank information
+                    if bank_info_to_create:
+                        bank_objects = []
+                        for info in bank_info_to_create:
+                            emp = EmployeeBasicInformation.objects.get(
+                                employee_id=info['employee_id']
+                            )
+                            info['employee_id'] = emp
+                            bank_objects.append(EmployeeBankInformation(**info))
+                        
+                        EmployeeBankInformation.objects.bulk_create(bank_objects)
+                    
+                    # Log the action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        operation='BULK_EMPLOYEE_UPLOAD',
+                        model_name='EmployeeBasicInformation',
+                        record_id=created_employee_ids,
+                        changes={
+                            'total_employees': len(created_employees),
+                            'with_personal_info': len(personal_info_to_create),
+                            'with_contact_info': len(contact_info_to_create),
+                            'with_bank_info': len(bank_info_to_create)
+                        }
+                    )
+            
+            # ========== PREPARE RESPONSE ==========
+            response_data = {
+                'success': True,
+                'summary': {
+                    'total_processed': success_count,
+                    'employees_created': len(employees_to_create),
+                    'personal_info_created': len(personal_info_to_create),
+                    'contact_info_created': len(contact_info_to_create),
+                    'bank_info_created': len(bank_info_to_create),
+                    'errors_count': len(errors)
                 },
-                status=status.HTTP_201_CREATED if not errors else status.HTTP_207_MULTI_STATUS
-            )
+                'created_employee_ids': created_employee_ids,
+                'errors': errors
+            }
+            
+            response_status = status.HTTP_201_CREATED
+            if errors:
+                response_status = status.HTTP_207_MULTI_STATUS
+            
+            return Response(response_data, status=response_status)
+            
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        
+            logger.error(f"Bulk upload error: {str(e)}")
+            return Response(
+                {"error": f"Error processing file: {str(e)}"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
