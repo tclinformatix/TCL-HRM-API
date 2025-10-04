@@ -1028,26 +1028,26 @@ class NewEmployeeDocumentGenerationSerializer(serializers.Serializer):
         #     else:
         #         update,created = EmployeeAllowance.objects.update_or_create(employee=employee,allowance_type=allowance_type)
 
-        if mobile_bill:
-            company = validated_data.get('employee_company', '')
-            allowance_type, created = AllowanceType.objects.get_or_create(
-                company=company,
-                allowance_name="Mobile Allowance"
-            )
+        # if mobile_bill:
+        #     company = validated_data.get('employee_company', '')
+        #     allowance_type, created = AllowanceType.objects.get_or_create(
+        #         company=company,
+        #         allowance_name="Mobile Allowance"
+        #     )
             
-            allowance_defaults = {
-                'effective_from': employee.employee_joining_date, 
-                'is_active': True,
-            }
+        #     allowance_defaults = {
+        #         'effective_from': employee.employee_joining_date, 
+        #         'is_active': True,
+        #     }
             
-            if allowance_type.default_amount != Decimal(mobile_bill):
-                allowance_defaults['amount'] = mobile_bill
+        #     if allowance_type.default_amount != Decimal(mobile_bill):
+        #         allowance_defaults['amount'] = mobile_bill
             
-            update, created = EmployeeAllowance.objects.update_or_create(
-                employee=employee,
-                allowance_type=allowance_type,
-                defaults=allowance_defaults
-            )
+        #     update, created = EmployeeAllowance.objects.update_or_create(
+        #         employee=employee,
+        #         allowance_type=allowance_type,
+        #         defaults=allowance_defaults
+        #     )
         
         custom_data = {}
         if mobile_bill:
