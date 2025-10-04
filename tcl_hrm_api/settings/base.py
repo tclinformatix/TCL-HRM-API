@@ -9,7 +9,7 @@ from celery.schedules import crontab
 # Load environment variables
 load_dotenv()
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 def _as_list(env_value: str | None):
     """Accept JSON array or comma-separated string; return list[str]."""
