@@ -85,35 +85,45 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
         
     }
 
-def get_pay_period_holidays_count(attendance_settings, start_date, end_date):
-
-
+def get_pay_period_holidays_count(employee, attendance_settings, start_date, end_date):
+    from datetime import datetime, timedelta
+    from django.db.models import Q
+    
     if isinstance(start_date, datetime):
         start_date = start_date.date()
     if isinstance(end_date, datetime):
         end_date = end_date.date()
     
-    working_days = attendance_settings.working_days
-    working_days_lower = [day.lower() for day in working_days] if working_days else []
-    
     holiday_count = 0
     current_date = start_date
+    
+    # Get weekly recurring holidays for the employee's location
+    weekly_holidays = Holiday.objects.filter(
+        company=employee.employee_company,
+        is_recurring_weekly=True,
+        location=employee.employee_working_location
+    )
     
     # Iterate through each day in the pay period
     while current_date <= end_date:
         day_name = current_date.strftime('%A').lower()
         
-        if day_name not in working_days_lower:
-            holiday_count += 1
+        # Check if this day matches any weekly holiday
+        for holiday in weekly_holidays:
+            if holiday.non_working_days:
+                non_working_days = [d.strip().lower() for d in holiday.non_working_days.split(',')]
+                if day_name in non_working_days:
+                    holiday_count += 1
+                    break  # Count each day only once
         
         current_date += timedelta(days=1)
     
     return holiday_count
 
 
-def get_other_holidays_count(company, start_date, end_date):
-
-    from datetime import datetime
+def get_other_holidays_count(employee, company, start_date, end_date):
+    from datetime import datetime, timedelta
+    from django.db.models import Q
     
     # Convert to date objects if they're datetime objects
     if isinstance(start_date, datetime):
@@ -126,18 +136,18 @@ def get_other_holidays_count(company, start_date, end_date):
     
     # Iterate through each day in the pay period
     while current_date <= end_date:
-        # Check for non-weekly holidays only
+        # Check for non-weekly holidays only, filtered by employee's location
         is_other_holiday = Holiday.objects.filter(
-            company=company
-        ).filter(
-            # Single date holidays
-            Q(date=current_date, end_date__isnull=True, is_recurring_weekly=False) |
-            # Multi-day holidays
-            Q(date__lte=current_date, end_date__gte=current_date, is_recurring_weekly=False) |
-            # Monthly recurring holidays (same day of month)
-            Q(is_recurring_monthly=True, date__day=current_date.day) |
-            # Yearly recurring holidays (same day and month)
-            Q(is_recurring_yearly=True, date__day=current_date.day, date__month=current_date.month)
+            Q(company=company,location=employee.employee_working_location) & (
+                # Single date holidays (not weekly recurring)
+                Q(date=current_date, end_date__isnull=True, is_recurring_weekly=False) |
+                # Multi-day holidays (not weekly recurring)
+                Q(date__lte=current_date, end_date__gte=current_date, is_recurring_weekly=False) |
+                # Monthly recurring holidays (same day of month)
+                Q(is_recurring_monthly=True, date__day=current_date.day) |
+                # Yearly recurring holidays (same day and month)
+                Q(is_recurring_yearly=True, date__day=current_date.day, date__month=current_date.month)
+            )
         ).exists()
         
         if is_other_holiday:

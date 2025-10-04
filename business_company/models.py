@@ -896,7 +896,10 @@ class Holiday(models.Model):
         return False
     
     def __str__(self):
-        date_str = self.date.strftime('%d %b %Y')
+        try:
+            date_str = self.date.strftime('%d %b %Y')
+        except:
+            date_str = ""
         recurring_indicator = " (Recurring)" if self.is_recurring_weekly or self.is_recurring_monthly or self.is_recurring_yearly else ""
         return f"{self.name} - {date_str}{recurring_indicator} - {self.company.name}"
 

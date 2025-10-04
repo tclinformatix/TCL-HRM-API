@@ -779,8 +779,8 @@ class PayrollUtils:
             total_overtime=Sum('overtime_hours')
         )
 
-        weekly_holidays = get_pay_period_holidays_count(settings,pay_period.start_date,pay_period.end_date)
-        special_holidays = get_other_holidays_count(employee.employee_company,pay_period.start_date,pay_period.end_date)
+        weekly_holidays = get_pay_period_holidays_count(employee,settings,pay_period.start_date,pay_period.end_date)
+        special_holidays = get_other_holidays_count(employee,employee.employee_company,pay_period.start_date,pay_period.end_date)
 
         return {
             'total_working_days': len(attendance_records),
