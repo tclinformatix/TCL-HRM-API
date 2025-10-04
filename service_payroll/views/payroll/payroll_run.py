@@ -4085,7 +4085,39 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # dynamic_deduction_cols is now dynamic
             adjust_total_cols = ['Adjust', 'Total']
             final_cols = ['Net Wages', 'Remarks']
+
+            header_wrap_style = ParagraphStyle(
+                'header_wrap',
+                fontSize=7,
+                leading=7,
+                fontName='Helvetica-Bold',
+                alignment=TA_CENTER,
+                wordWrap='CJK',
+            )
             
+
+            benefit_cols_wrapped = []
+            for col in benefit_cols:
+                wrapped_text = "<br/>".join(col.split(" "))
+                benefit_cols_wrapped.append(Paragraph(wrapped_text, header_wrap_style))
+
+            gross_pay_cols_wrapped = []
+            for col in gross_pay_cols:
+                wrapped_text = "<br/>".join(col.split(" "))
+                gross_pay_cols_wrapped.append(Paragraph(wrapped_text, header_wrap_style))
+
+            total_income_cols_wrapped = []
+            for col in total_income_cols:
+                wrapped_text = "<br/>".join(col.split(" "))
+                total_income_cols_wrapped.append(Paragraph(wrapped_text, header_wrap_style))
+
+            adjust_total_cols_wrapped = []
+            for col in adjust_total_cols:
+                wrapped_text = "<br/>".join(col.split(" "))
+                adjust_total_cols_wrapped.append(Paragraph(wrapped_text, header_wrap_style))
+
+            
+
             # Create header rows with dynamic columns
             header_row_1 = (
                 ['General Information'] * len(general_info_cols) +
@@ -4105,13 +4137,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 gross_salary +
                 attendance_cols_abbreviated +
                 leave_cols_abbreviated +  # Dynamic leave columns
-                benefit_cols +
-                gross_pay_cols +
+                benefit_cols_wrapped +
+                gross_pay_cols_wrapped +
                 absent_deduction_cols +
-                total_income_cols +
+                total_income_cols_wrapped +
                 fixed_other_deduction_cols +
                 dynamic_deduction_cols_abbreviated +  # Dynamic deduction columns
-                adjust_total_cols +
+                adjust_total_cols_wrapped +
                 final_cols
             )
             
@@ -4120,26 +4152,26 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Define minimum and preferred widths for different column types
             width_config = {
-            'S/N': {'min': 15, 'pref': 18},                    
+            'S/N': {'min': 12, 'pref': 12},                    
             'EMP.ID': {'min': 30, 'pref': 35},                   
-            'Name': {'min': 35, 'pref': 45},                   # Significantly reduced for wrapping
+            'Name': {'min': 40, 'pref': 50},                   # Significantly reduced for wrapping
             'Designation': {'min': 35, 'pref': 45},            
             'J.Date': {'min': 35, 'pref': 42},                 
-            'Gross Salary': {'min': 50, 'pref': 65}, 
+            'Gross Salary': {'min': 35, 'pref': 40}, 
             'Work Days': {'min': 25, 'pref': 35},         
-            'Absent': {'min': 25, 'pref': 35},                  
+            'Absent': {'min': 25, 'pref': 30},                  
             'Holidays': {'min': 25, 'pref': 35},               
-            'Late': {'min': 25, 'pref': 35},                    
+            'Late': {'min': 25, 'pref': 30},                    
             'Benefits': {'min': 45, 'pref': 60},               # Increased more for large totals
-            'Gross Pay': {'min': 45, 'pref': 60},              # Increased more for large totals
+            'Gross Pay': {'min': 50, 'pref': 60},              # Increased more for large totals
             'Total Income': {'min': 50, 'pref': 65},  
             'Adv': {'min': 25, 'pref': 30},                    
             'Loan': {'min': 25, 'pref': 30},                   
             'AIT':{'min':25,'pref':30},
             'Adjust': {'min': 25, 'pref': 30},                 
             'Total': {'min': 40, 'pref': 50},                  
-            'Net Wages': {'min': 45, 'pref': 55},              
-            'Remarks': {'min': 25, 'pref': 35}                 
+            'Net Wages': {'min': 30, 'pref': 35},              
+            'Remarks': {'min': 35, 'pref': 35}                 
         }
             
             # Add default widths for dynamic columns
@@ -4404,6 +4436,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, -1), (-1, -1), 7),                   # Smaller font for totals to fit
                 ('ALIGN', (0, -1), (-1, -1), 'CENTER'),
+
+                ('SPAN', (0, -1), (4, -1)),
                 
                 # Grid lines
                 ('GRID', (0, 0), (-1, -1), 0.25, colors.black),
