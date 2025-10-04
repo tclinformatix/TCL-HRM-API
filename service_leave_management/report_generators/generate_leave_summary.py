@@ -341,9 +341,9 @@ class LeaveSummaryPDFGenerator:
                 # No previous leave found
                 last_leave_text = (
                     f"<b>Last Leave Date:</b> "
-                    f"From: N/A &nbsp;&nbsp; "
-                    f"To: N/A &nbsp;&nbsp; "
-                    f"Total Days: N/A"
+                    f"Not Available &nbsp;&nbsp; "
+                    f"Not Available &nbsp;&nbsp; "
+                    f"Total Days: 0"
                 )
                 
             return last_leave_text
@@ -405,11 +405,11 @@ class LeaveSummaryPDFGenerator:
         approvals = self._get_signatory_approvals(leave_request)
         
         # Limit reason text
-        reason = leave_request.leave_reason or "N/A"
+        reason = leave_request.leave_reason or "Not Available"
         
         # Left column content
         left_content = [
-            Paragraph(f"<b>Created At</b>", self.card_field_style),
+            Paragraph(f"<b>Requested At</b>", self.card_field_style),
             Paragraph(f"<b>{employee_info['name']}</b>", self.card_name_style),
             Paragraph(f"<b>ID</b>: {employee_info['employee_id']}", self.card_field_style),
             Paragraph(f"<b>Dept</b>: {employee_info['department']}", self.card_field_style),
@@ -428,11 +428,12 @@ class LeaveSummaryPDFGenerator:
         
         # Create card data
         card_data = [
-            [left_content[0], right_content[0]],   # Name and Leave Days
-            [left_content[1], right_content[1]],   # ID and Reason
-            [left_content[2], right_content[2]],   # Department and Last Leave Info
-            [left_content[3], right_content[3]],   # Designation and Approvals
-            [left_content[4], ""],                 # Location (full row, no right col)
+            [left_content[0], right_content[0]],    # Requested At 
+            [left_content[1], right_content[1]],    # Name and Leave Days
+            [left_content[2], right_content[2]],    # ID and Reason
+            [left_content[3], right_content[3]],    # Department and Last Leave Info
+            [left_content[4], right_content[4]],    # Designation and Approvals             
+            [left_content[5], ""],                  # Location (full row, no right col)
         ]
 
         
@@ -458,7 +459,7 @@ class LeaveSummaryPDFGenerator:
             ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
 
             # 🔑 Span Location row (only row that spans both columns now)
-            ('SPAN', (0, 4), (1, 4)),
+            ('SPAN', (0, 5), (1, 5)),
         ]))
         
         return card_table
