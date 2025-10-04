@@ -946,6 +946,7 @@ class NewEmployeeDocumentGenerationSerializer(serializers.Serializer):
         employee_present_address = validated_data.pop('employee_present_address', None)
         mobile_bill = validated_data.pop('mobile_bill', None)
         overtime = validated_data.pop('overtime', 'No overtime is considered')
+        employee_personal_phone_no = validated_data.pop('employee_personal_phone_no', '')
 
         # Generate employee ID if not provided
         if not validated_data.get('employee_id'):
@@ -986,7 +987,7 @@ class NewEmployeeDocumentGenerationSerializer(serializers.Serializer):
         if employee_email or employee_present_address:
             EmployeeContactInformation.objects.create(
                 employee_id=employee,
-                employee_personal_contact_no=validated_data.get('employee_personal_phone_no', ''),
+                employee_personal_contact_no=employee_personal_phone_no,
                 employee_personal_email=employee_email or '',
                 employee_present_address=employee_present_address or '',
                 employee_permanent_address=employee_present_address or ''  
@@ -1005,7 +1006,7 @@ class NewEmployeeDocumentGenerationSerializer(serializers.Serializer):
             if custom_base_salary is not None:
                 salary_assignment_data['custom_base_salary'] = custom_base_salary
             
-            employee_salary_structure = EmployeeSalaryStructure.objects.create(**salary_assignment_data)
+            EmployeeSalaryStructure.objects.create(**salary_assignment_data)
             
         except Exception as e:
             # If salary assignment creation fails, delete the employee to maintain consistency
@@ -1019,6 +1020,35 @@ class NewEmployeeDocumentGenerationSerializer(serializers.Serializer):
             employee_type='new',
             notes=notes
         )
+        # if mobile_bill:
+        #     company = validated_data.get('employee_company', '')
+        #     allowance_type,created = AllowanceType.objects.get_or_create(company=company,allowance_name="Mobile Allowance")
+        #     if allowance_type.default_amount != Decimal(mobile_bill):
+        #         update,created = EmployeeAllowance.objects.update_or_create(employee=employee,allowance_type=allowance_type,amount=mobile_bill)
+        #     else:
+        #         update,created = EmployeeAllowance.objects.update_or_create(employee=employee,allowance_type=allowance_type)
+
+        # if mobile_bill:
+        #     company = validated_data.get('employee_company', '')
+        #     allowance_type, created = AllowanceType.objects.get_or_create(
+        #         company=company,
+        #         allowance_name="Mobile Allowance"
+        #     )
+            
+        #     allowance_defaults = {
+        #         'effective_from': employee.employee_joining_date, 
+        #         'is_active': True,
+        #     }
+            
+        #     if allowance_type.default_amount != Decimal(mobile_bill):
+        #         allowance_defaults['amount'] = mobile_bill
+            
+        #     update, created = EmployeeAllowance.objects.update_or_create(
+        #         employee=employee,
+        #         allowance_type=allowance_type,
+        #         defaults=allowance_defaults
+        #     )
+        
         custom_data = {}
         if mobile_bill:
             custom_data['mobile_bill'] = mobile_bill
