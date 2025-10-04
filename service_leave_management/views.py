@@ -1799,9 +1799,9 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                     current_date = leave_request.leave_start_date
                     while current_date <= leave_request.leave_end_date:
                         is_holiday = Holiday.is_date_off(
-                            employee.employee_company,
+                            leave_request.employee.employee_company,
                             current_date,
-                            employee.employee_working_location
+                            leave_request.employee.employee_working_location
                         )
                         should_create_record = (
                             not is_holiday or 
