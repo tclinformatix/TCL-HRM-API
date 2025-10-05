@@ -3912,10 +3912,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         doc = SimpleDocTemplate(
             buffer, 
             pagesize=page_size, 
-            rightMargin=2,
-            leftMargin=2, 
-            topMargin=5, 
-            bottomMargin=50
+            rightMargin=20,
+            leftMargin=20, 
+            topMargin=10, 
+            bottomMargin=20
         )
         
         elements = []
@@ -3997,7 +3997,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         ]))
 
         elements.append(header_table)
-        elements.append(Spacer(1, 3))
+        elements.append(Spacer(1, 2))
         elements.append(sub_heading)
         elements.append(info)
         elements.append(Spacer(1, 10))
@@ -4055,7 +4055,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
             
             # Calculate available width more accurately - use almost full page width
-            available_width = page_size[0] - 4  # Account for minimal left/right margins
+            available_width = page_size[0] - 40  # Account for minimal left/right margins
             
             # Define column structure with dynamic columns
             general_info_cols = ['S/N', 'EMP.ID', 'Name', 'Designation', 'J.Date']
@@ -4633,11 +4633,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 total_signatories = len(signatory_details)
                 
-                # DYNAMIC LAYOUT LOGIC - Simple rule: 4+ moves to second line
-                if total_signatories >= 4:
-                    signatures_per_row = 3  # 3 signatures per row when 4+
+                # DYNAMIC LAYOUT LOGIC - Simple rule: 5+ moves to second line
+                if total_signatories >= 5:
+                    signatures_per_row = 4  # 4 signatures per row when 4+
                 else:
-                    signatures_per_row = total_signatories  # All in one row when 1-3
+                    signatures_per_row = total_signatories  # All in one row when 1-4
                 
                 table_data = []
                 
@@ -5425,7 +5425,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         elements.append(header_table)
         elements.append(Spacer(1, 5))
         elements.append(sub_heading)
-        elements.append(Spacer(1, 10))
+        elements.append(Spacer(1, 5))
 
         # Metadata
         metadata_text = f"""
@@ -5682,7 +5682,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             elements.append(detail_table)
         
         # Footer
-        elements.append(Spacer(1, 20))
+        elements.append(Spacer(1, 10))
         footer_text = f"""
         <i>This payroll comparison report was generated on {data['metadata']['generated_at']}.<br/>
         Report includes analysis of payroll changes, employee movements, and cost implications.</i>
