@@ -2601,62 +2601,62 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         locations = data.get('location', [])
 
         # Validate unique constraint
-        if self.instance is None:  # Creating new record
-            existing_payroll_runs = PayrollRun.objects.filter(
-                company=company, 
-                pay_period=pay_period
-            ).prefetch_related('location')
+        # if self.instance is None:  # Creating new record
+        #     existing_payroll_runs = PayrollRun.objects.filter(
+        #         company=company, 
+        #         pay_period=pay_period
+        #     ).prefetch_related('location')
             
-            if existing_payroll_runs.exists():
-                # Get the location IDs from the new payroll run
-                new_location_ids = set(loc.id for loc in locations)
+        #     if existing_payroll_runs.exists():
+        #         # Get the location IDs from the new payroll run
+        #         new_location_ids = set(loc.id for loc in locations)
                 
-                # Check each existing payroll run for location overlap
-                for existing_run in existing_payroll_runs:
-                    existing_location_ids = set(existing_run.location.values_list('id', flat=True))
+        #         # Check each existing payroll run for location overlap
+        #         for existing_run in existing_payroll_runs:
+        #             existing_location_ids = set(existing_run.location.values_list('id', flat=True))
                     
-                    # Check if there's any overlap in locations
-                    if new_location_ids.intersection(existing_location_ids):
-                        overlapping_locations = []
-                        for loc in locations:
-                            if loc.id in existing_location_ids:
-                                overlapping_locations.append(loc.name)
+        #             # Check if there's any overlap in locations
+        #             if new_location_ids.intersection(existing_location_ids):
+        #                 overlapping_locations = []
+        #                 for loc in locations:
+        #                     if loc.id in existing_location_ids:
+        #                         overlapping_locations.append(loc.name)
                         
-                        raise serializers.ValidationError({
-                            "location": [
-                                f"A payroll run already exists for this company and pay period "
-                                f"with overlapping locations: {', '.join(overlapping_locations)}. "
-                                f"Existing payroll run: '{existing_run.run_name}'"
-                            ]
-                        })
-        else:  # Updating existing record
-            # When updating, exclude the current instance from the check
-            existing_payroll_runs = PayrollRun.objects.filter(
-                company=company, 
-                pay_period=pay_period
-            ).exclude(id=self.instance.id).prefetch_related('location')
+        #                 raise serializers.ValidationError({
+        #                     "location": [
+        #                         f"A payroll run already exists for this company and pay period "
+        #                         f"with overlapping locations: {', '.join(overlapping_locations)}. "
+        #                         f"Existing payroll run: '{existing_run.run_name}'"
+        #                     ]
+        #                 })
+        # else:  # Updating existing record
+        #     # When updating, exclude the current instance from the check
+        #     existing_payroll_runs = PayrollRun.objects.filter(
+        #         company=company, 
+        #         pay_period=pay_period
+        #     ).exclude(id=self.instance.id).prefetch_related('location')
             
-            if existing_payroll_runs.exists():
-                new_location_ids = set(loc.id for loc in locations)
+        #     if existing_payroll_runs.exists():
+        #         new_location_ids = set(loc.id for loc in locations)
                 
-                # Check each existing payroll run for location overlap
-                for existing_run in existing_payroll_runs:
-                    existing_location_ids = set(existing_run.location.values_list('id', flat=True))
+        #         # Check each existing payroll run for location overlap
+        #         for existing_run in existing_payroll_runs:
+        #             existing_location_ids = set(existing_run.location.values_list('id', flat=True))
                     
-                    # Check if there's any overlap in locations
-                    if new_location_ids.intersection(existing_location_ids):
-                        overlapping_locations = []
-                        for loc in locations:
-                            if loc.id in existing_location_ids:
-                                overlapping_locations.append(loc.name)
+        #             # Check if there's any overlap in locations
+        #             if new_location_ids.intersection(existing_location_ids):
+        #                 overlapping_locations = []
+        #                 for loc in locations:
+        #                     if loc.id in existing_location_ids:
+        #                         overlapping_locations.append(loc.name)
                         
-                        raise serializers.ValidationError({
-                            "location": [
-                                f"Another payroll run already exists for this company and pay period "
-                                f"with overlapping locations: {', '.join(overlapping_locations)}. "
-                                f"Existing payroll run: '{existing_run.run_name}'"
-                            ]
-                        })
+        #                 raise serializers.ValidationError({
+        #                     "location": [
+        #                         f"Another payroll run already exists for this company and pay period "
+        #                         f"with overlapping locations: {', '.join(overlapping_locations)}. "
+        #                         f"Existing payroll run: '{existing_run.run_name}'"
+        #                     ]
+        #                 })
 
         # Validate pay period status
         if pay_period and pay_period.status not in ['OPEN', 'PROCESSING']:
