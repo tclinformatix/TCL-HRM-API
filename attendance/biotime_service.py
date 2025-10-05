@@ -620,16 +620,16 @@ class BiotimeService:
                             print(notes)
 
                     # Handle half-day detection
-                    if working_hours > 0:
-                        standard_work_duration = (shift_end_datetime - shift_start_datetime).total_seconds() / 3600
-                        standard_work_hours = max(0, standard_work_duration - (break_duration_minutes / 60))
-                        half_day_threshold = standard_work_hours / 2
-                        tolerance = 0.5
+                    # if working_hours > 0:
+                    #     standard_work_duration = (shift_end_datetime - shift_start_datetime).total_seconds() / 3600
+                    #     standard_work_hours = max(0, standard_work_duration - (break_duration_minutes / 60))
+                    #     half_day_threshold = standard_work_hours / 2
+                    #     tolerance = 0.5
                         
-                        if abs(working_hours - half_day_threshold) <= tolerance:
-                            status = "half day"
-                            if is_holiday:
-                                status = "present"
+                    #     if abs(working_hours - half_day_threshold) <= tolerance:
+                    #         status = "half day"
+                    #         if is_holiday:
+                    #             status = "present"
 
                     #no punch record according to shift time. So just populating notes with all records found from biotime
                     if len(punches_datetime) == 0 and is_night_shift:
