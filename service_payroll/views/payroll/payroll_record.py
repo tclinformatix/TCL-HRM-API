@@ -392,7 +392,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                 # FIXED: Handle working days fields with correct column names from export
                                 if column in ['Work Days', 'Late', 'Absent', 'Present', 'Half Day']:  # Updated to match export column names
                                     field_map = {
-                                        'Work Days': 'days_worked',
+                                        'Work Days': 'total_working_days',
                                         'Late': 'days_late',      # Fixed to match export
                                         'Absent': 'days_absent',  # Fixed to match export
                                         'Present': 'days_present',  # Add mapping for Present
