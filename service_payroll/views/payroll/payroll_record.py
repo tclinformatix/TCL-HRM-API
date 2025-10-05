@@ -200,7 +200,6 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'Joining Date',
                 'Gross Salary',
                 'Total Days',
-                'Work Days',
                 'Holiday',
                 'Total Benefits',
                 'Overtime Hours',
@@ -1097,7 +1096,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         # Define non-editable columns for bulk update
         non_editable_columns = {
             'S/N', 'Employee ID', 'Name', 'Designation', 'Joining Date',
-            'Gross Salary', 'Total Days', 'Work Days', 'Holiday', 'Overtime Hours',
+            'Gross Salary', 'Total Days', 'Holiday', 'Overtime Hours',
             'Total Benefits', 'Gross Pay', 'Total Income', 'Adjust',
             'Total Deductions', 'Net Wages', 'Total Leave', 'Total Outstanding'
         }
@@ -1352,7 +1351,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Extract working data from input
                 working_data = {
                     'total_days_in_the_month': payroll_record.total_days_in_the_month,
-                    'total_working_days': payroll_record.total_working_days,
+                    'total_working_days': record_data.get('total_working_days', 0),
                     'weekly_holidays': payroll_record.weekly_holidays,
                     'special_holidays': payroll_record.special_holidays,
                     'days_worked': payroll_record.days_worked,
