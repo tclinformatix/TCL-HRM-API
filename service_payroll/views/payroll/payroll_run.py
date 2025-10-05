@@ -3915,7 +3915,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             rightMargin=20,
             leftMargin=20, 
             topMargin=10, 
-            bottomMargin=20
+            bottomMargin=50
         )
         
         elements = []
