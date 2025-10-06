@@ -435,8 +435,9 @@ payroll_run_routes = [
     path('get-tax-report-by-location/',PayrollRunViewSet.as_view({'get':'get_tax_report_by_location'}),name='get-tax-report-by-location'),
     path('compare-payroll-runs/',PayrollRunViewSet.as_view({'get':'compare_payroll_runs'}),name='compare-payroll-runs'),
 
-    # export payroll doc
+    # export payroll doc 
     path('export-payroll-doc/',PayrollRunViewSet.as_view({'get':'export_payroll_doc'}),name='export-payroll-doc'),
+    path('export-payroll-batch-doc/',PayrollRunViewSet.as_view({'get':'export_payroll_batch_doc'}),name='export-payroll-batch-doc'),
 ]
 
 # PayrollRecord routes
