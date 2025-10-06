@@ -150,6 +150,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             if status_filter:
                 queryset = queryset.filter(status=status_filter)
 
+            month = request.query_params.get('month',None)
+            year = request.query_params.get('year',None)
+            is_approved = request.query_params.get('is_approved',False)
+
+            if month and year:
+                if is_approved:
+                    queryset = queryset.filter(status='APPROVED',pay_period__start_date__month=int(month),pay_period__start_date__year=int(year))
+
             serializer = PayrollRunListSerializer(queryset, many=True)
 
             # Log the read action
@@ -6272,6 +6280,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             location_id = request.query_params.get('location')
             department_id = request.query_params.get('department')
             employee_id = request.query_params.get('employee_id')
+            payroll_run_id = request.query_params.get('payroll_run_id')
             file_format = request.query_params.get('file_format', 'pdf')
             
             # Validate required parameters
@@ -6286,7 +6295,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     {"error": "file_format must be either 'pdf' or 'excel'"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
-            
             
             try:
                 month = int(month)
@@ -6316,12 +6324,23 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Build query for payroll records
-            query = Q(
-                payroll_run__company=company,
-                payroll_run__pay_period__start_date__year=year,
-                payroll_run__pay_period__start_date__month=month
-            )
+            if payroll_run_id:
+                # If payroll_run_id is provided, filter by specific run
+                try:
+                    payroll_run = PayrollRun.objects.get(id=payroll_run_id, company=company)
+                    query = Q(payroll_run=payroll_run)
+                except PayrollRun.DoesNotExist:
+                    return Response(
+                        {"error": "Payroll run not found"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+            else:
+                # Otherwise, filter by month/year (may return multiple runs)
+                query = Q(
+                    payroll_run__company=company,
+                    payroll_run__pay_period__start_date__year=year,
+                    payroll_run__pay_period__start_date__month=month
+                )
             
             # Filter by location if provided
             if location_id:
@@ -6359,13 +6378,52 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'employee',
                 'payroll_run',
                 'payroll_run__pay_period'
-            ).prefetch_related('line_items')
+            )
             
             if not payroll_records.exists():
                 return Response(
                     {"error": "No payroll records found for the specified criteria"},
                     status=status.HTTP_404_NOT_FOUND
                 )
+            
+            def extract_json_field_items(json_field):
+                """Convert JSONField dict to list of {description, amount} items"""
+                if not json_field:
+                    return []
+                
+                items = []
+                for key, value in json_field.items():
+                    items.append({
+                        'description': key,
+                        'amount': value
+                    })
+                return items
+            
+            def calculate_json_field_total(json_field):
+                """Calculate total from JSONField"""
+                if not json_field:
+                    return Decimal('0.00')
+                
+                total = Decimal('0.00')
+                for value in json_field.values():
+                    try:
+                        total += Decimal(str(value))
+                    except (ValueError, TypeError):
+                        continue
+                return total
+            
+            def get_attendance_data(record):
+                """Extract attendance data from payroll record"""
+                return {
+                    'present_days': record.days_present or 0,
+                    'late_days': record.days_late or 0,
+                    'half_days': record.days_half_day or 0,
+                    'absent_days': record.days_absent or 0,
+                    'leave_days': record.days_on_leave or 0,
+                    'casual_leave': 0,  # You may need to add these fields to the model
+                    'sick_leave': 0,
+                    'deduction_days': 0,
+                }
             
             def generate_pdf_payroll(context):
                 """Generate PDF payroll statement with simple, clean design"""
@@ -6388,33 +6446,27 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     try:
                         logo_path = context['company_logo']
                         if logo_path.startswith('http'):
-                            # Download image from URL
                             response = requests.get(logo_path)
                             response.raise_for_status()
-                            
-                            # Create BytesIO object from response content
                             img_buffer = io.BytesIO(response.content)
-                            
-                            # Use the buffer for ReportLab Image
                             logo = Image(img_buffer, width=2*inch, height=2*inch)
                         else:
-                            # Local file path
                             logo = Image(logo_path, width=2*inch, height=2*inch)
                             
                         logo.hAlign = 'CENTER'
                         elements.append(logo)
-                        elements.append(Spacer(1, 12))  # Add some space after logo
+                        elements.append(Spacer(1, 12))
                     except Exception as e:
                         print(f"Logo loading failed: {e}")
-                        pass  # If logo fails to load, continue without it
+                        pass
                 
-                # Company Header - Blue background like the image
+                # Company Header
                 header_data = [[context['company_name']]]
                 header_table = Table(header_data, colWidths=[7.5*inch])
                 header_table.setStyle(TableStyle([
                     ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
                     ('FONTSIZE', (0, 0), (-1, -1), 16),
-                    ('BACKGROUND', (0, 0), (-1, -1), colors.green),  # Blue like image
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.green),
                     ('TEXTCOLOR', (0, 0), (-1, -1), colors.white),
                     ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
@@ -6424,13 +6476,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ]))
                 elements.append(header_table)
                 
-                # Title - Gray background like the image
+                # Title
                 title_data = [[f"Salary Calculation Sheet for {context['month_year']}"]]
                 title_table = Table(title_data, colWidths=[7.5*inch])
                 title_table.setStyle(TableStyle([
                     ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
                     ('FONTSIZE', (0, 0), (-1, -1), 11),
-                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),  # Light gray
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
                     ('TEXTCOLOR', (0, 0), (-1, -1), colors.black),
                     ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
@@ -6451,7 +6503,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 emp_table.setStyle(TableStyle([
                     ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
                     ('FONTSIZE', (0, 0), (-1, -1), 10),
-                    ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),  # First column bold
+                    ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
                     ('GRID', (0, 0), (-1, -1), 1, colors.black),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                     ('LEFTPADDING', (0, 0), (-1, -1), 6),
@@ -6519,25 +6571,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ]))
                 elements.append(particulars_header_table)
                 
-                # Salary details (without header row)
+                # Salary details
                 sal_data = []
                 
                 # Base salary
                 sal_data.append(['Base Salary', f"{float(context['base_salary']):,.0f}"])
                 
-                # Allowances
-                for allowance in context['allowances']:
-                    sal_data.append([allowance['description'], f"{float(allowance['amount']):,.0f}"])
+                # Allowances, Overtime, Bonuses
+                for item in context['allowances'] + context['overtime'] + context['bonuses'] + context['tax_refunds']:
+                    sal_data.append([item['description'], f"{float(item['amount']):,.0f}"])
                 
-                # Overtime
-                for overtime in context['overtime']:
-                    sal_data.append([overtime['description'], f"{float(overtime['amount']):,.0f}"])
-                
-                # Bonuses
-                for bonus in context['bonuses']:
-                    sal_data.append([bonus['description'], f"{float(bonus['amount']):,.0f}"])
-                
-                # Only create salary details table if there are items
                 if sal_data:
                     sal_table = Table(sal_data, colWidths=[5.5*inch, 2*inch])
                     sal_table.setStyle(TableStyle([
@@ -6589,26 +6632,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ]))
                 elements.append(deduction_header_table)
                 
-                # Deduction details (without header row)
+                # Deduction details
                 ded_data = []
                 
-                # Regular deductions
-                for deduction in context['deductions']:
-                    ded_data.append([deduction['description'], f"{float(deduction['amount']):,.0f}"])
+                # All deduction types
+                for item in (context['regular_deductions'] + context['tax_deductions'] + 
+                            context['loan_deductions'] + context['advance_deductions'] + 
+                            context['attendance_deductions'] + context['outstanding_deductions']):
+                    ded_data.append([item['description'], f"{float(item['amount']):,.0f}"])
                 
-                # Loan deductions
-                for loan in context['loan_deductions']:
-                    ded_data.append([f"{loan['description']}", f"{float(loan['amount']):,.0f}"])
-                
-                # Advance deductions
-                for advance in context['advance_deductions']:
-                    ded_data.append([f"{advance['description']}", f"{float(advance['amount']):,.0f}"])
-                
-                # Tax deductions
-                if float(context['tax_deductions']) > 0:
-                    ded_data.append(['TAX', f"{float(context['tax_deductions']):,.0f}"])
-                
-                # Only create deduction details table if there are deductions
                 if ded_data:
                     ded_table = Table(ded_data, colWidths=[5.5*inch, 2*inch])
                     ded_table.setStyle(TableStyle([
@@ -6697,7 +6729,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 left_align = Alignment(horizontal='left', vertical='center')
                 right_align = Alignment(horizontal='right', vertical='center')
                 
-                row = 2  # Start with padding
+                row = 2
                 
                 # Company Header
                 ws.merge_cells(f'B{row}:C{row}')
@@ -6717,9 +6749,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ws[f'B{row}'].fill = gray_fill
                 ws[f'B{row}'].border = border
                 ws[f'C{row}'].border = border
-                row += 2  # Gap between sections
+                row += 2
                 
-                # Employee Information Section
+                # Employee Information
                 employee_info = [
                     ('ID No:', context['employee_id']),
                     ('Name of Employee:', context['employee_name']),
@@ -6741,18 +6773,19 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     ws[f'C{row}'].border = border
                     row += 1
                 
-                row += 1  # Gap between sections
+                row += 1
 
+                # Attendance Summary Header
                 ws.merge_cells(f'B{row}:C{row}')
-                ws[f'B{row}'] = f"Attendance Summary"
+                ws[f'B{row}'] = "Attendance Summary"
                 ws[f'B{row}'].font = header_font
                 ws[f'B{row}'].alignment = center_align
                 ws[f'B{row}'].fill = gray_fill
                 ws[f'B{row}'].border = border
                 ws[f'C{row}'].border = border
-                row += 1 
+                row += 1
                 
-                # Attendance Summary Section
+                # Attendance data
                 attendance_data = [
                     ('Present Days:', context['attendance']['present_days']),
                     ('Late Days:', context['attendance']['late_days']),
@@ -6774,18 +6807,19 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     ws[f'C{row}'].border = border
                     row += 1
                 
-                row += 1  # Gap between sections
+                row += 1
                 
+                # Salary Components Header
                 ws.merge_cells(f'B{row}:C{row}')
-                ws[f'B{row}'] = f"Salary Components"
+                ws[f'B{row}'] = "Salary Components"
                 ws[f'B{row}'].font = header_font
                 ws[f'B{row}'].alignment = center_align
                 ws[f'B{row}'].fill = gray_fill
                 ws[f'B{row}'].border = border
                 ws[f'C{row}'].border = border
-                row += 1 
-
-                # Salary Components Header
+                row += 1
+                
+                # Particulars Header
                 ws[f'B{row}'] = "Particulars"
                 ws[f'B{row}'].font = bold_font
                 ws[f'B{row}'].alignment = center_align
@@ -6809,45 +6843,21 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ws[f'C{row}'].font = normal_font
                 ws[f'C{row}'].alignment = right_align
                 ws[f'C{row}'].border = border
+                ws[f'C{row}'].number_format = '#,##0.00'
                 row += 1
                 
-                # Allowances
-                for allowance in context['allowances']:
-                    ws[f'B{row}'] = allowance['description']
+                # All earning components
+                for item in context['allowances'] + context['overtime'] + context['bonuses'] + context['tax_refunds']:
+                    ws[f'B{row}'] = item['description']
                     ws[f'B{row}'].font = normal_font
                     ws[f'B{row}'].alignment = left_align
                     ws[f'B{row}'].border = border
                     
-                    ws[f'C{row}'] = float(allowance['amount'])
+                    ws[f'C{row}'] = float(item['amount'])
                     ws[f'C{row}'].font = normal_font
                     ws[f'C{row}'].alignment = right_align
                     ws[f'C{row}'].border = border
-                    row += 1
-                
-                # Overtime
-                for overtime in context['overtime']:
-                    ws[f'B{row}'] = overtime['description']
-                    ws[f'B{row}'].font = normal_font
-                    ws[f'B{row}'].alignment = left_align
-                    ws[f'B{row}'].border = border
-                    
-                    ws[f'C{row}'] = float(overtime['amount'])
-                    ws[f'C{row}'].font = normal_font
-                    ws[f'C{row}'].alignment = right_align
-                    ws[f'C{row}'].border = border
-                    row += 1
-                
-                # Bonuses
-                for bonus in context['bonuses']:
-                    ws[f'B{row}'] = bonus['description']
-                    ws[f'B{row}'].font = normal_font
-                    ws[f'B{row}'].alignment = left_align
-                    ws[f'B{row}'].border = border
-                    
-                    ws[f'C{row}'] = float(bonus['amount'])
-                    ws[f'C{row}'].font = normal_font
-                    ws[f'C{row}'].alignment = right_align
-                    ws[f'C{row}'].border = border
+                    ws[f'C{row}'].number_format = '#,##0.00'
                     row += 1
                 
                 # Gross Salary
@@ -6862,18 +6872,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ws[f'C{row}'].alignment = right_align
                 ws[f'C{row}'].fill = gray_fill
                 ws[f'C{row}'].border = border
-                row += 2  # Gap between sections
-
+                ws[f'C{row}'].number_format = '#,##0.00'
+                row += 2
+                
+                # Deductions Header
                 ws.merge_cells(f'B{row}:C{row}')
-                ws[f'B{row}'] = f"Deductions"
+                ws[f'B{row}'] = "Deductions"
                 ws[f'B{row}'].font = header_font
                 ws[f'B{row}'].alignment = center_align
                 ws[f'B{row}'].fill = gray_fill
                 ws[f'B{row}'].border = border
                 ws[f'C{row}'].border = border
-                row += 1 
+                row += 1
                 
-                # Deductions Header
+                # Deductions column headers
                 ws[f'B{row}'] = "Deductions"
                 ws[f'B{row}'].font = bold_font
                 ws[f'B{row}'].alignment = center_align
@@ -6887,56 +6899,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ws[f'C{row}'].border = border
                 row += 1
                 
-                # Regular deductions
-                for deduction in context['deductions']:
-                    ws[f'B{row}'] = deduction['description']
+                # All deduction types
+                for item in (context['regular_deductions'] + context['tax_deductions'] + 
+                            context['loan_deductions'] + context['advance_deductions'] + 
+                            context['attendance_deductions'] + context['outstanding_deductions']):
+                    ws[f'B{row}'] = item['description']
                     ws[f'B{row}'].font = normal_font
                     ws[f'B{row}'].alignment = left_align
                     ws[f'B{row}'].border = border
                     
-                    ws[f'C{row}'] = float(deduction['amount'])
+                    ws[f'C{row}'] = float(item['amount'])
                     ws[f'C{row}'].font = normal_font
                     ws[f'C{row}'].alignment = right_align
                     ws[f'C{row}'].border = border
-                    row += 1
-                
-                # Loan deductions
-                for loan in context['loan_deductions']:
-                    ws[f'B{row}'] = f"Loan - {loan['description']}"
-                    ws[f'B{row}'].font = normal_font
-                    ws[f'B{row}'].alignment = left_align
-                    ws[f'B{row}'].border = border
-                    
-                    ws[f'C{row}'] = float(loan['amount'])
-                    ws[f'C{row}'].font = normal_font
-                    ws[f'C{row}'].alignment = right_align
-                    ws[f'C{row}'].border = border
-                    row += 1
-                
-                # Advance deductions
-                for advance in context['advance_deductions']:
-                    ws[f'B{row}'] = f"Advance - {advance['description']}"
-                    ws[f'B{row}'].font = normal_font
-                    ws[f'B{row}'].alignment = left_align
-                    ws[f'B{row}'].border = border
-                    
-                    ws[f'C{row}'] = float(advance['amount'])
-                    ws[f'C{row}'].font = normal_font
-                    ws[f'C{row}'].alignment = right_align
-                    ws[f'C{row}'].border = border
-                    row += 1
-                
-                # Tax deductions
-                if context['tax_deductions'] > 0:
-                    ws[f'B{row}'] = "Income Tax"
-                    ws[f'B{row}'].font = normal_font
-                    ws[f'B{row}'].alignment = left_align
-                    ws[f'B{row}'].border = border
-                    
-                    ws[f'C{row}'] = float(context['tax_deductions'])
-                    ws[f'C{row}'].font = normal_font
-                    ws[f'C{row}'].alignment = right_align
-                    ws[f'C{row}'].border = border
+                    ws[f'C{row}'].number_format = '#,##0.00'
                     row += 1
                 
                 # Total Deductions
@@ -6951,7 +6927,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ws[f'C{row}'].alignment = right_align
                 ws[f'C{row}'].fill = gray_fill
                 ws[f'C{row}'].border = border
-                row += 2  # Gap between sections
+                ws[f'C{row}'].number_format = '#,##0.00'
+                row += 2
                 
                 # Net Payment
                 ws[f'B{row}'] = "Net Payment"
@@ -6965,9 +6942,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ws[f'C{row}'].alignment = right_align
                 ws[f'C{row}'].fill = gray_fill
                 ws[f'C{row}'].border = border
-                row += 5  # Gap before signature
+                ws[f'C{row}'].number_format = '#,##0.00'
+                row += 5
                 
-                # HR Signature (bottom right area)
+                # HR Signature
                 ws[f'C{row}'] = "HR Department"
                 ws[f'C{row}'].font = bold_font
                 ws[f'C{row}'].alignment = left_align
@@ -6983,27 +6961,24 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ws[f'C{row}'].font = normal_font
                 ws[f'C{row}'].alignment = left_align
                 
-                # Set column widths for better presentation
-                ws.column_dimensions['A'].width = 2   # Padding column
-                ws.column_dimensions['B'].width = 35  # Description column
-                ws.column_dimensions['C'].width = 18  # Amount column
-                ws.column_dimensions['D'].width = 2   # Padding column
+                # Set column widths
+                ws.column_dimensions['A'].width = 2
+                ws.column_dimensions['B'].width = 35
+                ws.column_dimensions['C'].width = 18
+                ws.column_dimensions['D'].width = 2
                 
                 return wb
             
-            hr_designation = Designation.objects.filter(department__name='HR & Admin', company=company).order_by('-designation_weight').first()
+            # Get HR designation
+            hr_designation = Designation.objects.filter(
+                department__name='HR & Admin', 
+                company=company
+            ).order_by('-designation_weight').first()
             
-            # If single employee, return single file
+            # Process records
             if len(payroll_records) == 1:
+                # Single employee
                 record = payroll_records.first()
-                
-                # Get attendance data
-                attendance_data = PayrollUtils._get_attendance_breakdown(
-                    record.employee, record.payroll_run.pay_period
-                )
-                
-                # Get line items breakdown
-                line_items_breakdown = PayrollUtils._get_line_items_breakdown(record)
                 
                 # Get bank details
                 try:
@@ -7014,6 +6989,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     bank_name = "Not Available"
                     account_number = "Not Available"
                 
+                # Get HR name
+                hr_name = ""
+                if hr_designation:
+                    hr_employee = EmployeeBasicInformation.objects.filter(
+                        employee_designation=hr_designation
+                    ).first()
+                    if hr_employee:
+                        hr_name = hr_employee.employee_full_name()
+                
+                # Build context
                 context = {
                     'company_name': company.name,
                     'company_logo': request.build_absolute_uri(company.logo.url) if company.logo else '',
@@ -7024,19 +7009,19 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'department': record.employee.employee_department.name if record.employee.employee_department else '',
                     'bank_name': bank_name,
                     'account_number': account_number,
-                    'attendance': attendance_data,
-                    'allowances': line_items_breakdown['allowances'],
-                    'total_allowances': record.total_allowances,
-                    'overtime': line_items_breakdown['overtime'],
-                    'total_overtime': record.total_overtime,
-                    'bonuses': line_items_breakdown['bonuses'],
-                    'total_bonuses': record.total_bonuses,
+                    'attendance': get_attendance_data(record),
+                    'allowances': extract_json_field_items(record.allowances),
+                    'overtime': extract_json_field_items(record.overtime),
+                    'bonuses': extract_json_field_items(record.bonuses),
+                    'tax_refunds': extract_json_field_items(record.remaining_amount_after_company_tax_policy),
                     'base_salary': record.base_salary,
                     'gross_salary': record.gross_salary,
-                    'deductions': line_items_breakdown['deductions'],
-                    'loan_deductions': line_items_breakdown['loan_deductions'],
-                    'advance_deductions': line_items_breakdown['advance_deductions'],
-                    'tax_deductions': record.tax_deductions,
+                    'regular_deductions': extract_json_field_items(record.regular_deductions),
+                    'tax_deductions': extract_json_field_items(record.tax_deductions),
+                    'loan_deductions': extract_json_field_items(record.loan_deductions),
+                    'advance_deductions': extract_json_field_items(record.advance_deductions),
+                    'attendance_deductions': extract_json_field_items(record.attendance_deductions),
+                    'outstanding_deductions': extract_json_field_items(record.outstanding_deductions),
                     'total_deductions': record.total_deductions,
                     'net_salary': record.net_salary,
                     'total_working_days': record.total_working_days,
@@ -7044,14 +7029,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'days_absent': record.days_absent,
                     'days_on_leave': record.days_on_leave,
                     'hr_signature': hr_designation.title if hr_designation else '',
-                    'hr_name': EmployeeBasicInformation.objects.filter(employee_designation=hr_designation).first().employee_full_name(),
+                    'hr_name': hr_name,
                 }
 
                 if file_format == 'pdf':
-                    # Generate PDF using ReportLab instead of WeasyPrint
                     try:
                         pdf_content = generate_pdf_payroll(context)
-                        
                         response = HttpResponse(pdf_content, content_type='application/pdf')
                         filename = f"payroll_statement_{record.employee.employee_id}_{calendar.month_name[month]}_{year}.pdf"
                         response['Content-Disposition'] = f'attachment; filename="{filename}"'
@@ -7061,12 +7044,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             {"error": f"Failed to generate PDF: {str(e)}"},
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR
                         )
-                        
-                else:  # Excel format
+                else:  # Excel
                     try:
                         wb = generate_excel_payroll(context)
-                        
-                        response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+                        response = HttpResponse(
+                            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                        )
                         filename = f"payroll_statement_{record.employee.employee_id}_{calendar.month_name[month]}_{year}.xlsx"
                         response['Content-Disposition'] = f'attachment; filename="{filename}"'
                         wb.save(response)
@@ -7078,7 +7061,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         )
             
             else:
-                # Multiple employees - create ZIP file
+                # Multiple employees - create ZIP
                 import zipfile
                 from io import BytesIO
                 
@@ -7086,12 +7069,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
                     for record in payroll_records:
-                        # Get data for each record
-                        attendance_data = PayrollUtils._get_attendance_breakdown(
-                            record.employee, record.payroll_run.pay_period
-                        )
-                        line_items_breakdown = PayrollUtils._get_line_items_breakdown(record)
-                        
+                        # Get bank details
                         try:
                             bank_info = record.employee.employeebankinformation
                             bank_name = bank_info.bank_name or "Not Available"
@@ -7100,6 +7078,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             bank_name = "Not Available"
                             account_number = "Not Available"
                         
+                        # Get HR name
+                        hr_name = ""
+                        if hr_designation:
+                            hr_employee = EmployeeBasicInformation.objects.filter(
+                                employee_designation=hr_designation
+                            ).first()
+                            if hr_employee:
+                                hr_name = hr_employee.employee_full_name()
+                        
+                        # Build context
                         context = {
                             'company_name': company.name,
                             'company_logo': request.build_absolute_uri(company.logo.url) if company.logo else '',
@@ -7110,19 +7098,19 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             'department': record.employee.employee_department.name if record.employee.employee_department else '',
                             'bank_name': bank_name,
                             'account_number': account_number,
-                            'attendance': attendance_data,
-                            'allowances': line_items_breakdown['allowances'],
-                            'total_allowances': record.total_allowances,
-                            'overtime': line_items_breakdown['overtime'],
-                            'total_overtime': record.total_overtime,
-                            'bonuses': line_items_breakdown['bonuses'],
-                            'total_bonuses': record.total_bonuses,
+                            'attendance': get_attendance_data(record),
+                            'allowances': extract_json_field_items(record.allowances),
+                            'overtime': extract_json_field_items(record.overtime),
+                            'bonuses': extract_json_field_items(record.bonuses),
+                            'tax_refunds': extract_json_field_items(record.remaining_amount_after_company_tax_policy),
                             'base_salary': record.base_salary,
                             'gross_salary': record.gross_salary,
-                            'deductions': line_items_breakdown['deductions'],
-                            'loan_deductions': line_items_breakdown['loan_deductions'],
-                            'advance_deductions': line_items_breakdown['advance_deductions'],
-                            'tax_deductions': record.tax_deductions,
+                            'regular_deductions': extract_json_field_items(record.regular_deductions),
+                            'tax_deductions': extract_json_field_items(record.tax_deductions),
+                            'loan_deductions': extract_json_field_items(record.loan_deductions),
+                            'advance_deductions': extract_json_field_items(record.advance_deductions),
+                            'attendance_deductions': extract_json_field_items(record.attendance_deductions),
+                            'outstanding_deductions': extract_json_field_items(record.outstanding_deductions),
                             'total_deductions': record.total_deductions,
                             'net_salary': record.net_salary,
                             'total_working_days': record.total_working_days,
@@ -7130,7 +7118,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             'days_absent': record.days_absent,
                             'days_on_leave': record.days_on_leave,
                             'hr_signature': hr_designation.title if hr_designation else '',
-                            'hr_name': EmployeeBasicInformation.objects.filter(employee_designation=hr_designation).first(),
+                            'hr_name': hr_name,
                         }
                         
                         if file_format == 'pdf':
@@ -7139,7 +7127,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                                 filename = f"payroll_statement_{record.employee.employee_id}_{calendar.month_name[month]}_{year}.pdf"
                                 zip_file.writestr(filename, pdf_content)
                             except Exception as e:
-                                # Log error for this employee but continue with others
                                 continue
                         else:  # Excel
                             try:
@@ -7149,7 +7136,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                                 filename = f"payroll_statement_{record.employee.employee_id}_{calendar.month_name[month]}_{year}.xlsx"
                                 zip_file.writestr(filename, excel_buffer.getvalue())
                             except Exception as e:
-                                # Log error for this employee but continue with others
                                 continue
                 
                 zip_buffer.seek(0)
@@ -7167,6 +7153,460 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    
+    
+    @action(detail=False, methods=['get'])
+    def export_payroll_batch_doc(self, request):
+        """Export all employee payroll statements for a payroll run into a single PDF"""
+        try:
+            # Get parameters
+            company_id = request.query_params.get('company')
+            payroll_run_id = request.query_params.get('payroll_run_id')
+            location_id = request.query_params.get('location')
+            department_id = request.query_params.get('department')
+            
+            # Validate required parameters
+            if not all([company_id, payroll_run_id]):
+                return Response(
+                    {"error": "company and payroll_run_id parameters are required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Get user's accessible companies and locations
+            companies, user_locations = PrivateUserData._get_user_company_and_location(request)
+            
+            # Validate company access
+            try:
+                company = Company.objects.get(id=company_id)
+                if company not in companies:
+                    return Response(
+                        {"error": "You don't have access to this company"},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+            except Company.DoesNotExist:
+                return Response(
+                    {"error": "Company not found"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Validate and get payroll run
+            try:
+                payroll_run = PayrollRun.objects.get(id=payroll_run_id, company=company)
+            except PayrollRun.DoesNotExist:
+                return Response(
+                    {"error": "Payroll run not found"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Build query for payroll records
+            query = Q(payroll_run=payroll_run)
+            
+            # Filter by location if provided
+            if location_id:
+                try:
+                    location = CompanyLocation.objects.get(id=location_id, company=company)
+                    if location not in user_locations:
+                        return Response(
+                            {"error": "You don't have access to this location"},
+                            status=status.HTTP_403_FORBIDDEN
+                        )
+                    query &= Q(employee__employee_working_location=location)
+                except CompanyLocation.DoesNotExist:
+                    return Response(
+                        {"error": "Location not found"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+            
+            # Filter by department if provided
+            if department_id:
+                try:
+                    department = CompanyDepartment.objects.get(id=department_id, company=company)
+                    query &= Q(employee__employee_department=department)
+                except CompanyDepartment.DoesNotExist:
+                    return Response(
+                        {"error": "Department not found"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+            
+            # Get payroll records ordered by employee ID
+            payroll_records = PayrollRecord.objects.filter(query).select_related(
+                'employee',
+                'payroll_run',
+                'payroll_run__pay_period'
+            ).order_by('employee__employee_id')
+            
+            if not payroll_records.exists():
+                return Response(
+                    {"error": "No payroll records found for the specified criteria"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            def extract_json_field_items(json_field):
+                """Convert JSONField dict to list of {description, amount} items"""
+                if not json_field:
+                    return []
+                return [{'description': key, 'amount': value} for key, value in json_field.items()]
+            
+            def get_attendance_data(record):
+                """Extract attendance data from payroll record"""
+                return {
+                    'present_days': record.days_present or 0,
+                    'late_days': record.days_late or 0,
+                    'half_days': record.days_half_day or 0,
+                    'absent_days': record.days_absent or 0,
+                    'leave_days': record.days_on_leave or 0,
+                    'casual_leave': 0,
+                    'sick_leave': 0,
+                    'deduction_days': 0,
+                }
+            
+            def add_employee_statement_to_pdf(elements, context, is_last=False):
+                """Add a single employee's payroll statement to the PDF elements list"""
+                from reportlab.lib.pagesizes import A4
+                from reportlab.platypus import Table, TableStyle, Spacer, Image, PageBreak
+                from reportlab.lib import colors
+                from reportlab.lib.units import inch
+                import io
+                import requests
+                
+                # Company logo
+                if context.get('company_logo'):
+                    try:
+                        logo_path = context['company_logo']
+                        if logo_path.startswith('http'):
+                            response = requests.get(logo_path)
+                            response.raise_for_status()
+                            img_buffer = io.BytesIO(response.content)
+                            logo = Image(img_buffer, width=2*inch, height=2*inch)
+                        else:
+                            logo = Image(logo_path, width=2*inch, height=2*inch)
+                        logo.hAlign = 'CENTER'
+                        elements.append(logo)
+                        elements.append(Spacer(1, 12))
+                    except Exception as e:
+                        print(f"Logo loading failed: {e}")
+                
+                # Company Header
+                header_data = [[context['company_name']]]
+                header_table = Table(header_data, colWidths=[7.5*inch])
+                header_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 16),
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.green),
+                    ('TEXTCOLOR', (0, 0), (-1, -1), colors.white),
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('TOPPADDING', (0, 0), (-1, -1), 12),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 12),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ]))
+                elements.append(header_table)
+                
+                # Title
+                title_data = [[f"Salary Calculation Sheet for {context['month_year']}"]]
+                title_table = Table(title_data, colWidths=[7.5*inch])
+                title_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 11),
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
+                    ('TEXTCOLOR', (0, 0), (-1, -1), colors.black),
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('TOPPADDING', (0, 0), (-1, -1), 8),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ]))
+                elements.append(title_table)
+                
+                # Employee Information
+                emp_data = [
+                    ['ID No', ':', context['employee_id']],
+                    ['Name of Employee', ':', context['employee_name']],
+                    ['Designation', ':', context['designation']],
+                ]
+                emp_table = Table(emp_data, colWidths=[2.5*inch, 0.3*inch, 4.7*inch])
+                emp_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 10),
+                    ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 4),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                ]))
+                elements.append(emp_table)
+                
+                # Leave Information
+                leave_data = [
+                    ['Casual Leave', str(context['attendance'].get('casual_leave', 0))],
+                    ['Sick Leave', str(context['attendance'].get('sick_leave', 0))],
+                    ['Absent /Non duty days', str(context['attendance']['absent_days'])],
+                    ['Annual Leave', str(context['attendance']['leave_days'])],
+                    ['Deduction Day', str(context['attendance'].get('deduction_days', 0))],
+                ]
+                leave_table = Table(leave_data, colWidths=[5.5*inch, 2*inch])
+                leave_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 10),
+                    ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (1, 0), (1, -1), 'CENTER'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 4),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                ]))
+                elements.append(leave_table)
+                
+                # Salary & Allowances Header
+                sal_header_data = [['Gross Salary & Allowances', f"{float(context['gross_salary']):,.0f}"]]
+                sal_header_table = Table(sal_header_data, colWidths=[5.5*inch, 2*inch])
+                sal_header_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 10),
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 4),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                ]))
+                elements.append(sal_header_table)
+                
+                # Particulars Header
+                particulars_header_data = [['Particulars', 'Amount BDT']]
+                particulars_header_table = Table(particulars_header_data, colWidths=[5.5*inch, 2*inch])
+                particulars_header_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 11),
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 6),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+                ]))
+                elements.append(particulars_header_table)
+                
+                # Salary details
+                sal_data = [['Base Salary', f"{float(context['base_salary']):,.0f}"]]
+                for item in context['allowances'] + context['overtime'] + context['bonuses'] + context['tax_refunds']:
+                    sal_data.append([item['description'], f"{float(item['amount']):,.0f}"])
+                
+                if sal_data:
+                    sal_table = Table(sal_data, colWidths=[5.5*inch, 2*inch])
+                    sal_table.setStyle(TableStyle([
+                        ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+                        ('FONTSIZE', (0, 0), (-1, -1), 10),
+                        ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                        ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+                        ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                        ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                        ('TOPPADDING', (0, 0), (-1, -1), 4),
+                        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                    ]))
+                    elements.append(sal_table)
+                
+                # Total Salary
+                total_sal_data = [['Total Salary', f"{float(context['gross_salary']):,.0f}"]]
+                total_sal_table = Table(total_sal_data, colWidths=[5.5*inch, 2*inch])
+                total_sal_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 11),
+                    ('FONTSIZE', (1, 0), (1, -1), 10),
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                    ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 6),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+                ]))
+                elements.append(total_sal_table)
+                
+                # Deductions Header
+                deduction_header_data = [['Deduction', 'Amount BDT']]
+                deduction_header_table = Table(deduction_header_data, colWidths=[5.5*inch, 2*inch])
+                deduction_header_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 11),
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 6),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+                ]))
+                elements.append(deduction_header_table)
+                
+                # Deduction details
+                ded_data = []
+                for item in (context['regular_deductions'] + context['tax_deductions'] + 
+                            context['loan_deductions'] + context['advance_deductions'] + 
+                            context['attendance_deductions'] + context['outstanding_deductions']):
+                    ded_data.append([item['description'], f"{float(item['amount']):,.0f}"])
+                
+                if ded_data:
+                    ded_table = Table(ded_data, colWidths=[5.5*inch, 2*inch])
+                    ded_table.setStyle(TableStyle([
+                        ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+                        ('FONTSIZE', (0, 0), (-1, -1), 10),
+                        ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                        ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+                        ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                        ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                        ('TOPPADDING', (0, 0), (-1, -1), 4),
+                        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                    ]))
+                    elements.append(ded_table)
+                
+                # Total Deduction
+                total_ded_data = [['Total Deduction', f"{float(context['total_deductions']):,.0f}"]]
+                total_ded_table = Table(total_ded_data, colWidths=[5.5*inch, 2*inch])
+                total_ded_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 10),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 4),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                ]))
+                elements.append(total_ded_table)
+                
+                # Net Payment
+                net_data = [['Net Payment', f"{float(context['net_salary']):,.0f}"]]
+                net_table = Table(net_data, colWidths=[5.5*inch, 2*inch])
+                net_table.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 11),
+                    ('FONTSIZE', (1, 0), (1, -1), 10),
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.Color(0.9, 0.9, 0.9)),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                    ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                    ('TOPPADDING', (0, 0), (-1, -1), 8),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+                ]))
+                elements.append(net_table)
+                
+                # Add page break unless it's the last employee
+                if not is_last:
+                    elements.append(PageBreak())
+            
+            # Generate combined PDF
+            from reportlab.lib.pagesizes import A4
+            from reportlab.platypus import SimpleDocTemplate
+            import io
+            
+            buffer = io.BytesIO()
+            doc = SimpleDocTemplate(buffer, pagesize=A4, 
+                                rightMargin=30, leftMargin=30, topMargin=30, bottomMargin=30)
+            
+            elements = []
+            
+            # Get HR designation once
+            hr_designation = Designation.objects.filter(
+                department__name='HR & Admin', 
+                company=company
+            ).order_by('-designation_weight').first()
+            
+            hr_name = ""
+            if hr_designation:
+                hr_employee = EmployeeBasicInformation.objects.filter(
+                    employee_designation=hr_designation
+                ).first()
+                if hr_employee:
+                    hr_name = hr_employee.employee_full_name()
+            
+            # Process each employee record
+            total_records = payroll_records.count()
+            for index, record in enumerate(payroll_records):
+                is_last = (index == total_records - 1)
+                
+                # Get bank details
+                try:
+                    bank_info = record.employee.employeebankinformation
+                    bank_name = bank_info.bank_name or "Not Available"
+                    account_number = bank_info.account_number or "Not Available"
+                except:
+                    bank_name = "Not Available"
+                    account_number = "Not Available"
+                
+                # Build context for this employee
+                context = {
+                    'company_name': company.name,
+                    'company_logo': request.build_absolute_uri(company.logo.url) if company.logo else '',
+                    'month_year': record.payroll_run.pay_period.period_name,
+                    'employee_id': record.employee.employee_id,
+                    'employee_name': f"{record.employee.employee_first_name} {record.employee.employee_last_name}",
+                    'designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
+                    'department': record.employee.employee_department.name if record.employee.employee_department else '',
+                    'bank_name': bank_name,
+                    'account_number': account_number,
+                    'attendance': get_attendance_data(record),
+                    'allowances': extract_json_field_items(record.allowances),
+                    'overtime': extract_json_field_items(record.overtime),
+                    'bonuses': extract_json_field_items(record.bonuses),
+                    'tax_refunds': extract_json_field_items(record.remaining_amount_after_company_tax_policy),
+                    'base_salary': record.base_salary,
+                    'gross_salary': record.gross_salary,
+                    'regular_deductions': extract_json_field_items(record.regular_deductions),
+                    'tax_deductions': extract_json_field_items(record.tax_deductions),
+                    'loan_deductions': extract_json_field_items(record.loan_deductions),
+                    'advance_deductions': extract_json_field_items(record.advance_deductions),
+                    'attendance_deductions': extract_json_field_items(record.attendance_deductions),
+                    'outstanding_deductions': extract_json_field_items(record.outstanding_deductions),
+                    'total_deductions': record.total_deductions,
+                    'net_salary': record.net_salary,
+                    'total_working_days': record.total_working_days,
+                    'days_worked': record.days_worked,
+                    'days_absent': record.days_absent,
+                    'days_on_leave': record.days_on_leave,
+                    'hr_signature': hr_designation.title if hr_designation else '',
+                    'hr_name': hr_name,
+                }
+                
+                # Add this employee's statement to the PDF
+                add_employee_statement_to_pdf(elements, context, is_last)
+            
+            # Build the PDF
+            doc.build(elements)
+            buffer.seek(0)
+            
+            # Create response
+            response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+            filename = f"Payroll_Batch_{company.name.replace(' ', '_')}_{payroll_run.run_name.replace(' ', '_')}.pdf"
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            
+            return response
+        
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to export batch payroll: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    
+    
     def _export_tax_report_pdf(self, data, filename_base):
         """Export tax report as PDF focused on tax details only"""
         import io
