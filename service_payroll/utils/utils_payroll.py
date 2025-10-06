@@ -295,10 +295,10 @@ class PayrollUtils:
 
                 carry_forward = False
 
-                # Process regular deductions (existing logic)
-                deduction_line_items = deduction_data['line_items']
+                # Process attendance deductions (existing logic)
+                attendance_line_items = monthly_salary_line_items
                 items_to_remove = []
-                for item in deduction_line_items:
+                for item in attendance_line_items:
                     if not carry_forward and net_salary > Decimal('0.00'):
                         if net_salary - item['amount'] < Decimal('0.00'):
                             actual_amount = item['amount']
@@ -315,41 +315,14 @@ class PayrollUtils:
                         else:
                             net_salary = net_salary - item['amount']
                             total_deductions = total_deductions + item['amount']
+
                     else:
                         outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
                         total_outstanding += item['amount']
                         items_to_remove.append(item)
-                
-                deduction_line_items = [i for i in deduction_line_items if i not in items_to_remove]
 
-                # Process loan deductions (existing logic)
-                if include_loans:
-                    loan_line_items = loan_data['line_items']
-                    items_to_remove = []
-                    for item in loan_line_items:
-                        if not carry_forward and net_salary > Decimal('0.00'):
-                            if net_salary - item['amount'] < Decimal('0.00'):
-                                actual_amount = item['amount']
-                                item['amount'] = net_salary
-                                amount_paid = net_salary
-                                item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
-                                item['formula'] = None
-                                carry_forward = True
-                                total_deductions += amount_paid
-                                net_salary -= amount_paid
-                                
-                                outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
-                                total_outstanding += Decimal(actual_amount - amount_paid)
-                            else:
-                                net_salary = net_salary - item['amount']
-                                total_deductions = total_deductions + item['amount']
-                        else:
-                            outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
-                            total_outstanding += item['amount']
-                            items_to_remove.append(item)
+                attendance_line_items = [i for i in attendance_line_items if i not in items_to_remove]
 
-                    loan_line_items = [i for i in loan_line_items if i not in items_to_remove]
-                
                 # Process advance deductions (existing logic)
                 if include_advances:
                     advance_line_items = advance_data['line_items']
@@ -378,10 +351,38 @@ class PayrollUtils:
 
                     advance_line_items = [i for i in advance_line_items if i not in items_to_remove]
 
-                # Process attendance deductions (existing logic)
-                attendance_line_items = monthly_salary_line_items
+                # Process loan deductions (existing logic)
+                if include_loans:
+                    loan_line_items = loan_data['line_items']
+                    items_to_remove = []
+                    for item in loan_line_items:
+                        if not carry_forward and net_salary > Decimal('0.00'):
+                            if net_salary - item['amount'] < Decimal('0.00'):
+                                actual_amount = item['amount']
+                                item['amount'] = net_salary
+                                amount_paid = net_salary
+                                item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
+                                item['formula'] = None
+                                carry_forward = True
+                                total_deductions += amount_paid
+                                net_salary -= amount_paid
+                                
+                                outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
+                                total_outstanding += Decimal(actual_amount - amount_paid)
+                            else:
+                                net_salary = net_salary - item['amount']
+                                total_deductions = total_deductions + item['amount']
+                        else:
+                            outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
+                            total_outstanding += item['amount']
+                            items_to_remove.append(item)
+
+                    loan_line_items = [i for i in loan_line_items if i not in items_to_remove]
+
+                # Process regular deductions (existing logic)
+                deduction_line_items = deduction_data['line_items']
                 items_to_remove = []
-                for item in attendance_line_items:
+                for item in deduction_line_items:
                     if not carry_forward and net_salary > Decimal('0.00'):
                         if net_salary - item['amount'] < Decimal('0.00'):
                             actual_amount = item['amount']
@@ -398,13 +399,13 @@ class PayrollUtils:
                         else:
                             net_salary = net_salary - item['amount']
                             total_deductions = total_deductions + item['amount']
-
                     else:
                         outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
                         total_outstanding += item['amount']
                         items_to_remove.append(item)
+                
+                deduction_line_items = [i for i in deduction_line_items if i not in items_to_remove]
 
-                attendance_line_items = [i for i in attendance_line_items if i not in items_to_remove]
 
                 # Build PAID deduction dictionaries (what was actually deducted)
                 regular_deduction_dict = {}
