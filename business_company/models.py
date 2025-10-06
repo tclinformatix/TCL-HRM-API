@@ -853,25 +853,30 @@ class Holiday(models.Model):
         super().save(*args, **kwargs)
     
     @staticmethod
-    def is_date_off(company, check_date):
+    def is_date_off(company,check_date, location=None):
         """Check if a date is a holiday or non-working day"""
         from django.db.models import Q
         
         # Get weekday name (lowercase)
         day_name = check_date.strftime('%A').lower()
+
+        if location:
+            location_filter = Q(location=location)
+        else:
+            location_filter = Q(location__isnull=True)
         
         # Check explicit holidays
         is_holiday = Holiday.objects.filter(
-            company=company
-        ).filter(
-            # Single or multi-day holiday matches
-            Q(date=check_date, end_date__isnull=True) | 
-            Q(date__lte=check_date, end_date__gte=check_date) |
-            # Monthly recurring (same day of month)
-            Q(is_recurring_monthly=True, date__day=check_date.day) |
-            # Yearly recurring (same day and month)
-            Q(is_recurring_yearly=True, date__day=check_date.day, date__month=check_date.month)
-        ).exists()
+            Q(company=company) & location_filter & (
+                # Single or multi-day holiday matches
+                Q(date=check_date, end_date__isnull=True) |
+                Q(date__lte=check_date, end_date__gte=check_date) |
+                # Monthly recurring (same day of month)
+                Q(is_recurring_monthly=True, date__day=check_date.day) |
+                # Yearly recurring (same day and month)
+                Q(is_recurring_yearly=True, date__day=check_date.day, date__month=check_date.month)
+            )
+            ).exists()
         
         if is_holiday:
             return True
@@ -880,18 +885,21 @@ class Holiday(models.Model):
         weekly_holidays = Holiday.objects.filter(
             company=company,
             is_recurring_weekly=True
-        )
-        
+        ).filter(location_filter)
+
         for holiday in weekly_holidays:
             if holiday.non_working_days:
-                non_working_days = [d.strip() for d in holiday.non_working_days.split(',')]
+                non_working_days = [d.strip().lower() for d in holiday.non_working_days.split(',')]
                 if day_name in non_working_days:
                     return True
-        
+
         return False
     
     def __str__(self):
-        date_str = self.date.strftime('%d %b %Y')
+        try:
+            date_str = self.date.strftime('%d %b %Y')
+        except:
+            date_str = ""
         recurring_indicator = " (Recurring)" if self.is_recurring_weekly or self.is_recurring_monthly or self.is_recurring_yearly else ""
         return f"{self.name} - {date_str}{recurring_indicator} - {self.company.name}"
 

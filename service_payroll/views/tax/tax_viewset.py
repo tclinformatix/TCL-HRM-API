@@ -1,4 +1,3 @@
-from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -11,13 +10,12 @@ from service_payroll.serializers import PayrollRunSerializer
 from django.db.models import Q
 import re
 from django.http import HttpResponse
-from collections import OrderedDict
 import pandas as pd
-from reportlab.lib.pagesizes import A4, landscape
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak, Image
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib import colors
+from django.utils import timezone
+from reportlab.platypus import Image
+import os,ast,re
+
 
 
 class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -399,7 +397,13 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             fiscal_start_year = request.query_params.get('fiscal_start_year')
             fiscal_end_year = request.query_params.get('fiscal_end_year')
-            export_format = request.query_params.get('format', 'excel').lower()
+            export_format = request.query_params.get('export_format', 'excel').lower()
+            company_id = request.query_params.get('company_id','')
+
+            try:
+                company = Company.objects.get(pk=company_id)
+            except:
+                return Response({'error':'No company found with the given company ID'})
 
             if not fiscal_start_year or not fiscal_end_year:
                 return Response(
@@ -432,14 +436,14 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Total Net Salary': float(payroll_run['total_net_salary']),
                     'Total Tax Deducted': float(payroll_run['total_tax_deducted'])
                 })
-
             # Prepare totals data
             totals_data = {
                 'fiscal_period': f"{fiscal_data['fiscal_year']['start_date']} to {fiscal_data['fiscal_year']['end_date']}",
                 'total_payroll_runs': fiscal_data['payroll_runs_count'],
                 'total_net_salary': float(fiscal_data['total_net_salary']),
                 'total_tax_deducted': float(fiscal_data['total_tax_deducted']),
-                'export_date': timezone.now().strftime('%Y-%m-%d %H:%M:%S')
+                'export_date': timezone.now().strftime('%Y-%m-%d %H:%M:%S'),
+                'company_obj':company
             }
 
             filename_base = f"Tax_Summary_FY_{fiscal_start_year}_to_{fiscal_end_year}_{timezone.now().strftime('%Y%m%d_%H%M%S')}"
@@ -459,8 +463,19 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
     def export_payroll_run_summary(self, request, pk=None):
         """Export payroll run tax summary to Excel or PDF"""
         try:
-            export_format = request.query_params.get('format', 'excel').lower()
-            include_employee_details = request.query_params.get('include_employees', 'false').lower() == 'true'
+            export_format = request.query_params.get('export_format', 'excel').lower()
+            include_employee_details = request.query_params.get('include_employees', 'false')
+            company_id = request.query_params.get('company_id','')
+
+            if include_employee_details == 'true':
+                include_employee_details = True
+            else:
+                include_employee_details = False
+
+            try:
+                company = Company.objects.get(pk=company_id)
+            except:
+                return Response({'error':'No company found with the given company ID'})
 
             if export_format not in ['excel', 'pdf']:
                 return Response(
@@ -478,9 +493,28 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
             # Get employees with tax if requested
             employees_data = []
             if include_employee_details:
-                employees_response = self.employees_with_tax(request)
+                # Create a modified request with payroll_run_id parameter
+                from django.http import QueryDict
+                modified_params = request.GET.copy()
+                modified_params['payroll_run_id'] = str(pk)
+                
+                # Create a new request object with the modified query parameters
+                class ModifiedRequest:
+                    def __init__(self, original_request, new_params):
+                        self.query_params = new_params
+                        # Copy other necessary attributes
+                        for attr in ['user', 'method', 'META']:
+                            if hasattr(original_request, attr):
+                                setattr(self, attr, getattr(original_request, attr))
+                
+                modified_request = ModifiedRequest(request, modified_params)
+                
+                employees_response = self.employees_with_tax(modified_request)
                 if employees_response.status_code == 200:
                     employees_data = employees_response.data.get('employees', [])
+                else:
+                    # Log the error but continue with empty employees_data
+                    print(f"Failed to fetch employees: {employees_response.data}")
 
             # Prepare export data
             export_data = []
@@ -509,6 +543,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
             totals_data = {
                 'payroll_run_name': summary_data['payroll_run']['run_name'],
                 'company': summary_data['payroll_run']['company'],
+                'company_obj':company,
                 'pay_period': summary_data['payroll_run']['pay_period'] or 'N/A',
                 'fiscal_start': summary_data['payroll_run']['fiscal_start_year'],
                 'fiscal_end': summary_data['payroll_run']['fiscal_end_year'],
@@ -538,7 +573,13 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             payroll_run_id = request.query_params.get('payroll_run_id')
             employee_id = request.query_params.get('employee_id')
-            export_format = request.query_params.get('format', 'excel').lower()
+            export_format = request.query_params.get('export_format', 'excel').lower()
+            company_id = request.query_params.get('company_id','')
+
+            try:
+                company = Company.objects.get(pk=company_id)
+            except:
+                return Response({'error':'No company found with the given company ID'})
 
             if not payroll_run_id or not employee_id:
                 return Response(
@@ -582,6 +623,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
             totals_data = {
                 'employee_id': details_data['employee']['employee_id'],
                 'employee_name': details_data['employee']['name'],
+                'company_obj':company,
                 'payroll_run_name': details_data['payroll_run']['run_name'],
                 'pay_period': details_data['payroll_run']['pay_period'] or 'N/A',
                 'net_salary': float(details_data['net_salary']),
@@ -778,6 +820,14 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
         
         elements = []
         styles = getSampleStyleSheet()
+
+        company = totals_data['company_obj']
+
+        if company.logo and os.path.exists(company.logo.path):
+            logo = Image(company.logo.path, width=120, height=120)
+            logo.hAlign = 'LEFT'
+        else:
+            logo = Spacer(1, 80)
         
         # Custom styles
         title_style = ParagraphStyle(
@@ -809,6 +859,33 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
             textColor=colors.grey,
             fontName='Helvetica'
         )
+
+        company_name = title = Paragraph(f"{company.name.upper()}<br/>",title_style)
+        header_table = Table(
+                [[logo, company_name, '']],
+                colWidths=[90, doc.width - 180, 90] 
+            )
+        
+        title_style = ParagraphStyle(
+            'CustomTitle',
+            parent=styles['Heading1'],
+            fontSize=14,
+            spaceAfter=12,
+            alignment=TA_CENTER,
+            textColor=colors.black,
+            fontName='Helvetica-Bold'
+        )
+
+        header_table.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),  # center title
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+        elements.append(header_table)
+        elements.append(Spacer(1,5))
 
         # Title and metadata
         if export_type == 'fiscal_year':
@@ -892,22 +969,213 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
             if data.get('detailed_tax') and totals_data['has_detailed_info']:
                 section_title = Paragraph("Detailed Tax Calculation", section_header_style)
                 elements.append(section_title)
+
+                cell_style = ParagraphStyle(
+                    'CellText',
+                    parent=styles['Normal'],
+                    fontSize=9,
+                    leading=11,
+                    alignment=TA_LEFT,
+                    fontName='Helvetica'
+                )
                 
                 detailed_data = [['Step', 'Description', 'Calculation', 'Amount']]
                 for item in data['detailed_tax']:
+                    # Get both description and calculation text
+                    description_text = str(item.get('Description', ''))
+                    calculation_text = str(item.get('Calculation', ''))
+                    
+                    # Check which field contains the detailed breakdown data
+                    # Sometimes the calculation details are in the description field
+                    text_to_process = calculation_text if calculation_text and calculation_text != 'nan' else description_text
+                    
+                    formatted_description = description_text
+                    formatted_calculation = ""
+                    
+                    # Check if this contains tax breakdown data
+                    if 'Total breakdown' in text_to_process and '[{' in text_to_process:
+                        # Split the text to separate description from calculation
+                        if 'Total breakdown :' in text_to_process:
+                            parts = text_to_process.split('Total breakdown :', 1)
+                            formatted_description = parts[0].strip()
+                            bracket_data_text = 'Total breakdown : ' + parts[1] if len(parts) > 1 else text_to_process
+                        else:
+                            bracket_data_text = text_to_process
+                            
+                        # Parse the tax bracket data
+                        try:
+                            # Extract the list part from the string
+                            list_match = re.search(r'\[(.*)\]', bracket_data_text, re.DOTALL)
+                            if list_match:
+                                # Clean and parse the data
+                                list_str = '[' + list_match.group(1) + ']'
+                                # Replace Decimal() with float for parsing
+                                list_str = re.sub(r"Decimal\('([^']+)'\)", r'\1', list_str)
+                                
+                                try:
+                                    brackets = ast.literal_eval(list_str)
+                                    
+                                    # Format as human-readable tax calculation
+                                    formatted_calc = []
+                                    total_tax = 0
+                                    
+                                    for bracket in brackets:
+                                        bracket_name = bracket.get('bracket_name', 'Unknown Bracket')
+                                        tax_rate = float(bracket.get('tax_rate', 0))
+                                        taxable_amount = float(bracket.get('taxable_amount', 0))
+                                        tax_amount = float(bracket.get('tax_amount', 0))
+                                        
+                                        if taxable_amount > 0:
+                                            formatted_calc.append(
+                                                f"{bracket_name}: {taxable_amount:,.2f} × {tax_rate}% = {tax_amount:,.2f}"
+                                            )
+                                            total_tax += tax_amount
+                                    
+                                    formatted_calc.append(f"<b>Total Tax: {total_tax:,.2f}</b>")
+                                    formatted_calculation = "<br/>".join(formatted_calc)
+                                    
+                                except (ValueError, SyntaxError):
+                                    # If parsing fails, show a simplified version
+                                    formatted_calculation = "Tax calculated based on applicable brackets"
+                                    
+                        except Exception:
+                            formatted_calculation = "Tax calculation details"
+                    
+                    # Handle other dictionary/list structures
+                    elif ('{' in text_to_process and '}' in text_to_process) or ('[' in text_to_process and ']' in text_to_process):
+                        # Keep original description, process the structured data for calculation
+                        if text_to_process == description_text:
+                            # If the structured data is in description, try to separate it
+                            if ':' in description_text and ('{' in description_text or '[' in description_text):
+                                parts = description_text.split(':', 1)
+                                if len(parts) == 2:
+                                    formatted_description = parts[0].strip()
+                                    structured_data = parts[1].strip()
+                                else:
+                                    structured_data = description_text
+                            else:
+                                structured_data = description_text
+                        else:
+                            structured_data = text_to_process
+                            
+                        try:
+                            # Handle dictionary-like structures
+                            if '{' in structured_data and '}' in structured_data:
+                                # Replace Decimal() with float for parsing
+                                clean_text = re.sub(r"Decimal\('([^']+)'\)", r'\1', structured_data)
+                                
+                                try:
+                                    data_dict = ast.literal_eval(clean_text)
+                                    formatted_parts = []
+                                    
+                                    for key, value in data_dict.items():
+                                        # Format key-value pairs nicely
+                                        formatted_key = str(key).replace('_', ' ').title()
+                                        if isinstance(value, (int, float)):
+                                            formatted_value = f"{float(value):,.2f}"
+                                        else:
+                                            formatted_value = str(value)
+                                        formatted_parts.append(f"{formatted_key}: {formatted_value}")
+                                    
+                                    formatted_calculation = "<br/>".join(formatted_parts)
+                                    
+                                except (ValueError, SyntaxError):
+                                    # If parsing fails, clean up the text but keep all content
+                                    formatted_calculation = re.sub(r"[{}'\"]", "", structured_data)
+                                    formatted_calculation = formatted_calculation.replace(',', ',<br/>')
+                            
+                            # Handle list structures
+                            elif '[' in structured_data and ']' in structured_data and structured_data != '[]':
+                                # Replace Decimal() with float for parsing
+                                clean_text = re.sub(r"Decimal\('([^']+)'\)", r'\1', structured_data)
+                                
+                                try:
+                                    data_list = ast.literal_eval(clean_text)
+                                    
+                                    if isinstance(data_list, list) and len(data_list) > 0:
+                                        formatted_parts = []
+                                        
+                                        for i, list_item in enumerate(data_list, 1):
+                                            if isinstance(list_item, dict):
+                                                # Format dictionary items
+                                                item_parts = []
+                                                for key, value in list_item.items():
+                                                    formatted_key = str(key).replace('_', ' ').title()
+                                                    if isinstance(value, (int, float)):
+                                                        formatted_value = f"{float(value):,.2f}"
+                                                    else:
+                                                        formatted_value = str(value)
+                                                    item_parts.append(f"{formatted_key}: {formatted_value}")
+                                                formatted_parts.append(f"<b>Item {i}:</b><br/>{('<br/>').join(item_parts)}")
+                                            else:
+                                                # Format simple items
+                                                if isinstance(list_item, (int, float)):
+                                                    formatted_parts.append(f"<b>Item {i}:</b> {float(list_item):,.2f}")
+                                                else:
+                                                    formatted_parts.append(f"<b>Item {i}:</b> {str(list_item)}")
+                                        
+                                        formatted_calculation = "<br/><br/>".join(formatted_parts)
+                                        
+                                except (ValueError, SyntaxError):
+                                    # Clean up the raw text but keep all content
+                                    formatted_calculation = structured_data.replace('[', '').replace(']', '')
+                                    formatted_calculation = formatted_calculation.replace("'", "")
+                                    formatted_calculation = formatted_calculation.replace(',', ',<br/>')
+                                    
+                        except Exception:
+                            # Fallback: use the original text
+                            formatted_calculation = text_to_process if text_to_process != description_text else ""
+                    
+                    # Handle Decimal() values
+                    elif 'Decimal(' in text_to_process:
+                        # Replace Decimal('value') with just the value, formatted
+                        def replace_decimal(match):
+                            value = match.group(1)
+                            try:
+                                return f"{float(value):,.2f}"
+                            except ValueError:
+                                return value
+                        
+                        formatted_calculation = re.sub(r"Decimal\('([^']+)'\)", replace_decimal, text_to_process)
+                        if formatted_calculation == description_text:
+                            formatted_calculation = ""
+                    
+                    # For very long plain text in calculation
+                    elif calculation_text and len(calculation_text) > 100:
+                        # Add line breaks at commas and logical separators to improve readability
+                        formatted_calculation = calculation_text.replace(', ', ',<br/>')
+                        formatted_calculation = formatted_calculation.replace('; ', ';<br/>')
+                        formatted_calculation = formatted_calculation.replace(' and ', '<br/>and ')
+                        formatted_calculation = formatted_calculation.replace(' or ', '<br/>or ')
+                    else:
+                        # Use the calculation text as-is if it exists and is different from description
+                        formatted_calculation = calculation_text if calculation_text != description_text and calculation_text != 'nan' else ""
+                    
+                    # Final cleanup - remove excessive whitespace but preserve line breaks
+                    if formatted_calculation:
+                        formatted_calculation = re.sub(r'[ \t]+', ' ', formatted_calculation).strip()
+                        formatted_calculation = re.sub(r'<br/>\s+', '<br/>', formatted_calculation)
+                        formatted_calculation = re.sub(r'\s+<br/>', '<br/>', formatted_calculation)
+                    
+                    # Create paragraphs for wrapping
+                    description = Paragraph(formatted_description, cell_style)
+                    calculation = Paragraph(formatted_calculation if formatted_calculation else " ", cell_style)
+                    
                     detailed_data.append([
                         str(item['Step']),
-                        item['Description'][:40] + '...' if len(item['Description']) > 40 else item['Description'],
-                        item['Calculation'][:30] + '...' if len(item['Calculation']) > 30 else item['Calculation'],
-                        f"{item['Amount']:,.2f}"
+                        description,
+                        calculation,
+                        f"{item['Amount']}"
                     ])
-                
-                detailed_table = Table(detailed_data, colWidths=[
-                    available_width * 0.1, 
-                    available_width * 0.4, 
-                    available_width * 0.3, 
-                    available_width * 0.2
-                ])
+
+                col_widths = [
+                    available_width * 0.08,  # Step - narrow
+                    available_width * 0.35,  # Description - wider 
+                    available_width * 0.42,  # Calculation - widest for formatted content
+                    available_width * 0.15   # Amount
+                ]
+
+                detailed_table = Table(detailed_data, colWidths=col_widths)
                 detailed_table.setStyle(TableStyle([
                     ('BACKGROUND', (0, 0), (-1, 0), colors.green),
                     ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),

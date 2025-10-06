@@ -82,6 +82,7 @@ leave_report_routes = [
     path('employee-summary/', LeaveReportViewSet.as_view({'get': 'employee_leave_summary'}), name='leave-report-employee-summary'),
     path('department-summary/', LeaveReportViewSet.as_view({'get': 'department_leave_summary'}), name='leave-report-department-summary'),
     path('company-summary/', LeaveReportViewSet.as_view({'get': 'company_leave_summary'}), name='leave-report-company-summary'),
+    path('download-bulk-leave-pdf/',EmployeeLeaveViewSet.as_view({'post':'download_leave_request_summary'}),name='download-bulk-leave-pdf')
 ]
 
 # Combine all routes under their respective paths

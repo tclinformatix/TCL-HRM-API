@@ -119,7 +119,7 @@ employee_bank_info_routes = [
 employee_work_schedule_routes = [
    
     path('<str:employee_code>/create/', EmployeeWorkScheduleViewSet.as_view({'post': 'create_employee_schedule'}), name='employee-schedule-create'),
-    path('<str:employee_code>/update/', EmployeeWorkScheduleViewSet.as_view({'patch': 'update_employee_schedule'}), name='employee-schedule-update-by-employee'),
+    path('<str:employee_code>/update/', EmployeeWorkScheduleViewSet.as_view({'put': 'update_employee_schedule'}), name='employee-schedule-update-by-employee'),
     path('<str:employee_code>/delete/', EmployeeWorkScheduleViewSet.as_view({'delete': 'delete_employee_schedule'}), name='employee-schedule-delete-by-employee'),
     path('<str:employee_code>/current/', EmployeeWorkScheduleViewSet.as_view({'get': 'get_current_schedule'}), name='employee-current-schedule'),
     path('all-employees-schedules/', EmployeeWorkScheduleViewSet.as_view({'get': 'get_all_employees_schedules'}), name='company-all-schedules'),
@@ -211,7 +211,7 @@ employee_investments = [
     path('<int:pk>/fetch-investment/',EmployeeInvestmentsViewSet.as_view({'get': 'fetch_investment'}), name='fetch_investment'),
     path('create-request/',EmployeeInvestmentsViewSet.as_view({'post': 'create_employee_investment'}), name='create-employee-investment'),
     path('<int:pk>/update-request/',EmployeeInvestmentsViewSet.as_view({'put': 'update_employee_investment'}), name='update-employee-investment'),
-    path('<int:pk>/delete-request/',EmployeeInvestmentsViewSet.as_view({'put': 'delete_employee_investment'}), name='delete-employee-investment'),
+    path('<int:pk>/delete-request/',EmployeeInvestmentsViewSet.as_view({'delete': 'delete_employee_investment'}), name='delete-employee-investment'),
 
 ]
 

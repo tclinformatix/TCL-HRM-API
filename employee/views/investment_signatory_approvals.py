@@ -67,7 +67,7 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
 
         # Get approvals where user is signatory
         queryset = self.get_queryset(request).filter(
-            signatory_layer__signatory__in=[employee]
+            signatory_layer__signatory_employee__in=[employee]
         )
         
         # If user is highest layer or superuser, show all approvals
@@ -160,6 +160,19 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     for lay in layers:
                         lay.approval_status= 'Approved'
                         lay.save()
+                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                        link = 'http://localhost:3000/employees/employee-investment'
+                    else:
+                        link = 'https://hrm.tclinformatix.com/employees/employee-investment'
+                    title = f"Investments Approved"
+                    notification = notification_service.create_notification(
+                        title=title,
+                        link=link,
+                        description=f"Your declaration for the investment - {approval.investment.investment_type} has been approved.",
+                        company=approval.investment.employee.employee_company
+                    )
+                    notification_service.send_to_user(notification, approval.investment.employee.employee_id)
+                    
                 else:
                     # Not final - notify next layer
                     self._notify_next_approval_layer(approval.investment)
@@ -263,9 +276,9 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         current_approval_layer = InvestmentSignatoryApproval.get_current_approval_layer_people(investment)
         
         if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-            link = ''
+            link = 'http://localhost:3000/investment/investment-approval'
         else:
-            link = ''
+            link = 'https://hrm.tclinformatix.com/investment/investment-approval'
         
         for person in current_approval_layer:
             title = f"Investment Approval Required - Employee: {investment.employee.employee_full_name()}"

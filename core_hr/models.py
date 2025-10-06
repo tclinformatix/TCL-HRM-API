@@ -8,9 +8,12 @@ from django.utils import timezone
 from django.core.validators import FileExtensionValidator
 from django.db.models.signals import post_save, post_delete, m2m_changed
 from django.dispatch import receiver
-from employee.models import EmployeeBasicInformation,EmployeeEducationalInformation,EmployeeWorkExperience,EmployeeAdditionalDocuments
+from employee.models import EmployeeBasicInformation,EmployeeEducationalInformation,EmployeeWorkExperience,EmployeeAdditionalDocuments,EmployeeReportingHierarchy
 from authentication.models import HRMUser
 from business_company.models import Company, CompanyDepartment, CompanyLocation
+from django.conf import settings
+from business_company.models import Designation,CompanyDepartment
+from service_payroll.models import EmployeeAllowance,AllowanceType
 
 User=get_user_model()
 
@@ -698,4 +701,291 @@ def notice_post_delete(sender, instance, **kwargs):
                 pass
 
 
+
+
+
+
+
+
+from django.db import models
+from django.utils.text import slugify
+from django.core.exceptions import ValidationError
+from django.conf import settings
+from datetime import datetime
+from employee.models import EmployeeBasicInformation
+
+
+class EmployeeDocumentType(models.Model):
+    """Document types like Appointment Letter, Salary Certificate, etc."""
     
+    CATEGORY_CHOICES = [
+        ('employment', 'Employment Documents'),
+        ('compensation', 'Compensation Documents')
+    ]
+
+    name = models.CharField(max_length=100, unique=True)
+    slug = models.SlugField(max_length=100, unique=True, blank=True)
+    description = models.TextField(blank=True)
+    category = models.CharField(max_length=50, choices=CATEGORY_CHOICES, default='employment')
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['category', 'name']
+        verbose_name = 'Employee Document Type'
+        verbose_name_plural = 'Employee Document Types'
+    
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            self.slug = slugify(self.name)
+        super().save(*args, **kwargs)
+    
+    def __str__(self):
+        return self.name
+
+
+class DocumentTemplate(models.Model):
+    """HTML templates for document generation"""
+    
+    document_type = models.ForeignKey(
+        EmployeeDocumentType,
+        on_delete=models.CASCADE, 
+        related_name='templates'
+    )
+    name = models.CharField(max_length=200)
+    template_content = models.TextField(
+        help_text="HTML template with Django template variables"
+    )
+    is_default = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        unique_together = ['document_type', 'name']
+        ordering = ['-created_at']
+    
+    def clean(self):
+        if self.is_default:
+            existing_default = DocumentTemplate.objects.filter(
+                document_type=self.document_type,
+                is_default=True
+            ).exclude(pk=self.pk)
+            if existing_default.exists():
+                raise ValidationError("Only one default template allowed per document type")
+    
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+    
+    def __str__(self):
+        return f"{self.document_type.name} - {self.name}"
+
+
+class DocumentGeneration(models.Model):
+    """Simplified model for document generation"""
+    
+    STATUS_CHOICES = [
+        ('draft', 'Draft'),
+        ('generated', 'Generated'),
+    ]
+    
+    EMPLOYEE_TYPE_CHOICES = [
+        ('existing', 'Existing Employee'),
+        ('new', 'New Employee'),
+    ]
+    
+    # Employee reference (will be created for new employees)
+    employee = models.ForeignKey(
+        EmployeeBasicInformation,
+        on_delete=models.CASCADE, 
+        related_name='generated_documents'
+    )
+    
+    # Template for the document
+    template = models.ForeignKey(
+        DocumentTemplate, 
+        on_delete=models.CASCADE, 
+        related_name='generated_documents'
+    )
+    
+    # Unique document number
+    document_number = models.CharField(max_length=100, unique=True, blank=True)
+
+    #ignore this field values. Just added for migration error
+    field_values = models.JSONField(
+        default=dict,
+        null=True, 
+        blank=True,
+        help_text="Deprecated - will be removed in next migration"
+    )
+    # Type of employee
+    employee_type = models.CharField(
+        max_length=20, 
+        choices=EMPLOYEE_TYPE_CHOICES,
+        help_text="New employee data will be saved to EmployeeBasicInformation"
+    )
+    
+    # Generated content
+    generated_content = models.TextField(blank=True)
+    
+    # Status tracking
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft')
+    
+    # User who generated the document
+    generated_by = models.ForeignKey(
+        HRMUser,
+        on_delete=models.SET_NULL, 
+        null=True, 
+        blank=True
+    )
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    generated_at = models.DateTimeField(null=True, blank=True)
+    
+    # Optional notes
+    notes = models.TextField(blank=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['employee', 'status']),
+            models.Index(fields=['document_number']),
+        ]
+        verbose_name = 'Document Generation'
+        verbose_name_plural = 'Document Generations'
+    
+    def save(self, *args, **kwargs):
+        if not self.document_number:
+            self.document_number = self.generate_document_number()
+        super().save(*args, **kwargs)
+    
+    from datetime import datetime
+
+    def generate_document_number(self, department=None):
+        """Generate unique document reference number"""
+        
+        if department is None:
+            # Try to get department from employee if available
+            if hasattr(self.employee, 'employee_department') and self.employee.employee_department:
+                department = self.employee.employee_department
+            else:
+                raise ValueError("Department is required for document number generation")
+        
+        company_short_name = department.company.short_name
+        if not company_short_name:
+            raise ValueError("Company short name is required for document number generation")
+        
+        full_dept_code = str(department.department_code).strip()
+        dept_parts = full_dept_code.split('-')
+        if len(dept_parts) < 4:
+            raise ValueError(f"Invalid department code format: {full_dept_code}")
+        
+        department_code_short = f"{dept_parts[0]}-{dept_parts[2]}-{dept_parts[3]}"
+        
+        department_location = department.location
+        if not department_location:
+            raise ValueError("Department location not found")
+        now = datetime.now()
+        date_str = now.strftime("%Y%m%d")  # 20250921
+        
+        # Count documents for this specific department at this specific location
+        count = self.__class__.objects.filter(
+            employee__employee_department=department, 
+            created_at__year=now.year,
+            created_at__month=now.month,
+            created_at__day=now.day
+        ).count() + 1
+        
+        document_number = f"{company_short_name} / {department_code_short} / {date_str}/{count}"
+        
+        return document_number
+    
+    def get_context_data(self):
+        """Get data for template rendering"""
+
+        try:
+            reports_to = EmployeeReportingHierarchy.objects.select_related('employee','employee__employee_designation').filter(employee=self.employee).first().manager.employee_designation.title
+        except:
+            reports_to = None
+        try:
+            employee_contactinformation= self.employee.employeecontactinformation
+        except:
+            employee_contactinformation = None
+        if employee_contactinformation:
+            employee_address = employee_contactinformation.employee_present_address
+            employee_phone = employee_contactinformation.employee_personal_contact_no
+            employee_email = employee_contactinformation.employee_office_contact_no
+        else:
+            employee_address = ''
+            employee_phone = ''
+            employee_email = ''
+        
+        md_department = CompanyDepartment.objects.filter(name='Top Management').first()
+        md = Designation.objects.filter(title='Managing Director (MD)',department=md_department).first()
+        hr_department = CompanyDepartment.objects.filter(name='HR & Admin').first()
+        hr_designation = Designation.objects.filter(title='General Manager (GM)',department=hr_department).first()
+        hr = EmployeeBasicInformation.objects.filter(employee_designation=hr_designation,employee_company=self.employee.employee_company).first()
+        current_salary_assignment = self.employee.salary_assignments.filter(is_active=True).first()
+        
+        overtime = ""
+        mobile_bill = ""
+
+        if self.notes:
+            try:
+                import json
+                if "Custom Data:" in self.notes:
+                    custom_data_str = self.notes.split("Custom Data:")[1].strip()
+                    custom_data = json.loads(custom_data_str.split('\n')[0])
+                    overtime = custom_data.get('overtime', '')
+                    mobile_bill = custom_data.get('mobile_bill','')
+            except:
+                pass
+        context_data = {
+            'employee_full_name': self.employee.employee_full_name(),
+            'employee_first_name': self.employee.employee_first_name,
+            'employee_last_name': self.employee.employee_last_name,
+            'employee_address': employee_address,
+            'employee_phone': employee_phone,
+            'employee_email': employee_email,
+            'department': self.employee.employee_department.name if self.employee.employee_department else '',
+            'designation': self.employee.employee_designation.title if self.employee.employee_designation else '',
+            'reports_to': reports_to if reports_to else '',
+            'mobile_bill':mobile_bill,
+            'overtime': overtime,
+            'working_location': self.employee.employee_working_location.name if self.employee.employee_working_location else '',
+            'appointment_location': self.employee.employee_appointment_location.name if self.employee.employee_appointment_location else '',
+            'company_name': self.employee.employee_company.name if self.employee.employee_company else '',
+            'joining_date': self.employee.employee_joining_date,
+            'hiring_date': self.employee.employee_hiring_date,
+            'document_number': self.document_number,
+            'generated_date': datetime.now().strftime('%Y-%m-%d'),
+            'generated_by': self.generated_by.id if self.generated_by else '',
+            'hr_name':hr.employee_full_name(),
+            'hr_email':'hr@tcl-bd.com',
+            'hr_phone':'09638993333 (extension-1003)',
+            'custom_base_salary': current_salary_assignment.custom_base_salary if current_salary_assignment else None,
+            'md_name': EmployeeBasicInformation.objects.filter(employee_designation=md,employee_company=self.employee.employee_company).first().employee_full_name() if md else ''
+        }
+        
+        return context_data
+    
+    def can_be_generated(self):
+        """Check if document can be generated"""
+        return self.status == 'draft'
+    
+    def mark_as_generated(self, user=None):
+        """Mark document as generated"""
+        if not self.can_be_generated():
+            raise ValidationError("Document cannot be generated in current status")
+        
+        self.status = 'generated'
+        self.generated_at = datetime.now() 
+        if user:
+            self.generated_by = user
+        self.save()
+    
+    def __str__(self):
+        return f"{self.document_number} - {self.employee.employee_full_name()} ({self.status})"

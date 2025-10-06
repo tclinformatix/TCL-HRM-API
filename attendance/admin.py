@@ -36,6 +36,13 @@ class AttendanceRecordAdmin(admin.ModelAdmin):
         'is_regularized',
         'late_minutes'
     ]
+   date_hierarchy = 'date'
+
+   list_filter = [
+        'status',
+        'is_locked',
+        ('employee__employee_working_location', admin.RelatedOnlyFieldListFilter),
+    ]
 
 @admin.register(AttendanceRegularizationRequest)
 class AttendanceRegularizationRequestAdmin(admin.ModelAdmin):

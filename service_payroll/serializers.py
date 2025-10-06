@@ -2393,13 +2393,7 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
     def get_employee_full_name(self, obj):
         """Get employee's full name"""
         if obj.employee:
-            names = [
-                obj.employee.employee_first_name,
-                obj.employee.employee_middle_name,
-                obj.employee.employee_last_name
-            ]
-            return ' '.join(filter(None, names))
-        return ''
+            return obj.employee.employee_full_name()
 
     def validate_advance_amount(self, value):
         """Validate advance amount is positive"""
@@ -2463,13 +2457,7 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
     def get_employee_name(self, obj):
         """Get employee's full name"""
         if obj.employee:
-            names = [
-                obj.employee.employee_first_name,
-                obj.employee.employee_middle_name,
-                obj.employee.employee_last_name
-            ]
-            return ' '.join(filter(None, names))
-        return ''
+            return obj.employee.employee_full_name()
 
 
 class SalaryAdvanceApprovalSerializer(serializers.ModelSerializer):
@@ -2572,6 +2560,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
     approved_by_name = serializers.SerializerMethodField()
     location_names = serializers.SerializerMethodField(read_only=True)
+    apply_rebate_for_employees = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRun
@@ -2581,12 +2570,21 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             'total_gross_pay', 'total_deductions', 'total_net_pay', 'status', 
             'calculation_started_at', 'calculation_completed_at', 'approved_at', 
             'include_overtime','include_bonuses','include_loans','include_advances',
+            'override_rebate_requirement','apply_rebate_for_employees',
             'finalized_at', 'approved_by', 'approved_by_name', 'notes', 
             'created_at', 'updated_at'
         ]
         read_only_fields = [
             'id'
         ]
+
+    def get_apply_rebate_for_employees(self,obj):
+        if obj and obj.apply_rebate_for_employees:
+            return [
+                {"employee_id": emp.employee_id, "name": emp.employee_full_name()}  
+                for emp in obj.apply_rebate_for_employees.all()
+            ]
+
 
     def get_approved_by_name(self, obj):
         if obj.approved_by:
@@ -2603,62 +2601,62 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         locations = data.get('location', [])
 
         # Validate unique constraint
-        if self.instance is None:  # Creating new record
-            existing_payroll_runs = PayrollRun.objects.filter(
-                company=company, 
-                pay_period=pay_period
-            ).prefetch_related('location')
+        # if self.instance is None:  # Creating new record
+        #     existing_payroll_runs = PayrollRun.objects.filter(
+        #         company=company, 
+        #         pay_period=pay_period
+        #     ).prefetch_related('location')
             
-            if existing_payroll_runs.exists():
-                # Get the location IDs from the new payroll run
-                new_location_ids = set(loc.id for loc in locations)
+        #     if existing_payroll_runs.exists():
+        #         # Get the location IDs from the new payroll run
+        #         new_location_ids = set(loc.id for loc in locations)
                 
-                # Check each existing payroll run for location overlap
-                for existing_run in existing_payroll_runs:
-                    existing_location_ids = set(existing_run.location.values_list('id', flat=True))
+        #         # Check each existing payroll run for location overlap
+        #         for existing_run in existing_payroll_runs:
+        #             existing_location_ids = set(existing_run.location.values_list('id', flat=True))
                     
-                    # Check if there's any overlap in locations
-                    if new_location_ids.intersection(existing_location_ids):
-                        overlapping_locations = []
-                        for loc in locations:
-                            if loc.id in existing_location_ids:
-                                overlapping_locations.append(loc.name)
+        #             # Check if there's any overlap in locations
+        #             if new_location_ids.intersection(existing_location_ids):
+        #                 overlapping_locations = []
+        #                 for loc in locations:
+        #                     if loc.id in existing_location_ids:
+        #                         overlapping_locations.append(loc.name)
                         
-                        raise serializers.ValidationError({
-                            "location": [
-                                f"A payroll run already exists for this company and pay period "
-                                f"with overlapping locations: {', '.join(overlapping_locations)}. "
-                                f"Existing payroll run: '{existing_run.run_name}'"
-                            ]
-                        })
-        else:  # Updating existing record
-            # When updating, exclude the current instance from the check
-            existing_payroll_runs = PayrollRun.objects.filter(
-                company=company, 
-                pay_period=pay_period
-            ).exclude(id=self.instance.id).prefetch_related('location')
+        #                 raise serializers.ValidationError({
+        #                     "location": [
+        #                         f"A payroll run already exists for this company and pay period "
+        #                         f"with overlapping locations: {', '.join(overlapping_locations)}. "
+        #                         f"Existing payroll run: '{existing_run.run_name}'"
+        #                     ]
+        #                 })
+        # else:  # Updating existing record
+        #     # When updating, exclude the current instance from the check
+        #     existing_payroll_runs = PayrollRun.objects.filter(
+        #         company=company, 
+        #         pay_period=pay_period
+        #     ).exclude(id=self.instance.id).prefetch_related('location')
             
-            if existing_payroll_runs.exists():
-                new_location_ids = set(loc.id for loc in locations)
+        #     if existing_payroll_runs.exists():
+        #         new_location_ids = set(loc.id for loc in locations)
                 
-                # Check each existing payroll run for location overlap
-                for existing_run in existing_payroll_runs:
-                    existing_location_ids = set(existing_run.location.values_list('id', flat=True))
+        #         # Check each existing payroll run for location overlap
+        #         for existing_run in existing_payroll_runs:
+        #             existing_location_ids = set(existing_run.location.values_list('id', flat=True))
                     
-                    # Check if there's any overlap in locations
-                    if new_location_ids.intersection(existing_location_ids):
-                        overlapping_locations = []
-                        for loc in locations:
-                            if loc.id in existing_location_ids:
-                                overlapping_locations.append(loc.name)
+        #             # Check if there's any overlap in locations
+        #             if new_location_ids.intersection(existing_location_ids):
+        #                 overlapping_locations = []
+        #                 for loc in locations:
+        #                     if loc.id in existing_location_ids:
+        #                         overlapping_locations.append(loc.name)
                         
-                        raise serializers.ValidationError({
-                            "location": [
-                                f"Another payroll run already exists for this company and pay period "
-                                f"with overlapping locations: {', '.join(overlapping_locations)}. "
-                                f"Existing payroll run: '{existing_run.run_name}'"
-                            ]
-                        })
+        #                 raise serializers.ValidationError({
+        #                     "location": [
+        #                         f"Another payroll run already exists for this company and pay period "
+        #                         f"with overlapping locations: {', '.join(overlapping_locations)}. "
+        #                         f"Existing payroll run: '{existing_run.run_name}'"
+        #                     ]
+        #                 })
 
         # Validate pay period status
         if pay_period and pay_period.status not in ['OPEN', 'PROCESSING']:
@@ -2792,6 +2790,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'advance_deductions','loan_deductions','tax_deductions','regular_deductions','outstanding_deductions',
             'total','net_salary','outstanding_deductions_for_current_month','remarks','total_deductions','total_working_days','remaining_amount_after_company_tax_policy',
             'outstanding_items','original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions',
+            'original_tax_deductions','original_outstanding_deductions_for_current_month',
             'is_paid','payment_date', 'line_items', 'created_at', 'updated_at'
         ]
         read_only_fields = [
@@ -2828,7 +2827,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
         leave = {}
         if obj:
-            all_leave_categories = CompanyLeavePolicy.objects.all()
+            all_leave_categories = CompanyLeavePolicy.objects.filter(company=obj.employee.employee_company)
             for _ in all_leave_categories:
                 if _.leave_type not in leave:
                     leave[_.leave_type] = 0
@@ -2973,6 +2972,7 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     location_names = serializers.SerializerMethodField(read_only=True)
     location_count = serializers.SerializerMethodField(read_only=True)
+    apply_rebate_for_employees = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRun
@@ -2980,9 +2980,17 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
             'id', 'company', 'company_name', 'location', 'location_names', 
             'location_count', 'pay_period', 'fiscal_start_year','fiscal_end_year','pay_period_name', 'run_name', 
             'status', 'status_display', 'total_employees', 'total_net_pay', 
+            'override_rebate_requirement','apply_rebate_for_employees',
             'include_overtime','include_bonuses','include_loans','include_advances',
             'created_at'
         ]
+
+    def get_apply_rebate_for_employees(self,obj):
+        if obj and obj.apply_rebate_for_employees:
+            return [
+                {"employee_id": emp.employee_id, "name": emp.employee_full_name()}  
+                for emp in obj.apply_rebate_for_employees.all()
+            ]
 
     def get_location_names(self, obj):
         """Get comma-separated location names"""

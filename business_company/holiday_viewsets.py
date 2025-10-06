@@ -11,6 +11,7 @@ from . models import Holiday
 from audit.models import CRUDLog
 from . models import Company
 from system_manager.utils import PrivateUserData
+from business_company.models import CompanyLocation
 
 class HolidayViewset(viewsets.ModelViewSet):
     """
@@ -349,6 +350,14 @@ class HolidayViewset(viewsets.ModelViewSet):
                     {"error": f"End date parsing error: {str(e)}"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
+        
+        # Clean up empty date fields for weekly holidays
+        if data.get('is_recurring_weekly'):
+            # For weekly holidays, date and end_date are not required
+            if data.get('date') == '':
+                data['date'] = None
+            if data.get('end_date') == '':
+                data['end_date'] = None
                 
         if data.get('is_recurring_weekly') and not data.get('non_working_days') and instance.company:
             # Try to auto-populate non_working_days from company settings
@@ -356,18 +365,45 @@ class HolidayViewset(viewsets.ModelViewSet):
                 settings = instance.company.attendance_settings
                 all_days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
                 
-                # Convert working_days to a list
+                # Convert working_days to a list and LOWERCASE them
                 if isinstance(settings.working_days, list):
-                    working_days = settings.working_days
+                    working_days = [day.lower().strip() for day in settings.working_days]
                 elif isinstance(settings.working_days, str):
-                    working_days = [d.strip() for d in settings.working_days.split(',')]
+                    working_days = [day.lower().strip() for day in settings.working_days.split(',') if day.strip()]
                 else:
-                    working_days = list(settings.working_days)
+                    # Handle other iterable types
+                    try:
+                        working_days = [day.lower().strip() for day in settings.working_days]
+                    except (TypeError, AttributeError):
+                        return Response(
+                            {"error": "Invalid working_days format in company settings"},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+                
+                # Validate working_days contains valid day names
+                valid_working_days = [day for day in working_days if day in all_days]
+                
+                if not valid_working_days:
+                    return Response(
+                        {"error": "No valid working days found in company settings. Please check company configuration."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
                 
                 # Set non-working days as days not in working_days
-                non_working = [day for day in all_days if day not in working_days]
+                non_working = [day for day in all_days if day not in valid_working_days]
+                
                 if non_working:
                     data['non_working_days'] = ','.join(non_working)
+                else:
+                    return Response(
+                        {"error": "No non-working days available. All days are marked as working days in company settings."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            except AttributeError:
+                return Response(
+                    {"error": "Company attendance settings not found. Please configure company working days first."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             except Exception as e:
                 return Response(
                     {"error": f"Could not auto-populate non-working days: {str(e)}"},
@@ -375,7 +411,7 @@ class HolidayViewset(viewsets.ModelViewSet):
                 )
         
         # If switching from weekly to another type, clear non_working_days
-        if instance.is_recurring_weekly and not data.get('is_recurring_weekly', True):
+        if instance.is_recurring_weekly and data.get('is_recurring_weekly') == False:
             data['non_working_days'] = None
         
         serializer = self.get_serializer(instance, data=data, partial=True)
@@ -845,19 +881,24 @@ class HolidayViewset(viewsets.ModelViewSet):
         Check if a specific date is a holiday for a company
         """
         company_id = request.data.get('company_id')
+        location_id = request.data.get('location_id')
         date_str = request.data.get('date')
+        location = None
         
         if not company_id or not date_str:
             return Response(
                 {"error": "company_id and date are required"}, 
                 status=status.HTTP_400_BAD_REQUEST
             )
+        
+        if location_id:
+            location = CompanyLocation.objects.filter(pk=location_id).first()
             
         try:
             check_date = datetime.datetime.strptime(date_str, '%Y-%m-%d').date()
             company = Company.objects.get(id=company_id)
             
-            is_off = Holiday.is_date_off(company, check_date)
+            is_off = Holiday.is_date_off(company, check_date,location)
             
             # Log action
             self.create_log(

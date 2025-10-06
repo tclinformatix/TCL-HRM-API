@@ -7,7 +7,7 @@ from django.db.models import Q
 from datetime import datetime, timedelta, time
 from .models import AttendanceSettings, AttendanceRecord, WorkShift
 from .biotime_service import BiotimeService
-from business_company.models import Company
+from business_company.models import Company,CompanyLocation
 from employee.models import EmployeeBasicInformation, EmployeeWorkSchedule
 from .attendance_lock import AttendanceLock
 from utils.services.email.automated_email_service import AutomatedEmailService
@@ -25,151 +25,10 @@ def sent_email_test():
         purpose='auth'
     )
 
-@shared_task(bind=True, max_retries=2, default_retry_delay=300)  # 5 minute retry delay
-def process_company_attendance2(self, company_id: str, date: str = None):
-    """
-    Process attendance for a specific company on a given date with distributed locking.
-    If no date is provided, uses today's date.
-    """
-    try:
-        email_service = AutomatedEmailService()
-        logger.info(f"🚀 Starting attendance processing for company {company_id}")
-        
-        # Get company
-        try:
-            company = Company.objects.get(id=company_id)
-        except Company.DoesNotExist:
-            logger.error(f"❌ Company {company_id} not found")
-            return {'success': False, 'error': f'Company {company_id} not found'}
-        
-        # Get attendance settings
-        try:
-            attendance_settings = AttendanceSettings.objects.get(company=company)
-        except AttendanceSettings.DoesNotExist:
-            logger.error(f"❌ No attendance settings found for company {company.name}")
-            return {'success': False, 'error': f'No attendance settings for company {company.name}'}
-        
-        # Use provided date or today
-        if not date:
-            date = timezone.now().date().strftime('%Y-%m-%d')
-        
-        # Parse date for holiday checking
-        check_date = datetime.strptime(date, '%Y-%m-%d').date()
-        
-        # Import Holiday model
-        from business_company.models import Holiday
-        
-        # Check if the date is a holiday
-        if Holiday.is_date_off(company, check_date):
-            logger.info(f"🏖️ {date} is a holiday for company {company.name}")
-            return {
-                'success': True,
-                'message': f'{date} is a holiday',
-                'holiday': True,
-                'processed': False,
-                'company_name': company.name
-            }
-        
-        # Check if today is a working day
-        weekday = check_date.strftime('%A').lower()
-        if weekday not in attendance_settings.working_days:
-            logger.info(f"📅 {date} is not a working day for company {company.name}")
-            return {
-                'success': True,
-                'message': f'{date} is not a working day',
-                'working_days': list(attendance_settings.working_days),
-                'processed': False,
-                'company_name': company.name
-            }
-        
-        # Check if biometric tracking is enabled
-        if 'biometric' not in attendance_settings.tracking_methods:
-            logger.info(f"📱 Biometric tracking not enabled for company {company.name}")
-            return {
-                'success': True,
-                'message': 'Biometric tracking not enabled',
-                'tracking_methods': list(attendance_settings.tracking_methods),
-                'processed': False,
-                'company_name': company.name
-            }
-        
-        # 🔒 COMPANY-LEVEL LOCK: Prevent parallel processing for same company-date
-        company_lock_key = f"company-attendance-processing-{company_id}-{date}"
-        
-        # Try to acquire lock
-        if not cache.add(company_lock_key, True, timeout=1800):  # 30-minute lock
-            logger.warning(f"⏰ Another task is already processing attendance for {company.name} on {date}")
-            
-            # Retry logic for lock acquisition
-            if self.request.retries < self.max_retries:
-                retry_delay = self.default_retry_delay * (2 ** self.request.retries)  # Exponential backoff
-                logger.info(f"🔄 Retrying in {retry_delay} seconds... (Attempt {self.request.retries + 1}/{self.max_retries + 1})")
-                raise self.retry(countdown=retry_delay)
-            else:
-                logger.error(f"❌ Max retries reached for company {company.name} on {date}")
-                return {
-                    'success': False,
-                    'error': f'Could not acquire processing lock after {self.max_retries} attempts',
-                    'lock_failed': True,
-                    'company_name': company.name,
-                    'date': date
-                }
-        
-        try:
-            logger.info(f"🔒 Acquired processing lock for {company.name} on {date}")
-            
-            # Initialize BioTime service and process attendance
-            biotime_service = BiotimeService(company_id)
-            result = biotime_service.process_attendance_for_date(date, company_id)
-            
-            # Add additional context to result
-            result['processed'] = True
-            result['company_name'] = company.name
-            result['date'] = date
-            result['task_retries'] = self.request.retries
-            
-            if result.get('success'):
-                logger.info(f"✅ Successfully processed attendance for {company.name} on {date}")
-                logger.info(f"📊 Processed: {result.get('processed_count', 0)}, Errors: {result.get('error_count', 0)}")
-                email_status, email_message, log_id = email_service.send_email(
-                    to_emails=['sahamimsak@gmail.com'],
-                    subject="HRM CELERY - FINISHED RUNNING ATASK PROCESS COMPANY ATTENDANCE",
-                    text_content=f"FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE for HRM, company id = {company_id}",
-                    purpose='auth'
-                )
-            else:
-                logger.error(f"❌ Failed to process attendance for {company.name}: {result.get('error')}")
-            
-            return result
-            
-        finally:
-            # Always release the lock
-            cache.delete(company_lock_key)
-            logger.info(f"🔓 Released processing lock for {company.name} on {date}")
-        
-    except Exception as e:
-        logger.error(f"❌ Unexpected error processing attendance for company {company_id}: {str(e)}")
-        
-        # Retry on unexpected errors
-        if self.request.retries < self.max_retries:
-            retry_delay = self.default_retry_delay * (2 ** self.request.retries)
-            logger.info(f"🔄 Retrying due to unexpected error... (Attempt {self.request.retries + 1}/{self.max_retries + 1})")
-            raise self.retry(countdown=retry_delay, exc=e)
-        
-        return {
-            'success': False, 
-            'error': str(e),
-            'company_id': company_id,
-            'date': date,
-            'task_retries': self.request.retries
-        }
     
 @shared_task
 def process_company_attendance(company_id: str, date: str = None):
-    """
-    Process attendance for a specific company on a given date.
-    If no date is provided, uses today's date.
-    """
+
     try:
         email_service = AutomatedEmailService()
         print(f"RUNNING TASK PROCESS COMPANY ATTENDANCE - COMPANY ID:{company_id}\n\n")
@@ -182,33 +41,27 @@ def process_company_attendance(company_id: str, date: str = None):
             logger.error(f"Company {company_id} not found")
             return {'success': False, 'error': f'Company {company_id} not found'}
         
-        # Get attendance settings
+        # Get attendance settings (back to OneToOne)
         try:
             attendance_settings = AttendanceSettings.objects.get(company=company)
         except AttendanceSettings.DoesNotExist:
             logger.error(f"No attendance settings found for company {company.name}")
             return {'success': False, 'error': f'No attendance settings for company {company.name}'}
         
+        # Get all locations for the company
+        all_locations = CompanyLocation.objects.filter(company=company)
+        if not all_locations.exists():
+            logger.error(f"No locations found for company {company.name}")
+            return {'success': False, 'error': f'No locations found for company {company.name}'}
+        
         # Use provided date or today
         if not date:
             date = timezone.now().date().strftime('%Y-%m-%d')
-        # Parse date for holiday checking
         check_date = datetime.strptime(date, '%Y-%m-%d').date()
         
-        # Import Holiday model
         from business_company.models import Holiday
         
-        # Check if the date is a holiday
-        if Holiday.is_date_off(company, check_date):
-            logger.info(f"{date} is a holiday for company {company.name}")
-            return {
-                'success': True,
-                'message': f'{date} is a holiday',
-                'holiday': True,
-                'processed': False
-            }
-        
-        # Check if today is a working day
+        # Check working day once (applies to all locations)
         weekday = check_date.strftime('%A').lower()
         if weekday not in attendance_settings.working_days:
             logger.info(f"{date} is not a working day for company {company.name}")
@@ -219,7 +72,7 @@ def process_company_attendance(company_id: str, date: str = None):
                 'processed': False
             }
         
-        # Check if biometric tracking is enabled
+        # Check biometric tracking once (applies to all locations)
         if 'biometric' not in attendance_settings.tracking_methods:
             logger.info(f"Biometric tracking not enabled for company {company.name}")
             return {
@@ -228,20 +81,76 @@ def process_company_attendance(company_id: str, date: str = None):
                 'tracking_methods': list(attendance_settings.tracking_methods),
                 'processed': False
             }
-        # Initialize BioTime service and process attendance
-        biotime_service = BiotimeService(company_id)
-        result = biotime_service.process_attendance_for_date(date, company_id)
-        logger.info(f"Completed attendance processing for company {company.name}: {result}")
-        result['processed'] = True
+        
+        # Process each location for holidays and attendance
+        location_results = []
+        holiday_locations = []
+        processed_locations = []
 
+        biotime_service = BiotimeService(company_id)
+        all_records = biotime_service.fetch_all_records(date)
+        
+        for location in all_locations:
+            # Check if this location has a holiday
+            if Holiday.is_date_off(company=company, location=location, check_date=check_date):
+                holiday_locations.append(location.name)
+                location_results.append({
+                    'location_id': location.id,
+                    'location_name': location.name,
+                    'status': 'holiday',
+                    'message': f'{date} is a holiday for location {location.name}',
+                    'processed': False
+                })
+                logger.info(f"{date} is a holiday for location {location.name}")
+            else:
+                # Process attendance for this location
+                try:
+                    result = biotime_service.process_employee_attendance(all_records, date, company_id,attendance_settings.strict_attendance,location)
+                    
+                    location_results.append({
+                        'location_id': location.id,
+                        'location_name': location.name,
+                        'status': 'processed',
+                        'message': f'Attendance processed successfully for location {location.name}',
+                        'processed': True,
+                        'attendance_result': result
+                    })
+                    processed_locations.append(location.name)
+                    logger.info(f"Completed attendance processing for location {location.name}")
+                    
+                except Exception as e:
+                    location_results.append({
+                        'location_id': location.id,
+                        'location_name': location.name,
+                        'status': 'error',
+                        'message': f'Error processing attendance for location {location.name}: {str(e)}',
+                        'processed': False
+                    })
+                    logger.error(f"Error processing attendance for location {location.name}: {str(e)}")
+        
+        # Prepare final result
+        final_result = {
+            'success': True,
+            'company_id': company_id,
+            'company_name': company.name,
+            'date': date,
+            'total_locations': len(all_locations),
+            'holiday_locations': holiday_locations,
+            'processed_locations': processed_locations,
+            'location_results': location_results,
+            'processed': len(processed_locations) > 0
+        }
+        
+        # Send completion email
         email_status, email_message, log_id = email_service.send_email(
-                to_emails=['sahamimsak@gmail.com'],
-                subject="HRM CELERY - FINISHED RUNNING ATASK PROCESS COMPANY ATTENDANCE",
-                text_content=f"FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE for HRM, company id = {company_id}",
-                purpose='auth'
-            )
+            to_emails=['sahamimsak@gmail.com'],
+            subject="HRM CELERY - FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE",
+            text_content=f"FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE for HRM, company id = {company_id}. Processed {len(processed_locations)} locations, {len(holiday_locations)} locations had holidays.",
+            purpose='auth'
+        )
+        
         print("FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE\n\n")
-        return result
+        return final_result
         
     except Exception as e:
         logger.error(f"Error processing attendance for company {company_id}: {str(e)}")

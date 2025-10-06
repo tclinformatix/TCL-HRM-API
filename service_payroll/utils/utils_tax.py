@@ -60,8 +60,6 @@ class TaxCalculationService:
         fiscal_end_template = payroll_settings.fiscal_end      # July 31 (next year)
 
         joining_date = employee.employee_joining_date
-        print("employee joining date")
-        print(joining_date)
         pay_period_date = pay_period.start_date
 
         def get_current_fiscal_year():
@@ -131,10 +129,6 @@ class TaxCalculationService:
         
         # For pay period, always use current fiscal year (since we're calculating for current payroll)
         payperiod_fiscal_start, payperiod_fiscal_end = current_fiscal_start, current_fiscal_end
-
-        print(f"Current fiscal year (settings): {current_fiscal_start} to {current_fiscal_end}")
-        print(f"Joining fiscal year: {joining_fiscal_start} to {joining_fiscal_end}")
-        print(f"Pay period fiscal year: {payperiod_fiscal_start} to {payperiod_fiscal_end}")
 
         # Get active payroll periods (always based on current fiscal year)
         payperiod_active_start, payperiod_active_end = get_active_payroll_period(payperiod_fiscal_start, payperiod_fiscal_end)

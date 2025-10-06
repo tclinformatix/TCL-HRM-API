@@ -9,7 +9,7 @@ from celery.schedules import crontab
 # Load environment variables
 load_dotenv()
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 def _as_list(env_value: str | None):
     """Accept JSON array or comma-separated string; return list[str]."""
@@ -82,6 +82,9 @@ MIDDLEWARE = [
 ]
 
 ROOT_URLCONF = 'tcl_hrm_api.urls'
+
+CORS_ALLOW_ALL_ORIGINS = True
+CORS_EXPOSE_HEADERS = ["Content-Disposition", "X-Custom-Header"]
 
 # CORS Configuration
 CORS_ALLOW_CREDENTIALS = True

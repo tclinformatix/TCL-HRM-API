@@ -435,8 +435,9 @@ payroll_run_routes = [
     path('get-tax-report-by-location/',PayrollRunViewSet.as_view({'get':'get_tax_report_by_location'}),name='get-tax-report-by-location'),
     path('compare-payroll-runs/',PayrollRunViewSet.as_view({'get':'compare_payroll_runs'}),name='compare-payroll-runs'),
 
-    # export payroll doc
+    # export payroll doc 
     path('export-payroll-doc/',PayrollRunViewSet.as_view({'get':'export_payroll_doc'}),name='export-payroll-doc'),
+    path('export-payroll-batch-doc/',PayrollRunViewSet.as_view({'get':'export_payroll_batch_doc'}),name='export-payroll-batch-doc'),
 ]
 
 # PayrollRecord routes
@@ -497,9 +498,9 @@ tax_routes=[
     path('employee-with-tax/',TaxViewSet.as_view({'get':'employees_with_tax'}),name='employees-with-tax'),
     path('employee-tax-details/',TaxViewSet.as_view({'get':'employee_tax_details'}),name='employee-tax-details'),
 
-    path('export-fiscal-year-summary/',TaxViewSet.as_view({'get':'export_fiscal_year_summary'}),name='export-fiscal-year-summary'),
-    path('export-payroll-run-summary/',TaxViewSet.as_view({'get':'export_payroll_run_summary'}),name='export-payroll-run-summary'),
-    path('export-employee-tax-details/',TaxViewSet.as_view({'get':'export_employee_tax_details'}),name='export-employee-tax-details')
+    path('export-fiscal-year-summary/',TaxViewSet.as_view({'get':'export_fiscal_year_summary'}), name='export-fiscal-year-summary'),
+    path('<int:pk>/export-payroll-run-summary/',TaxViewSet.as_view({'get':'export_payroll_run_summary'}), name='export-payroll-run-summary'),
+    path('export-employee-tax-details/',TaxViewSet.as_view({'get':'export_employee_tax_details'}), name='export-employee-tax-details')
 ]
 
 # Main URL patterns

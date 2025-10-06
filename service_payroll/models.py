@@ -947,30 +947,6 @@ class EmployeeLoan(models.Model):
     def __str__(self):
         return f"{self.employee.employee_id} - {self.loan_type.loan_name} - {self.loan_amount}"
 
-class LoanRepayment(models.Model):
-    """Loan repayment records"""
-    loan = models.ForeignKey(EmployeeLoan, on_delete=models.CASCADE, related_name='repayments')
-    pay_period = models.ForeignKey(PayPeriod, on_delete=models.SET_NULL, null=True, blank=True)
-    
-    repayment_date = models.DateField()
-    amount_paid = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
-    
-    principal_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
-    interest_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)]) # type: ignore
-    
-    remarks = models.TextField(blank=True)
-    
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-    
-    class Meta:
-        verbose_name = "Loan Repayment"
-        verbose_name_plural = "Loan Repayments"
-        ordering = ['-repayment_date']
-    
-    def __str__(self):
-        return f"{self.loan.employee.employee_id} - {self.repayment_date} - {self.amount_paid}"
-
 class SalaryAdvance(models.Model):
     """Salary advances given to employees"""
     STATUS_CHOICES = [
@@ -1058,6 +1034,10 @@ class PayrollRun(models.Model):
     include_advances = models.BooleanField(default=False)
 
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='DRAFT')
+
+    #rebate requirements
+    override_rebate_requirement = models.BooleanField(default=False)
+    apply_rebate_for_employees = models.ManyToManyField(EmployeeBasicInformation) 
     
     # Processing timestamps
     calculation_started_at = models.DateTimeField(null=True, blank=True)
@@ -1114,6 +1094,8 @@ class PayrollRecordSystemGenerated(models.Model):
     original_loan_deductions = models.JSONField(default=dict, null=True, blank=True) 
     original_advance_deductions = models.JSONField(default=dict, null=True, blank=True)
     original_attendance_deductions = models.JSONField(default=dict, null=True, blank=True)
+    original_tax_deductions = models.JSONField(default=dict, null=True, blank=True)
+    original_outstanding_deductions_for_current_month = models.JSONField(default=dict, null=True, blank=True)
 
     net_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
     
@@ -1240,6 +1222,8 @@ class PayrollRecord(models.Model):
     original_loan_deductions = models.JSONField(default=dict, null=True, blank=True) 
     original_advance_deductions = models.JSONField(default=dict, null=True, blank=True)
     original_attendance_deductions = models.JSONField(default=dict, null=True, blank=True)
+    original_tax_deductions = models.JSONField(default=dict, null=True, blank=True)
+    original_outstanding_deductions_for_current_month = models.JSONField(default=dict, null=True, blank=True)
 
     net_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
     
@@ -1334,6 +1318,31 @@ class PayrollRecord(models.Model):
     def __str__(self):
         return f"{self.employee.employee_id} - {self.payroll_run.run_name}"
     
+class LoanRepayment(models.Model):
+    """Loan repayment records"""
+    loan = models.ForeignKey(EmployeeLoan, on_delete=models.CASCADE, related_name='repayments')
+    pay_period = models.ForeignKey(PayPeriod, on_delete=models.SET_NULL, null=True, blank=True)
+    payroll_record = models.ForeignKey(PayrollRecord, on_delete=models.CASCADE, null=True, blank=True)
+    
+    repayment_date = models.DateField()
+    amount_paid = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    
+    principal_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    interest_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)]) # type: ignore
+    
+    remarks = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Loan Repayment"
+        verbose_name_plural = "Loan Repayments"
+        ordering = ['-repayment_date']
+    
+    def __str__(self):
+        return f"{self.loan.employee.employee_id} - {self.repayment_date} - {self.amount_paid}"
+
 class PayrollLineItemSystemGenerated(models.Model):
     """Detailed line items for payroll records"""
     LINE_ITEM_TYPE_CHOICES = [

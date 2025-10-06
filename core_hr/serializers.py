@@ -7,8 +7,14 @@ from .models import *
 from employee.models import EmployeeBasicInformation, EmployeeContactInformation
 from authentication.models import HRMUser
 from utils.services.email.automated_email_service import AutomatedEmailService
+from core_hr.models import EmployeeDocumentType, DocumentTemplate,DocumentGeneration
+from django.utils.text import slugify    
+from service_payroll.models import AllowanceType,EmployeeAllowance
+from decimal import Decimal
+
 
 User = get_user_model()
+
 
 class DocumentCategorySerializer(serializers.ModelSerializer):
     """Serializers for document category serializer"""
@@ -778,3 +784,350 @@ class NoticeRecipientUpdateSerializer(serializers.ModelSerializer):
                 users = HRMUser.objects.filter(employee_profile__employee_id__in=employee_ids)
                 instance.employee.set(users)
         return instance
+    
+
+
+
+
+from rest_framework import serializers
+from django.utils.text import slugify
+from django.template import Template, Context
+from employee.models import EmployeeBasicInformation
+from business_company.models import Company, CompanyLocation, CompanyDepartment, Designation
+from .models import EmployeeDocumentType, DocumentTemplate, DocumentGeneration
+
+
+
+class EmployeeDocumentTypeSerializer(serializers.ModelSerializer):
+    """Serializer for Employee Document Type"""
+
+    class Meta:
+        model = EmployeeDocumentType
+        fields = [
+            'id', 'name', 'slug', 'description', 'category', 
+            'is_active', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'slug', 'created_at', 'updated_at']
+    
+    def validate_name(self, value):
+        """Ensure name is unique"""
+        qs = EmployeeDocumentType.objects.filter(name__iexact=value)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError("Name already exists")
+        return value
+    
+    def create(self, validated_data):
+        """Auto-generate slug on create"""
+        validated_data["slug"] = slugify(validated_data["name"])
+        return super().create(validated_data)
+
+
+class DocumentTemplateSerializer(serializers.ModelSerializer):
+    """Serializer for Document Template"""
+
+    document_type_name = serializers.CharField(source='document_type.name', read_only=True)
+
+    class Meta:
+        model = DocumentTemplate
+        fields = [
+            'id', 'document_type', 'document_type_name', 'name', 
+            'template_content', 'is_default', 'is_active', 
+            'created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def validate_name(self, value):
+        """Ensure name is unique per document_type"""
+        document_type = self.initial_data.get("document_type") or getattr(self.instance, "document_type_id", None)
+        qs = DocumentTemplate.objects.filter(document_type_id=document_type, name__iexact=value)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError("Template with this name already exists for this document type.")
+        return value
+
+
+class DocumentGenerationSerializer(serializers.ModelSerializer):
+    """Main serializer for Document Generation"""
+
+    # Read-only display fields
+    employee_name = serializers.CharField(source="employee.employee_full_name", read_only=True)
+    template_name = serializers.CharField(source="template.name", read_only=True)
+    document_type = serializers.CharField(source="template.document_type.name", read_only=True)
+    generated_by_name = serializers.CharField(source="generated_by.get_full_name", read_only=True)
+
+    class Meta:
+        model = DocumentGeneration
+        fields = [
+            "id", "employee", "employee_name", "template", "template_name", 
+            "document_type", "document_number", "employee_type", 
+            "generated_content", "status", "generated_by", "generated_by_name", 
+            "created_at", "generated_at", "notes"
+        ]
+        read_only_fields = [
+            "id", "document_number", "generated_content", "status", 
+            "generated_at", "generated_by"
+        ]
+
+    def to_representation(self, instance):
+        """Add computed fields to output"""
+        data = super().to_representation(instance)
+        data['can_be_generated'] = instance.can_be_generated()
+        data['context_preview'] = instance.get_context_data()
+        return data
+
+
+from service_payroll.models import EmployeeSalaryStructure,SalaryStructure
+from business_company.models import EmployeeIDCreationSettings
+from utils.employee_id import EmployeeID
+class NewEmployeeDocumentGenerationSerializer(serializers.Serializer):
+    """Serializer for creating document generation for NEW employees"""
+    
+    # Employee basic info
+    employee_id = serializers.CharField(max_length=20, required=False, allow_blank=True)  # generated automatically
+    employee_first_name = serializers.CharField(max_length=100)
+    employee_middle_name = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    employee_last_name = serializers.CharField(max_length=100)
+    employee_personal_phone_no = serializers.CharField(max_length=100)
+    reports_to = serializers.PrimaryKeyRelatedField(queryset=EmployeeBasicInformation.objects.all())
+
+    employee_email = serializers.EmailField(required=False, allow_blank=True)
+    employee_present_address = serializers.CharField(required=False, allow_blank=True)
+    mobile_bill = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, allow_null=True)
+    overtime = serializers.CharField(max_length=255, required=False, allow_blank=True,default="No overtime is considered")
+    
+    # Company and location info
+    employee_company = serializers.PrimaryKeyRelatedField(queryset=Company.objects.all())
+    employee_department = serializers.PrimaryKeyRelatedField(queryset=CompanyDepartment.objects.all())
+    employee_designation = serializers.PrimaryKeyRelatedField(queryset=Designation.objects.all())
+    employee_working_location = serializers.PrimaryKeyRelatedField(queryset=CompanyLocation.objects.all())
+    employee_appointment_location = serializers.PrimaryKeyRelatedField(
+        queryset=CompanyLocation.objects.all(), 
+        required=False, 
+        allow_null=True
+    )
+
+    # Salary fields 
+    salary_structure = serializers.PrimaryKeyRelatedField(queryset=SalaryStructure.objects.all())
+    custom_base_salary = serializers.DecimalField(max_digits=15, decimal_places=2, required=False, allow_null=True)
+
+    # Dates
+    employee_joining_date = serializers.DateField()
+    employee_hiring_date = serializers.DateField(required=False, allow_null=True)
+    
+    # Template for letter
+    template = serializers.PrimaryKeyRelatedField(queryset=DocumentTemplate.objects.all())
+    
+    # Optional notes
+    notes = serializers.CharField(required=False, allow_blank=True)
+    
+    def validate(self, data):
+        """Additional validations"""
+        hiring_date = data.get('employee_hiring_date')
+        joining_date = data.get('employee_joining_date')
+        
+        if hiring_date and joining_date and hiring_date > joining_date:
+            raise serializers.ValidationError("Hiring date cannot be after joining date")
+        
+        return data
+    
+    def create(self, validated_data):
+        """Create new employee and document generation"""
+
+        template = validated_data.pop('template')
+        notes = validated_data.pop('notes', '')
+        salary_structure = validated_data.pop('salary_structure')
+        custom_base_salary = validated_data.pop('custom_base_salary', None)
+
+        reports_to = validated_data.pop('reports_to', None)
+        employee_email = validated_data.pop('employee_email', None)
+        employee_present_address = validated_data.pop('employee_present_address', None)
+        mobile_bill = validated_data.pop('mobile_bill', None)
+        overtime = validated_data.pop('overtime', 'No overtime is considered')
+        employee_personal_phone_no = validated_data.pop('employee_personal_phone_no', '')
+
+        # Generate employee ID if not provided
+        if not validated_data.get('employee_id'):
+            try:
+                # Get the correct settings instance for the employee's company
+                settings_instance = EmployeeIDCreationSettings.objects.get(
+                    company=validated_data['employee_company'],
+                    is_active=True
+                )
+
+                generated_employee_id = EmployeeID.generate_employee_id(
+                    settings=settings_instance,
+                    location=validated_data.get('employee_working_location'),
+                    department=validated_data.get('employee_department')
+                )
+                validated_data['employee_id'] = generated_employee_id
+
+            except EmployeeIDCreationSettings.DoesNotExist:
+                raise serializers.ValidationError("No active EmployeeIDCreationSettings found for this company")
+            except Exception as e:
+                raise serializers.ValidationError(f"Failed to generate employee ID: {str(e)}")
+
+        # Set default hiring date
+        if not validated_data.get('employee_hiring_date'):
+            validated_data['employee_hiring_date'] = validated_data['employee_joining_date']
+
+        # Create new employee FIRST
+        employee = EmployeeBasicInformation.objects.create(**validated_data)
+
+        if reports_to:
+            EmployeeReportingHierarchy.objects.create(
+                employee=employee,
+                manager=reports_to,
+                hierarchy_level=1,
+                is_active=True
+            )
+
+        if employee_email or employee_present_address:
+            EmployeeContactInformation.objects.create(
+                employee_id=employee,
+                employee_personal_contact_no=employee_personal_phone_no,
+                employee_personal_email=employee_email or '',
+                employee_present_address=employee_present_address or '',
+                employee_permanent_address=employee_present_address or ''  
+            )
+
+        # Then create salary assignment
+        try:
+            salary_assignment_data = {
+                'employee': employee,
+                'salary_structure': salary_structure,
+                'effective_from': employee.employee_joining_date,  # Add this required field
+                'is_active': True
+            }
+            
+            # Add custom base salary if provided
+            if custom_base_salary is not None:
+                salary_assignment_data['custom_base_salary'] = custom_base_salary
+            
+            EmployeeSalaryStructure.objects.create(**salary_assignment_data)
+            
+        except Exception as e:
+            # If salary assignment creation fails, delete the employee to maintain consistency
+            employee.delete()
+            raise serializers.ValidationError(f"Failed to create salary assignment: {str(e)}")
+
+        # Create document generation
+        document_generation = DocumentGeneration.objects.create(
+            employee=employee,
+            template=template,
+            employee_type='new',
+            notes=notes
+        )
+        # if mobile_bill:
+        #     company = validated_data.get('employee_company', '')
+        #     allowance_type,created = AllowanceType.objects.get_or_create(company=company,allowance_name="Mobile Allowance")
+        #     if allowance_type.default_amount != Decimal(mobile_bill):
+        #         update,created = EmployeeAllowance.objects.update_or_create(employee=employee,allowance_type=allowance_type,amount=mobile_bill)
+        #     else:
+        #         update,created = EmployeeAllowance.objects.update_or_create(employee=employee,allowance_type=allowance_type)
+
+        # if mobile_bill:
+        #     company = validated_data.get('employee_company', '')
+        #     allowance_type, created = AllowanceType.objects.get_or_create(
+        #         company=company,
+        #         allowance_name="Mobile Allowance"
+        #     )
+            
+        #     allowance_defaults = {
+        #         'effective_from': employee.employee_joining_date, 
+        #         'is_active': True,
+        #     }
+            
+        #     if allowance_type.default_amount != Decimal(mobile_bill):
+        #         allowance_defaults['amount'] = mobile_bill
+            
+        #     update, created = EmployeeAllowance.objects.update_or_create(
+        #         employee=employee,
+        #         allowance_type=allowance_type,
+        #         defaults=allowance_defaults
+        #     )
+        
+        custom_data = {}
+        if mobile_bill:
+            custom_data['mobile_bill'] = mobile_bill
+        if overtime:
+            custom_data['overtime'] = overtime
+        
+        if custom_data:
+            import json
+            document_generation.notes = f"{notes}\n\nCustom Data: {json.dumps(custom_data)}"
+            document_generation.save()
+
+        return document_generation
+
+
+class ExistingEmployeeDocumentGenerationSerializer(serializers.Serializer):
+    """Serializer for creating document generation for EXISTING employees"""
+    
+    employee_id = serializers.CharField(max_length=20)
+    template = serializers.PrimaryKeyRelatedField(queryset=DocumentTemplate.objects.all())
+    notes = serializers.CharField(required=False, allow_blank=True)
+    
+    def validate_employee_id(self, value):
+        """Check if employee exists"""
+        try:
+            employee = EmployeeBasicInformation.objects.get(employee_id=value)
+            return value
+        except EmployeeBasicInformation.DoesNotExist:
+            raise serializers.ValidationError("Employee with this ID does not exist")
+    
+    def create(self, validated_data):
+        """Create document generation for existing employee"""
+        employee_id = validated_data['employee_id']
+        template = validated_data['template']
+        notes = validated_data.get('notes', '')
+        
+        # Get existing employee
+        employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+        
+        # Create document generation
+        document_generation = DocumentGeneration.objects.create(
+            employee=employee,
+            template=template,
+            employee_type='existing',
+            notes=notes
+        )
+        
+        return document_generation
+
+
+class GenerateDocumentSerializer(serializers.Serializer):
+    """Serializer for generating the actual document content"""
+    
+    document_generation_id = serializers.IntegerField()
+    
+    def validate_document_generation_id(self, value):
+        """Validate document generation exists and can be generated"""
+        try:
+            document_generation = DocumentGeneration.objects.get(id=value)
+            if not document_generation.can_be_generated():
+                raise serializers.ValidationError("Document cannot be generated in current status")
+            return value
+        except DocumentGeneration.DoesNotExist:
+            raise serializers.ValidationError("Document generation not found")
+    
+    def generate_document(self, user=None):
+        """Generate the document content"""
+        document_generation = DocumentGeneration.objects.get(id=self.validated_data['document_generation_id'])
+        
+        # Get context data
+        context_data = document_generation.get_context_data()
+        
+        # Render template
+        template_content = document_generation.template.template_content
+        template = Template(template_content)
+        context = Context(context_data)
+        rendered_content = template.render(context)
+        
+        # Update document generation
+        document_generation.generated_content = rendered_content
+        document_generation.mark_as_generated(user)
+        
+        return document_generation

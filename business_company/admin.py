@@ -491,8 +491,8 @@ class CompanyDepartmentAdmin(admin.ModelAdmin):
                 
 @admin.register(Designation)
 class DesignationAdmin(admin.ModelAdmin):
-    list_display = ['company', 'title', 'department', 'designation_code' ,'designation_weight','created_at','is_management','is_executive']
-    search_fields = ['company__name', 'name', 'department__name','designation_code']
+    list_display = ['id','company', 'title', 'department', 'designation_code' ,'designation_weight','created_at','is_management','is_executive']
+    search_fields = ['company__name', 'title', 'department__name','designation_code']
     list_filter = ['department__name', 'created_at','is_management','is_executive']
     readonly_fields=[
         'designation_code','created_at','updated_at'
