@@ -1693,13 +1693,8 @@ class PayrollUtils:
                 if not employee_email:
                     employee_email = employee.employeecontactinformation.employee_office_email
             except:
-                print(f"No email found for employee {employee.employee_id}")
                 return False, "No email address found"
- 
-            # Get attendance data
-            attendance_data = PayrollUtils._get_attendance_breakdown(
-                employee, payroll_record.payroll_run.pay_period
-            )
+
             
             # Get company info
             company = employee.employee_company
@@ -1711,9 +1706,19 @@ class PayrollUtils:
             except:
                 bank_name = "Not Available"
                 account_number = "Not Available"
+
+            def extract_json_items(json_field):
+                if not json_field:
+                    return []
+                return [{'description': key, 'amount': value} for key, value in json_field.items()]
             
-            # Get line items breakdown
-            line_items_breakdown = PayrollUtils._get_line_items_breakdown(payroll_record)
+            attendance_data = {
+                'present_days': payroll_record.days_present or 0,
+                'late_days': payroll_record.days_late or 0,
+                'half_days': payroll_record.days_half_day or 0,
+                'absent_days': payroll_record.days_absent or 0,
+                'leave_days': payroll_record.days_on_leave or 0,
+            }
             
             # Prepare email context
             context = {
@@ -1721,7 +1726,7 @@ class PayrollUtils:
                 'company_logo': request.build_absolute_uri(company.logo.url) if company.logo else '',
                 'month_year': payroll_record.payroll_run.pay_period.period_name,
                 'employee_id': employee.employee_id,
-                'employee_name': f"{employee.employee_full_name()}",
+                'employee_name': employee.employee_full_name(),
                 'designation': employee.employee_designation.title if employee.employee_designation else '',
                 'department': employee.employee_department.name if employee.employee_department else '',
                 'bank_name': bank_name,
@@ -1731,27 +1736,23 @@ class PayrollUtils:
                 'attendance': attendance_data,
                 
                 # Salary components
-                'base_salary': employee.salary_assignments.first().salary_amount,
-                'allowances': line_items_breakdown['allowances'],
-                'total_allowances': payroll_record.total_allowances,
-                'overtime': line_items_breakdown['overtime'],
-                'total_overtime': payroll_record.total_overtime,
-                'bonuses': line_items_breakdown['bonuses'],
-                'total_bonuses': payroll_record.total_bonuses,
+                'base_salary': payroll_record.base_salary,
+                'allowances': extract_json_items(payroll_record.allowances),
+                'overtime': extract_json_items(payroll_record.overtime),
+                'bonuses': extract_json_items(payroll_record.bonuses),
                 'gross_salary': payroll_record.gross_salary,
                 
                 # Deductions
-                'deductions': line_items_breakdown['deductions'],
-                'loan_deductions': line_items_breakdown['loan_deductions'],
-                'advance_deductions': line_items_breakdown['advance_deductions'],
-                'tax_deductions': payroll_record.tax_deductions,
+                'deductions': extract_json_items(payroll_record.regular_deductions),
+                'loan_deductions': extract_json_items(payroll_record.loan_deductions),
+                'advance_deductions': extract_json_items(payroll_record.advance_deductions),
+                'tax_deductions': sum(payroll_record.tax_deductions.values()) if payroll_record.tax_deductions else 0,
                 'total_deductions': payroll_record.total_deductions,
                 
                 # Net payment
                 'net_salary': payroll_record.net_salary,
                 
                 # Working data
-                'working_data': employee_calc_data.get('working_data', {}),
                 'total_working_days': payroll_record.total_working_days,
                 'days_worked': payroll_record.days_worked,
                 'days_absent': payroll_record.days_absent,
@@ -1773,79 +1774,6 @@ class PayrollUtils:
         except Exception as e:
             print(f"Error sending payroll email: {str(e)}")
             return False, str(e)
-
-
-            return False, str(e)
-    @staticmethod
-    def _get_attendance_breakdown(employee, pay_period):
-        """Get detailed attendance breakdown"""
-        
-        # Get attendance records for the period
-        attendance_records = AttendanceRecord.objects.filter(
-            employee=employee,
-            date__range=[pay_period.start_date, pay_period.end_date]
-        )
-        
-        # Count by status
-        present_days = attendance_records.filter(Q(status='present') | Q(status='exchanged leave')).count()
-        late_days = attendance_records.filter(status='late').count()
-        half_days = attendance_records.filter(status='half day').count()
-        absent_days = attendance_records.filter(status='absent').count()
-        leave_days = attendance_records.filter(status='on leave').count()
-        
-        # Calculate totals
-        total_days_in_month = (pay_period.end_date - pay_period.start_date).days + 1
-        total_working_days = present_days + late_days + half_days
-        
-        return {
-            'present_days': present_days,
-            'late_days': late_days,
-            'half_days': half_days,
-            'absent_days': absent_days,
-            'leave_days': leave_days,
-            'total_working_days': total_working_days,
-            'total_days_in_month': total_days_in_month
-        }
-    
-    @staticmethod
-    def _get_line_items_breakdown(payroll_record):
-        """Get detailed breakdown of line items"""
-        
-        line_items = payroll_record.line_items.all()
-        
-        breakdown = {
-            'allowances': [],
-            'deductions': [],
-            'overtime': [],
-            'bonuses': [],
-            'loan_deductions': [],
-            'advance_deductions': [],
-            'tax_deductions': []
-        }
-        
-        for item in line_items:
-            item_data = {
-                'description': item.description,
-                'amount': item.amount
-            }
-            
-            if item.line_item_type == 'ALLOWANCE':
-                breakdown['allowances'].append(item_data)
-            elif item.line_item_type == 'DEDUCTION':
-                breakdown['deductions'].append(item_data)
-            elif item.line_item_type == 'OVERTIME':
-                breakdown['overtime'].append(item_data)
-            elif item.line_item_type == 'BONUS':
-                breakdown['bonuses'].append(item_data)
-            elif item.line_item_type == 'LOAN':
-                breakdown['loan_deductions'].append(item_data)
-            elif item.line_item_type == 'ADVANCE':
-                breakdown['advance_deductions'].append(item_data)
-            elif item.line_item_type == 'TAX':
-                breakdown['tax_deductions'].append(item_data)
-        
-        return breakdown
-    
 
 
 class AdvancedPayrollCalculationUtils:
