@@ -36,6 +36,9 @@ from business_company.models import CompanyDepartment,Designation
 from django.templatetags.static import static
 from django.conf import settings
 from service_leave_management.models import LeaveRequest,CompanyLeavePolicy
+from django.conf import settings
+import os
+
 
 class NumberedCanvas(canvas.Canvas):
     """Custom Canvas class to add page numbers to PDF"""
@@ -156,7 +159,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
             if month and year:
                 if is_approved:
-                    queryset = queryset.filter(status='APPROVED',pay_period__start_date__month=int(month),pay_period__start_date__year=int(year))
+                    queryset = queryset.filter(status__in=['APPROVED','PAID','FINALIZED'],pay_period__start_date__month=int(month),pay_period__start_date__year=int(year))
 
             serializer = PayrollRunListSerializer(queryset, many=True)
 
@@ -3979,7 +3982,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         )
         nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
         if os.path.exists(nexora_logo_path):
-            nexora_logo = Image(nexora_logo_path, width=80, height=60)  
+            nexora_logo = Image(nexora_logo_path, width=80, height=80)  
             nexora_logo.hAlign = 'RIGHT'
         else:
             nexora_logo = ''
@@ -3997,7 +4000,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
         header_table.setStyle(TableStyle([
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
+            ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
             ('LEFTPADDING', (0, 0), (-1, -1), 0),
             ('RIGHTPADDING', (0, 0), (-1, -1), 0),
             ('TOPPADDING', (0, 0), (-1, -1), 0),
@@ -5367,7 +5372,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             rightMargin=15, 
             leftMargin=15, 
             topMargin=20, 
-            bottomMargin=20
+            bottomMargin=50
         )
         
         elements = []
@@ -5416,14 +5421,23 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         title = Paragraph(f"{company_name.upper()}", title_style)
         sub_heading = Paragraph(f"Payroll Comparison Analysis - {company_name}", subtitle_style)
         
+        nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
+        if os.path.exists(nexora_logo_path):
+            nexora_logo = Image(nexora_logo_path, width=80, height=80)  
+            nexora_logo.hAlign = 'RIGHT'
+        else:
+            nexora_logo = ''
+        
         header_table = Table(
-            [[logo, title, '']],
+            [[logo, title, nexora_logo]],
             colWidths=[90, doc.width - 180, 90] 
         )
 
         header_table.setStyle(TableStyle([
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
+            ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
             ('LEFTPADDING', (0, 0), (-1, -1), 0),
             ('RIGHTPADDING', (0, 0), (-1, -1), 0),
             ('TOPPADDING', (0, 0), (-1, -1), 0),
@@ -5706,7 +5720,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         # Build PDF
         try:
-            doc.build(elements)
+            doc.build(elements,canvasmaker=NumberedCanvas)
         except Exception as e:
             print(f"Comparison PDF build failed: {e}")
             return None
@@ -6438,7 +6452,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 buffer = io.BytesIO()
                 doc = SimpleDocTemplate(buffer, pagesize=A4, 
-                                    rightMargin=30, leftMargin=30, topMargin=30, bottomMargin=30)
+                                    rightMargin=30, leftMargin=30, topMargin=30, bottomMargin=50)
                 
                 elements = []
 
@@ -6449,30 +6463,54 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             response = requests.get(logo_path)
                             response.raise_for_status()
                             img_buffer = io.BytesIO(response.content)
-                            logo = Image(img_buffer, width=2*inch, height=2*inch)
+                            logo = Image(img_buffer, width=90, height=90)
                         else:
-                            logo = Image(logo_path, width=2*inch, height=2*inch)
-                            
-                        logo.hAlign = 'CENTER'
-                        elements.append(logo)
-                        elements.append(Spacer(1, 12))
+                            logo = Image(logo_path, width=90, height=90)
+                        logo.hAlign = 'LEFT'
                     except Exception as e:
                         print(f"Logo loading failed: {e}")
-                        pass
-                
-                # Company Header
-                header_data = [[context['company_name']]]
-                header_table = Table(header_data, colWidths=[7.5*inch])
+                        logo = Spacer(1, 60)
+                else:
+                    logo = Spacer(1, 60)
+
+                # Load Nexora logo
+                nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
+                if os.path.exists(nexora_logo_path):
+                    nexora_logo = Image(nexora_logo_path, width=50, height=50)
+                    nexora_logo.hAlign = 'RIGHT'
+                else:
+                    nexora_logo = ''
+
+                # Company Header with logos on both sides
+                from reportlab.lib.styles import ParagraphStyle
+                from reportlab.lib.enums import TA_CENTER
+
+                title_style = ParagraphStyle(
+                    'CustomTitle',
+                    fontSize=16,
+                    alignment=TA_CENTER,
+                    textColor=colors.black,
+                    fontName='Helvetica-Bold'
+                )
+
+                company_name = Paragraph(context['company_name'], title_style)
+
+                # Create header table with logo, title, and nexora logo
+                header_table = Table(
+                    [[logo, company_name, nexora_logo]],
+                    colWidths=[90, doc.width - 180, 90]
+                )
                 header_table.setStyle(TableStyle([
-                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 0), (-1, -1), 16),
-                    ('BACKGROUND', (0, 0), (-1, -1), colors.green),
-                    ('TEXTCOLOR', (0, 0), (-1, -1), colors.white),
-                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
+                    ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
+                    ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
+                    ('BACKGROUND', (1, 0), (1, 0), colors.white),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 0),
                     ('TOPPADDING', (0, 0), (-1, -1), 12),
                     ('BOTTOMPADDING', (0, 0), (-1, -1), 12),
-                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('GRID', (1, 0), (1, 0), 1, colors.white),
                 ]))
                 elements.append(header_table)
                 
@@ -6692,7 +6730,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 elements.append(net_table)
                 
                 # Build PDF
-                doc.build(elements)
+                doc.build(elements,canvasmaker=NumberedCanvas)
                 
                 buffer.seek(0)
                 return buffer.getvalue()
@@ -7269,7 +7307,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 import io
                 import requests
                 
-                # Company logo
                 if context.get('company_logo'):
                     try:
                         logo_path = context['company_logo']
@@ -7277,28 +7314,59 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             response = requests.get(logo_path)
                             response.raise_for_status()
                             img_buffer = io.BytesIO(response.content)
-                            logo = Image(img_buffer, width=2*inch, height=2*inch)
+                            logo = Image(img_buffer, width=90, height=90)
                         else:
-                            logo = Image(logo_path, width=2*inch, height=2*inch)
-                        logo.hAlign = 'CENTER'
-                        elements.append(logo)
-                        elements.append(Spacer(1, 12))
+                            logo = Image(logo_path, width=90, height=90)
+                        logo.hAlign = 'LEFT'
                     except Exception as e:
                         print(f"Logo loading failed: {e}")
-                
-                # Company Header
-                header_data = [[context['company_name']]]
-                header_table = Table(header_data, colWidths=[7.5*inch])
+                        logo = Spacer(1, 60)
+                else:
+                    logo = Spacer(1, 60)
+
+                # Load Nexora logo
+                from django.conf import settings
+                import os
+                nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
+                if os.path.exists(nexora_logo_path):
+                    nexora_logo = Image(nexora_logo_path, width=50, height=50)
+                    nexora_logo.hAlign = 'RIGHT'
+                else:
+                    nexora_logo = ''
+
+                # Company Header with logos on both sides
+                from reportlab.lib.styles import ParagraphStyle
+                from reportlab.lib.enums import TA_CENTER
+
+                title_style = ParagraphStyle(
+                    'CustomTitle',
+                    fontSize=16,
+                    alignment=TA_CENTER,
+                    textColor=colors.black,
+                    fontName='Helvetica-Bold'
+                )
+
+                from reportlab.platypus import Paragraph
+                company_name = Paragraph(context['company_name'], title_style)
+
+                # Create header table with logo, title, and nexora logo
+                # Note: Using a fixed width calculation for A4 page (7.5 inches usable width)
+                header_table = Table(
+                    [[logo, company_name, nexora_logo]],
+                    colWidths=[90, 7.5*inch - 180, 90],
+                    rowHeights=90
+                )
                 header_table.setStyle(TableStyle([
-                    ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 0), (-1, -1), 16),
-                    ('BACKGROUND', (0, 0), (-1, -1), colors.green),
-                    ('TEXTCOLOR', (0, 0), (-1, -1), colors.white),
-                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
+                    ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
+                    ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
+                    ('BACKGROUND', (1, 0), (1, 0), colors.white),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 0),
                     ('TOPPADDING', (0, 0), (-1, -1), 12),
                     ('BOTTOMPADDING', (0, 0), (-1, -1), 12),
-                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('GRID', (1, 0), (1, 0), 1, colors.white),
                 ]))
                 elements.append(header_table)
                 
@@ -7519,7 +7587,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             buffer = io.BytesIO()
             doc = SimpleDocTemplate(buffer, pagesize=A4, 
-                                rightMargin=30, leftMargin=30, topMargin=30, bottomMargin=30)
+                                rightMargin=30, leftMargin=30, topMargin=30, bottomMargin=50)
             
             elements = []
             
@@ -7589,7 +7657,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 add_employee_statement_to_pdf(elements, context, is_last)
             
             # Build the PDF
-            doc.build(elements)
+            doc.build(elements,canvasmaker=NumberedCanvas)
             buffer.seek(0)
             
             # Create response
@@ -7624,7 +7692,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             rightMargin=20, 
             leftMargin=20, 
             topMargin=30, 
-            bottomMargin=30
+            bottomMargin=50
         )
         
         elements = []
@@ -7674,14 +7742,23 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         sub_heading = Paragraph("Tax Deduction Report by Location", subtitle_style)
         info = Paragraph(str(data['payroll_name']), subtitle_style)
 
+        nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
+        if os.path.exists(nexora_logo_path):
+            nexora_logo = Image(nexora_logo_path, width=80, height=80)  
+            nexora_logo.hAlign = 'RIGHT'
+        else:
+            nexora_logo = ''
+
         header_table = Table(
-            [[logo, title, '']],
+            [[logo, title, nexora_logo]],
             colWidths=[90, doc.width - 180, 90] 
         )
 
         header_table.setStyle(TableStyle([
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
+            ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
             ('LEFTPADDING', (0, 0), (-1, -1), 0),
             ('RIGHTPADDING', (0, 0), (-1, -1), 0),
             ('TOPPADDING', (0, 0), (-1, -1), 0),
@@ -7918,7 +7995,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         # Build PDF
         try:
-            doc.build(elements)
+            doc.build(elements,canvasmaker=NumberedCanvas)
         except Exception as e:
             print(f"PDF build failed: {e}")
             import traceback
@@ -8175,7 +8252,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             rightMargin=10, 
             leftMargin=10, 
             topMargin=15, 
-            bottomMargin=15
+            bottomMargin=50
         )
         
         elements = []
@@ -8226,14 +8303,23 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         sub_heading = Paragraph("Location-wise Payroll Report", subtitle_style)
         info = Paragraph(str(totals_data['payroll_name']), subtitle_style)
 
+        nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
+        if os.path.exists(nexora_logo_path):
+            nexora_logo = Image(nexora_logo_path, width=80, height=80)  
+            nexora_logo.hAlign = 'RIGHT'
+        else:
+            nexora_logo = ''
+
         header_table = Table(
-            [[logo, title, '']],
+            [[logo, title, nexora_logo]],
             colWidths=[90, doc.width - 180, 90] 
         )
 
         header_table.setStyle(TableStyle([
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
+            ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
             ('LEFTPADDING', (0, 0), (-1, -1), 0),
             ('RIGHTPADDING', (0, 0), (-1, -1), 0),
             ('TOPPADDING', (0, 0), (-1, -1), 0),
@@ -8433,7 +8519,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         # Build PDF
         try:
-            doc.build(elements)
+            doc.build(elements,canvasmaker=NumberedCanvas)
         except Exception as e:
             print(f"Location PDF build failed: {e}")
             import traceback
@@ -8742,7 +8828,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             rightMargin=15, 
             leftMargin=15, 
             topMargin=20, 
-            bottomMargin=20
+            bottomMargin=50
         )
         
         elements = []
@@ -8779,14 +8865,23 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         sub_heading = Paragraph("Comprehensive Payroll Report", subtitle_style)
         info = Paragraph(str(comprehensive_data['payroll_name']), subtitle_style)
 
+        nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
+        if os.path.exists(nexora_logo_path):
+            nexora_logo = Image(nexora_logo_path, width=80, height=80)  
+            nexora_logo.hAlign = 'RIGHT'
+        else:
+            nexora_logo = ''
+
         header_table = Table(
-            [[logo, title, '']],
+            [[logo, title, nexora_logo]],
             colWidths=[90, doc.width - 180, 90] 
         )
 
         header_table.setStyle(TableStyle([
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
+            ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
             ('LEFTPADDING', (0, 0), (-1, -1), 0),
             ('RIGHTPADDING', (0, 0), (-1, -1), 0),
             ('TOPPADDING', (0, 0), (-1, -1), 0),
@@ -8988,7 +9083,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         # Build PDF
         try:
-            doc.build(elements)
+            doc.build(elements,canvasmaker=NumberedCanvas)
         except Exception as e:
             print(f"Main report PDF build failed: {e}")
             return None
