@@ -449,6 +449,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Prepare employee data
             employees_data = []
             for employee in employee_queryset:
+
                 employee_attendance = AttendanceRecord.objects.filter(date=target_date,employee=employee).first()
                 employee_attendance_data = AttendanceRecordSerializer(employee_attendance).data
                 employee_data = {
@@ -466,7 +467,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     },
                     'status': employee.employee_status,
                     'joining_date': employee.employee_joining_date.strftime('%Y-%m-%d') if employee.employee_joining_date else None,
-                    'attendance_record':employee_attendance_data
+                    'attendance_record':employee_attendance_data,
+                    'is_holiday': Holiday.is_date_off(employee.employee_company,target_date,employee.employee_working_location)
                 }
                 employees_data.append(employee_data)
             
