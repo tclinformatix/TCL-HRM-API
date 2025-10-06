@@ -7,7 +7,7 @@ from django.shortcuts import get_object_or_404
 from django.http import HttpResponse
 from django.template.loader import render_to_string
 from employee.models import EmployeeBasicInformation
-from core_hr.models import EmployeeDocumentType, DocumentTemplate, DocumentGeneration
+from core_hr.models import EmployeeDocumentType, DocumentTemplate, DocumentGeneration,EmployeeDocumentTag
 from core_hr.serializers import (
     EmployeeDocumentTypeSerializer,
     DocumentTemplateSerializer,
@@ -95,6 +95,8 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         serializer = ExistingEmployeeDocumentGenerationSerializer(data=request.data)
         if serializer.is_valid():
             document_generation = serializer.save()
+
+           
             response_serializer = DocumentGenerationSerializer(document_generation)
             return Response(response_serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -109,7 +111,10 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
                 {"error": "Document cannot be generated in current status"}, 
                 status=status.HTTP_400_BAD_REQUEST
             )
-        
+        EmployeeDocumentTag.objects.get_or_create(
+            document_generation=document_generation,
+            generated_for=document_generation.employee
+        )
         serializer = GenerateDocumentSerializer(data={'document_generation_id': pk})
         if serializer.is_valid():
             try:
@@ -183,6 +188,12 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
             return Response(
                 {"error": "Document must be generated before download"}, 
                 status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        if not self._can_download_document(request.user, document_generation):
+            return Response(
+                {"error": "You are not authorized to download this document"}, 
+                status=status.HTTP_403_FORBIDDEN
             )
         
         try:
@@ -599,3 +610,23 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         run = p.add_run("I hereby accept the terms and conditions outlined in this offer of employment.")
         run.font.name = 'Times New Roman'
         run.font.size = Pt(12)
+
+    def _can_download_document(self, user, document_generation):
+        """
+        Check if a user can download the document.
+        Returns True if user has an EmployeeDocumentTag for this document.
+        """
+
+        if document_generation.generated_by == user:
+            return True
+        
+        if not hasattr(user, 'employee_profile'):
+            return False
+        
+        tag_exists = EmployeeDocumentTag.objects.filter(
+            document_generation=document_generation,
+            generated_for=user.employee_profile 
+        ).exists()
+        
+        return tag_exists
+    

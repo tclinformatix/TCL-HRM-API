@@ -14,6 +14,8 @@ from business_company.models import Company, CompanyDepartment, CompanyLocation
 from django.conf import settings
 from business_company.models import Designation,CompanyDepartment
 from service_payroll.models import EmployeeAllowance,AllowanceType
+from django.db import models, transaction
+from django.db.models import Max
 
 User=get_user_model()
 
@@ -700,13 +702,6 @@ def notice_post_delete(sender, instance, **kwargs):
             except:
                 pass
 
-
-
-
-
-
-
-
 from django.db import models
 from django.utils.text import slugify
 from django.core.exceptions import ValidationError
@@ -723,6 +718,7 @@ class EmployeeDocumentType(models.Model):
         ('compensation', 'Compensation Documents')
     ]
 
+    # company=models.ForeignKey(Company,on_delete=models.CASCADE)
     name = models.CharField(max_length=100, unique=True)
     slug = models.SlugField(max_length=100, unique=True, blank=True)
     description = models.TextField(blank=True)
@@ -902,7 +898,7 @@ class DocumentGeneration(models.Model):
         document_number = f"{company_short_name} / {department_code_short} / {date_str}/{count}"
         
         return document_number
-    
+
     def get_context_data(self):
         """Get data for template rendering"""
 
@@ -989,3 +985,15 @@ class DocumentGeneration(models.Model):
     
     def __str__(self):
         return f"{self.document_number} - {self.employee.employee_full_name()} ({self.status})"
+    
+class EmployeeDocumentTag(models.Model):
+    """Model for document tag"""
+
+    document_generation=models.ForeignKey(DocumentGeneration,on_delete=models.CASCADE,related_name='employee_document_tags')
+    generated_for=models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE,help_text="User who can download this document")
+
+
+    class Meta:
+        verbose_name='Employee Document Tag'
+        verbose_name_plural='Employee Document Tags'
+        unique_together = ['document_generation', 'generated_for']
