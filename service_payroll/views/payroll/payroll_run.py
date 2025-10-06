@@ -150,6 +150,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             if status_filter:
                 queryset = queryset.filter(status=status_filter)
 
+            month = request.query_params.get('month',None)
+            year = request.query_params.get('year',None)
+            is_approved = request.query_params.get('year',False)
+
+            if month and year:
+                if is_approved:
+                    queryset = queryset.filter(status='APPROVED')
+
             serializer = PayrollRunListSerializer(queryset, many=True)
 
             # Log the read action
