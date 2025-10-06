@@ -1782,10 +1782,13 @@ class EmployeeLoanAdmin(admin.ModelAdmin):
 
     def loan_progress(self, obj):
         """Detailed loan progress information"""
-        if obj.loan_amount > 0:
-            percentage = (obj.total_paid / obj.loan_amount) * 100
-            return f"{percentage:.1f}% ({obj.total_paid} / {obj.loan_amount})"
-        return "N/A"
+        try:
+            if obj.loan_amount > 0:
+                percentage = (obj.total_paid / obj.loan_amount) * 100
+                return f"{percentage:.1f}% ({obj.total_paid} / {obj.loan_amount})"
+            return "N/A"
+        except:
+            return "N/A"
 
     loan_progress.short_description = 'Loan Progress'
 

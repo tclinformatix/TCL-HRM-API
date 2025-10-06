@@ -2502,15 +2502,23 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Title text
             title = Paragraph(f"{company.name.upper()}<br/>",title_style)
             sub_heading = Paragraph(f"Daily Attendance Report of {employee.employee_full_name()} ({employee.employee_id})", subtitle_style)
-
+            nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
+            if os.path.exists(nexora_logo_path):
+                nexora_logo = Image(nexora_logo_path, width=50, height=50)  
+                nexora_logo.hAlign = 'RIGHT'
+            else:
+                nexora_logo = ''
             header_table = Table(
-                [[logo, title, '']],
-                colWidths=[90, doc.width - 180, 90] 
+                [[logo, title, nexora_logo]],
+                colWidths=[90, doc.width - 180, 90],
+                rowHeights=90
             )
 
             header_table.setStyle(TableStyle([
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('ALIGN', (1, 0), (1, 0), 'CENTER'),  # center title
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
+                ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
                 ('LEFTPADDING', (0, 0), (-1, -1), 0),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 0),
                 ('TOPPADDING', (0, 0), (-1, -1), 0),
@@ -3502,14 +3510,24 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             title = Paragraph(f"{company.name.upper()}<br/>",title_style)
             sub_heading = Paragraph(f"Weekly Attendance Report of {employee.employee_full_name()}({employee.employee_id})", subtitle_style)
 
+            nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
+            if os.path.exists(nexora_logo_path):
+                nexora_logo = Image(nexora_logo_path, width=50, height=50)  
+                nexora_logo.hAlign = 'RIGHT'
+            else:
+                nexora_logo = ''
+            
             header_table = Table(
-                [[logo, title, '']],
-                colWidths=[90, doc.width - 180, 90] 
+                [[logo, title, nexora_logo]],
+                colWidths=[90, doc.width - 180, 90],
+                rowHeights=90
             )
 
             header_table.setStyle(TableStyle([
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('ALIGN', (1, 0), (1, 0), 'CENTER'),  # center title
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
+                ('ALIGN', (2, 0), (2, 0), 'RIGHT'),  # center title
                 ('LEFTPADDING', (0, 0), (-1, -1), 0),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 0),
                 ('TOPPADDING', (0, 0), (-1, -1), 0),
@@ -3912,9 +3930,17 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             title = Paragraph(f"{company.name.upper()}<br/>",title_style)
             sub_heading = Paragraph(f"Monthly Attendance Report - {employee.employee_full_name()} ({employee.employee_id})", subtitle_style)
 
+            nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
+            if os.path.exists(nexora_logo_path):
+                nexora_logo = Image(nexora_logo_path, width=50, height=50)  
+                nexora_logo.hAlign = 'RIGHT'
+            else:
+                nexora_logo = ''
+
             header_table = Table(
-                [[logo, title, '']],
-                colWidths=[90, doc.width - 180, 90] 
+                [[logo, title, nexora_logo]],
+                colWidths=[90, doc.width - 180, 90],
+                rowHeights=90
             )
             if attendance_percentage >= 95:
                     attendance_status = "Excellent"
@@ -3926,7 +3952,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     attendance_status = "Poor"
             header_table.setStyle(TableStyle([
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('ALIGN', (1, 0), (1, 0), 'CENTER'),  # center title
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
+                ('ALIGN', (2, 0), (2, 0), 'RIGHT'),  # center title
                 ('LEFTPADDING', (0, 0), (-1, -1), 0),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 0),
                 ('TOPPADDING', (0, 0), (-1, -1), 0),
@@ -4801,18 +4829,28 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             else:
                 logo = Spacer(1, 80)
 
+            nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
+            if os.path.exists(nexora_logo_path):
+                nexora_logo = Image(nexora_logo_path, width=50, height=50)  
+                nexora_logo.hAlign = 'RIGHT'
+            else:
+                nexora_logo = ''
+
             # Title text
             title = Paragraph(f"{company.name.upper()}<br/>",title_style)
             sub_heading = Paragraph("DAILY ATTENDANCE REPORT", subtitle_style)
 
             header_table = Table(
-                [[logo, title, '']],
-                colWidths=[90, doc.width - 180, 90] 
+                [[logo, title, nexora_logo]],
+                colWidths=[90, doc.width - 180, 90],
+                rowHeights=90 
             )
 
             header_table.setStyle(TableStyle([
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('ALIGN', (1, 0), (1, 0), 'CENTER'),  # center title
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
+                ('ALIGN', (2, 0), (2, 0), 'RIGHT'),  # center title
                 ('LEFTPADDING', (0, 0), (-1, -1), 0),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 0),
                 ('TOPPADDING', (0, 0), (-1, -1), 0),
