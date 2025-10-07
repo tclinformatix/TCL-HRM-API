@@ -864,6 +864,14 @@ class EmployeeSalaryStructureSerializer(serializers.ModelSerializer):
     salary_type = serializers.CharField(read_only=True)
     base_salary = serializers.CharField(read_only=True)
     hourly_rate = serializers.CharField(read_only=True)
+    effective_from = serializers.DateField(
+        input_formats=['%Y-%m-%d', '%d-%m-%Y', '%d/%m/%Y']
+    )
+    effective_to = serializers.DateField(
+        required=False,
+        allow_null=True,
+        input_formats=['%Y-%m-%d', '%d-%m-%Y', '%d/%m/%Y']
+    )
     
     class Meta:
         model = EmployeeSalaryStructure
@@ -887,8 +895,10 @@ class EmployeeSalaryStructureSerializer(serializers.ModelSerializer):
     def validate(self, data):
         """Validate the salary structure assignment"""
         # Validate effective dates
+
         effective_from = data.get('effective_from')
         effective_to = data.get('effective_to')
+
         
         if effective_to and effective_to < effective_from:
             raise serializers.ValidationError(
@@ -914,6 +924,16 @@ class EmployeeSalaryStructureSerializer(serializers.ModelSerializer):
             )
         
         return data
+    
+    def to_internal_value(self, data):
+        """
+        Convert empty string ('') date values to None before DRF parsing.
+        """
+        if data.get('effective_to') == '':
+            data['effective_to'] = None
+        if data.get('effective_from') == '':
+            data['effective_from'] = None
+        return super().to_internal_value(data)
     
     def validate_custom_base_salary(self, value):
         """Validate custom base salary if provided"""
