@@ -8941,7 +8941,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             parent=styles['Normal'],
             fontSize=11,
             leading=16,
-            leftIndent=20,
             fontName='Helvetica'
         )
         
