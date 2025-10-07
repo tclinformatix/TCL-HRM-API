@@ -1426,6 +1426,28 @@ class PayrollLineItem(models.Model):
     
     def __str__(self):
         return f"{self.payroll_record.employee.employee_id} - {self.description} - {self.amount}"
+    
+class AdvanceRecovery(models.Model):
+    """Salary advance recovery records"""
+    advance = models.ForeignKey(SalaryAdvance, on_delete=models.CASCADE, related_name='recoveries')
+    pay_period = models.ForeignKey(PayPeriod, on_delete=models.SET_NULL, null=True, blank=True)
+    payroll_record = models.ForeignKey(PayrollRecord, on_delete=models.CASCADE, null=True, blank=True)
+    
+    recovery_date = models.DateField()
+    amount_recovered = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    
+    remarks = models.TextField(blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = "Advance Recovery"
+        verbose_name_plural = "Advance Recoveries"
+        ordering = ['-recovery_date']
+    
+    def __str__(self):
+        return f"{self.advance.employee.employee_id} - {self.recovery_date} - {self.amount_recovered}"
 
 class PaymentMethod(models.Model):
     """Payment methods for employee salaries"""

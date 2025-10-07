@@ -2029,11 +2029,11 @@ class LoanRepaymentAdmin(admin.ModelAdmin):
             messages.error(request, f"Error saving loan repayment: {str(e)}")
             raise
 
-    def has_delete_permission(self, request, obj=None):
-        """Restrict deletion of repayments for completed loans"""
-        if obj and obj.loan and obj.loan.status == 'COMPLETED':
-            return False
-        return super().has_delete_permission(request, obj)
+    # def has_delete_permission(self, request, obj=None):
+    #     """Restrict deletion of repayments for completed loans"""
+    #     if obj and obj.loan and obj.loan.status == 'COMPLETED':
+    #         return False
+    #     return super().has_delete_permission(request, obj)
 
     def get_readonly_fields(self, request, obj=None):
         """Make certain fields readonly based on loan status"""
@@ -2089,3 +2089,7 @@ class OutstandingDeductionsSystemGeneratedAdmin(admin.ModelAdmin):
 class TaxDetailsAdmin(admin.ModelAdmin):
     list_display = ('payroll_run','employee','tax_details')
     readonly_fields = ('created_at', 'updated_at')
+
+@admin.register(AdvanceRecovery)
+class AdvanceRecoveryAdmin(admin.ModelAdmin):
+    list_display = ('advance','pay_period','amount_recovered')

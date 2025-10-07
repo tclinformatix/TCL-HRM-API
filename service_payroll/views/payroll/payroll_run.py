@@ -10,7 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-from service_payroll.models import PayrollSignatoryLayer, PayrollSignatoryApprovalLayer
+from service_payroll.models import PayrollSignatoryLayer, PayrollSignatoryApprovalLayer,AdvanceRecovery
 from django.db.models import Q
 from ...utils.utils_payroll import PayrollUtils
 from system_manager.utils import PrivateUserData
@@ -482,31 +482,35 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'salary_advances'
                 )
 
-                #need fixing
-                # existing_payroll_records = payroll_run.payroll_records.all()
-                # loan_repayments = LoanRepayment.objects.filter(payroll_record__in=existing_payroll_records)
-                # for repayment in loan_repayments:
-                #     loan = repayment.loan
-                #     loan.total_paid -= repayment.amount_paid
-                #     loan.remaining_balance += repayment.amount_paid
-                #     if loan.status == 'COMPLETED' and loan.remaining_balance > 0:
-                #         loan.status = 'APPROVED'
-                #     loan.save()
-                # loan_repayments.delete()
+                existing_payroll_records = payroll_run.payroll_records.all()
 
-                # advance_line_items = PayrollLineItem.objects.filter(
-                #     payroll_record__in=existing_payroll_records,
-                #     line_item_type__icontains='ADVANCE',
-                #     advance__isnull=False
-                # )
+                # Reset loans
+                loan_repayments = LoanRepayment.objects.filter(
+                    Q(payroll_record__in=existing_payroll_records) | 
+                    Q(payroll_record__payroll_run=payroll_run)
+                )
+                for repayment in loan_repayments:
+                    loan = repayment.loan
+                    loan.total_paid -= repayment.amount_paid
+                    loan.remaining_balance += repayment.amount_paid
+                    if loan.status == 'COMPLETED' and loan.remaining_balance > 0:
+                        loan.status = 'APPROVED'
+                    loan.save()
+                loan_repayments.delete()
 
-                # for line_item in advance_line_items:
-                #     advance = line_item.advance
-                #     advance.total_recovered -= line_item.amount
-                #     advance.remaining_balance += line_item.amount
-                #     if advance.status == 'RECOVERED' and advance.remaining_balance > 0:
-                #         advance.status = 'PAID'
-                #     advance.save()
+                advance_recoveries = AdvanceRecovery.objects.filter(
+                    Q(payroll_record__in=existing_payroll_records) |
+                    Q(payroll_record__payroll_run=payroll_run)
+                )
+                for recovery in advance_recoveries:
+                    advance = recovery.advance
+                    advance.total_recovered -= recovery.amount_recovered
+                    # remaining_balance will be recalculated by save()
+                    new_remaining = advance.advance_amount - advance.total_recovered
+                    if advance.status == 'RECOVERED' and new_remaining > 0:
+                        advance.status = 'PAID'
+                    advance.save()
+                advance_recoveries.delete()
 
                 # Clear existing payroll records if recalculating or from scratch
                 payroll_run.payroll_records.all().delete()
