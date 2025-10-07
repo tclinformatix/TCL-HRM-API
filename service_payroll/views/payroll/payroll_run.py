@@ -1539,6 +1539,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     {"error": "Invalid format. Use 'csv', 'excel', or 'pdf'"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
+
+            if system_generated == 'false':
+                system_generated = False
+            else:
+                system_generated = True
             
             # Log the request
             self.log_action(
