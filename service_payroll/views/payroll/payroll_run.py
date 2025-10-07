@@ -8740,7 +8740,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # ===== BANK DISBURSEMENT SHEET =====
             if bank_employees:
-                bank_headers = ['S/N', 'Employee ID', 'Employee Name', 'Designation', 'Department', 
+                bank_headers = ['S/N', 'Employee ID', 'Employee Name', 'Location', 'Designation', 'Department', 
                             'Net Salary', 'Bank Name', 'Account Number', 'Remarks']
                 
                 bank_data = []
@@ -8750,6 +8750,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         row_id,
                         record['employee_id'],
                         record['employee_name'],
+                        record['location']['name'],
                         record['designation']['title'],
                         record['department']['name'],
                         record['salary_breakdown']['net_salary'],
@@ -8779,8 +8780,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         # S/N (col 1) - center aligned
                         if col == 1:
                             cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-                        # Net Salary (col 6) - right aligned
-                        elif col == 6:
+                        # Net Salary (col 7) - right aligned
+                        elif col == 7:
                             cell.alignment = Alignment(horizontal='right', vertical='center', wrap_text=True)
                             cell.number_format = '#,##0.00'
                         # All others - left aligned
@@ -8790,36 +8791,37 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Add total row
                 total_row = len(bank_data) + 2
-                ws_bank.merge_cells(f'A{total_row}:E{total_row}')
+                ws_bank.merge_cells(f'A{total_row}:F{total_row}')
                 ws_bank[f'A{total_row}'] = 'TOTAL'
                 ws_bank[f'A{total_row}'].font = bold_font
                 ws_bank[f'A{total_row}'].alignment = Alignment(horizontal='left', vertical='center')
                 ws_bank[f'A{total_row}'].fill = light_blue_fill
                 
-                ws_bank[f'F{total_row}'] = sum(bank_totals.values())
-                ws_bank[f'F{total_row}'].font = bold_font
-                ws_bank[f'F{total_row}'].number_format = '#,##0.00'
-                ws_bank[f'F{total_row}'].fill = light_blue_fill
-                ws_bank[f'F{total_row}'].alignment = Alignment(horizontal='right', vertical='center')
+                ws_bank[f'G{total_row}'] = sum(bank_totals.values())
+                ws_bank[f'G{total_row}'].font = bold_font
+                ws_bank[f'G{total_row}'].number_format = '#,##0.00'
+                ws_bank[f'G{total_row}'].fill = light_blue_fill
+                ws_bank[f'G{total_row}'].alignment = Alignment(horizontal='right', vertical='center')
                 
                 # Merge remaining columns in total row
-                ws_bank.merge_cells(f'G{total_row}:I{total_row}')
-                ws_bank[f'G{total_row}'].fill = light_blue_fill
+                ws_bank.merge_cells(f'H{total_row}:J{total_row}')
+                ws_bank[f'H{total_row}'].fill = light_blue_fill
                 
                 # Column widths
                 ws_bank.column_dimensions['A'].width = 8   # S/N
                 ws_bank.column_dimensions['B'].width = 15  # Employee ID
                 ws_bank.column_dimensions['C'].width = 25  # Employee Name
-                ws_bank.column_dimensions['D'].width = 20  # Designation
-                ws_bank.column_dimensions['E'].width = 20  # Department
-                ws_bank.column_dimensions['F'].width = 15  # Net Salary
-                ws_bank.column_dimensions['G'].width = 20  # Bank Name
-                ws_bank.column_dimensions['H'].width = 20  # Account Number
-                ws_bank.column_dimensions['I'].width = 15  # Remarks
+                ws_bank.column_dimensions['D'].width = 18  # Location
+                ws_bank.column_dimensions['E'].width = 20  # Designation
+                ws_bank.column_dimensions['F'].width = 20  # Department
+                ws_bank.column_dimensions['G'].width = 15  # Net Salary
+                ws_bank.column_dimensions['H'].width = 20  # Bank Name
+                ws_bank.column_dimensions['I'].width = 20  # Account Number
+                ws_bank.column_dimensions['J'].width = 15  # Remarks
             
             # ===== CASH DISBURSEMENT SHEET =====
             if cash_employees:
-                cash_headers = ['S/N', 'Employee ID', 'Employee Name', 'Designation', 'Department', 
+                cash_headers = ['S/N', 'Employee ID', 'Employee Name', 'Location', 'Designation', 'Department', 
                             'Net Salary', 'Remarks']
                 
                 cash_data = []
@@ -8829,6 +8831,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         row_id,
                         record['employee_id'],
                         record['employee_name'],
+                        record['location']['name'],
                         record['designation']['title'],
                         record['department']['name'],
                         record['salary_breakdown']['net_salary'],
@@ -8856,8 +8859,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         # S/N (col 1) - center aligned
                         if col == 1:
                             cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-                        # Net Salary (col 6) - right aligned
-                        elif col == 6:
+                        # Net Salary (col 7) - right aligned
+                        elif col == 7:
                             cell.alignment = Alignment(horizontal='right', vertical='center', wrap_text=True)
                             cell.number_format = '#,##0.00'
                         # All others - left aligned
@@ -8867,30 +8870,31 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 # Add total row
                 total_row = len(cash_data) + 2
-                ws_cash.merge_cells(f'A{total_row}:E{total_row}')
+                ws_cash.merge_cells(f'A{total_row}:F{total_row}')
                 ws_cash[f'A{total_row}'] = 'TOTAL'
                 ws_cash[f'A{total_row}'].font = bold_font
                 ws_cash[f'A{total_row}'].alignment = Alignment(horizontal='left', vertical='center')
                 ws_cash[f'A{total_row}'].fill = light_blue_fill
                 
-                ws_cash[f'F{total_row}'] = cash_total
-                ws_cash[f'F{total_row}'].font = bold_font
-                ws_cash[f'F{total_row}'].number_format = '#,##0.00'
-                ws_cash[f'F{total_row}'].fill = light_blue_fill
-                ws_cash[f'F{total_row}'].alignment = Alignment(horizontal='right', vertical='center')
+                ws_cash[f'G{total_row}'] = cash_total
+                ws_cash[f'G{total_row}'].font = bold_font
+                ws_cash[f'G{total_row}'].number_format = '#,##0.00'
+                ws_cash[f'G{total_row}'].fill = light_blue_fill
+                ws_cash[f'G{total_row}'].alignment = Alignment(horizontal='right', vertical='center')
                 
                 # Merge remaining columns in total row
-                ws_cash.merge_cells(f'G{total_row}:G{total_row}')
-                ws_cash[f'G{total_row}'].fill = light_blue_fill
+                ws_cash.merge_cells(f'H{total_row}:H{total_row}')
+                ws_cash[f'H{total_row}'].fill = light_blue_fill
                 
                 # Column widths
                 ws_cash.column_dimensions['A'].width = 8   # S/N
                 ws_cash.column_dimensions['B'].width = 15  # Employee ID
                 ws_cash.column_dimensions['C'].width = 25  # Employee Name
-                ws_cash.column_dimensions['D'].width = 20  # Designation
-                ws_cash.column_dimensions['E'].width = 20  # Department
-                ws_cash.column_dimensions['F'].width = 15  # Net Salary
-                ws_cash.column_dimensions['G'].width = 15  # Remarks
+                ws_cash.column_dimensions['D'].width = 18  # Location
+                ws_cash.column_dimensions['E'].width = 20  # Designation
+                ws_cash.column_dimensions['F'].width = 20  # Department
+                ws_cash.column_dimensions['G'].width = 15  # Net Salary
+                ws_cash.column_dimensions['H'].width = 15  # Remarks
         
         return response
     
@@ -9113,7 +9117,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             available_width = landscape(A4)[0] - 30
             
-            bank_headers = ['S/N','Employee ID', 'Employee Name', 'Designation','Department','Net Salary','Bank Name', 'Account Number','Remarks']
+            bank_headers = ['S/N','Employee ID', 'Employee Name', 'Location','Designation','Department','Net Salary','Bank Name', 'Account Number','Remarks']
             
             bank_data = [bank_headers]
             
@@ -9123,6 +9127,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     f"{row_id}",
                     Paragraph(str(record['employee_id']), ParagraphStyle('Normal', fontSize=8, leading=10)),
                     Paragraph(record['employee_name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
+                    Paragraph(record['location']['name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
                     Paragraph(record['designation']['title'], ParagraphStyle('Normal', fontSize=8, leading=10)),
                     Paragraph(record['department']['name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
                     f"{record['salary_breakdown']['net_salary']:,.0f}",
@@ -9134,7 +9139,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Add total row
             bank_data.append([
-                'TOTAL', 
+                'TOTAL','', 
                 '', '', '', '', 
                 f"{sum(bank_totals.values()):,.0f}",
                 '', '', ''
@@ -9142,14 +9147,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             bank_col_widths = [
                 available_width * 0.05,  # S/N
-                available_width * 0.10,  # Employee ID
-                available_width * 0.15,  # Employee Name
+                available_width * 0.08,  # Employee ID
+                available_width * 0.14,  # Employee Name
+                available_width * 0.12,  # Location
                 available_width * 0.12,  # Designation
                 available_width * 0.12,  # Department
-                available_width * 0.12,  # Net Salary
-                available_width * 0.12,  # Bank Name
-                available_width * 0.12,  # Account Number
-                available_width * 0.10   # Remarks
+                available_width * 0.10,  # Net Salary
+                available_width * 0.10,  # Bank Name
+                available_width * 0.10,  # Account Number
+                available_width * 0.07   # Remarks
             ]
             
             bank_table = Table(bank_data, colWidths=bank_col_widths, repeatRows=1)
@@ -9171,8 +9177,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ('LEFTPADDING', (0, 0), (-1, -1), 4),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 4),
                 # Total row formatting
-                ('SPAN', (0, -1), (4, -1)),  # Span TOTAL across first 5 columns
-                ('SPAN', (6, -1), (8, -1)),
+                ('SPAN', (0, -1), (5, -1)),  # Span TOTAL across first 5 columns
+                ('SPAN', (6, -1), (9, -1)),
                 ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
                 ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, -1), (-1, -1), 9),
@@ -9192,7 +9198,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             available_width = landscape(A4)[0] - 30
             
-            cash_headers = ['S/N','Employee ID', 'Employee Name', 'Designation','Department','Net Salary','Remarks']
+            cash_headers = ['S/N','Employee ID', 'Employee Name', 'Location','Designation','Department','Net Salary','Remarks']
             
             cash_data = [cash_headers]
             row_id = 1
@@ -9201,6 +9207,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     f"{row_id}",
                     Paragraph(str(record['employee_id']), ParagraphStyle('Normal', fontSize=8, leading=10)),
                     Paragraph(record['employee_name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
+                    Paragraph(record['location']['name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
                     Paragraph(record['designation']['title'], ParagraphStyle('Normal', fontSize=8, leading=10)),
                     Paragraph(record['department']['name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
                     f"{record['salary_breakdown']['net_salary']:,.0f}",
@@ -9210,20 +9217,21 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Add total row
             cash_data.append([
-                'TOTAL', 
+                'TOTAL','', 
                 '', '', '', '', 
                 f"{cash_total:,.0f}",
                 ''
             ])
                         
             cash_col_widths = [
-                available_width * 0.06,  # S/N
-                available_width * 0.12,  # Employee ID
-                available_width * 0.20,  # Employee Name
-                available_width * 0.15,  # Designation
-                available_width * 0.15,  # Department
+                available_width * 0.05,  # S/N
+                available_width * 0.10,  # Employee ID
+                available_width * 0.18,  # Employee Name
+                available_width * 0.12,  # Location
+                available_width * 0.12,  # Designation
+                available_width * 0.12,  # Department
                 available_width * 0.15,  # Net Salary
-                available_width * 0.17   # Remarks
+                available_width * 0.11   # Remarks
             ]
 
             cash_table = Table(cash_data, colWidths=cash_col_widths, repeatRows=1)
@@ -9245,7 +9253,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ('LEFTPADDING', (0, 0), (-1, -1), 4),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 4),
                 # Total row formatting
-                ('SPAN', (0, -1), (4, -1)),  # Span TOTAL across first 5 columns
+                ('SPAN', (0, -1), (5, -1)),  # Span TOTAL across first 5 columns
+                ('SPAN', (6, -1), (7, -1)),
                 ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
                 ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, -1), (-1, -1), 9),
