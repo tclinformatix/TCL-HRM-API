@@ -483,7 +483,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
 
                 #need fixing
-                existing_payroll_records = payroll_run.payroll_records.all()
+                # existing_payroll_records = payroll_run.payroll_records.all()
                 # loan_repayments = LoanRepayment.objects.filter(payroll_record__in=existing_payroll_records)
                 # for repayment in loan_repayments:
                 #     loan = repayment.loan
@@ -494,19 +494,19 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 #     loan.save()
                 # loan_repayments.delete()
 
-                advance_line_items = PayrollLineItem.objects.filter(
-                    payroll_record__in=existing_payroll_records,
-                    line_item_type__icontains='ADVANCE',
-                    advance__isnull=False
-                )
+                # advance_line_items = PayrollLineItem.objects.filter(
+                #     payroll_record__in=existing_payroll_records,
+                #     line_item_type__icontains='ADVANCE',
+                #     advance__isnull=False
+                # )
 
-                for line_item in advance_line_items:
-                    advance = line_item.advance
-                    advance.total_recovered -= line_item.amount
-                    advance.remaining_balance += line_item.amount
-                    if advance.status == 'RECOVERED' and advance.remaining_balance > 0:
-                        advance.status = 'PAID'
-                    advance.save()
+                # for line_item in advance_line_items:
+                #     advance = line_item.advance
+                #     advance.total_recovered -= line_item.amount
+                #     advance.remaining_balance += line_item.amount
+                #     if advance.status == 'RECOVERED' and advance.remaining_balance > 0:
+                #         advance.status = 'PAID'
+                #     advance.save()
 
                 # Clear existing payroll records if recalculating or from scratch
                 payroll_run.payroll_records.all().delete()
