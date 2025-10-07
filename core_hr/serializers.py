@@ -1018,6 +1018,7 @@ class NewEmployeeDocumentGenerationSerializer(serializers.Serializer):
             employee=employee,
             template=template,
             employee_type='new',
+            generated_by=self.context['request'].user,
             notes=notes
         )
         # if mobile_bill:
@@ -1092,6 +1093,7 @@ class ExistingEmployeeDocumentGenerationSerializer(serializers.Serializer):
             employee=employee,
             template=template,
             employee_type='existing',
+            generated_by=self.context['request'].user,
             notes=notes
         )
         

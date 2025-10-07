@@ -860,15 +860,24 @@ class DocumentGeneration(models.Model):
     
     from datetime import datetime
 
-    def generate_document_number(self, department=None):
-        """Generate unique document reference number"""
+    def generate_document_number(self, generated_by_user=None):
+        """Generate unique document reference number based on the generator's department"""
         
-        if department is None:
-            # Try to get department from employee if available
-            if hasattr(self.employee, 'employee_department') and self.employee.employee_department:
-                department = self.employee.employee_department
+        if generated_by_user is None:
+            if self.generated_by:
+                generated_by_user = self.generated_by
             else:
-                raise ValueError("Department is required for document number generation")
+                raise ValueError("User who is generating the document is required for document number generation")
+        
+        if not hasattr(generated_by_user, 'employee_profile') or not generated_by_user.employee_profile:
+            raise ValueError("Generator must have an employee profile")
+        
+        generator_employee = generated_by_user.employee_profile
+        
+        if not generator_employee.employee_department:
+            raise ValueError("Generator's department is required for document number generation")
+        
+        department = generator_employee.employee_department
         
         company_short_name = department.company.short_name
         if not company_short_name:
@@ -884,12 +893,12 @@ class DocumentGeneration(models.Model):
         department_location = department.location
         if not department_location:
             raise ValueError("Department location not found")
+        
         now = datetime.now()
         date_str = now.strftime("%Y%m%d")  # 20250921
         
-        # Count documents for this specific department at this specific location
         count = self.__class__.objects.filter(
-            employee__employee_department=department, 
+            generated_by__employee_profile__employee_department=department, 
             created_at__year=now.year,
             created_at__month=now.month,
             created_at__day=now.day

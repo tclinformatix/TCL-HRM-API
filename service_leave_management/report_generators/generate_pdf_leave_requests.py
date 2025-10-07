@@ -319,8 +319,8 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
 
 
         if replacement:
-            flowables.append(TwoColRow(f"<b>Replacement:</b> {replacement.employee_full_name() or ''}",
-                                    f"<b>Replacement Employee ID:</b> {replacement.employee_id or ''}", big_text))
+            flowables.append(TwoColRow(f"",
+                                    f"<b>Replacement:</b> {replacement.employee_full_name() or ''} ({replacement.employee_id or ''})", big_text))
 
         flowables.append(Spacer(1, 8))
 
@@ -569,6 +569,9 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
         else:
             date_str = datetime.today().strftime("%d-%m-%Y")
 
+
+        applicant_name = leave_request.employee.employee_full_name() or ''
+
         # Create a custom style that matches field_value exactly
         aligned_style = ParagraphStyle(
             'AlignedStyle',
@@ -580,20 +583,32 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             spaceAfter=1
         )
 
+        # Create a RIGHT-aligned style for signature
+        signature_style = ParagraphStyle(
+            'SignatureStyle',
+            parent=self.FORM_STYLES['field_value'],
+            fontSize=10,
+            fontName='Helvetica',
+            alignment=TA_CENTER,  # Right align the text
+            rightIndent=0,
+            firstLineIndent=0,
+            spaceAfter=1
+        )
+
         # Date and Signature on same line
         date_para = Paragraph(f"<b>Date:</b> {date_str}", aligned_style)
-        signature_para = Paragraph("____________________<br/>Applicant's Signature", aligned_style)
+        signature_para = Paragraph(f"{applicant_name}<br/>____________________<br/>Applicant's Signature", signature_style)
 
         # Table to align Date and Signature - compensate for document margin
         signature_table = Table(
             [[date_para, signature_para]],
-            colWidths=[None, 4.5 * inch]
+            colWidths=[None, None]
         )
 
         signature_table.setStyle(TableStyle([
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ('ALIGN', (0, 0), (0, 0), 'LEFT'),   # Date aligned left
-            ('ALIGN', (1, 0), (1, 0), 'LEFT'),   # Signature aligned left in its column
+            ('ALIGN', (1, 0), (1, 0), 'RIGHT'),   # Signature aligned right
             ('BOTTOMPADDING', (0, 0), (-1, -1), 10),
             ('TOPPADDING', (0, 0), (-1, -1), 10),
             ('LEFTPADDING', (0, 0), (-1, -1), 0), 
@@ -686,6 +701,9 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             # Date row
             date_row = [Paragraph(sig['date'], self.FORM_STYLES['field_value']) for sig in group]
             table_data.append(date_row)
+            table_data.append("")
+            table_data.append("")
+            table_data.append("")
             
             # Signature line row
             signature_row = [Paragraph("___________________", self.FORM_STYLES['field_value']) for sig in group]

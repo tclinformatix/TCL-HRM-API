@@ -82,7 +82,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'])
     def create_for_new_employee(self, request):
         """Create document generation for new employee"""
-        serializer = NewEmployeeDocumentGenerationSerializer(data=request.data)
+        serializer = NewEmployeeDocumentGenerationSerializer(data=request.data,context={'request': request})
         if serializer.is_valid():
             document_generation = serializer.save()
             response_serializer = DocumentGenerationSerializer(document_generation)
@@ -92,7 +92,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'])
     def create_for_existing_employee(self, request):
         """Create document generation for existing employee"""
-        serializer = ExistingEmployeeDocumentGenerationSerializer(data=request.data)
+        serializer = ExistingEmployeeDocumentGenerationSerializer(data=request.data,context={'request': request})
         if serializer.is_valid():
             document_generation = serializer.save()
 
@@ -106,15 +106,29 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         """Generate the actual document content"""
         document_generation = get_object_or_404(DocumentGeneration, pk=pk)
         
+        if document_generation.status == 'generated':
+            return Response(
+                {
+                    "error": "Document has already been generated",
+                    "message": "This document was already generated and cannot be regenerated",
+                    "document_number": document_generation.document_number,
+                    "generated_at": document_generation.generated_at
+                }, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+    
         if not document_generation.can_be_generated():
             return Response(
                 {"error": "Document cannot be generated in current status"}, 
                 status=status.HTTP_400_BAD_REQUEST
             )
+        
+        # Create or get the employee document tag
         EmployeeDocumentTag.objects.get_or_create(
             document_generation=document_generation,
             generated_for=document_generation.employee
         )
+        
         serializer = GenerateDocumentSerializer(data={'document_generation_id': pk})
         if serializer.is_valid():
             try:
@@ -155,29 +169,6 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-
-    @action(detail=True, methods=['get'])
-    def download_pdf(self, request, pk=None):
-        """Download generated document as PDF"""
-        document_generation = get_object_or_404(DocumentGeneration, pk=pk)
-
-        if document_generation.status != 'generated':
-            return Response(
-                {"error": "Document must be generated before download"}, 
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # Assume generated_content is HTML content
-        html_content = document_generation.generated_content
-
-        import weasyprint
-        # Convert HTML to PDF using WeasyPrint
-        pdf_file = weasyprint.HTML(string=html_content).write_pdf()
-
-        # Return PDF as response
-        response = HttpResponse(pdf_file, content_type="application/pdf")
-        response['Content-Disposition'] = f'attachment; filename="{document_generation.document_number}.pdf"'
-        return response
 
     @action(detail=True, methods=['get'])
     def download_docx(self, request, pk=None):
@@ -239,46 +230,6 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
             )
 
 
-    @action(detail=False, methods=['get'])
-    def by_employee(self, request):
-        """Get document generations by employee ID"""
-        employee_id = request.query_params.get('employee_id')
-        if not employee_id:
-            return Response(
-                {"error": "employee_id parameter is required"}, 
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        documents = self.queryset.filter(employee__employee_id=employee_id)
-        page = self.paginate_queryset(documents)
-        if page is not None:
-            serializer = self.get_serializer(page, many=True)
-            return self.get_paginated_response(serializer.data)
-        
-        serializer = self.get_serializer(documents, many=True)
-        return Response(serializer.data)
-
-    @action(detail=False, methods=['get'])
-    def statistics(self, request):
-        """Get document generation statistics"""
-        stats = {
-            'total_documents': self.queryset.count(),
-            'draft_documents': self.queryset.filter(status='draft').count(),
-            'generated_documents': self.queryset.filter(status='generated').count(),
-            'new_employee_documents': self.queryset.filter(employee_type='new').count(),
-            'existing_employee_documents': self.queryset.filter(employee_type='existing').count(),
-        }
-        return Response(stats)
-
-    def destroy(self, request, *args, **kwargs):
-        """Override destroy to only allow deletion of draft documents"""
-        document_generation = self.get_object()
-        if document_generation.status != 'draft':
-            return Response(
-                {"error": "Only draft documents can be deleted"}, 
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        return super().destroy(request, *args, **kwargs)
 
 
     def build_appointment_letter_docx(self, doc, context):
@@ -630,3 +581,87 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         
         return tag_exists
     
+    @action(detail=False, methods=['get'], url_path='get_all_generated_documents')
+    def get_all_generated_documents(self, request):
+        """
+        This api is for all generated documents list so that HR doesn't have to regenerate documents again.
+        Returns all documents with 'generated' status.
+        
+        Query parameters:
+        - employee_id: Filter by specific employee
+        - document_type: Filter by document type
+        - date_from: Filter documents generated from this date (YYYY-MM-DD)
+        - date_to: Filter documents generated until this date (YYYY-MM-DD)
+        """
+        queryset = DocumentGeneration.objects.filter(
+            status='generated'
+        ).select_related(
+            'employee',
+            'employee__employee_company',
+            'employee__employee_department',
+            'employee__employee_designation',
+            'template',
+            'template__document_type',
+            'generated_by'
+        ).order_by('-generated_at')
+    
+        employee_id = request.query_params.get('employee_id')
+        if employee_id:
+            queryset = queryset.filter(employee__employee_id=employee_id)
+        
+        document_type = request.query_params.get('document_type')
+        if document_type:
+            queryset = queryset.filter(template__document_type__slug=document_type)
+        
+        date_from = request.query_params.get('date_from')
+        if date_from:
+            from django.utils.dateparse import parse_date
+            date_from_parsed = parse_date(date_from)
+            if date_from_parsed:
+                queryset = queryset.filter(generated_at__date__gte=date_from_parsed)
+        
+        date_to = request.query_params.get('date_to')
+        if date_to:
+            from django.utils.dateparse import parse_date
+            date_to_parsed = parse_date(date_to)
+            if date_to_parsed:
+                queryset = queryset.filter(generated_at__date__lte=date_to_parsed)
+        
+        if hasattr(request.user, 'employee_profile') and request.user.employee_profile:
+            user_company = request.user.employee_profile.employee_company
+            queryset = queryset.filter(employee__employee_company=user_company)
+        
+        serializer = self.get_serializer(queryset, many=True)
+        return Response({
+            'count': queryset.count(),
+            'results': serializer.data
+        }, status=status.HTTP_200_OK)
+    
+
+    @action(detail=True, methods=['delete'], url_path='delete_generated_document')
+    def delete_generated_document(self, request, pk=None):
+        """
+        Delete a single generated document.
+        """
+        document_generation = get_object_or_404(DocumentGeneration, pk=pk)
+        
+        document_number = document_generation.document_number
+        employee_name = document_generation.employee.employee_full_name()
+        
+        try:
+            # Delete associated tags first
+            EmployeeDocumentTag.objects.filter(
+                document_generation=document_generation
+            ).delete()
+            
+            document_generation.delete()
+            
+            return Response({
+                "message": f"Document {document_number} for {employee_name} deleted successfully"
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to delete document: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
