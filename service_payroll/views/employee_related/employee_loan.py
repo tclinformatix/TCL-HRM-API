@@ -337,6 +337,277 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             )
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    @action(detail=False, methods=['post'])
+    def create_loan(self, request):
+        """Create a new employee loan request"""
+        try:
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            
+            # Get employee from request data
+            employee_id = request.data.get('employee')
+            if not employee_id:
+                return Response(
+                    {"error": "Employee ID is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            try:
+                employee = EmployeeBasicInformation.objects.get(
+                    employee_id=employee_id,
+                    employee_company__in=companies,
+                    employee_working_location__in=locations
+                )
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response(
+                    {"error": "Employee not found or not in your scope"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            request_data = request.data.copy()
+            request_data['employee'] = employee.employee_id
+            request_data['status'] = 'PENDING'
+            
+            # Validate that employee doesn't have too many pending requests
+            pending_count = EmployeeLoan.objects.filter(
+                employee=employee, 
+                status='PENDING'
+            ).count()
+            
+            if pending_count >= 3:
+                return Response(
+                    {"error": "Cannot have more than 3 pending loan requests"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Check loan type exists and validate max amount
+            loan_type_id = request_data.get('loan_type')
+            loan_amount = Decimal(str(request_data.get('loan_amount', 0)))
+            
+            try:
+                loan_type = LoanType.objects.get(
+                    id=loan_type_id,
+                    company__in=companies,
+                    is_active=True
+                )
+                max_allowed = loan_type.get_max_loan_amount_for_employee(employee)
+                if loan_amount > max_allowed:
+                    return Response(
+                        {"error": f"Loan amount cannot exceed maximum limit of {max_allowed}"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            except LoanType.DoesNotExist:
+                return Response(
+                    {"error": "Invalid loan type"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Check if employee has active loans of the same type
+            existing_active = EmployeeLoan.objects.filter(
+                employee=employee,
+                loan_type_id=loan_type_id,
+                status__in=['APPROVED', 'ACTIVE']
+            ).exists()
+            
+            if existing_active:
+                return Response(
+                    {"error": "Employee already has an active loan of this type"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            request_data['interest_rate'] = loan_type.interest_rate
+            
+            serializer = EmployeeLoanSerializer(data=request_data)
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    loan = serializer.save()
+                    
+                    # Log the create action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='EmployeeLoan',
+                        record_id=str(loan.id),
+                        changes=serializer.data
+                    )
+                    
+                    # permissions = Permission.objects.filter(
+                    #     feature__name='employee-loans',
+                    #     actions__name__in=['approve', 'reject']
+                    # )
+                    # users = ManagePermission.get_users_with_permission(permissions)
+                    
+                    # if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    #     link = 'http://localhost:3000/employees/employee-loans'
+                    # else:
+                    #     link = 'https://hrm.tclinformatix.com/employees/employee-loans'
+                    
+                    # title = f"Employee ({employee.employee_id}), requested for a loan"
+                    # description = f"Loan amount requested - {loan_amount}."
+                    
+                    # notification = notification_service.create_notification(
+                    #     title=title,
+                    #     description=description,
+                    #     link=link,
+                    #     company=employee.employee_company
+                    # )
+                    
+                    # notification_service.send_to_multiple_users(
+                    #     notification=notification,
+                    #     users=users
+                    # )
+                    
+                    return Response(serializer.data, status=status.HTTP_201_CREATED)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+    @action(detail=True, methods=['put', 'patch'])
+    def update_loan(self, request, pk=None):
+        """Update a pending loan request"""
+        try:
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            
+            # Get the loan - must be in scope and PENDING status
+            loan = get_object_or_404(
+                EmployeeLoan.objects.filter(
+                    employee__employee_company__in=companies,
+                    employee__employee_working_location__in=locations
+                ), 
+                pk=pk, 
+                status='PENDING'
+            )
+            
+            # Get old data for change tracking
+            old_data = EmployeeLoanSerializer(loan).data
+            
+            # Ensure certain fields cannot be changed
+            restricted_fields = ['employee', 'status', 'approved_by', 'approved_at', 'total_paid', 'remaining_balance']
+            request_data = request.data.copy()
+            for field in restricted_fields:
+                if field in request_data:
+                    del request_data[field]
+            
+            # Handle loan_type change and update interest_rate accordingly
+            loan_type_changed = False
+            if 'loan_type' in request_data:
+                new_loan_type_id = request_data['loan_type']
+                if str(new_loan_type_id) != str(loan.loan_type_id):
+                    loan_type_changed = True
+                    # Validate the new loan type
+                    try:
+                        new_loan_type = LoanType.objects.get(
+                            id=new_loan_type_id,
+                            company__in=companies,
+                            is_active=True
+                        )
+                        # Update interest rate to match new loan type
+                        request_data['interest_rate'] = new_loan_type.interest_rate
+                    except LoanType.DoesNotExist:
+                        return Response(
+                            {"error": "Invalid loan type"},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+            
+            # Validate loan amount against loan type if changed
+            if 'loan_amount' in request_data:
+                loan_amount = Decimal(str(request_data['loan_amount']))
+                
+                # Use the new loan type if it was changed, otherwise use the current one
+                if loan_type_changed:
+                    max_amount = new_loan_type.get_max_loan_amount_for_employee(loan.employee)
+                else:
+                    max_amount = loan.loan_type.get_max_loan_amount_for_employee(loan.employee)
+                    
+                if loan_amount > max_amount:
+                    return Response(
+                        {"error": f"Loan amount cannot exceed maximum limit of {max_amount} for this employee"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Ensure all numeric fields are properly converted to Decimal
+            numeric_fields = ['loan_amount', 'interest_rate']
+            for field in numeric_fields:
+                if field in request_data and request_data[field] is not None:
+                    request_data[field] = Decimal(str(request_data[field]))
+            
+            serializer = EmployeeLoanSerializer(loan, data=request_data, partial=True)
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    serializer.save()
+                    
+                    # Get new data and compare for changes
+                    new_data = serializer.data
+                    changes = self._get_changes(old_data, new_data)
+                    
+                    # Log the update action
+                    self.log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='EmployeeLoan',
+                        record_id=pk,
+                        changes=changes
+                    )
+                    
+                    return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
+        except EmployeeLoan.DoesNotExist:
+            return Response(
+                {"error": "Loan request not found or cannot be modified"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+    @action(detail=True, methods=['delete'])
+    def delete_loan(self, request, pk=None):
+        """Delete a pending loan request"""
+        try:
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            
+            # Only PENDING loans can be deleted
+            loan = get_object_or_404(
+                EmployeeLoan.objects.filter(
+                    employee__employee_company__in=companies,
+                    employee__employee_working_location__in=locations
+                ), 
+                pk=pk, 
+                status='PENDING'
+            )
+            
+            # Get data for logging before deleting
+            loan_data = EmployeeLoanSerializer(loan).data
+            
+            with transaction.atomic():
+                loan.delete()
+                
+                # Log the delete action
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='EmployeeLoan',
+                    record_id=pk,
+                    changes=loan_data
+                )
+                
+                return Response(
+                    {"message": "Loan request cancelled successfully"},
+                    status=status.HTTP_204_NO_CONTENT
+                )
+                
+        except EmployeeLoan.DoesNotExist:
+            return Response(
+                {"error": "Loan request not found or cannot be cancelled. Only pending loans can be deleted."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
     @action(detail=False, methods=['get'])
