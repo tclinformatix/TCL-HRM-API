@@ -482,6 +482,32 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'salary_advances'
                 )
 
+                #need fixing
+                existing_payroll_records = payroll_run.payroll_records.all()
+                # loan_repayments = LoanRepayment.objects.filter(payroll_record__in=existing_payroll_records)
+                # for repayment in loan_repayments:
+                #     loan = repayment.loan
+                #     loan.total_paid -= repayment.amount_paid
+                #     loan.remaining_balance += repayment.amount_paid
+                #     if loan.status == 'COMPLETED' and loan.remaining_balance > 0:
+                #         loan.status = 'APPROVED'
+                #     loan.save()
+                # loan_repayments.delete()
+
+                advance_line_items = PayrollLineItem.objects.filter(
+                    payroll_record__in=existing_payroll_records,
+                    line_item_type__icontains='ADVANCE',
+                    advance__isnull=False
+                )
+
+                for line_item in advance_line_items:
+                    advance = line_item.advance
+                    advance.total_recovered -= line_item.amount
+                    advance.remaining_balance += line_item.amount
+                    if advance.status == 'RECOVERED' and advance.remaining_balance > 0:
+                        advance.status = 'PAID'
+                    advance.save()
+
                 # Clear existing payroll records if recalculating or from scratch
                 payroll_run.payroll_records.all().delete()
                 payroll_run.payroll_records_system_generated.all().delete()
@@ -1706,7 +1732,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Process each payroll record
             for record in payroll_records:
                 # Employee information
-                employee_name = f"{record.employee.employee_first_name or ''} {record.employee.employee_last_name or ''}".strip()
+                employee_name = record.employee.employee_full_name()
                 
                 # Calculate amounts from JSON fields
                 allowances_total = sum_json_field(record.allowances)
@@ -8533,10 +8559,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return response
     
-    
     @staticmethod
     def _export_main_report_excel(comprehensive_data, filename_base):
-        """Export comprehensive main report as Excel in single sheet with proper column widths"""
+        """Export comprehensive main report as Excel with separate sheets for bank and cash disbursements"""
         export_settings = comprehensive_data.get('export_settings', {})
         
         response = HttpResponse(
@@ -8544,272 +8569,244 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         )
         response['Content-Disposition'] = f'attachment; filename="{filename_base}.xlsx"'
         
+        # Categorize employees by payment method
+        bank_employees = []
+        cash_employees = []
+        bank_totals = {}  # {bank_name: total_amount}
+        cash_total = 0
+        
+        for record in comprehensive_data['employee_records']:
+            bank_name = record['bank_name']
+            net_salary = record['salary_breakdown']['net_salary']
+            
+            # Determine payment method
+            if bank_name and bank_name.lower() not in ['not available', 'n/a', '', 'cash']:
+                payment_method = 'BANK'
+                bank_employees.append(record)
+                if bank_name not in bank_totals:
+                    bank_totals[bank_name] = 0
+                bank_totals[bank_name] += net_salary
+            else:
+                payment_method = 'CASH'
+                cash_employees.append(record)
+                cash_total += net_salary
+        
+        grand_total = sum(bank_totals.values()) + cash_total
+        
         with pd.ExcelWriter(response, engine='openpyxl') as writer:
             from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
             from openpyxl.utils import get_column_letter
             
-            # Prepare comprehensive single sheet data
-            comprehensive_sheet_data = []
+            # ===== SUMMARY SHEET =====
+            summary_data = []
             
-            # Add executive summary section
-            summary_totals = comprehensive_data['summary_totals']
-            location_analysis = comprehensive_data['location_analysis']
+            # Add company header info
+            summary_data.append(['PAYROLL DISBURSEMENT SUMMARY'])
+            summary_data.append([f"Company: {comprehensive_data['company']}"])
+            summary_data.append([f"Period: {comprehensive_data['payroll_name']}"])
+            summary_data.append([f"Generated: {comprehensive_data['metadata']['generated_at']}"])
+            summary_data.append([''])
             
-            summary_data = [
-                ['EXECUTIVE SUMMARY', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-                ['Total Employees', summary_totals['total_employees'], '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-                ['Total Locations', len(location_analysis), '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-                ['Total Gross Salary', summary_totals['total_gross_salary'], '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-                ['Total Deductions', summary_totals['total_deductions'], '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-                ['Total Net Salary', summary_totals['total_net_salary'], '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-            ]
+            # Bank disbursements
+            summary_data.append(['BANK DISBURSEMENTS'])
+            summary_data.append([''])
+            for bank_name, amount in sorted(bank_totals.items()):
+                summary_data.append([f"  {bank_name}", f"{amount:,.2f}"])
+            summary_data.append([''])
+            summary_data.append(['Total Bank Disbursements', f"{sum(bank_totals.values()):,.2f}"])
+            summary_data.append([''])
+            summary_data.append([''])
             
-            # Conditionally add summary rows
-            if export_settings.get('tax_calculation_enabled', True):
-                summary_data.append(['Total Tax Deductions', summary_totals.get('total_tax_deductions', 0), '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''])
-            if export_settings.get('include_overtime', True):
-                summary_data.extend([
-                    ['Total Overtime Hours', PayrollRunViewSet.format_hours_minutes(summary_totals.get('total_overtime_hours', 0)), '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-                    ['Total Overtime Amount', summary_totals.get('total_overtime_amount', 0), '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '']
-                ])
-            if export_settings.get('include_bonuses', True):
-                summary_data.append(['Total Bonuses', summary_totals.get('total_bonuses', 0), '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''])
+            # Cash disbursements
+            summary_data.append(['CASH DISBURSEMENTS'])
+            summary_data.append([''])
+            summary_data.append(['  Cash Payments', f"{cash_total:,.2f}"])
+            summary_data.append([''])
+            summary_data.append(['Total Cash Disbursements', f"{cash_total:,.2f}"])
+            summary_data.append([''])
+            summary_data.append([''])
             
-            summary_data.extend([
-                ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-                ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-            ])
+            # Grand total
+            summary_data.append(['TOTAL DISBURSEMENTS', f"{grand_total:,.2f}"])
+            summary_data.append([''])
+            summary_data.append([f"Total Employees: {len(comprehensive_data['employee_records'])}"])
+            summary_data.append([f"Bank Payments: {len(bank_employees)}"])
+            summary_data.append([f"Cash Payments: {len(cash_employees)}"])
             
-            comprehensive_sheet_data.extend(summary_data)
+            # Write summary sheet
+            df_summary = pd.DataFrame(summary_data)
+            df_summary.to_excel(writer, sheet_name='Summary', index=False, header=False)
             
-            # Add location summary section
-            comprehensive_sheet_data.extend([
-                ['LOCATION SUMMARY', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-                ['Location', 'Employees', 'Gross Salary', 'Total Deductions','Tax Deductions', 'Net Salary', 'Average Salary', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-            ])
-            
-            for location_name, location_info in location_analysis.items():
-                avg_salary = location_info['total_gross_salary'] / location_info['total_employees'] if location_info['total_employees'] > 0 else 0
-                comprehensive_sheet_data.append([
-                    location_name,
-                    location_info['total_employees'],
-                    location_info['total_gross_salary'],
-                    location_info['total_deductions'],
-                    location_info['total_tax_deductions'],
-                    location_info['total_net_salary'],
-                    avg_salary,
-                    '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''
-                ])
-            
-            comprehensive_sheet_data.extend([
-                ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-                ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-            ])
-            
-            # Add detailed employee data section with conditional headers
-            employee_headers = ['Employee ID', 'Employee Name', 'Company', 'Location', 'Department', 'Designation', 'Pay Period', 'Base Salary', 'Total Allowances']
-            
-            if export_settings.get('include_overtime', True):
-                employee_headers.append('Total Overtime')
-            if export_settings.get('include_bonuses', True):
-                employee_headers.append('Total Bonuses')
-            
-            employee_headers.append('Gross Salary')
-            
-            if export_settings.get('tax_calculation_enabled', True):
-                employee_headers.append('Tax Deductions')
-            
-            employee_headers.extend(['Total Deductions', 'Net Salary', 'Days Worked', 'Days Absent', 'Bank Name', 'Account Number', 'Payment Method'])
-            
-            # Add tax rate only if tax is enabled
-            if export_settings.get('tax_calculation_enabled', True):
-                employee_headers.append('Tax Rate %')
-            
-            comprehensive_sheet_data.append(['EMPLOYEE DETAILS'] + [''] * (len(employee_headers) - 1))
-            comprehensive_sheet_data.append(employee_headers)
-            
-            # Add employee data
-            for record in comprehensive_data['employee_records']:
-                employee_row = [
-                    record['employee_id'],
-                    record['employee_name'],
-                    record['company']['name'],
-                    record['location']['name'],
-                    record['department']['name'],
-                    record['designation']['title'],
-                    record['payroll_run']['pay_period']['name'],
-                    record['salary_breakdown']['base_salary'],
-                    record['salary_breakdown']['total_allowances'],
-                ]
-                
-                if export_settings.get('include_overtime', True):
-                    employee_row.append(record['salary_breakdown']['total_overtime'])
-                if export_settings.get('include_bonuses', True):
-                    employee_row.append(record['salary_breakdown']['total_bonuses'])
-                
-                employee_row.append(record['salary_breakdown']['gross_salary'])
-                
-                if export_settings.get('tax_calculation_enabled', True):
-                    employee_row.append(record['salary_breakdown']['tax_deductions'])
-                
-                payment_method = 'CASH' if 'cash' in record['bank_name'].lower() else 'BANK'
-                
-                employee_row.extend([
-                    record['salary_breakdown']['total_deductions'],
-                    record['salary_breakdown']['net_salary'],
-                    record['attendance_info']['days_worked'],
-                    record['attendance_info']['days_absent'],
-                    record['bank_name'],
-                    record['account_number'],
-                    payment_method,
-                ])
-                
-                # Add tax rate only if tax is enabled
-                if export_settings.get('tax_calculation_enabled', True):
-                    tax_rate = (record['salary_breakdown']['tax_deductions'] / record['salary_breakdown']['gross_salary'] * 100) if record['salary_breakdown']['gross_salary'] > 0 else 0
-                    employee_row.append(round(tax_rate, 2))
-                
-                comprehensive_sheet_data.append(employee_row)
-            
-            # Create DataFrame and write to single sheet
-            max_cols = max(len(row) for row in comprehensive_sheet_data)
-            for row in comprehensive_sheet_data:
-                while len(row) < max_cols:
-                    row.append('')
-            
-            df_comprehensive = pd.DataFrame(comprehensive_sheet_data)
-            df_comprehensive.to_excel(writer, sheet_name='Comprehensive Report', index=False, header=False)
-            
-            # Format the sheet
-            workbook = writer.book
-            worksheet = writer.sheets['Comprehensive Report']
+            # Format summary sheet
+            ws_summary = writer.sheets['Summary']
             
             # Define styles
-            header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
-            section_fill = PatternFill(start_color='D9E2F3', end_color='D9E2F3', fill_type='solid')
-            header_font = Font(color='FFFFFF', bold=True, size=12)
-            section_font = Font(bold=True, size=14, color='000000')
+            title_font = Font(bold=True, size=16, color='FFFFFF')
+            title_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
+            section_font = Font(bold=True, size=12, color='000000')
             bold_font = Font(bold=True, size=11)
             normal_font = Font(size=10)
-            center_align = Alignment(horizontal='center', vertical='center')
-            right_align = Alignment(horizontal='right', vertical='center')
+            amount_font = Font(size=10, bold=True)
             
-            # Apply formatting to sections
-            current_row = 1
+            # Format title
+            ws_summary['A1'].font = title_font
+            ws_summary['A1'].fill = title_fill
+            ws_summary.merge_cells('A1:B1')
             
-            # Executive Summary formatting
-            worksheet[f'A{current_row}'].font = section_font
-            worksheet[f'A{current_row}'].fill = section_fill
-            for col in range(1, max_cols + 1):
-                worksheet[f'{get_column_letter(col)}{current_row}'].fill = section_fill
+            # Format company info
+            for row in range(2, 5):
+                ws_summary[f'A{row}'].font = normal_font
             
-            # Calculate number of summary rows dynamically
-            summary_rows = 6  # Base rows
-            if export_settings.get('tax_calculation_enabled', True):
-                summary_rows += 1
-            if export_settings.get('include_overtime', True):
-                summary_rows += 2
-            if export_settings.get('include_bonuses', True):
-                summary_rows += 1
+            # Format sections
+            section_rows = [6, 13, 20]  # BANK, CASH, TOTAL
+            for row in section_rows:
+                ws_summary[f'A{row}'].font = section_font
+                ws_summary[f'A{row}'].fill = PatternFill(start_color='D9E2F3', end_color='D9E2F3', fill_type='solid')
             
-            # Format summary data rows
-            for i in range(summary_rows):
-                current_row += 1
-                worksheet[f'A{current_row}'].font = bold_font
-                worksheet[f'B{current_row}'].font = normal_font
-                worksheet[f'B{current_row}'].alignment = right_align
+            # Format amounts
+            for row in range(1, len(summary_data) + 1):
+                cell_b = ws_summary[f'B{row}']
+                if cell_b.value and isinstance(cell_b.value, str) and any(c.isdigit() for c in cell_b.value):
+                    cell_b.alignment = Alignment(horizontal='right')
+                    cell_b.font = amount_font
             
-            current_row += 3  # Skip empty rows
+            # Column widths
+            ws_summary.column_dimensions['A'].width = 40
+            ws_summary.column_dimensions['B'].width = 20
             
-            # Location Summary formatting
-            worksheet[f'A{current_row}'].font = section_font
-            worksheet[f'A{current_row}'].fill = section_fill
-            for col in range(1, max_cols + 1):
-                worksheet[f'{get_column_letter(col)}{current_row}'].fill = section_fill
-            
-            current_row += 1
-            # Format location headers
-            for col in range(1, 8):
-                cell = worksheet[f'{get_column_letter(col)}{current_row}']
-                cell.font = header_font
-                cell.fill = header_fill
-                cell.alignment = center_align
-            
-            # Format location data
-            for location_name in location_analysis.keys():
-                current_row += 1
-                worksheet[f'A{current_row}'].font = normal_font
-                for col in range(1, 8):
-                    cell = worksheet[f'{get_column_letter(col)}{current_row}']
-                    cell.font = normal_font
-                    cell.fill = PatternFill(fill_type=None)
-                    cell.alignment = right_align
-                    if col > 2:  # Numeric columns
-                        cell.number_format = '#,##0'
-            
-            current_row += 3  # Skip empty rows
-            
-            # Employee Details formatting
-            worksheet[f'A{current_row}'].font = section_font
-            worksheet[f'A{current_row}'].fill = section_fill
-            for col in range(1, max_cols + 1):
-                worksheet[f'{get_column_letter(col)}{current_row}'].fill = section_fill
-            
-            current_row += 1
-            # Format employee headers
-            for col in range(1, len(employee_headers) + 1):
-                cell = worksheet[f'{get_column_letter(col)}{current_row}']
-                cell.font = header_font
-                cell.fill = header_fill
-                cell.alignment = center_align
-            
-            # Format employee data
-            for record in comprehensive_data['employee_records']:
-                current_row += 1
-                for col in range(1, len(employee_headers) + 1):
-                    cell = worksheet[f'{get_column_letter(col)}{current_row}']
-                    cell.font = normal_font
-                    # Adjust salary column indices based on conditional headers
-                    salary_start_col = 8  # Base Salary column
-                    if col >= salary_start_col and col <= salary_start_col + 6:  # Salary columns range
-                        cell.alignment = right_align
-                        cell.number_format = '#,##0'
-                    elif col in [2, 3, 4, 5, 6, 7]:  # Text columns
-                        cell.alignment = Alignment(horizontal='left', vertical='center')
-                    else:
-                        cell.alignment = center_align
-            
-            # Auto-adjust column widths based on content
-            for column in worksheet.columns:
-                max_length = 0
-                column_letter = get_column_letter(column[0].column)
+            # ===== BANK DISBURSEMENT SHEET =====
+            if bank_employees:
+                bank_headers = ['Employee ID', 'Employee Name', 'Bank Name', 'Account Number', 
+                            'Department', 'Designation', 'Gross Salary', 'Total Deductions', 
+                            'Net Salary']
                 
-                for cell in column:
-                    try:
-                        cell_value = str(cell.value) if cell.value is not None else ''
-                        if len(cell_value) > max_length:
-                            max_length = len(cell_value)
-                    except:
-                        pass
+                bank_data = []
+                for record in bank_employees:
+                    bank_data.append([
+                        record['employee_id'],
+                        record['employee_name'],
+                        record['bank_name'],
+                        str(record['account_number']),
+                        record['department']['name'],
+                        record['designation']['title'],
+                        record['salary_breakdown']['gross_salary'],
+                        record['salary_breakdown']['total_deductions'],
+                        record['salary_breakdown']['net_salary']
+                    ])
                 
-                # Set minimum and maximum width limits
-                adjusted_width = min(max(max_length + 2, 10), 50)
-                worksheet.column_dimensions[column_letter].width = adjusted_width
+                df_bank = pd.DataFrame(bank_data, columns=bank_headers)
+                df_bank.to_excel(writer, sheet_name='Bank Disbursement', index=False)
+                
+                # Format bank sheet
+                ws_bank = writer.sheets['Bank Disbursement']
+                
+                # Header formatting
+                header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
+                header_font = Font(color='FFFFFF', bold=True, size=11)
+                
+                for col in range(1, len(bank_headers) + 1):
+                    cell = ws_bank[f'{get_column_letter(col)}1']
+                    cell.font = header_font
+                    cell.fill = header_fill
+                    cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+                
+                # Data formatting with text wrapping
+                for row in range(2, len(bank_data) + 2):
+                    for col in range(1, len(bank_headers) + 1):
+                        cell = ws_bank[f'{get_column_letter(col)}{row}']
+                        cell.alignment = Alignment(horizontal='left' if col <= 6 else 'right', 
+                                                vertical='center', wrap_text=True)
+                        cell.font = normal_font
+                        
+                        # Number formatting for salary columns
+                        if col >= 7:
+                            cell.number_format = '#,##0.00'
+                
+                # Add total row
+                total_row = len(bank_data) + 2
+                ws_bank[f'A{total_row}'] = 'TOTAL'
+                ws_bank[f'A{total_row}'].font = bold_font
+                ws_bank[f'I{total_row}'] = sum(bank_totals.values())
+                ws_bank[f'I{total_row}'].font = bold_font
+                ws_bank[f'I{total_row}'].number_format = '#,##0.00'
+                ws_bank[f'I{total_row}'].fill = PatternFill(start_color='FFFF00', end_color='FFFF00', fill_type='solid')
+                
+                # Column widths
+                ws_bank.column_dimensions['A'].width = 15
+                ws_bank.column_dimensions['B'].width = 25
+                ws_bank.column_dimensions['C'].width = 20
+                ws_bank.column_dimensions['D'].width = 18
+                ws_bank.column_dimensions['E'].width = 20
+                ws_bank.column_dimensions['F'].width = 20
+                ws_bank.column_dimensions['G'].width = 15
+                ws_bank.column_dimensions['H'].width = 15
+                ws_bank.column_dimensions['I'].width = 15
             
-            # Set specific widths for important columns
-            worksheet.column_dimensions['A'].width = 15  # Employee ID
-            worksheet.column_dimensions['B'].width = 25  # Employee Name
-            worksheet.column_dimensions['C'].width = 20  # Company
-            worksheet.column_dimensions['D'].width = 20  # Location
-            worksheet.column_dimensions['E'].width = 20  # Department
-            worksheet.column_dimensions['F'].width = 20  # Designation
-            worksheet.column_dimensions['G'].width = 15  # Pay Period
+            # ===== CASH DISBURSEMENT SHEET =====
+            if cash_employees:
+                cash_headers = ['Employee ID', 'Employee Name', 'Department', 'Designation', 
+                            'Gross Salary', 'Total Deductions', 'Net Salary']
+                
+                cash_data = []
+                for record in cash_employees:
+                    cash_data.append([
+                        record['employee_id'],
+                        record['employee_name'],
+                        record['department']['name'],
+                        record['designation']['title'],
+                        record['salary_breakdown']['gross_salary'],
+                        record['salary_breakdown']['total_deductions'],
+                        record['salary_breakdown']['net_salary']
+                    ])
+                
+                df_cash = pd.DataFrame(cash_data, columns=cash_headers)
+                df_cash.to_excel(writer, sheet_name='Cash Disbursement', index=False)
+                
+                # Format cash sheet
+                ws_cash = writer.sheets['Cash Disbursement']
+                
+                # Header formatting
+                for col in range(1, len(cash_headers) + 1):
+                    cell = ws_cash[f'{get_column_letter(col)}1']
+                    cell.font = header_font
+                    cell.fill = header_fill
+                    cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+                
+                # Data formatting with text wrapping
+                for row in range(2, len(cash_data) + 2):
+                    for col in range(1, len(cash_headers) + 1):
+                        cell = ws_cash[f'{get_column_letter(col)}{row}']
+                        cell.alignment = Alignment(horizontal='left' if col <= 4 else 'right', 
+                                                vertical='center', wrap_text=True)
+                        cell.font = normal_font
+                        
+                        # Number formatting for salary columns
+                        if col >= 5:
+                            cell.number_format = '#,##0.00'
+                
+                # Add total row
+                total_row = len(cash_data) + 2
+                ws_cash[f'A{total_row}'] = 'TOTAL'
+                ws_cash[f'A{total_row}'].font = bold_font
+                ws_cash[f'G{total_row}'] = cash_total
+                ws_cash[f'G{total_row}'].font = bold_font
+                ws_cash[f'G{total_row}'].number_format = '#,##0.00'
+                ws_cash[f'G{total_row}'].fill = PatternFill(start_color='FFFF00', end_color='FFFF00', fill_type='solid')
+                
+                # Column widths
+                ws_cash.column_dimensions['A'].width = 15
+                ws_cash.column_dimensions['B'].width = 25
+                ws_cash.column_dimensions['C'].width = 20
+                ws_cash.column_dimensions['D'].width = 20
+                ws_cash.column_dimensions['E'].width = 15
+                ws_cash.column_dimensions['F'].width = 15
+                ws_cash.column_dimensions['G'].width = 15
         
         return response
     
     @staticmethod
     def _export_main_report_pdf(comprehensive_data, filename_base):
-        """Export comprehensive main report as PDF in single comprehensive view"""
+        """Export comprehensive main report as PDF with separate pages for bank and cash disbursements"""
         import io
         from reportlab.lib import colors
         from reportlab.lib.pagesizes import letter, landscape, A4
@@ -8817,9 +8814,34 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
         from reportlab.lib.units import inch
         from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+        from reportlab.pdfgen import canvas
         from django.utils import timezone
         
         export_settings = comprehensive_data.get('export_settings', {})
+        
+        # Categorize employees by payment method
+        bank_employees = []
+        cash_employees = []
+        bank_totals = {}  # {bank_name: total_amount}
+        cash_total = 0
+        
+        for record in comprehensive_data['employee_records']:
+            bank_name = record['bank_name']
+            net_salary = record['salary_breakdown']['net_salary']
+            
+            # Determine payment method
+            if bank_name and bank_name.lower() not in ['not available', 'n/a', '', 'cash']:
+                payment_method = 'BANK'
+                bank_employees.append(record)
+                if bank_name not in bank_totals:
+                    bank_totals[bank_name] = 0
+                bank_totals[bank_name] += net_salary
+            else:
+                payment_method = 'CASH'
+                cash_employees.append(record)
+                cash_total += net_salary
+        
+        grand_total = sum(bank_totals.values()) + cash_total
         
         buffer = io.BytesIO()
         doc = SimpleDocTemplate(
@@ -8834,6 +8856,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         elements = []
         styles = getSampleStyleSheet()
         
+        # Custom styles
         title_style = ParagraphStyle(
             'CustomTitle',
             parent=styles['Heading1'],
@@ -8843,7 +8866,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             textColor=colors.black,
             fontName='Helvetica-Bold'
         )
-
+        
         subtitle_style = ParagraphStyle(
             'CustomSubtitle',
             parent=styles['Normal'],
@@ -8853,237 +8876,295 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             textColor=colors.grey,
             fontName='Helvetica'
         )
-
-        company = Company.objects.get(name=comprehensive_data['company'])
-        if company.logo and os.path.exists(company.logo.path):
-            logo = Image(company.logo.path, width=150, height=150)
-            logo.hAlign = 'LEFT'
-        else:
-            logo = Spacer(1, 60)
-
-        title = Paragraph(f"{comprehensive_data['company'].upper()}", title_style)
-        sub_heading = Paragraph("Comprehensive Payroll Report", subtitle_style)
-        info = Paragraph(str(comprehensive_data['payroll_name']), subtitle_style)
-
-        nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
-        if os.path.exists(nexora_logo_path):
-            nexora_logo = Image(nexora_logo_path, width=80, height=80)  
-            nexora_logo.hAlign = 'RIGHT'
-        else:
-            nexora_logo = ''
-
-        header_table = Table(
-            [[logo, title, nexora_logo]],
-            colWidths=[90, doc.width - 180, 90] 
+        
+        section_title_style = ParagraphStyle(
+            'SectionTitle',
+            parent=styles['Heading2'],
+            fontSize=14,
+            spaceAfter=10,
+            alignment=TA_LEFT,
+            textColor=colors.black,
+            fontName='Helvetica-Bold'
         )
-
-        header_table.setStyle(TableStyle([
-            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
-            ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
-            ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
-            ('LEFTPADDING', (0, 0), (-1, -1), 0),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
-            ('TOPPADDING', (0, 0), (-1, -1), 0),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
-        ]))
-
-        elements.append(header_table)
+        
+        # Helper function to create header
+        def create_header():
+            company = Company.objects.get(name=comprehensive_data['company'])
+            
+            # Company logo
+            if company.logo and os.path.exists(company.logo.path):
+                logo = Image(company.logo.path, width=80, height=80)
+                logo.hAlign = 'LEFT'
+            else:
+                logo = Spacer(1, 80)
+            
+            # Company name
+            title = Paragraph(f"{comprehensive_data['company'].upper()}", title_style)
+            
+            # Nexora logo
+            nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
+            if os.path.exists(nexora_logo_path):
+                nexora_logo = Image(nexora_logo_path, width=80, height=80)
+                nexora_logo.hAlign = 'RIGHT'
+            else:
+                nexora_logo = Spacer(1, 80)
+            
+            # Header table
+            header_table = Table(
+                [[logo, title, nexora_logo]],
+                colWidths=[100, doc.width - 200, 100]
+            )
+            
+            header_table.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+                ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+            
+            return header_table
+        
+        # ===== PAGE 1: SUMMARY =====
+        elements.append(create_header())
         elements.append(Spacer(1, 5))
-        elements.append(sub_heading)
-        elements.append(info)
-        elements.append(Spacer(1, 10))
+        elements.append(Paragraph("Payroll Disbursement Summary", subtitle_style))
+        elements.append(Paragraph(f"Period: {comprehensive_data['payroll_name']}", subtitle_style))
+        elements.append(Spacer(1, 20))
         
-        # Get data
-        summary_totals = comprehensive_data['summary_totals']
-        location_analysis = comprehensive_data['location_analysis']
-        employee_records = comprehensive_data['employee_records']
+        # Summary text (not in table format)
+        summary_style = ParagraphStyle(
+            'Summary',
+            parent=styles['Normal'],
+            fontSize=11,
+            leading=16,
+            leftIndent=20,
+            fontName='Helvetica'
+        )
         
-        available_width = landscape(A4)[0] - 30
+        summary_bold_style = ParagraphStyle(
+            'SummaryBold',
+            parent=summary_style,
+            fontName='Helvetica-Bold',
+            fontSize=12
+        )
         
-        # Executive Summary Section
-        summary_data = [
-            ['EXECUTIVE SUMMARY', ''],
-            ['Total Employees', f"{summary_totals['total_employees']:,}"],
-            ['Total Locations', str(len(location_analysis))],
-            ['Total Gross Salary', f"{summary_totals['total_gross_salary']:,.0f}"],
-            ['Total Deductions', f"{summary_totals['total_deductions']:,.0f}"],
-            ['Total Net Salary', f"{summary_totals['total_net_salary']:,.0f}"],
+        elements.append(Paragraph(f"Total Employees: <b>{len(comprehensive_data['employee_records'])}</b> | Bank Payments: <b>{len(bank_employees)}</b> | Cash Payments: <b>{len(cash_employees)}</b>", summary_style))
+        elements.append(Spacer(1, 20))
+
+        # Create summary table
+        summary_table_data = [
+            ['Payment Method', 'Amount (BDT)']
         ]
-        
-        # Conditionally add summary rows
-        if export_settings.get('tax_calculation_enabled', True):
-            summary_data.append(['Total Tax Deductions', f"{summary_totals.get('total_tax_deductions', 0):,.0f}"])
-        if export_settings.get('include_overtime', True):
-            summary_data.extend([
-                ['Total Overtime Hours', f"{PayrollRunViewSet.format_hours_minutes(summary_totals.get('total_overtime_hours', 0))}"],
-                ['Total Overtime Amount', f"{summary_totals.get('total_overtime_amount', 0):,.0f}"]
-            ])
-        if export_settings.get('include_bonuses', True):
-            summary_data.append(['Total Bonuses', f"{summary_totals.get('total_bonuses', 0):,.0f}"])
-        
-        summary_table = Table(summary_data, colWidths=[available_width * 0.5, available_width * 0.5])
+
+        # Add bank entries
+        for bank_name, amount in sorted(bank_totals.items()):
+            summary_table_data.append([bank_name, f"{amount:,.2f}"])
+
+        # Add bank subtotal
+        summary_table_data.append(['Net Bank Payment', f"{sum(bank_totals.values()):,.2f}"])
+
+        # Add empty row
+        summary_table_data.append(['', ''])
+
+        # Add cash entry
+        summary_table_data.append(['Cash', f"{cash_total:,.2f}"])
+        summary_table_data.append(['Net Cash Payment', f"{cash_total:,.2f}"])
+
+        # Add empty row
+        summary_table_data.append(['', ''])
+
+        # Add grand total
+        summary_table_data.append(['TOTAL PAYMENT', f"{grand_total:,.2f}"])
+
+        available_width = landscape(A4)[0] - 30
+        summary_table = Table(summary_table_data, colWidths=[available_width * 0.5, available_width * 0.5])
         summary_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.green),
+            # Header row
+            ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 12),
             ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
-            ('FONTNAME', (0, 1), (-1, -1), 'Helvetica-Bold'),
+            
+            # Data rows
+            ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
             ('FONTSIZE', (0, 1), (-1, -1), 10),
             ('ALIGN', (0, 1), (0, -1), 'LEFT'),
             ('ALIGN', (1, 1), (1, -1), 'RIGHT'),
-            ('GRID', (0, 0), (-1, -1), 1, colors.black),
+            
+            # Subtotal rows (Net Bank Payment and Net Cash Payment)
+            ('FONTNAME', (0, len(bank_totals) + 1), (-1, len(bank_totals) + 1), 'Helvetica-Bold'),
+            ('BACKGROUND', (0, len(bank_totals) + 1), (-1, len(bank_totals) + 1), colors.aliceblue),
+            
+            ('FONTNAME', (0, len(bank_totals) + 4), (-1, len(bank_totals) + 4), 'Helvetica-Bold'),
+            ('BACKGROUND', (0, len(bank_totals) + 4), (-1, len(bank_totals) + 4), colors.aliceblue),
+            
+            # Total row
+            ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, -1), (-1, -1), 12),
+            ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
+            
+            ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ('TOPPADDING', (0, 0), (-1, -1), 8),
             ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
             ('LEFTPADDING', (0, 0), (-1, -1), 10),
             ('RIGHTPADDING', (0, 0), (-1, -1), 10),
         ]))
+
         elements.append(summary_table)
-        elements.append(Spacer(1, 15))
         
-        # Location Summary Section
-        location_data = [
-            ['LOCATION SUMMARY', '', '', '', '', ''],
-            ['Location', 'Employees', 'Gross Salary', 'Total Deductions', 'Tax Deductions', 'Net Salary']
-        ]
-        
-        for location_name, location_info in location_analysis.items():
-            location_data.append([
-                location_name[:15] + "..." if len(location_name) > 15 else location_name,
-                str(location_info['total_employees']),
-                f"{location_info['total_gross_salary']:,.0f}",
-                f"{location_info['total_deductions']:,.0f}",
-                f"{location_info['total_tax_deductions']:,.0f}",
-                f"{location_info['total_net_salary']:,.0f}"
-            ])
-        
-        location_col_widths = [
-            available_width * 0.20,  # Location
-            available_width * 0.12,  # Employees
-            available_width * 0.17,  # Gross
-            available_width * 0.17,  # Total Deductions
-            available_width * 0.17,  # Tax Deductions
-            available_width * 0.17   # Net
-        ]
-        
-        location_table = Table(location_data, colWidths=location_col_widths, repeatRows=2)
-        location_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.green),
-            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 0), (-1, 0), 12),
-            ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
-            ('SPAN', (0, 0), (-1, 0)),
-            ('BACKGROUND', (0, 1), (-1, 1), colors.green),
-            ('TEXTCOLOR', (0, 1), (-1, 1), colors.white),
-            ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 1), (-1, 1), 10),
-            ('ALIGN', (0, 1), (-1, 1), 'CENTER'),
-            ('FONTNAME', (0, 2), (-1, -1), 'Helvetica'),
-            ('FONTSIZE', (0, 2), (-1, -1), 8),
-            ('ALIGN', (0, 2), (0, -1), 'LEFT'),
-            ('ALIGN', (1, 2), (-1, -1), 'RIGHT'),
-            ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
-            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('TOPPADDING', (0, 0), (-1, -1), 6),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
-            ('LEFTPADDING', (0, 0), (-1, -1), 5),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 5),
-        ]))
-        elements.append(location_table)
-        elements.append(PageBreak())
-        
-        # Employee Details Section with conditional headers
-        employee_headers = ['Employee ID', 'Name', 'Location', 'Gross Salary']
-        
-        if export_settings.get('tax_calculation_enabled', True):
-            employee_headers.append('Tax Deductions')
-        
-        employee_headers.extend(['Net Salary', 'Bank Name', 'Account No'])
-        
-        employee_data = [
-            ['EMPLOYEE DETAILS'] + [''] * (len(employee_headers) - 1),
-            employee_headers
-        ]
-        
-        # Build employee data
-        for record in employee_records:
-            employee_row = [
-                record['employee_id'],
-                record['employee_name'],
-                record['location']['name'][:10] + "..." if len(record['location']['name']) > 10 else record['location']['name'],
-                f"{record['salary_breakdown']['gross_salary']:,.0f}",
-            ]
+        # ===== PAGE 2: BANK DISBURSEMENT =====
+        if bank_employees:
+            elements.append(PageBreak())
+            elements.append(create_header())
+            elements.append(Spacer(1, 10))
+            elements.append(Paragraph("Bank Disbursement Summary", section_title_style))
+            elements.append(Spacer(1, 10))
             
-            if export_settings.get('tax_calculation_enabled', True):
-                employee_row.append(f"{record['salary_breakdown']['tax_deductions']:,.0f}")
+            available_width = landscape(A4)[0] - 30
             
-            employee_row.extend([
-                f"{record['salary_breakdown']['net_salary']:,.0f}",
-                record['bank_name'],# record['bank_name'][:12] + "..." if len(record['bank_name']) > 12 else record['bank_name'],
-                str(record['account_number'])[:12] + "..." if len(str(record['account_number'])) > 12 else str(record['account_number'])
+            bank_headers = ['Employee ID', 'Employee Name', 'Bank Name', 'Account Number', 
+                        'Department', 'Gross Salary', 'Deductions', 'Net Salary']
+            
+            bank_data = [bank_headers]
+            
+            for record in bank_employees:
+                bank_data.append([
+                    Paragraph(str(record['employee_id']), ParagraphStyle('Normal', fontSize=8, leading=10)),
+                    Paragraph(record['employee_name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
+                    Paragraph(record['bank_name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
+                    Paragraph(str(record['account_number']), ParagraphStyle('Normal', fontSize=8, leading=10)),
+                    Paragraph(record['department']['name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
+                    f"{record['salary_breakdown']['gross_salary']:,.0f}",
+                    f"{record['salary_breakdown']['total_deductions']:,.0f}",
+                    f"{record['salary_breakdown']['net_salary']:,.0f}"
+                ])
+            
+            # Add total row
+            bank_data.append([
+                'TOTAL', 
+                '', '', '', '', '', '',
+                f"{sum(bank_totals.values()):,.0f}"
             ])
             
-            employee_data.append(employee_row)
-        
-        # Calculate column widths based on number of columns
-        num_cols = len(employee_headers)
-        base_width = available_width / num_cols
-        
-        if export_settings.get('tax_calculation_enabled', True):  # With tax deductions
-            employee_col_widths = [
-                base_width * 1.0,   # ID
-                base_width * 1.3,   # Name  
-                base_width * 0.9,   # Location
-                base_width * 1.1,   # Gross
-                base_width * 1.0,   # Tax
-                base_width * 1.1,   # Net
-                base_width * 0.8,   # Bank
-                base_width * 0.8    # Account
+            bank_col_widths = [
+                available_width * 0.10,  # ID
+                available_width * 0.18,  # Name
+                available_width * 0.15,  # Bank
+                available_width * 0.12,  # Account
+                available_width * 0.15,  # Department
+                available_width * 0.10,  # Gross
+                available_width * 0.10,  # Deductions
+                available_width * 0.10   # Net
             ]
-        else:  # Without tax deductions
-            employee_col_widths = [
-                base_width * 1.1,   # ID
-                base_width * 1.5,   # Name
-                base_width * 1.0,   # Location  
-                base_width * 1.2,   # Gross
-                base_width * 1.2,   # Net
-                base_width * 0.9,   # Bank
-                base_width * 1.1    # Account
+            
+            bank_table = Table(bank_data, colWidths=bank_col_widths, repeatRows=1)
+            bank_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, 0), 9),
+                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),
+                ('FONTSIZE', (0, 1), (-1, -2), 8),
+                ('ALIGN', (0, 1), (4, -2), 'LEFT'),
+                ('ALIGN', (5, 1), (-1, -2), 'RIGHT'),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                ('TOPPADDING', (0, 0), (-1, -1), 6),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+                ('LEFTPADDING', (0, 0), (-1, -1), 4),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+                # Total row formatting
+                ('SPAN', (0, -1), (6, -1)),  # Span TOTAL across first 7 columns
+                ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
+                ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, -1), (-1, -1), 9),
+                ('ALIGN', (0, -1), (6, -1), 'LEFT'),  # Left align the TOTAL text
+                ('ALIGN', (7, -1), (7, -1), 'RIGHT'), 
+            ]))
+            
+            elements.append(bank_table)
+        
+        # ===== PAGE 3: CASH DISBURSEMENT =====
+        if cash_employees:
+            elements.append(PageBreak())
+            elements.append(create_header())
+            elements.append(Spacer(1, 10))
+            elements.append(Paragraph("Cash Disbursement Summary", section_title_style))
+            elements.append(Spacer(1, 10))
+            
+            available_width = landscape(A4)[0] - 30
+            
+            cash_headers = ['Employee ID', 'Employee Name', 'Department', 'Designation', 
+                        'Gross Salary', 'Deductions', 'Net Salary']
+            
+            cash_data = [cash_headers]
+            
+            for record in cash_employees:
+                cash_data.append([
+                    Paragraph(str(record['employee_id']), ParagraphStyle('Normal', fontSize=8, leading=10)),
+                    Paragraph(record['employee_name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
+                    Paragraph(record['department']['name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
+                    Paragraph(record['designation']['title'], ParagraphStyle('Normal', fontSize=8, leading=10)),
+                    f"{record['salary_breakdown']['gross_salary']:,.0f}",
+                    f"{record['salary_breakdown']['total_deductions']:,.0f}",
+                    f"{record['salary_breakdown']['net_salary']:,.0f}"
+                ])
+            
+            # Add total row
+            cash_data.append([
+                'TOTAL', 
+                '', '', '', '', '',
+                f"{cash_total:,.0f}"
+            ])
+                        
+            cash_col_widths = [
+                available_width * 0.12,  # ID (increased from 0.10)
+                available_width * 0.22,  # Name (decreased from 0.25)
+                available_width * 0.18,  # Department (decreased from 0.20)
+                available_width * 0.18,  # Designation (decreased from 0.20)
+                available_width * 0.12,  # Gross (increased from 0.10)
+                available_width * 0.10,  # Deductions
+                available_width * 0.08   # Net (decreased from 0.10)
             ]
-        
-        employee_table = Table(employee_data, colWidths=employee_col_widths, repeatRows=2)
-        employee_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.green),
-            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 0), (-1, 0), 12),
-            ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
-            ('SPAN', (0, 0), (-1, 0)),
-            ('BACKGROUND', (0, 1), (-1, 1), colors.green),
-            ('TEXTCOLOR', (0, 1), (-1, 1), colors.white),
-            ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 1), (-1, 1), 9),
-            ('ALIGN', (0, 1), (-1, 1), 'CENTER'),
-            ('FONTNAME', (0, 2), (-1, -1), 'Helvetica'),
-            ('FONTSIZE', (0, 2), (-1, -1), 7),
-            ('ALIGN', (0, 2), (2, -1), 'LEFT'),
-            ('ALIGN', (3, 2), (-1, -1), 'RIGHT'),
-            ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
-            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('TOPPADDING', (0, 0), (-1, -1), 4),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
-            ('LEFTPADDING', (0, 0), (-1, -1), 3),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 3),
-        ]))
-        
-        elements.append(employee_table)
+            
+            cash_table = Table(cash_data, colWidths=cash_col_widths, repeatRows=1)
+            cash_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, 0), 9),
+                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),
+                ('FONTSIZE', (0, 1), (-1, -2), 8),
+                ('ALIGN', (0, 1), (3, -2), 'LEFT'),  # Change from (4, -2) to (3, -2)
+                ('ALIGN', (4, 1), (-1, -2), 'RIGHT'),           
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                ('TOPPADDING', (0, 0), (-1, -1), 6),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+                ('LEFTPADDING', (0, 0), (-1, -1), 4),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+                # Total row formatting
+                ('SPAN', (0, -1), (5, -1)),  # Span TOTAL across first 6 columns
+                ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
+                ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, -1), (-1, -1), 9),
+                ('ALIGN', (0, -1), (5, -1), 'LEFT'),  # Left align the TOTAL text
+                ('ALIGN', (6, -1), (6, -1), 'RIGHT'), 
+            ]))
+            
+            elements.append(cash_table)
         
         # Build PDF
         try:
-            doc.build(elements,canvasmaker=NumberedCanvas)
+            doc.build(elements, canvasmaker=NumberedCanvas)
         except Exception as e:
             print(f"Main report PDF build failed: {e}")
             return None
