@@ -486,8 +486,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 # Reset loans
                 loan_repayments = LoanRepayment.objects.filter(
-                    Q(payroll_record__in=existing_payroll_records) | 
-                    Q(payroll_record__payroll_run=payroll_run)
+                    pay_period = payroll_run.pay_period
                 )
                 for repayment in loan_repayments:
                     loan = repayment.loan
@@ -499,8 +498,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 loan_repayments.delete()
 
                 advance_recoveries = AdvanceRecovery.objects.filter(
-                    Q(payroll_record__in=existing_payroll_records) |
-                    Q(payroll_record__payroll_run=payroll_run)
+                    pay_period = payroll_run.pay_period
                 )
                 for recovery in advance_recoveries:
                     advance = recovery.advance

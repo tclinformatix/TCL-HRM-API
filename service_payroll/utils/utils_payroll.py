@@ -11,7 +11,7 @@ from service_payroll.models import (
     EmployeeDeduction,OvertimeRecord,BonusRecord,PayrollSettings,OvertimeType,BonusType,
     AllowanceType, DeductionType, LoanType, OutstandingDeductions,
     PayrollRecordSystemGenerated,PayrollLineItemSystemGenerated,OutstandingDeductionsSystemGenerated,
-    TaxDetails
+    TaxDetails,AdvanceRecovery
 )
 from business_company.models import Holiday
 from datetime import timedelta
@@ -711,24 +711,6 @@ class PayrollUtils:
                     )
                     for item_data in copy_line_items
                 ])
-
-                if include_advances:
-                    advance_line_items_created = PayrollLineItem.objects.filter(
-                        payroll_record=payroll_record,
-                        line_item_type__icontains='ADVANCE',
-                        advance__isnull=False
-                    )
-                    for line_item in advance_line_items_created:
-                        recovery = PayrollUtils._create_advance_recovery_record(
-                            advance=line_item.advance,
-                            pay_period=payroll_run.pay_period,
-                            recovery_amount=line_item.amount
-                        )
-                        
-                        # Link the recovery to the payroll record
-                        if recovery:
-                            recovery.payroll_record = payroll_record
-                            recovery.save()
 
 
                 return payroll_record
@@ -1581,7 +1563,7 @@ class PayrollUtils:
                     })
                     
                     # Update advance recovery for monthly calculation
-                    #PayrollUtils._update_advance_recovery(advance, pay_period, deduction_amount)
+                    PayrollUtils._update_advance_recovery(advance, pay_period, deduction_amount)
 
         return {
             'advance_deductions': Decimal(advance_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
@@ -1589,38 +1571,32 @@ class PayrollUtils:
         }
     
     @staticmethod
-    def _create_advance_recovery_record(advance, pay_period, recovery_amount):
-        """Create an advance recovery record and update advance totals"""
-        from service_payroll.models import AdvanceRecovery
-        
+    def _update_advance_recovery(advance, pay_period, deduction_amount):
         try:
-            # Create advance recovery record
+            # Update advance totals
+            advance.total_recovered += deduction_amount
+            advance.remaining_balance -= deduction_amount
+
             advance_recovery = AdvanceRecovery.objects.create(
                 advance=advance,
                 pay_period=pay_period,
-                recovery_date=pay_period.payment_date,
-                amount_recovered=recovery_amount,
-                remarks=f"Payroll deduction for {pay_period.period_name}"
+                payroll_record = None,
+                recovery_date = timezone.now().date(),
+                recovery_amount = deduction_amount
             )
-            
-            # Update advance totals
-            advance.total_recovered += recovery_amount
-            # remaining_balance will be recalculated by save()
-            
-            # Calculate what remaining_balance WILL BE after save()
-            new_remaining = advance.advance_amount - advance.total_recovered
-            
-            # Check if advance is fully recovered based on NEW calculated value
-            if new_remaining <= 0:
+            advance_recovery.save()
+            # Check if advance is fully recovered
+            if advance.remaining_balance <= 0:
                 advance.status = 'RECOVERED'
+                advance.remaining_balance = Decimal('0.00')
             
-            advance.save()  # This recalculates remaining_balance automatically
+            advance.save()
             
-            return advance_recovery
+            return True
             
         except Exception as e:
-            print(f"Error creating advance recovery record: {str(e)}")
-            return None
+            print(f"Error updating advance recovery: {str(e)}")
+            return False
 
     @staticmethod
     def _calculate_monthly_advance_deduction(advance, pay_period):
