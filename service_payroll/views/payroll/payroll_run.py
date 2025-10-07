@@ -8559,6 +8559,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return response
     
+    
     @staticmethod
     def _export_main_report_excel(comprehensive_data, filename_base):
         """Export comprehensive main report as Excel with separate sheets for bank and cash disbursements"""
@@ -8597,6 +8598,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
             from openpyxl.utils import get_column_letter
             
+            # Define colors matching PDF
+            green_fill = PatternFill(start_color='2E8B57', end_color='2E8B57', fill_type='solid')  # seagreen
+            light_blue_fill = PatternFill(start_color='ADD8E6', end_color='ADD8E6', fill_type='solid')  # lightblue
+            alice_blue_fill = PatternFill(start_color='F0F8FF', end_color='F0F8FF', fill_type='solid')  # aliceblue
+            white_font = Font(color='FFFFFF', bold=True, size=11)
+            bold_font = Font(bold=True, size=11)
+            normal_font = Font(size=10)
+            
             # ===== SUMMARY SHEET =====
             summary_data = []
             
@@ -8607,31 +8616,26 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             summary_data.append([f"Generated: {comprehensive_data['metadata']['generated_at']}"])
             summary_data.append([''])
             
-            # Bank disbursements
-            summary_data.append(['BANK DISBURSEMENTS'])
-            summary_data.append([''])
-            for bank_name, amount in sorted(bank_totals.items()):
-                summary_data.append([f"  {bank_name}", f"{amount:,.2f}"])
-            summary_data.append([''])
-            summary_data.append(['Total Bank Disbursements', f"{sum(bank_totals.values()):,.2f}"])
-            summary_data.append([''])
+            # Employee statistics
+            summary_data.append([f"Total Employees: {len(comprehensive_data['employee_records'])}", f"Bank Payments: {len(bank_employees)}", f"Cash Payments: {len(cash_employees)}"])
             summary_data.append([''])
             
-            # Cash disbursements
-            summary_data.append(['CASH DISBURSEMENTS'])
-            summary_data.append([''])
-            summary_data.append(['  Cash Payments', f"{cash_total:,.2f}"])
-            summary_data.append([''])
-            summary_data.append(['Total Cash Disbursements', f"{cash_total:,.2f}"])
-            summary_data.append([''])
-            summary_data.append([''])
+            # Summary table header
+            summary_data.append(['Payment Method', 'Amount (BDT)'])
+            
+            # Bank entries
+            for bank_name, amount in sorted(bank_totals.items()):
+                summary_data.append([bank_name, amount])
+            
+            # Net Bank Payment
+            summary_data.append(['Net Bank Payment', sum(bank_totals.values())])
+            
+            # Cash entry
+            summary_data.append(['Cash', cash_total])
+            summary_data.append(['Net Cash Payment', cash_total])
             
             # Grand total
-            summary_data.append(['TOTAL DISBURSEMENTS', f"{grand_total:,.2f}"])
-            summary_data.append([''])
-            summary_data.append([f"Total Employees: {len(comprehensive_data['employee_records'])}"])
-            summary_data.append([f"Bank Payments: {len(bank_employees)}"])
-            summary_data.append([f"Cash Payments: {len(cash_employees)}"])
+            summary_data.append(['TOTAL PAYMENT', grand_total])
             
             # Write summary sheet
             df_summary = pd.DataFrame(summary_data)
@@ -8640,59 +8644,115 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Format summary sheet
             ws_summary = writer.sheets['Summary']
             
-            # Define styles
-            title_font = Font(bold=True, size=16, color='FFFFFF')
-            title_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
-            section_font = Font(bold=True, size=12, color='000000')
-            bold_font = Font(bold=True, size=11)
-            normal_font = Font(size=10)
-            amount_font = Font(size=10, bold=True)
-            
-            # Format title
-            ws_summary['A1'].font = title_font
-            ws_summary['A1'].fill = title_fill
+            # Format title row
+            ws_summary['A1'].font = Font(bold=True, size=14, color='FFFFFF')
+            ws_summary['A1'].fill = green_fill
+            ws_summary['A1'].alignment = Alignment(horizontal='center', vertical='center')
             ws_summary.merge_cells('A1:B1')
             
             # Format company info
             for row in range(2, 5):
                 ws_summary[f'A{row}'].font = normal_font
+                ws_summary[f'A{row}'].alignment = Alignment(horizontal='left', vertical='center')
             
-            # Format sections
-            section_rows = [6, 13, 20]  # BANK, CASH, TOTAL
-            for row in section_rows:
-                ws_summary[f'A{row}'].font = section_font
-                ws_summary[f'A{row}'].fill = PatternFill(start_color='D9E2F3', end_color='D9E2F3', fill_type='solid')
+            # Format employee stats (row 6)
+            ws_summary['A6'].font = normal_font
+            ws_summary['B6'].font = normal_font
+            ws_summary['C6'].font = normal_font
             
-            # Format amounts
-            for row in range(1, len(summary_data) + 1):
-                cell_b = ws_summary[f'B{row}']
-                if cell_b.value and isinstance(cell_b.value, str) and any(c.isdigit() for c in cell_b.value):
-                    cell_b.alignment = Alignment(horizontal='right')
-                    cell_b.font = amount_font
+            # Format table header (row 8)
+            ws_summary['A8'].font = white_font
+            ws_summary['A8'].fill = green_fill
+            ws_summary['A8'].alignment = Alignment(horizontal='center', vertical='center')
+            ws_summary['B8'].font = white_font
+            ws_summary['B8'].fill = green_fill
+            ws_summary['B8'].alignment = Alignment(horizontal='center', vertical='center')
+            
+            # Calculate row numbers
+            net_bank_row = 8 + len(bank_totals) + 1
+            cash_row = net_bank_row + 1
+            net_cash_row = net_bank_row + 2
+            total_payment_row = net_bank_row + 3
+            
+            # Format data rows (bank entries)
+            for row in range(9, net_bank_row):
+                ws_summary[f'A{row}'].font = normal_font
+                ws_summary[f'A{row}'].alignment = Alignment(horizontal='left', vertical='center')
+                ws_summary[f'B{row}'].font = normal_font
+                ws_summary[f'B{row}'].alignment = Alignment(horizontal='right', vertical='center')
+                ws_summary[f'B{row}'].number_format = '#,##0.00'
+            
+            # Format Net Bank Payment
+            ws_summary[f'A{net_bank_row}'].font = bold_font
+            ws_summary[f'B{net_bank_row}'].font = bold_font
+            ws_summary[f'A{net_bank_row}'].fill = alice_blue_fill
+            ws_summary[f'B{net_bank_row}'].fill = alice_blue_fill
+            ws_summary[f'A{net_bank_row}'].alignment = Alignment(horizontal='left', vertical='center')
+            ws_summary[f'B{net_bank_row}'].alignment = Alignment(horizontal='right', vertical='center')
+            ws_summary[f'B{net_bank_row}'].number_format = '#,##0.00'
+            
+            # Format Cash row
+            ws_summary[f'A{cash_row}'].font = normal_font
+            ws_summary[f'A{cash_row}'].alignment = Alignment(horizontal='left', vertical='center')
+            ws_summary[f'B{cash_row}'].font = normal_font
+            ws_summary[f'B{cash_row}'].alignment = Alignment(horizontal='right', vertical='center')
+            ws_summary[f'B{cash_row}'].number_format = '#,##0.00'
+            
+            # Format Net Cash Payment
+            ws_summary[f'A{net_cash_row}'].font = bold_font
+            ws_summary[f'B{net_cash_row}'].font = bold_font
+            ws_summary[f'A{net_cash_row}'].fill = alice_blue_fill
+            ws_summary[f'B{net_cash_row}'].fill = alice_blue_fill
+            ws_summary[f'A{net_cash_row}'].alignment = Alignment(horizontal='left', vertical='center')
+            ws_summary[f'B{net_cash_row}'].alignment = Alignment(horizontal='right', vertical='center')
+            ws_summary[f'B{net_cash_row}'].number_format = '#,##0.00'
+            
+            # Format TOTAL PAYMENT
+            ws_summary[f'A{total_payment_row}'].font = Font(bold=True, size=12)
+            ws_summary[f'B{total_payment_row}'].font = Font(bold=True, size=12)
+            ws_summary[f'A{total_payment_row}'].fill = light_blue_fill
+            ws_summary[f'B{total_payment_row}'].fill = light_blue_fill
+            ws_summary[f'A{total_payment_row}'].alignment = Alignment(horizontal='left', vertical='center')
+            ws_summary[f'B{total_payment_row}'].alignment = Alignment(horizontal='right', vertical='center')
+            ws_summary[f'B{total_payment_row}'].number_format = '#,##0.00'
+            
+            # Add borders to summary table
+            thin_border = Border(
+                left=Side(style='thin'),
+                right=Side(style='thin'),
+                top=Side(style='thin'),
+                bottom=Side(style='thin')
+            )
+            
+            for row in range(8, total_payment_row + 1):
+                for col in ['A', 'B']:
+                    ws_summary[f'{col}{row}'].border = thin_border
             
             # Column widths
             ws_summary.column_dimensions['A'].width = 40
-            ws_summary.column_dimensions['B'].width = 20
+            ws_summary.column_dimensions['B'].width = 25
+            ws_summary.column_dimensions['C'].width = 25
             
             # ===== BANK DISBURSEMENT SHEET =====
             if bank_employees:
-                bank_headers = ['Employee ID', 'Employee Name', 'Bank Name', 'Account Number', 
-                            'Department', 'Designation', 'Gross Salary', 'Total Deductions', 
-                            'Net Salary']
+                bank_headers = ['S/N', 'Employee ID', 'Employee Name', 'Designation', 'Department', 
+                            'Net Salary', 'Bank Name', 'Account Number', 'Remarks']
                 
                 bank_data = []
+                row_id = 1
                 for record in bank_employees:
                     bank_data.append([
+                        row_id,
                         record['employee_id'],
                         record['employee_name'],
+                        record['designation']['title'],
+                        record['department']['name'],
+                        record['salary_breakdown']['net_salary'],
                         record['bank_name'],
                         str(record['account_number']),
-                        record['department']['name'],
-                        record['designation']['title'],
-                        record['salary_breakdown']['gross_salary'],
-                        record['salary_breakdown']['total_deductions'],
-                        record['salary_breakdown']['net_salary']
+                        ''
                     ])
+                    row_id += 1
                 
                 df_bank = pd.DataFrame(bank_data, columns=bank_headers)
                 df_bank.to_excel(writer, sheet_name='Bank Disbursement', index=False)
@@ -8701,63 +8761,75 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ws_bank = writer.sheets['Bank Disbursement']
                 
                 # Header formatting
-                header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
-                header_font = Font(color='FFFFFF', bold=True, size=11)
-                
                 for col in range(1, len(bank_headers) + 1):
                     cell = ws_bank[f'{get_column_letter(col)}1']
-                    cell.font = header_font
-                    cell.fill = header_fill
+                    cell.font = white_font
+                    cell.fill = green_fill
                     cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
                 
                 # Data formatting with text wrapping
                 for row in range(2, len(bank_data) + 2):
                     for col in range(1, len(bank_headers) + 1):
                         cell = ws_bank[f'{get_column_letter(col)}{row}']
-                        cell.alignment = Alignment(horizontal='left' if col <= 6 else 'right', 
-                                                vertical='center', wrap_text=True)
-                        cell.font = normal_font
-                        
-                        # Number formatting for salary columns
-                        if col >= 7:
+                        # S/N (col 1) - center aligned
+                        if col == 1:
+                            cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+                        # Net Salary (col 6) - right aligned
+                        elif col == 6:
+                            cell.alignment = Alignment(horizontal='right', vertical='center', wrap_text=True)
                             cell.number_format = '#,##0.00'
+                        # All others - left aligned
+                        else:
+                            cell.alignment = Alignment(horizontal='left', vertical='center', wrap_text=True)
+                        cell.font = normal_font
                 
                 # Add total row
                 total_row = len(bank_data) + 2
+                ws_bank.merge_cells(f'A{total_row}:E{total_row}')
                 ws_bank[f'A{total_row}'] = 'TOTAL'
                 ws_bank[f'A{total_row}'].font = bold_font
-                ws_bank[f'I{total_row}'] = sum(bank_totals.values())
-                ws_bank[f'I{total_row}'].font = bold_font
-                ws_bank[f'I{total_row}'].number_format = '#,##0.00'
-                ws_bank[f'I{total_row}'].fill = PatternFill(start_color='FFFF00', end_color='FFFF00', fill_type='solid')
+                ws_bank[f'A{total_row}'].alignment = Alignment(horizontal='left', vertical='center')
+                ws_bank[f'A{total_row}'].fill = light_blue_fill
+                
+                ws_bank[f'F{total_row}'] = sum(bank_totals.values())
+                ws_bank[f'F{total_row}'].font = bold_font
+                ws_bank[f'F{total_row}'].number_format = '#,##0.00'
+                ws_bank[f'F{total_row}'].fill = light_blue_fill
+                ws_bank[f'F{total_row}'].alignment = Alignment(horizontal='right', vertical='center')
+                
+                # Merge remaining columns in total row
+                ws_bank.merge_cells(f'G{total_row}:I{total_row}')
+                ws_bank[f'G{total_row}'].fill = light_blue_fill
                 
                 # Column widths
-                ws_bank.column_dimensions['A'].width = 15
-                ws_bank.column_dimensions['B'].width = 25
-                ws_bank.column_dimensions['C'].width = 20
-                ws_bank.column_dimensions['D'].width = 18
-                ws_bank.column_dimensions['E'].width = 20
-                ws_bank.column_dimensions['F'].width = 20
-                ws_bank.column_dimensions['G'].width = 15
-                ws_bank.column_dimensions['H'].width = 15
-                ws_bank.column_dimensions['I'].width = 15
+                ws_bank.column_dimensions['A'].width = 8   # S/N
+                ws_bank.column_dimensions['B'].width = 15  # Employee ID
+                ws_bank.column_dimensions['C'].width = 25  # Employee Name
+                ws_bank.column_dimensions['D'].width = 20  # Designation
+                ws_bank.column_dimensions['E'].width = 20  # Department
+                ws_bank.column_dimensions['F'].width = 15  # Net Salary
+                ws_bank.column_dimensions['G'].width = 20  # Bank Name
+                ws_bank.column_dimensions['H'].width = 20  # Account Number
+                ws_bank.column_dimensions['I'].width = 15  # Remarks
             
             # ===== CASH DISBURSEMENT SHEET =====
             if cash_employees:
-                cash_headers = ['Employee ID', 'Employee Name', 'Department', 'Designation', 
-                            'Gross Salary', 'Total Deductions', 'Net Salary']
+                cash_headers = ['S/N', 'Employee ID', 'Employee Name', 'Designation', 'Department', 
+                            'Net Salary', 'Remarks']
                 
                 cash_data = []
+                row_id = 1
                 for record in cash_employees:
                     cash_data.append([
+                        row_id,
                         record['employee_id'],
                         record['employee_name'],
-                        record['department']['name'],
                         record['designation']['title'],
-                        record['salary_breakdown']['gross_salary'],
-                        record['salary_breakdown']['total_deductions'],
-                        record['salary_breakdown']['net_salary']
+                        record['department']['name'],
+                        record['salary_breakdown']['net_salary'],
+                        ''
                     ])
+                    row_id += 1
                 
                 df_cash = pd.DataFrame(cash_data, columns=cash_headers)
                 df_cash.to_excel(writer, sheet_name='Cash Disbursement', index=False)
@@ -8768,39 +8840,52 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Header formatting
                 for col in range(1, len(cash_headers) + 1):
                     cell = ws_cash[f'{get_column_letter(col)}1']
-                    cell.font = header_font
-                    cell.fill = header_fill
+                    cell.font = white_font
+                    cell.fill = green_fill
                     cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
                 
                 # Data formatting with text wrapping
                 for row in range(2, len(cash_data) + 2):
                     for col in range(1, len(cash_headers) + 1):
                         cell = ws_cash[f'{get_column_letter(col)}{row}']
-                        cell.alignment = Alignment(horizontal='left' if col <= 4 else 'right', 
-                                                vertical='center', wrap_text=True)
-                        cell.font = normal_font
-                        
-                        # Number formatting for salary columns
-                        if col >= 5:
+                        # S/N (col 1) - center aligned
+                        if col == 1:
+                            cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+                        # Net Salary (col 6) - right aligned
+                        elif col == 6:
+                            cell.alignment = Alignment(horizontal='right', vertical='center', wrap_text=True)
                             cell.number_format = '#,##0.00'
+                        # All others - left aligned
+                        else:
+                            cell.alignment = Alignment(horizontal='left', vertical='center', wrap_text=True)
+                        cell.font = normal_font
                 
                 # Add total row
                 total_row = len(cash_data) + 2
+                ws_cash.merge_cells(f'A{total_row}:E{total_row}')
                 ws_cash[f'A{total_row}'] = 'TOTAL'
                 ws_cash[f'A{total_row}'].font = bold_font
-                ws_cash[f'G{total_row}'] = cash_total
-                ws_cash[f'G{total_row}'].font = bold_font
-                ws_cash[f'G{total_row}'].number_format = '#,##0.00'
-                ws_cash[f'G{total_row}'].fill = PatternFill(start_color='FFFF00', end_color='FFFF00', fill_type='solid')
+                ws_cash[f'A{total_row}'].alignment = Alignment(horizontal='left', vertical='center')
+                ws_cash[f'A{total_row}'].fill = light_blue_fill
+                
+                ws_cash[f'F{total_row}'] = cash_total
+                ws_cash[f'F{total_row}'].font = bold_font
+                ws_cash[f'F{total_row}'].number_format = '#,##0.00'
+                ws_cash[f'F{total_row}'].fill = light_blue_fill
+                ws_cash[f'F{total_row}'].alignment = Alignment(horizontal='right', vertical='center')
+                
+                # Merge remaining columns in total row
+                ws_cash.merge_cells(f'G{total_row}:G{total_row}')
+                ws_cash[f'G{total_row}'].fill = light_blue_fill
                 
                 # Column widths
-                ws_cash.column_dimensions['A'].width = 15
-                ws_cash.column_dimensions['B'].width = 25
-                ws_cash.column_dimensions['C'].width = 20
-                ws_cash.column_dimensions['D'].width = 20
-                ws_cash.column_dimensions['E'].width = 15
-                ws_cash.column_dimensions['F'].width = 15
-                ws_cash.column_dimensions['G'].width = 15
+                ws_cash.column_dimensions['A'].width = 8   # S/N
+                ws_cash.column_dimensions['B'].width = 15  # Employee ID
+                ws_cash.column_dimensions['C'].width = 25  # Employee Name
+                ws_cash.column_dimensions['D'].width = 20  # Designation
+                ws_cash.column_dimensions['E'].width = 20  # Department
+                ws_cash.column_dimensions['F'].width = 15  # Net Salary
+                ws_cash.column_dimensions['G'].width = 15  # Remarks
         
         return response
     
@@ -8966,15 +9051,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         # Add bank subtotal
         summary_table_data.append(['Net Bank Payment', f"{sum(bank_totals.values()):,.2f}"])
 
-        # Add empty row
-        summary_table_data.append(['', ''])
 
         # Add cash entry
         summary_table_data.append(['Cash', f"{cash_total:,.2f}"])
         summary_table_data.append(['Net Cash Payment', f"{cash_total:,.2f}"])
 
-        # Add empty row
-        summary_table_data.append(['', ''])
 
         # Add grand total
         summary_table_data.append(['TOTAL PAYMENT', f"{grand_total:,.2f}"])
@@ -8998,9 +9079,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Subtotal rows (Net Bank Payment and Net Cash Payment)
             ('FONTNAME', (0, len(bank_totals) + 1), (-1, len(bank_totals) + 1), 'Helvetica-Bold'),
             ('BACKGROUND', (0, len(bank_totals) + 1), (-1, len(bank_totals) + 1), colors.aliceblue),
-            
-            ('FONTNAME', (0, len(bank_totals) + 4), (-1, len(bank_totals) + 4), 'Helvetica-Bold'),
-            ('BACKGROUND', (0, len(bank_totals) + 4), (-1, len(bank_totals) + 4), colors.aliceblue),
+
+            ('FONTNAME', (0, len(bank_totals) + 3), (-1, len(bank_totals) + 3), 'Helvetica-Bold'),
+            ('BACKGROUND', (0, len(bank_totals) + 3), (-1, len(bank_totals) + 3), colors.aliceblue),
             
             # Total row
             ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
@@ -9027,39 +9108,43 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             available_width = landscape(A4)[0] - 30
             
-            bank_headers = ['Employee ID', 'Employee Name', 'Bank Name', 'Account Number', 
-                        'Department', 'Gross Salary', 'Deductions', 'Net Salary']
+            bank_headers = ['S/N','Employee ID', 'Employee Name', 'Designation','Department','Net Salary','Bank Name', 'Account Number','Remarks']
             
             bank_data = [bank_headers]
             
+            row_id = 1
             for record in bank_employees:
                 bank_data.append([
+                    f"{row_id}",
                     Paragraph(str(record['employee_id']), ParagraphStyle('Normal', fontSize=8, leading=10)),
                     Paragraph(record['employee_name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
+                    Paragraph(record['designation']['title'], ParagraphStyle('Normal', fontSize=8, leading=10)),
+                    Paragraph(record['department']['name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
+                    f"{record['salary_breakdown']['net_salary']:,.0f}",
                     Paragraph(record['bank_name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
                     Paragraph(str(record['account_number']), ParagraphStyle('Normal', fontSize=8, leading=10)),
-                    Paragraph(record['department']['name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
-                    f"{record['salary_breakdown']['gross_salary']:,.0f}",
-                    f"{record['salary_breakdown']['total_deductions']:,.0f}",
-                    f"{record['salary_breakdown']['net_salary']:,.0f}"
+                    f""
                 ])
+                row_id += 1
             
             # Add total row
             bank_data.append([
                 'TOTAL', 
-                '', '', '', '', '', '',
-                f"{sum(bank_totals.values()):,.0f}"
+                '', '', '', '', 
+                f"{sum(bank_totals.values()):,.0f}",
+                '', '', ''
             ])
             
             bank_col_widths = [
-                available_width * 0.10,  # ID
-                available_width * 0.18,  # Name
-                available_width * 0.15,  # Bank
-                available_width * 0.12,  # Account
-                available_width * 0.15,  # Department
-                available_width * 0.10,  # Gross
-                available_width * 0.10,  # Deductions
-                available_width * 0.10   # Net
+                available_width * 0.05,  # S/N
+                available_width * 0.10,  # Employee ID
+                available_width * 0.15,  # Employee Name
+                available_width * 0.12,  # Designation
+                available_width * 0.12,  # Department
+                available_width * 0.12,  # Net Salary
+                available_width * 0.12,  # Bank Name
+                available_width * 0.12,  # Account Number
+                available_width * 0.10   # Remarks
             ]
             
             bank_table = Table(bank_data, colWidths=bank_col_widths, repeatRows=1)
@@ -9073,19 +9158,21 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),
                 ('FONTSIZE', (0, 1), (-1, -2), 8),
                 ('ALIGN', (0, 1), (4, -2), 'LEFT'),
-                ('ALIGN', (5, 1), (-1, -2), 'RIGHT'),
+                ('ALIGN', (5, 1), (5, -2), 'RIGHT'),  # Net Salary column
+                ('ALIGN', (6, 1), (-1, -2), 'LEFT'),  # Bank, Account, Remarks columns
                 ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
                 ('TOPPADDING', (0, 0), (-1, -1), 6),
                 ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
                 ('LEFTPADDING', (0, 0), (-1, -1), 4),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 4),
                 # Total row formatting
-                ('SPAN', (0, -1), (6, -1)),  # Span TOTAL across first 7 columns
+                ('SPAN', (0, -1), (4, -1)),  # Span TOTAL across first 5 columns
+                ('SPAN', (6, -1), (8, -1)),
                 ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
                 ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, -1), (-1, -1), 9),
-                ('ALIGN', (0, -1), (6, -1), 'LEFT'),  # Left align the TOTAL text
-                ('ALIGN', (7, -1), (7, -1), 'RIGHT'), 
+                ('ALIGN', (0, -1), (4, -1), 'LEFT'),  # Left align the TOTAL text
+                ('ALIGN', (5, -1), (5, -1), 'RIGHT'),  # Right align the total amount
             ]))
             
             elements.append(bank_table)
@@ -9100,39 +9187,40 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             available_width = landscape(A4)[0] - 30
             
-            cash_headers = ['Employee ID', 'Employee Name', 'Department', 'Designation', 
-                        'Gross Salary', 'Deductions', 'Net Salary']
+            cash_headers = ['S/N','Employee ID', 'Employee Name', 'Designation','Department','Net Salary','Remarks']
             
             cash_data = [cash_headers]
-            
+            row_id = 1
             for record in cash_employees:
                 cash_data.append([
+                    f"{row_id}",
                     Paragraph(str(record['employee_id']), ParagraphStyle('Normal', fontSize=8, leading=10)),
                     Paragraph(record['employee_name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
-                    Paragraph(record['department']['name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
                     Paragraph(record['designation']['title'], ParagraphStyle('Normal', fontSize=8, leading=10)),
-                    f"{record['salary_breakdown']['gross_salary']:,.0f}",
-                    f"{record['salary_breakdown']['total_deductions']:,.0f}",
-                    f"{record['salary_breakdown']['net_salary']:,.0f}"
+                    Paragraph(record['department']['name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
+                    f"{record['salary_breakdown']['net_salary']:,.0f}",
+                    f""
                 ])
+                row_id += 1
             
             # Add total row
             cash_data.append([
                 'TOTAL', 
-                '', '', '', '', '',
-                f"{cash_total:,.0f}"
+                '', '', '', '', 
+                f"{cash_total:,.0f}",
+                ''
             ])
                         
             cash_col_widths = [
-                available_width * 0.12,  # ID (increased from 0.10)
-                available_width * 0.22,  # Name (decreased from 0.25)
-                available_width * 0.18,  # Department (decreased from 0.20)
-                available_width * 0.18,  # Designation (decreased from 0.20)
-                available_width * 0.12,  # Gross (increased from 0.10)
-                available_width * 0.10,  # Deductions
-                available_width * 0.08   # Net (decreased from 0.10)
+                available_width * 0.06,  # S/N
+                available_width * 0.12,  # Employee ID
+                available_width * 0.20,  # Employee Name
+                available_width * 0.15,  # Designation
+                available_width * 0.15,  # Department
+                available_width * 0.15,  # Net Salary
+                available_width * 0.17   # Remarks
             ]
-            
+
             cash_table = Table(cash_data, colWidths=cash_col_widths, repeatRows=1)
             cash_table.setStyle(TableStyle([
                 ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
@@ -9143,20 +9231,21 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                 ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),
                 ('FONTSIZE', (0, 1), (-1, -2), 8),
-                ('ALIGN', (0, 1), (3, -2), 'LEFT'),  # Change from (4, -2) to (3, -2)
-                ('ALIGN', (4, 1), (-1, -2), 'RIGHT'),           
+                ('ALIGN', (0, 1), (4, -2), 'LEFT'),
+                ('ALIGN', (5, 1), (5, -2), 'RIGHT'),  # Net Salary column
+                ('ALIGN', (6, 1), (-1, -2), 'LEFT'),  # Bank, Account, Remarks columns
                 ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
                 ('TOPPADDING', (0, 0), (-1, -1), 6),
                 ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
                 ('LEFTPADDING', (0, 0), (-1, -1), 4),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 4),
                 # Total row formatting
-                ('SPAN', (0, -1), (5, -1)),  # Span TOTAL across first 6 columns
+                ('SPAN', (0, -1), (4, -1)),  # Span TOTAL across first 5 columns
                 ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
                 ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, -1), (-1, -1), 9),
-                ('ALIGN', (0, -1), (5, -1), 'LEFT'),  # Left align the TOTAL text
-                ('ALIGN', (6, -1), (6, -1), 'RIGHT'), 
+                ('ALIGN', (0, -1), (4, -1), 'LEFT'),  # Left align the TOTAL text
+                ('ALIGN', (5, -1), (5, -1), 'RIGHT'),  # Right align the total amount
             ]))
             
             elements.append(cash_table)
