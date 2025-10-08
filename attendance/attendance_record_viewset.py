@@ -25,24 +25,19 @@ from notification.service import notification_service
 from datetime import timedelta
 from system_manager.utils import PrivateUserData
 from service_leave_management.models import LeaveRequest
-from reportlab.lib.pagesizes import letter, A4, landscape
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak,KeepTogether
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import inch
 from reportlab.pdfgen import canvas
-from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from io import BytesIO
 from reportlab.lib import colors
 from django.db import models
 from reportlab.platypus import Image, Spacer, Paragraph
 from django.conf import settings
 import io
-from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
-from reportlab.lib.units import mm
-from reportlab.platypus import PageTemplate, BaseDocTemplate, Frame
 from reportlab.lib.units import inch
-from reportlab.platypus import Frame
 
 class NumberedCanvas(canvas.Canvas):
     """Custom Canvas class to add page numbers to PDF"""
@@ -126,6 +121,8 @@ class NumberedCanvas(canvas.Canvas):
             return nexora_logo
         else:
             return ''
+
+        return nexora_logo
 
 class AttendanceRecordViewSet(viewsets.ModelViewSet):
     """

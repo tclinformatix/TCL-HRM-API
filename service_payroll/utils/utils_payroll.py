@@ -11,7 +11,7 @@ from service_payroll.models import (
     EmployeeDeduction,OvertimeRecord,BonusRecord,PayrollSettings,OvertimeType,BonusType,
     AllowanceType, DeductionType, LoanType, OutstandingDeductions,
     PayrollRecordSystemGenerated,PayrollLineItemSystemGenerated,OutstandingDeductionsSystemGenerated,
-    TaxDetails
+    TaxDetails,AdvanceRecovery
 )
 from business_company.models import Holiday
 from datetime import timedelta
@@ -1388,7 +1388,7 @@ class PayrollUtils:
     
     @staticmethod
     def _create_loan_repayment_record(loan, pay_period, deduction_amount):
-        """Create a loan repayment record for tracking the payment"""
+        """Create a loan repayment record and update loan totals"""
         from service_payroll.models import LoanRepayment
         
         try:
@@ -1402,6 +1402,17 @@ class PayrollUtils:
                 interest_amount=Decimal('0.00'),   
                 remarks=f"Payroll deduction for {pay_period.period_name}"
             )
+            
+            # Update loan totals
+            loan.total_paid += deduction_amount
+            loan.remaining_balance -= deduction_amount
+            
+            # Check if loan is fully paid
+            if loan.remaining_balance <= 0:
+                loan.status = 'COMPLETED'
+                loan.remaining_balance = Decimal('0.00')
+            
+            loan.save()
             
             return loan_repayment
             
@@ -1565,7 +1576,15 @@ class PayrollUtils:
             # Update advance totals
             advance.total_recovered += deduction_amount
             advance.remaining_balance -= deduction_amount
-            
+
+            advance_recovery = AdvanceRecovery.objects.create(
+                advance=advance,
+                pay_period=pay_period,
+                payroll_record = None,
+                recovery_date = timezone.now().date(),
+                amount_recovered = deduction_amount
+            )
+            advance_recovery.save()
             # Check if advance is fully recovered
             if advance.remaining_balance <= 0:
                 advance.status = 'RECOVERED'

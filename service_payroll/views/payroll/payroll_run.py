@@ -10,7 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-from service_payroll.models import PayrollSignatoryLayer, PayrollSignatoryApprovalLayer
+from service_payroll.models import PayrollSignatoryLayer, PayrollSignatoryApprovalLayer,AdvanceRecovery
 from django.db.models import Q
 from ...utils.utils_payroll import PayrollUtils
 from system_manager.utils import PrivateUserData
@@ -113,6 +113,17 @@ class NumberedCanvas(canvas.Canvas):
         
         # Reset font color to black for other content
         self.setFillColor(colors.black)
+
+    @staticmethod
+    def get_nexora_logo(width=50,height=50):
+        nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
+        if os.path.exists(nexora_logo_path):
+            nexora_logo = Image(nexora_logo_path, width=50, height=50)  
+            nexora_logo.hAlign = 'RIGHT'
+        else:
+            nexora_logo = ''
+
+        return nexora_logo
 
 
 class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -482,31 +493,33 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'salary_advances'
                 )
 
-                #need fixing
-                # existing_payroll_records = payroll_run.payroll_records.all()
-                # loan_repayments = LoanRepayment.objects.filter(payroll_record__in=existing_payroll_records)
-                # for repayment in loan_repayments:
-                #     loan = repayment.loan
-                #     loan.total_paid -= repayment.amount_paid
-                #     loan.remaining_balance += repayment.amount_paid
-                #     if loan.status == 'COMPLETED' and loan.remaining_balance > 0:
-                #         loan.status = 'APPROVED'
-                #     loan.save()
-                # loan_repayments.delete()
+                existing_payroll_records = payroll_run.payroll_records.all()
 
-                # advance_line_items = PayrollLineItem.objects.filter(
-                #     payroll_record__in=existing_payroll_records,
-                #     line_item_type__icontains='ADVANCE',
-                #     advance__isnull=False
-                # )
+                # Reset loans
+                loan_repayments = LoanRepayment.objects.filter(
+                    pay_period = payroll_run.pay_period
+                )
+                for repayment in loan_repayments:
+                    loan = repayment.loan
+                    loan.total_paid -= repayment.amount_paid
+                    loan.remaining_balance += repayment.amount_paid
+                    if loan.status == 'COMPLETED' and loan.remaining_balance > 0:
+                        loan.status = 'APPROVED'
+                    loan.save()
+                loan_repayments.delete()
 
-                # for line_item in advance_line_items:
-                #     advance = line_item.advance
-                #     advance.total_recovered -= line_item.amount
-                #     advance.remaining_balance += line_item.amount
-                #     if advance.status == 'RECOVERED' and advance.remaining_balance > 0:
-                #         advance.status = 'PAID'
-                #     advance.save()
+                advance_recoveries = AdvanceRecovery.objects.filter(
+                    pay_period = payroll_run.pay_period
+                )
+                for recovery in advance_recoveries:
+                    advance = recovery.advance
+                    advance.total_recovered -= recovery.amount_recovered
+                    # remaining_balance will be recalculated by save()
+                    new_remaining = advance.advance_amount - advance.total_recovered
+                    if advance.status == 'RECOVERED' and new_remaining > 0:
+                        advance.status = 'PAID'
+                    advance.save()
+                advance_recoveries.delete()
 
                 # Clear existing payroll records if recalculating or from scratch
                 payroll_run.payroll_records.all().delete()
@@ -4011,12 +4024,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             [[locations_text, '']],         # Left column with text, right column empty
             colWidths=[doc.width * 0.4, doc.width * 0.6]  # 60% left, 40% right
         )
-        nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
-        if os.path.exists(nexora_logo_path):
-            nexora_logo = Image(nexora_logo_path, width=80, height=80)  
-            nexora_logo.hAlign = 'RIGHT'
-        else:
-            nexora_logo = ''
+        nexora_logo = NumberedCanvas.get_nexora_logo(width=80,height=80)
         locations_table.setStyle(TableStyle([
             ('VALIGN', (0, 0), (-1, -1), 'TOP'),
             ('LEFTPADDING', (0, 0), (-1, -1), 0),
@@ -5452,12 +5460,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         title = Paragraph(f"{company_name.upper()}", title_style)
         sub_heading = Paragraph(f"Payroll Comparison Analysis - {company_name}", subtitle_style)
         
-        nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
-        if os.path.exists(nexora_logo_path):
-            nexora_logo = Image(nexora_logo_path, width=80, height=80)  
-            nexora_logo.hAlign = 'RIGHT'
-        else:
-            nexora_logo = ''
+        nexora_logo = NumberedCanvas.get_nexora_logo(width=80,height=80)
         
         header_table = Table(
             [[logo, title, nexora_logo]],
@@ -6505,12 +6508,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     logo = Spacer(1, 60)
 
                 # Load Nexora logo
-                nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
-                if os.path.exists(nexora_logo_path):
-                    nexora_logo = Image(nexora_logo_path, width=50, height=50)
-                    nexora_logo.hAlign = 'RIGHT'
-                else:
-                    nexora_logo = ''
+                nexora_logo = NumberedCanvas.get_nexora_logo(width=50,height=50)
 
                 # Company Header with logos on both sides
                 from reportlab.lib.styles import ParagraphStyle
@@ -7358,12 +7356,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Load Nexora logo
                 from django.conf import settings
                 import os
-                nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
-                if os.path.exists(nexora_logo_path):
-                    nexora_logo = Image(nexora_logo_path, width=50, height=50)
-                    nexora_logo.hAlign = 'RIGHT'
-                else:
-                    nexora_logo = ''
+                nexora_logo = NumberedCanvas.get_nexora_logo(width=50,height=50)
 
                 # Company Header with logos on both sides
                 from reportlab.lib.styles import ParagraphStyle
@@ -7773,12 +7766,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         sub_heading = Paragraph("Tax Deduction Report by Location", subtitle_style)
         info = Paragraph(str(data['payroll_name']), subtitle_style)
 
-        nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
-        if os.path.exists(nexora_logo_path):
-            nexora_logo = Image(nexora_logo_path, width=80, height=80)  
-            nexora_logo.hAlign = 'RIGHT'
-        else:
-            nexora_logo = ''
+        nexora_logo = NumberedCanvas.get_nexora_logo(width=80,height=80)
 
         header_table = Table(
             [[logo, title, nexora_logo]],
@@ -8334,12 +8322,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         sub_heading = Paragraph("Location-wise Payroll Report", subtitle_style)
         info = Paragraph(str(totals_data['payroll_name']), subtitle_style)
 
-        nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
-        if os.path.exists(nexora_logo_path):
-            nexora_logo = Image(nexora_logo_path, width=80, height=80)  
-            nexora_logo.hAlign = 'RIGHT'
-        else:
-            nexora_logo = ''
+        nexora_logo = NumberedCanvas.get_nexora_logo(width=80,height=80)
 
         header_table = Table(
             [[logo, title, nexora_logo]],
@@ -8996,12 +8979,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             title = Paragraph(f"{comprehensive_data['company'].upper()}", title_style)
             
             # Nexora logo
-            nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
-            if os.path.exists(nexora_logo_path):
-                nexora_logo = Image(nexora_logo_path, width=80, height=80)
-                nexora_logo.hAlign = 'RIGHT'
-            else:
-                nexora_logo = Spacer(1, 80)
+            nexora_logo = NumberedCanvas.get_nexora_logo(width=80,height=80)
             
             # Header table
             header_table = Table(
