@@ -1582,7 +1582,7 @@ class PayrollUtils:
                 pay_period=pay_period,
                 payroll_record = None,
                 recovery_date = timezone.now().date(),
-                recovery_amount = deduction_amount
+                amount_recovered = deduction_amount
             )
             advance_recovery.save()
             # Check if advance is fully recovered
