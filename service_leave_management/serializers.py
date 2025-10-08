@@ -190,7 +190,7 @@ class EmployeeLeaveBalanceSerializer(serializers.ModelSerializer):
         read_only_fields = ('created_at', 'updated_at')
     
     def get_employee_name(self, obj):
-        return f"{obj.employee.employee_first_name} {obj.employee.employee_last_name}".strip()
+        return obj.employee.employee_full_name()
     
     def get_leave_type(self, obj):
         return obj.leave_policy.leave_type
