@@ -114,6 +114,17 @@ class NumberedCanvas(canvas.Canvas):
         # Reset font color to black for other content
         self.setFillColor(colors.black)
 
+    @staticmethod
+    def get_nexora_logo(width=50,height=50):
+        nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
+        if os.path.exists(nexora_logo_path):
+            nexora_logo = Image(nexora_logo_path, width=50, height=50)  
+            nexora_logo.hAlign = 'RIGHT'
+        else:
+            nexora_logo = ''
+
+        return nexora_logo
+
 
 class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -4013,12 +4024,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             [[locations_text, '']],         # Left column with text, right column empty
             colWidths=[doc.width * 0.4, doc.width * 0.6]  # 60% left, 40% right
         )
-        nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
-        if os.path.exists(nexora_logo_path):
-            nexora_logo = Image(nexora_logo_path, width=80, height=80)  
-            nexora_logo.hAlign = 'RIGHT'
-        else:
-            nexora_logo = ''
+        nexora_logo = NumberedCanvas.get_nexora_logo(width=80,height=80)
         locations_table.setStyle(TableStyle([
             ('VALIGN', (0, 0), (-1, -1), 'TOP'),
             ('LEFTPADDING', (0, 0), (-1, -1), 0),
@@ -5454,12 +5460,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         title = Paragraph(f"{company_name.upper()}", title_style)
         sub_heading = Paragraph(f"Payroll Comparison Analysis - {company_name}", subtitle_style)
         
-        nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
-        if os.path.exists(nexora_logo_path):
-            nexora_logo = Image(nexora_logo_path, width=80, height=80)  
-            nexora_logo.hAlign = 'RIGHT'
-        else:
-            nexora_logo = ''
+        nexora_logo = NumberedCanvas.get_nexora_logo(width=80,height=80)
         
         header_table = Table(
             [[logo, title, nexora_logo]],
@@ -6507,12 +6508,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     logo = Spacer(1, 60)
 
                 # Load Nexora logo
-                nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
-                if os.path.exists(nexora_logo_path):
-                    nexora_logo = Image(nexora_logo_path, width=50, height=50)
-                    nexora_logo.hAlign = 'RIGHT'
-                else:
-                    nexora_logo = ''
+                nexora_logo = NumberedCanvas.get_nexora_logo(width=50,height=50)
 
                 # Company Header with logos on both sides
                 from reportlab.lib.styles import ParagraphStyle
@@ -7360,12 +7356,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Load Nexora logo
                 from django.conf import settings
                 import os
-                nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
-                if os.path.exists(nexora_logo_path):
-                    nexora_logo = Image(nexora_logo_path, width=50, height=50)
-                    nexora_logo.hAlign = 'RIGHT'
-                else:
-                    nexora_logo = ''
+                nexora_logo = NumberedCanvas.get_nexora_logo(width=50,height=50)
 
                 # Company Header with logos on both sides
                 from reportlab.lib.styles import ParagraphStyle
@@ -7775,12 +7766,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         sub_heading = Paragraph("Tax Deduction Report by Location", subtitle_style)
         info = Paragraph(str(data['payroll_name']), subtitle_style)
 
-        nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
-        if os.path.exists(nexora_logo_path):
-            nexora_logo = Image(nexora_logo_path, width=80, height=80)  
-            nexora_logo.hAlign = 'RIGHT'
-        else:
-            nexora_logo = ''
+        nexora_logo = NumberedCanvas.get_nexora_logo(width=80,height=80)
 
         header_table = Table(
             [[logo, title, nexora_logo]],
@@ -8336,12 +8322,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         sub_heading = Paragraph("Location-wise Payroll Report", subtitle_style)
         info = Paragraph(str(totals_data['payroll_name']), subtitle_style)
 
-        nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
-        if os.path.exists(nexora_logo_path):
-            nexora_logo = Image(nexora_logo_path, width=80, height=80)  
-            nexora_logo.hAlign = 'RIGHT'
-        else:
-            nexora_logo = ''
+        nexora_logo = NumberedCanvas.get_nexora_logo(width=80,height=80)
 
         header_table = Table(
             [[logo, title, nexora_logo]],
@@ -8998,12 +8979,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             title = Paragraph(f"{comprehensive_data['company'].upper()}", title_style)
             
             # Nexora logo
-            nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
-            if os.path.exists(nexora_logo_path):
-                nexora_logo = Image(nexora_logo_path, width=80, height=80)
-                nexora_logo.hAlign = 'RIGHT'
-            else:
-                nexora_logo = Spacer(1, 80)
+            nexora_logo = NumberedCanvas.get_nexora_logo(width=80,height=80)
             
             # Header table
             header_table = Table(
