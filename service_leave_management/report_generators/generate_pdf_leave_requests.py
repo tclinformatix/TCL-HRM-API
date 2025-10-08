@@ -9,6 +9,7 @@ from django.contrib.auth import get_user_model
 from django.shortcuts import get_object_or_404
 from django.core.exceptions import ValidationError
 
+from attendance.attendance_record_viewset import NumberedCanvas
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, letter
 from reportlab.lib.units import inch, cm, mm
@@ -97,7 +98,7 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
     PAGE_SIZE = A4
     PAGE_WIDTH, PAGE_HEIGHT = PAGE_SIZE
     MARGIN_LEFT = 0.2 * inch
-    MARGIN_RIGHT = 0 * inch
+    MARGIN_RIGHT = 0.2 * inch
     MARGIN_TOP = 0.2 * inch
     MARGIN_BOTTOM = 0.8 * inch
     
@@ -213,24 +214,33 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
         """
         Create the header section with company logo and information.
         """
-        tag_line=''
+        tag_line = ''
+        nexora_logo = NumberedCanvas.get_nexora_logo()
         if company.tag_line:
-            tag_line=company.tag_line
+            tag_line = company.tag_line
 
         if logo_image:
-            company_info = [
-                Paragraph(f"<b>{company.name.upper()}</b>", self.FORM_STYLES['company_header']),
-                Paragraph(f"{tag_line}", self.FORM_STYLES['sub_company_header'])
+            # Wrap company info in a nested table for better alignment
+            company_info_data = [
+                [Paragraph(f"<b>{company.name.upper()}</b>", self.FORM_STYLES['company_header'])],
+                [Paragraph(f"{tag_line}", self.FORM_STYLES['sub_company_header'])]
             ]
+            company_info_table = Table(company_info_data)
+            company_info_table.setStyle(TableStyle([
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ]))
             
-            header_data = [[logo_image, '', company_info]]
-            header_table = Table(header_data, colWidths=[1.2*inch, None, None])
+            header_data = [[logo_image, company_info_table, nexora_logo]]
+            # Specify explicit widths: logo (1.5"), company info (flexible), nexora logo (1")
+            header_table = Table(header_data, colWidths=[None, None, None])
             header_table.setStyle(TableStyle([
-                ('ALIGN', (0, 0), (0, 0), 'LEFT'),    # logo pinned left
-                ('ALIGN', (2, 0), (2, 0), 'CENTER'),  # company info centered
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
+                ('ALIGN', (2, 0), (2, 0), 'RIGHT'),     # Right align third column (nexora logo)
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                 ('LEFTPADDING', (0, 0), (-1, -1), 0),
-                ('RIGHTPADDING', (0, 0), (2, 0), 20),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
             ]))
         else:
             company_info = Paragraph(
@@ -245,8 +255,6 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             ]))
             
         return header_table
-    
-
 
     def _create_employee_info_section(self, leave_request: LeaveRequest) -> List:
         """
@@ -653,7 +661,7 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
                     leave_request=leave_request,
                     signatory=layer
                 )
-                status_text = approval.status
+                status_text = approval.status if approval.status != 'Pending' else ""
                 comments_text = approval.comments if approval.comments else ""
                 date_text = f"Date: {approval.created_at.strftime('%d/%m/%Y')}" if approval.created_at else ""
             except LeaveRequestApproval.DoesNotExist:
@@ -854,7 +862,7 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
         try:            
             company = leave_request.leave_policy.company
             logo_image = self._get_company_logo(company, width=self.LOGO_MAX_WIDTH, height=self.LOGO_MAX_HEIGHT)
-            
+
             # Create PDF buffer
             buffer = io.BytesIO()
             
