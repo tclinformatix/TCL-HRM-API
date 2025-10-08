@@ -5,10 +5,21 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
+from attendance.attendance_record_viewset import NumberedCanvas
+from datetime import datetime
+from django.http import HttpResponse
+from django.conf import settings
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.units import inch
+from reportlab.lib import colors
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+import io,os
+from openpyxl import Workbook
+from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 
 
 class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -597,6 +608,522 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             )
             
             return Response(response_data)
+            
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+        
+    @action(detail=False, methods=['get'], url_path='export-pdf')
+    def export_advances_pdf(self, request):
+        """Export salary advances as PDF report"""
+        try:
+            company_id = request.query_params.get('company_id')
+            employee_id = request.query_params.get('employee_id')
+            status_filter = request.query_params.get('status')
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+            location_id = request.query_params.get('location_id')
+            
+            if not company_id:
+                return Response(
+                    {"error": "company_id parameter is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            try:
+                company = Company.objects.get(id=company_id)
+            except Company.DoesNotExist:
+                return Response(
+                    {"error": f"Company with ID {company_id} not found"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Build queryset
+            queryset = SalaryAdvance.objects.filter(
+                employee__employee_company_id=company_id
+            ).select_related(
+                'employee__employee_department',
+                'employee__employee_designation',
+                'employee__employee_working_location',
+                'recovery_start_period',
+                'approved_by'
+            )
+            
+            # Apply filters
+            if employee_id:
+                queryset = queryset.filter(employee__employee_id=employee_id)
+            if status_filter:
+                queryset = queryset.filter(status=status_filter)
+            if start_date:
+                queryset = queryset.filter(advance_date__gte=start_date)
+            if end_date:
+                queryset = queryset.filter(advance_date__lte=end_date)
+            if location_id:
+                queryset = queryset.filter(employee__employee_working_location__id=location_id)
+            
+            queryset = queryset.order_by('-advance_date')
+            
+            if not queryset.exists():
+                return Response(
+                    {"error": "No salary advance data found for the specified criteria"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Create PDF
+            buffer = io.BytesIO()
+            doc = SimpleDocTemplate(
+                buffer, 
+                pagesize=landscape(A4),
+                rightMargin=0.5*inch,
+                leftMargin=0.5*inch,
+                topMargin=0.3*inch,
+                bottomMargin=0.7*inch
+            )
+            
+            styles = getSampleStyleSheet()
+            story = []
+            
+            # Title styles
+            title_style = ParagraphStyle(
+                'CustomTitle',
+                parent=styles['Heading1'],
+                fontSize=15,
+                spaceAfter=10,
+                alignment=1  # Center
+            )
+            
+            subtitle_style = ParagraphStyle(
+                'CustomSubtitle',
+                parent=styles['Heading2'],
+                fontSize=12,
+                spaceAfter=10,
+                alignment=1
+            )
+            
+            # Prepare company logo
+            if company.logo and os.path.exists(company.logo.path):
+                logo = Image(company.logo.path, width=90, height=90)
+                logo.hAlign = 'LEFT'
+            else:
+                logo = Spacer(1, 90)
+            
+            # Title text
+            title = Paragraph(f"{company.name.upper()}<br/>", title_style)
+            
+            # Subtitle with filter info
+            filter_text = "Salary Advance Report"
+            if employee_id:
+                emp = EmployeeBasicInformation.objects.filter(employee_id=employee_id).first()
+                if emp:
+                    filter_text += f"<br/>Employee: {emp.employee_full_name()} ({employee_id})"
+            if status_filter:
+                filter_text += f"<br/>Status: {status_filter}"
+            if start_date or end_date:
+                date_range = f"<br/>Period: {start_date or 'Start'} to {end_date or 'Present'}"
+                filter_text += date_range
+            
+            sub_heading = Paragraph(filter_text, subtitle_style)
+            
+            # Nexora logo
+            nexora_logo = NumberedCanvas.get_nexora_logo()
+            
+            # Header table
+            header_table = Table(
+                [[logo, title, nexora_logo]],
+                colWidths=[90, doc.width - 180, 90],
+                rowHeights=90
+            )
+            
+            header_table.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+                ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+            
+            story.append(header_table)
+            story.append(Spacer(1, 5))
+            story.append(sub_heading)
+            story.append(Spacer(1, 15))
+            
+            # Summary statistics
+            total_advances = queryset.count()
+            total_amount = queryset.aggregate(Sum('advance_amount'))['advance_amount__sum'] or 0
+            total_recovered = queryset.aggregate(Sum('total_recovered'))['total_recovered__sum'] or 0
+            total_outstanding = queryset.aggregate(Sum('remaining_balance'))['remaining_balance__sum'] or 0
+            
+            summary_style = ParagraphStyle(
+                'Summary',
+                parent=styles['Normal'],
+                fontSize=10,
+                spaceAfter=5
+            )
+            
+            summary_text = f"""
+            <b>Summary:</b> Total Advances: {total_advances} | 
+            Total Amount: {total_amount:,.2f} | 
+            Total Recovered: {total_recovered:,.2f} | 
+            Outstanding: {total_outstanding:,.2f}
+            """
+            story.append(Paragraph(summary_text, summary_style))
+            story.append(Spacer(1, 10))
+
+            cell_style = ParagraphStyle(
+                'CellStyle',
+                parent=styles['Normal'],
+                fontSize=7,
+                leading=9,  # Line height
+                alignment=0  # Left alignment
+            )
+
+            cell_style_center = ParagraphStyle(
+                'CellStyleCenter',
+                parent=styles['Normal'],
+                fontSize=7,
+                leading=9,
+                alignment=1  # Center alignment
+            )
+
+            header_style_center = ParagraphStyle(
+                'CellStyleCenter',
+                parent=styles['Normal'],
+                fontSize=8,
+                leading=9,
+                alignment=1,  # Center alignment
+                textColor=colors.white
+            )
+
+            cell_style_right = ParagraphStyle(
+                'CellStyleRight',
+                parent=styles['Normal'],
+                fontSize=7,
+                leading=9,
+                alignment=2  # Right alignment
+            )
+            
+            # Data table with updated column order
+            table_data = [[
+                Paragraph('<b>S/N</b>', header_style_center),
+                Paragraph('<b>Employee ID</b>', header_style_center),
+                Paragraph('<b>Employee Name</b>', header_style_center),
+                Paragraph('<b>Department</b>', header_style_center),
+                Paragraph('<b>Designation</b>', header_style_center),
+                Paragraph('<b>Location</b>', header_style_center),
+                Paragraph('<b>Advance Date</b>', header_style_center),
+                Paragraph('<b>Amount</b>', header_style_center),
+                Paragraph('<b>Recovered</b>', header_style_center),
+                Paragraph('<b>Balance</b>', header_style_center),
+                Paragraph('<b>Installments</b>', header_style_center),
+                Paragraph('<b>Status</b>', header_style_center),
+                Paragraph('<b>Approved By</b>', header_style_center)
+            ]]
+            
+            for idx, advance in enumerate(queryset, start=1):
+                table_data.append([
+                    Paragraph(str(idx), cell_style_center),
+                    Paragraph(advance.employee.employee_id, cell_style),
+                    Paragraph(advance.employee.employee_full_name(), cell_style),
+                    Paragraph(advance.employee.employee_department.name if advance.employee.employee_department else 'N/A', cell_style),
+                    Paragraph(advance.employee.employee_designation.title if advance.employee.employee_designation else 'N/A', cell_style),
+                    Paragraph(advance.employee.employee_working_location.name if advance.employee.employee_working_location else 'N/A', cell_style),
+                    Paragraph(advance.advance_date.strftime('%Y-%m-%d'), cell_style_center),
+                    Paragraph(f"{advance.advance_amount:,.2f}", cell_style_right),
+                    Paragraph(f"{advance.total_recovered:,.2f}", cell_style_right),
+                    Paragraph(f"{advance.remaining_balance:,.2f}", cell_style_right),
+                    Paragraph(str(advance.recovery_installments), cell_style_center),
+                    Paragraph(advance.get_status_display(), cell_style_center),
+                    Paragraph(advance.approved_by.employee_full_name() if advance.approved_by else 'N/A', cell_style)
+                ])
+            
+            # Calculate column widths for landscape A4 (11.69 inches total width minus margins)
+            col_widths = [0.4*inch, 0.8*inch, 1.2*inch, 0.9*inch, 0.9*inch, 0.9*inch,
+                        0.8*inch, 0.7*inch, 0.7*inch, 0.7*inch, 0.6*inch, 0.8*inch, 1*inch]
+            
+            data_table = Table(table_data, colWidths=col_widths, repeatRows=1)
+            data_table.setStyle(TableStyle([
+                # Header styling
+                ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, 0), 8),
+                ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
+                
+                # Data styling
+                ('ALIGN', (0, 1), (0, -1), 'CENTER'),  # S/N center aligned
+                ('ALIGN', (1, 1), (5, -1), 'LEFT'),    # ID, Name, Dept, Designation, Location left-aligned
+                ('ALIGN', (6, 1), (6, -1), 'CENTER'),  # Date center aligned
+                ('ALIGN', (7, 1), (9, -1), 'RIGHT'),   # Amount columns right-aligned
+                ('ALIGN', (10, 1), (-1, -1), 'CENTER'), # Rest center aligned
+                ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+                ('FONTSIZE', (0, 1), (-1, -1), 7),
+                ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white]),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 3),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+                ('TOPPADDING', (0, 0), (-1, -1), 4),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ]))
+            
+            story.append(data_table)
+            
+            # Build PDF
+            doc.build(story, canvasmaker=NumberedCanvas)
+            
+            # Log the export action
+            self.log_action(
+                request=request,
+                action='EXPORT',
+                model_name='SalaryAdvance',
+                record_id=f'pdf_export_company_{company_id}',
+                changes={'filters': request.query_params.dict()}
+            )
+            
+            buffer.seek(0)
+            response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+            filename = f'{company.name}_Salary_advances_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            
+            return response
+            
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+        
+    @action(detail=False, methods=['get'], url_path='export-excel')
+    def export_advances_excel(self, request):
+        """Export salary advances as Excel spreadsheet"""
+        try:
+            company_id = request.query_params.get('company_id')
+            employee_id = request.query_params.get('employee_id')
+            status_filter = request.query_params.get('status')
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+            location_id = request.query_params.get('location_id')
+            
+            if not company_id:
+                return Response(
+                    {"error": "company_id parameter is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            try:
+                company = Company.objects.get(id=company_id)
+            except Company.DoesNotExist:
+                return Response(
+                    {"error": f"Company with ID {company_id} not found"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Build queryset
+            queryset = SalaryAdvance.objects.filter(
+                employee__employee_company_id=company_id
+            ).select_related(
+                'employee__employee_department',
+                'employee__employee_designation',
+                'employee__employee_working_location',
+                'recovery_start_period',
+                'approved_by'
+            )
+            
+            # Apply filters
+            if employee_id:
+                queryset = queryset.filter(employee__employee_id=employee_id)
+            if status_filter:
+                queryset = queryset.filter(status=status_filter)
+            if start_date:
+                queryset = queryset.filter(advance_date__gte=start_date)
+            if end_date:
+                queryset = queryset.filter(advance_date__lte=end_date)
+            if location_id:
+                queryset = queryset.filter(employee__employee_working_location__id=location_id)
+            
+            queryset = queryset.order_by('-advance_date')
+            
+            if not queryset.exists():
+                return Response(
+                    {"error": "No salary advance data found for the specified criteria"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Create workbook
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "Salary Advances"
+            
+            # Define styles
+            header_font = Font(bold=True, color="FFFFFF", size=11)
+            header_fill = PatternFill(start_color="00B050", end_color="00B050", fill_type="solid")
+            header_alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            
+            title_font = Font(bold=True, size=14)
+            title_alignment = Alignment(horizontal="center", vertical="center")
+            
+            border = Border(
+                left=Side(style='thin'),
+                right=Side(style='thin'),
+                top=Side(style='thin'),
+                bottom=Side(style='thin')
+            )
+            
+            # Title section
+            ws.merge_cells('A1:N1')
+            ws['A1'] = f"{company.name.upper()} - Salary Advance Report"
+            ws['A1'].font = title_font
+            ws['A1'].alignment = title_alignment
+            
+            # Filter info
+            filter_info = f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+            if employee_id:
+                emp = EmployeeBasicInformation.objects.filter(employee_id=employee_id).first()
+                if emp:
+                    filter_info += f" | Employee: {emp.employee_full_name()} ({employee_id})"
+            if status_filter:
+                filter_info += f" | Status: {status_filter}"
+            if start_date or end_date:
+                filter_info += f" | Period: {start_date or 'Start'} to {end_date or 'Present'}"
+            
+            ws.merge_cells('A2:N2')
+            ws['A2'] = filter_info
+            ws['A2'].alignment = Alignment(horizontal="center")
+            
+            # Summary section
+            total_advances = queryset.count()
+            total_amount = queryset.aggregate(Sum('advance_amount'))['advance_amount__sum'] or 0
+            total_recovered = queryset.aggregate(Sum('total_recovered'))['total_recovered__sum'] or 0
+            total_outstanding = queryset.aggregate(Sum('remaining_balance'))['remaining_balance__sum'] or 0
+            
+            ws.merge_cells('A4:N4')
+            summary_text = (f"Summary: Total Advances: {total_advances} | "
+                        f"Total Amount: {total_amount:,.2f} | "
+                        f"Total Recovered: {total_recovered:,.2f} | "
+                        f"Outstanding: {total_outstanding:,.2f}")
+            ws['A4'] = summary_text
+            ws['A4'].font = Font(bold=True)
+            ws['A4'].alignment = Alignment(horizontal="center")
+            
+            # Headers with updated column order
+            headers = [
+                'S/N',
+                'Employee ID',
+                'Employee Name',
+                'Department',
+                'Designation',
+                'Location',
+                'Advance Date',
+                'Amount',
+                'Recovery Start',
+                'Installments',
+                'Installment Amount',
+                'Recovered',
+                'Balance',
+                'Status',
+                'Approved By',
+                'Approved Date',
+                'Reason'
+            ]
+            
+            row = 6
+            for col, header in enumerate(headers, start=1):
+                cell = ws.cell(row=row, column=col, value=header)
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.alignment = header_alignment
+                cell.border = border
+            
+            # Data rows
+            row = 7
+            for idx, advance in enumerate(queryset, start=1):
+                ws.cell(row=row, column=1, value=idx)
+                ws.cell(row=row, column=2, value=advance.employee.employee_id)
+                ws.cell(row=row, column=3, value=advance.employee.employee_full_name())
+                ws.cell(row=row, column=4, value=advance.employee.employee_department.name if advance.employee.employee_department else 'N/A')
+                ws.cell(row=row, column=5, value=advance.employee.employee_designation.title if advance.employee.employee_designation else 'N/A')
+                ws.cell(row=row, column=6, value=advance.employee.employee_working_location.name if advance.employee.employee_working_location else 'N/A')
+                ws.cell(row=row, column=7, value=advance.advance_date.strftime('%Y-%m-%d'))
+                ws.cell(row=row, column=8, value=float(advance.advance_amount))
+                ws.cell(row=row, column=9, value=advance.recovery_start_period.period_name if advance.recovery_start_period else 'N/A')
+                ws.cell(row=row, column=10, value=advance.recovery_installments)
+                ws.cell(row=row, column=11, value=float(advance.installment_amount))
+                ws.cell(row=row, column=12, value=float(advance.total_recovered))
+                ws.cell(row=row, column=13, value=float(advance.remaining_balance))
+                ws.cell(row=row, column=14, value=advance.get_status_display())
+                ws.cell(row=row, column=15, value=advance.approved_by.employee_full_name() if advance.approved_by else 'N/A')
+                ws.cell(row=row, column=16, value=advance.approved_at.strftime('%Y-%m-%d %H:%M') if advance.approved_at else 'N/A')
+                ws.cell(row=row, column=17, value=advance.reason or '')
+                
+                # Apply borders and alignment
+                for col in range(1, 18):
+                    cell = ws.cell(row=row, column=col)
+                    cell.border = border
+                    if col == 1:  # S/N
+                        cell.alignment = Alignment(horizontal="center")
+                    elif col in [8, 11, 12, 13]:  # Amount columns
+                        cell.alignment = Alignment(horizontal="right")
+                        cell.number_format = '#,##0.00'
+                    elif col == 10:  # Installments
+                        cell.alignment = Alignment(horizontal="center")
+                
+                row += 1
+            
+            # Auto-adjust column widths
+            column_widths = {
+                'A': 6,   # S/N
+                'B': 12,  # Employee ID
+                'C': 20,  # Employee Name
+                'D': 15,  # Department
+                'E': 15,  # Designation
+                'F': 15,  # Location
+                'G': 12,  # Advance Date
+                'H': 12,  # Amount
+                'I': 15,  # Recovery Start
+                'J': 12,  # Installments
+                'K': 15,  # Installment Amount
+                'L': 12,  # Recovered
+                'M': 12,  # Balance
+                'N': 15,  # Status
+                'O': 20,  # Approved By
+                'P': 18,  # Approved Date
+                'Q': 30   # Reason
+            }
+            
+            for col_letter, width in column_widths.items():
+                ws.column_dimensions[col_letter].width = width
+            
+            # Freeze panes (freeze first row and first column)
+            ws.freeze_panes = 'B7'
+            
+            # Save to buffer
+            buffer = io.BytesIO()
+            wb.save(buffer)
+            
+            # Log the export action
+            self.log_action(
+                request=request,
+                action='EXPORT',
+                model_name='SalaryAdvance',
+                record_id=f'excel_export_company_{company_id}',
+                changes={'filters': request.query_params.dict()}
+            )
+            
+            buffer.seek(0)
+            response = HttpResponse(
+                buffer.getvalue(),
+                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            )
+            filename = f'{company.name}_Salary_Advances_{datetime.now().strftime("%Y%m%d_%H%M%S")}.xlsx'
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            
+            return response
             
         except Exception as e:
             return Response(
