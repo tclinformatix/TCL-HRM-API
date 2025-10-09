@@ -47,7 +47,13 @@ class DocumentTemplateViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def by_document_type(self, request):
         """Get templates by document type"""
+        company_id=request.query_params.get('company')
         document_type_id = request.query_params.get('document_type_id')
+
+        if not company_id:
+            return Response(
+                {"error":"Company is required"},status=status.HTTP_400_BAD_REQUEST
+            )
         if not document_type_id:
             return Response(
                 {"error": "document_type_id parameter is required"}, 
