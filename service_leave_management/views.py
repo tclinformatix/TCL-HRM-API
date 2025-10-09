@@ -636,8 +636,30 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_approval(self, request, pk=None):
         """Fetch a single approval record"""
         try:
-            approval = get_object_or_404(LeaveRequestApproval, pk=pk)
-            serializer = LeaveRequestApprovalSerializer(approval)
+            user = request.user
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=user.username)
+            except EmployeeBasicInformation.DoesNotExist:
+                employee = None
+
+            if not employee:
+                return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Get approvals where user is either signatory or department head
+            approval = self.get_queryset(request).filter(pk=pk).filter(
+                Q(signatory__signatory=employee) |  # User is signatory
+                Q(department_lead=employee)  # User is department head
+            ).first()
+            if not approval:
+                self.log_action(
+                    request=request,
+                    action='READ',
+                    model_name='LeaveRequestApproval',
+                    record_id=pk
+                )
+                return Response(status=status.HTTP_200_OK)
+            
+            serializer = LeaveRequestApprovalSerializer(approval,many=False)
             
             # Log the read action
             self.log_action(
@@ -829,30 +851,34 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                 is_final_layer = (next_layer_number == highest_layer_num)
                                 
                                 # Send notifications to ALL signatories in next layer
-                                title = "Leave Approval Required - Final Approval" if is_final_layer else "Leave Approval Required - Your Turn"
-                                description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your approval at layer {next_layer_number}."
-                                
-                                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                    notification_link = f'http://localhost:3000/leave-management/leave-approval?id={approval.pk}'
-                                else:
-                                    notification_link = f'https://hrm.tclinformatix.com/leave-management/leave-approval?id={approval.pk}'
-                                
-                                notification = notification_service.create_notification(
-                                    title=title,
-                                    description=description,
-                                    link=notification_link,
-                                    company=leave_request.employee.employee_company
+                                next_layer_approvals = LeaveRequestApproval.objects.filter(
+                                    leave_request=leave_request,
+                                    signatory__in=next_layer_signatories,
+                                    status='Pending'
                                 )
+                                title = "Leave Approval Required - Final Approval" if is_final_layer else "Leave Approval Required - Your Turn"
+                                for next_approval in next_layer_approvals:
+                                    layer = next_approval.signatory
+                                    description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your approval at layer {next_layer_number}."
                                 
-                                for layer in next_layer_signatories:
+                                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                                        notification_link = f'http://localhost:3000/leave-management/leave-approval?id={next_approval.pk}'
+                                    else:
+                                        notification_link = f'https://hrm.tclinformatix.com/leave-management/leave-approval?id={next_approval.pk}'
+                                
+                                    notification = notification_service.create_notification(
+                                        title=title,
+                                        description=description,
+                                        link=notification_link,
+                                        company=leave_request.employee.employee_company
+                                    )
+                                    
                                     if layer.signatory:
                                         notification_service.send_to_user(notification, layer.signatory.employee_id)
-                                        print(f"Notification sent to signatory {layer.signatory.employee_id} at layer {layer.signatory_layer}")
                                     elif layer.signatory_department:
                                         department_employees = layer.signatory_department.employees.all()
                                         for dept_employee in department_employees:
                                             notification_service.send_to_user(notification, dept_employee.employee_id)
-                                        print(f"Notification sent to {len(department_employees)} employees in department {layer.signatory_department.name}")
                             
                             # Notify highest layer about override capability if there are multiple pending layers
                             if pending_signatory_approvals.count() > 1:
