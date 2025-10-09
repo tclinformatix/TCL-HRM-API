@@ -21,6 +21,8 @@ from django.db import transaction
 import logging
 from django.contrib.auth import get_user_model
 import re
+from service_leave_management.models import EmployeeLeaveBalance,CompanyLeavePolicy
+from django.utils import timezone
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -545,6 +547,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                     
                     # Create users for employees
                     users_to_create = []
+                    company_leave_policies = CompanyLeavePolicy.objects.filter(company=employee.employee_company)
                     for employee in created_employees:
                         if not User.objects.filter(username=employee.employee_id).exists():
                             user = User(
@@ -556,6 +559,17 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                             pre_fix = employee.employee_company.employee_id_prefix
                             user.set_password(f"{pre_fix}@{employee.employee_id}")
                             users_to_create.append(user)
+
+                        #employee leave balance creation
+                        for _ in company_leave_policies:
+                            balance = EmployeeLeaveBalance.objects.create(
+                                employee = employee,
+                                year = timezone.now().year,
+                                leave_policy = _,
+                                total_used_days = 0,
+                                leave_balance = _.leave_days_per_year
+                            )
+                            balance.save()
                     
                     if users_to_create:
                         User.objects.bulk_create(users_to_create)
