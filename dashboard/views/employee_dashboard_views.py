@@ -515,18 +515,12 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Check if it's a working weekday
                 if current_date.weekday() in working_weekdays:
                     # Check if it's not a holiday
-                    is_holiday = Holiday.objects.filter(
-                        company=employee.employee_company,
-                        date=current_date
-                    ).filter(
-                        Q(location__isnull=True) | Q(location=employee.employee_working_location)  
-                    ).exists()
+                    is_holiday = Holiday.is_date_off(company=employee.employee_company,check_date=current_date,location=employee.employee_working_location)
                     
                     if not is_holiday:
                         working_days_count += 1
                 
                 current_date += timedelta(days=1)
-            
             return working_days_count
             
         except Exception as e:
