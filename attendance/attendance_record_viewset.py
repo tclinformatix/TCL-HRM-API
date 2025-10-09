@@ -118,8 +118,9 @@ class NumberedCanvas(canvas.Canvas):
         if os.path.exists(nexora_logo_path):
             nexora_logo = Image(nexora_logo_path, width=50, height=50)  
             nexora_logo.hAlign = 'RIGHT'
+            return nexora_logo
         else:
-            nexora_logo = ''
+            return ''
 
         return nexora_logo
 

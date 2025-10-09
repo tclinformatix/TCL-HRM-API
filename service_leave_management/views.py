@@ -1966,6 +1966,17 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         
         serializer = LeaveRequestSerializer(data=data)
 
+        all_leave_types = CompanyLeavePolicy.objects.filter(company=employee.employee_company)
+        for _ in all_leave_types:
+            if not EmployeeLeaveBalance.objects.filter(employee=employee,year=timezone.now().year,leave_policy=_).exists():
+                EmployeeLeaveBalance.objects.create(
+                    employee = employee,
+                    year = timezone.now().year,
+                    leave_policy = _,
+                    total_used_days = 0,
+                    leave_balance = _.leave_days_per_year   
+                )
+
         if serializer.is_valid():
             try:
                 with transaction.atomic():
