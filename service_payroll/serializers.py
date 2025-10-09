@@ -1873,7 +1873,7 @@ class LoanTypeSerializer(serializers.ModelSerializer):
 class EmployeeLoanSerializer(serializers.ModelSerializer):
     """Serializer for EmployeeLoan model"""
     
-    employee_name = serializers.CharField(source='employee.employee_first_name', read_only=True)
+    employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
     loan_type_name = serializers.CharField(source='loan_type.loan_name', read_only=True)
     
     class Meta:

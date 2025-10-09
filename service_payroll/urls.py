@@ -321,6 +321,8 @@ employee_loan_routes = [
     path('bulk-reject/', EmployeeLoanViewSet.as_view({'post': 'bulk_reject'}), name='employee-loan-bulk-reject'),
     path('review-dashboard/', EmployeeLoanViewSet.as_view({'get': 'review_dashboard'}), name='employee-loan-review-dashboard'),
     path('summary/', EmployeeLoanViewSet.as_view({'get': 'loan_summary'}), name='employee-loan-summary'),
+    path('download-template/', EmployeeLoanViewSet.as_view({'get': 'download_loan_template'}), name='download-loan-template'),
+    path('upload-bulk-loans/', EmployeeLoanViewSet.as_view({'post': 'upload_bulk_loans'}), name='upload-bulk-loans'),
 
     # Employee loan requests (My Loans)
     path('my-loans/', MyLoanViewSet.as_view({'get': 'my_loans'}), name='my-loans'),
@@ -397,6 +399,8 @@ salary_advance_routes = [
     path('<int:pk>/update/', SalaryAdvanceViewSet.as_view({'put': 'update_advance'}), name='salary-advance-update'),
     path('<int:pk>/delete/', SalaryAdvanceViewSet.as_view({'delete': 'delete_advance'}), name='salary-advance-delete'),
     path('salary-table/', SalaryAdvanceViewSet.as_view({'get': 'advance_salary_table'}), name='advance_salary-table'),
+    path('export-pdf/', SalaryAdvanceViewSet.as_view({'get': 'export_advances_pdf'}), name='export-advances-pdf'),
+    path('export-excel/',SalaryAdvanceViewSet.as_view({'get': 'export_advances_excel'}), name='export-advances-excel'),
 
     # Approval workflow operations
     path('<int:pk>/approve/', SalaryAdvanceViewSet.as_view({'post': 'approve_advance'}), name='salary-advance-approve'),
