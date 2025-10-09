@@ -39,7 +39,7 @@ class DocumentTemplateViewSet(viewsets.ModelViewSet):
     serializer_class = DocumentTemplateSerializer
     permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend]
-    filterset_fields = ['document_type', 'is_active', 'is_default']
+    filterset_fields = ['document_type', 'is_active', 'is_default','company']
     search_fields = ['name', 'document_type__name']
     ordering_fields = ['name', 'created_at']
     ordering = ['-created_at']

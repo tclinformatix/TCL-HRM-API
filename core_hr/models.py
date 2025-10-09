@@ -743,6 +743,14 @@ class EmployeeDocumentType(models.Model):
 class DocumentTemplate(models.Model):
     """HTML templates for document generation"""
     
+    company = models.ForeignKey(
+        Company,
+        on_delete=models.CASCADE,
+        related_name='document_templates',
+        null=True,
+        blank=True,
+        help_text="Leave blank for global template, set for company-specific template"
+    )
     document_type = models.ForeignKey(
         EmployeeDocumentType,
         on_delete=models.CASCADE, 

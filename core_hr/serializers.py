@@ -832,7 +832,7 @@ class DocumentTemplateSerializer(serializers.ModelSerializer):
     class Meta:
         model = DocumentTemplate
         fields = [
-            'id', 'document_type', 'document_type_name', 'name', 
+            'id', 'document_type', 'document_type_name', 'name','company',
             'template_content', 'is_default', 'is_active', 
             'created_at', 'updated_at'
         ]
