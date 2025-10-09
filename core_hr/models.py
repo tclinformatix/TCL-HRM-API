@@ -718,7 +718,6 @@ class EmployeeDocumentType(models.Model):
         ('compensation', 'Compensation Documents')
     ]
 
-    # company=models.ForeignKey(Company,on_delete=models.CASCADE)
     name = models.CharField(max_length=100, unique=True)
     slug = models.SlugField(max_length=100, unique=True, blank=True)
     description = models.TextField(blank=True)
@@ -799,6 +798,7 @@ class DocumentGeneration(models.Model):
         related_name='generated_documents'
     )
     
+
     # Template for the document
     template = models.ForeignKey(
         DocumentTemplate, 

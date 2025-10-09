@@ -665,3 +665,97 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
                 {"error": f"Failed to delete document: {str(e)}"}, 
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+        
+    @action(detail=False, methods=['get'], url_path='download-appointment-letter-template')
+    def download_appointment_letter_template(self, request):
+        """
+        Download a blank appointment letter template with placeholder data
+        to show the structure and format of the appointment letter.
+        """
+        try:
+            from docx import Document
+            from docx.shared import Inches, Pt
+            from io import BytesIO
+            
+            # Create new document
+            doc = Document()
+            
+            # Set more compact margins for template
+            sections = doc.sections
+            for section in sections:
+                section.top_margin = Inches(0.8)
+                section.bottom_margin = Inches(0.5)
+                section.left_margin = Inches(0.8)
+                section.right_margin = Inches(0.8)
+            
+            # Create placeholder context data
+            placeholder_context = {
+                'employee_full_name': '[EMPLOYEE FULL NAME]',
+                'employee_first_name': '[EMPLOYEE FIRST NAME]',
+                'employee_last_name': '[EMPLOYEE LAST NAME]',
+                'employee_address': '[EMPLOYEE ADDRESS]',
+                'employee_phone': '[PHONE NUMBER]',
+                'employee_email': '[EMAIL ADDRESS]',
+                'department': '[DEPARTMENT NAME]',
+                'designation': '[DESIGNATION]',
+                'reports_to': '[REPORTING MANAGER DESIGNATION]',
+                'mobile_bill': '[MOBILE BILL AMOUNT]',
+                'overtime': '[OVERTIME DETAILS]',
+                'working_location': '[WORKING LOCATION]',
+                'appointment_location': '[APPOINTMENT LOCATION]',
+                'company_name': '[COMPANY NAME]',
+                'joining_date': '[JOINING DATE - YYYY-MM-DD]',
+                'hiring_date': '[HIRING DATE - YYYY-MM-DD]',
+                'document_number': '[DOCUMENT NUMBER]',
+                'generated_date': '[GENERATED DATE - YYYY-MM-DD]',
+                'hr_name': '[HR MANAGER NAME]',
+                'hr_email': '[HR EMAIL]',
+                'hr_phone': '[HR PHONE]',
+                'custom_base_salary': '[SALARY AMOUNT]',
+                'md_name': '[MANAGING DIRECTOR NAME]',
+                'primary_location': '[PRIMARY LOCATION]',
+                'contact_person_name': '[CONTACT PERSON NAME]',
+                'contact_email': '[CONTACT EMAIL]',
+                'contact_phone': '[CONTACT PHONE]'
+            }
+            
+            # Build document using the existing method
+            self.build_appointment_letter_docx(doc, placeholder_context)
+            
+            # Reduce font sizes and spacing throughout the document for template
+            for paragraph in doc.paragraphs:
+                # Reduce paragraph spacing
+                paragraph.paragraph_format.space_before = Pt(max(0, (paragraph.paragraph_format.space_before or Pt(0)).pt - 2))
+                paragraph.paragraph_format.space_after = Pt(max(0, (paragraph.paragraph_format.space_after or Pt(0)).pt - 2))
+                
+                # Reduce font size for all runs in the paragraph
+                for run in paragraph.runs:
+                    if run.font.size:
+                        # Reduce font size by 1.5 points
+                        run.font.size = Pt(max(9, run.font.size.pt - 1.5))
+            
+            # Adjust section margins after building
+            for section in doc.sections:
+                section.top_margin = Inches(0.8)
+                section.bottom_margin = Inches(0.5)
+                section.left_margin = Inches(0.8)
+                section.right_margin = Inches(0.8)
+            
+            # Save to memory
+            doc_io = BytesIO()
+            doc.save(doc_io)
+            doc_io.seek(0)
+            
+            # Return as downloadable file
+            response = HttpResponse(
+                doc_io.read(),
+                content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            )
+            response['Content-Disposition'] = 'attachment; filename="Appointment_Letter_Template.docx"'
+            return response
+            
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to generate template: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
