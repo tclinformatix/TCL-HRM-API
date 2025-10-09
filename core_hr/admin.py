@@ -736,3 +736,8 @@ class DocumentGenerationAdmin(admin.ModelAdmin):
         updated = queryset.filter(status='generated').update(status='draft')
         self.message_user(request, f'{updated} documents marked as draft.')
     mark_as_draft.short_description = "Mark selected documents as draft"
+
+
+@admin.register(EmployeeDocumentTag)
+class EmployeeDocumentTagAdmin(admin.ModelAdmin):
+    list_display=("id","document_generation","generated_for")

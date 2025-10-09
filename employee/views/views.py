@@ -38,6 +38,8 @@ from authentication.models import HRMUser
 from django.http import HttpResponse
 import csv
 import pandas as pd
+from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBalance
+from django.utils import timezone
 User=get_user_model()
 
 
@@ -133,6 +135,17 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                     pre_fix = employee.employee_company.employee_id_prefix
                     user.set_password(f"{pre_fix}@{employee.employee_id}")
                     user.save()
+
+                company_leave_policies = CompanyLeavePolicy.objects.filter(company=employee.employee_company)
+                for _ in company_leave_policies:
+                    balance = EmployeeLeaveBalance.objects.create(
+                        employee = employee,
+                        year = timezone.now().year,
+                        leave_policy = _,
+                        total_used_days = 0,
+                        leave_balance = _.leave_days_per_year
+                    )
+                    balance.save()
                 
                 # Log the create action
                 self.log_action(

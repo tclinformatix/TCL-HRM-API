@@ -7,7 +7,7 @@ from .models import *
 from employee.models import EmployeeBasicInformation, EmployeeContactInformation
 from authentication.models import HRMUser
 from utils.services.email.automated_email_service import AutomatedEmailService
-from core_hr.models import EmployeeDocumentType, DocumentTemplate,DocumentGeneration
+from core_hr.models import EmployeeDocumentType, DocumentTemplate,DocumentGeneration,EmployeeDocumentTag
 from django.utils.text import slugify    
 from service_payroll.models import AllowanceType,EmployeeAllowance
 from decimal import Decimal
@@ -804,7 +804,7 @@ class EmployeeDocumentTypeSerializer(serializers.ModelSerializer):
     class Meta:
         model = EmployeeDocumentType
         fields = [
-            'id', 'name', 'slug', 'description', 'category', 
+            'id', 'name','company', 'slug', 'description', 'category', 
             'is_active', 'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'slug', 'created_at', 'updated_at']
@@ -832,7 +832,7 @@ class DocumentTemplateSerializer(serializers.ModelSerializer):
     class Meta:
         model = DocumentTemplate
         fields = [
-            'id', 'document_type', 'document_type_name', 'name', 
+            'id', 'document_type', 'document_type_name', 'name','company',
             'template_content', 'is_default', 'is_active', 
             'created_at', 'updated_at'
         ]
@@ -1018,6 +1018,7 @@ class NewEmployeeDocumentGenerationSerializer(serializers.Serializer):
             employee=employee,
             template=template,
             employee_type='new',
+            generated_by=self.context['request'].user,
             notes=notes
         )
         # if mobile_bill:
@@ -1092,6 +1093,7 @@ class ExistingEmployeeDocumentGenerationSerializer(serializers.Serializer):
             employee=employee,
             template=template,
             employee_type='existing',
+            generated_by=self.context['request'].user,
             notes=notes
         )
         
@@ -1131,3 +1133,9 @@ class GenerateDocumentSerializer(serializers.Serializer):
         document_generation.mark_as_generated(user)
         
         return document_generation
+    
+class EmployeeDocumentTagSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model=EmployeeDocumentTag
+        fields=['id','document_generation ','document_generation']
