@@ -33,6 +33,7 @@ urlpatterns = [
     path('api/service_recruitment_management/', include('service_recruitment_management.urls')),
     path('api/core_hr/',include('core_hr.urls')),
     path('api/dashboard/',include('dashboard.urls')),
+    path('api/salary_appraisal/',include('salary_appraisal.urls'))
 ]
 urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
