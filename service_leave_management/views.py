@@ -36,7 +36,7 @@ import os,io
 from datetime import datetime
 from business_company.models import Company,Holiday
 from attendance.models import AttendanceRecord
-from datetime import timedelta
+from datetime import timedelta,time
 
 class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -2099,13 +2099,13 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             # Only allow updates to pending requests
             if leave_request.status != 'Pending':
                 return Response(
-                    {"error": f"Cannot update leave request with status '{leave_request.status}'"},
+                    {"error": f"Cannot update leave request with status '{leave_request.status}'. You may delete the request and apply for new one."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
             if LeaveRequestApproval.objects.filter(leave_request=leave_request,status__in=['Approved','Rejected']).exists():
                 return Response(
-                    {"error": f"Cannot update leave request now, as already approved by signatory layers"},
+                    {"error": f"Cannot update leave request now, as already approved by signatory layers. You may delete the request and apply for new one."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
@@ -2147,16 +2147,17 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             employee = request.user.employee_profile
             leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
             
-            # Only allow cancellation of pending requests
-            if leave_request.status != 'Pending':
-                return Response(
-                    {"error": f"Cannot cancel leave request with status '{leave_request.status}'"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
             
-            if LeaveRequestApproval.objects.filter(leave_request=leave_request,status__in=['Approved','Rejected']).exists():
+            now = timezone.now()
+            cutoff_date = leave_request.leave_start_date - timedelta(days=1)
+            cutoff_datetime = timezone.make_aware(
+                datetime.combine(cutoff_date, time(23, 59, 59))
+            )
+            
+            
+            if now > cutoff_datetime:
                 return Response(
-                    {"error": f"Cannot update leave request now, as already approved/rejected by signatory layers"},
+                    {"error": f"Cannot cancel leave request. Cancellation is only allowed until 11:59 PM on {cutoff_date.strftime('%d %B %Y')}"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
@@ -2165,8 +2166,13 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             
             with transaction.atomic():
                 # Update request status
-                leave_request.status = 'Cancelled'
-                leave_request.save()
+
+                if leave_request.status == 'Approved':
+                    leave_policy = leave_request.leave_policy
+                    employee_leave_balance = EmployeeLeaveBalance.objects.get(employee=leave_request.employee,year=timezone.now().year,leave_policy=leave_policy)
+                    employee_leave_balance.total_used_days -= leave_request.leave_days
+                    employee_leave_balance.leave_balance += leave_request.leave_days
+                    employee_leave_balance.save()
                 
                 # Get updated data
                 new_data = LeaveRequestSerializer(leave_request).data

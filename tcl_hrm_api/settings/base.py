@@ -57,7 +57,8 @@ INSTALLED_APPS = [
     'notification',
     'manage_permissions',
     'service_recruitment_management',
-    'core_hr'
+    'core_hr',
+    'salary_appraisal'
 ]
 
 _raw_services=_as_list(os.getenv('ALLOWED_SERVICES'))
