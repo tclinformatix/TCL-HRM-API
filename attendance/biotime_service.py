@@ -761,7 +761,8 @@ class BiotimeService:
                     else:
                         AttendanceRecord.objects.filter(
                             employee=employee,
-                            date=attendance_date
+                            date=attendance_date,
+                            is_locked=False
                         ).update(
                             status=status,
                             check_in_method='',
