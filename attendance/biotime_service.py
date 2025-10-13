@@ -736,7 +736,8 @@ class BiotimeService:
 
                     attendance_exists = AttendanceRecord.objects.filter(
                         employee=employee,
-                        date=attendance_date
+                        date=attendance_date,
+                        is_locked=False
                     ).exists()
                     if not attendance_exists:
                         # Create absent record
