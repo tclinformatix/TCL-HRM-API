@@ -7,7 +7,7 @@ from .models import AttendanceSettings
 
 @admin.register(AttendanceSettings)
 class AttendanceSettingsAdmin(admin.ModelAdmin):
-    list_display = ['id', 'company', 'standard_work_hours', 'created_at']
+    list_display = ['id', 'company', 'standard_work_hours','week_start_date', 'created_at']
 @admin.register(WorkShift)
 class WorkShiftAdmin(admin.ModelAdmin):
     list_display = [

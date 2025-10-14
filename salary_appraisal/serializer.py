@@ -138,6 +138,7 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
         read_only=True,
         allow_null=True
     )
+    employee_details = serializers.SerializerMethodField()
     
     # Effective recommendations (cascading)
     effective_recommendations = serializers.SerializerMethodField()
@@ -146,6 +147,7 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
         model = SalaryIncrementSignatoryApprovalLayer
         fields = [
             'id',
+            'employee_details',
             'salary_increment_request',
             'employee_name',
             'employee_id',
@@ -202,3 +204,12 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
             return obj.get_effective_recommendations_for_current_layer()
         except Exception as e:
             return None
+        
+    def get_employee_details(self,obj):
+        if obj.salary_increment_request.employee:
+            return {
+                'company':obj.salary_increment_request.employee.employee_company.pk,
+                'location': obj.salary_increment_request.employee.employee_working_location.pk,
+                'current_salary_structure': EmployeeSalaryStructure.objects.get(employee=obj.salary_increment_request.employee).salary_structure.pk,
+                'designation': obj.salary_increment_request.employee.employee_designation.pk
+            }

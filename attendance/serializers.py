@@ -38,6 +38,7 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
             'strict_attendance',
             'auto_lock_enabled',
             'lock_day_of_month',
+            'week_start_date',
             'created_at', 
             'updated_at'
         ]

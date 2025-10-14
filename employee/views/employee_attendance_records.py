@@ -22,6 +22,7 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 from reportlab.lib.units import inch
 import csv
+from attendance.models import AttendanceSettings
 
 
 class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
@@ -57,7 +58,7 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             print(f"Error in get_employee_from_user: {e}")
             return None
 
-    def get_date_range(self, period, reference_date=None):
+    def get_date_range(self, period, reference_date=None,start_weekday=5):
         """
         Get date range based on period type
         
@@ -78,7 +79,8 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
         
         elif period == 'weekly':
             # Get the start of the week (Monday)
-            start_date = reference_date - timedelta(days=reference_date.weekday())
+            offset = (reference_date.weekday() - start_weekday) % 7
+            start_date = reference_date - timedelta(days=offset)
             end_date = start_date + timedelta(days=6)
             return start_date, end_date
         
@@ -197,8 +199,9 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             )
         
         try:
+            company_attendance_settings = AttendanceSettings.objects.get(company=employee.employee_company)
             # Get date range
-            start_date, end_date = self.get_date_range(period, reference_date)
+            start_date, end_date = self.get_date_range(period, reference_date,company_attendance_settings.week_start_date)
             
             # Filter attendance records
             attendance_records = AttendanceRecord.objects.filter(
@@ -290,8 +293,9 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             )
         
         try:
+            company_attendance_settings = AttendanceSettings.objects.get(company=employee.employee_company)
             # Get date range
-            start_date, end_date = self.get_date_range(period, reference_date)
+            start_date, end_date = self.get_date_range(period, reference_date,company_attendance_settings.week_start_date)
             
             # Filter attendance records
             attendance_records = AttendanceRecord.objects.filter(
