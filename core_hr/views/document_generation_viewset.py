@@ -235,7 +235,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
             )
 
 
-    @action(detail=False, methods=['post'], url_path='download-docx')
+    @action(detail=False, methods=['post'], url_path='download-appointment-docx')
     def download_docx(self, request):
         """
         Universal download endpoint - handles both single and bulk downloads.
@@ -1034,3 +1034,4 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
                 {"error": f"Failed to generate template: {str(e)}"}, 
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+        
