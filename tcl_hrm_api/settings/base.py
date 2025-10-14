@@ -57,7 +57,8 @@ INSTALLED_APPS = [
     'notification',
     'manage_permissions',
     'service_recruitment_management',
-    'core_hr'
+    'core_hr',
+    'sync_provider',
 ]
 
 # Service Authentication
