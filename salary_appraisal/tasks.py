@@ -48,6 +48,8 @@ def apply_salary_increment(self, salary_increment_request_id):
             current_designation = employee.employee_designation
             current_salary_structure = None
             current_salary = salary_request.current_salary
+            current_department = employee.employee_department
+            current_location = employee.employee_working_location
             
             # Get current salary structure
             current_emp_salary = EmployeeSalaryStructure.objects.filter(
@@ -63,6 +65,14 @@ def apply_salary_increment(self, salary_increment_request_id):
             if salary_request.final_designation:
                 employee.employee_designation = salary_request.final_designation
                 employee.save(update_fields=['employee_designation'])
+
+            if salary_request.final_department:
+                employee.employee_department = salary_request.final_department
+                employee.save(update_fields=['employee_department'])
+
+            if salary_request.final_working_location:
+                employee.employee_working_location = salary_request.final_working_location
+                employee.save(update_fields=['employee_working_location'])
             
             # 2. Update Employee Salary Structure
             effective_from = salary_request.effective_from 
@@ -95,9 +105,13 @@ def apply_salary_increment(self, salary_increment_request_id):
                 current_salary=current_salary,
                 current_designation=current_designation,
                 current_salary_structure=current_salary_structure,
+                current_working_location=current_location,
+                current_department=current_department,
                 final_salary=salary_request.final_salary,
                 final_designation=salary_request.final_designation if salary_request.final_designation else current_designation,
                 final_salary_structure=final_salary_structure,
+                final_working_location=salary_request.final_working_location if salary_request.final_working_location else current_location,
+                final_department = salary_request.final_department if salary_request.final_department else current_department,
                 effective_from=effective_from,
                 effective_to=effective_to
             )
@@ -119,6 +133,8 @@ def apply_salary_increment(self, salary_increment_request_id):
                 'employee_name': employee.employee_full_name(),
                 'new_salary': str(salary_request.final_salary),
                 'new_designation': salary_request.final_designation.title if salary_request.final_designation else None,
+                'new_department':salary_request.final_department.name if salary_request.final_department else None,
+                'new_working_location':salary_request.final_working_location.name if salary_request.final_working_location else None,
                 'effective_from': str(effective_from)
             }
             
@@ -196,6 +212,8 @@ def apply_salary_appraisal(self, salary_appraisal_id):
             current_designation = employee.employee_designation
             current_salary_structure = None
             current_salary = salary_appraisal.current_salary
+            current_department = employee.employee_department
+            current_working_location  = employee.employee_working_location
             
             # Get current active salary structure
             current_emp_salary = EmployeeSalaryStructure.objects.filter(
@@ -211,6 +229,14 @@ def apply_salary_appraisal(self, salary_appraisal_id):
             if salary_appraisal.final_designation:
                 employee.employee_designation = salary_appraisal.final_designation
                 employee.save(update_fields=['employee_designation'])
+
+            if salary_appraisal.final_department:
+                employee.employee_department = salary_appraisal.final_department
+                employee.save(update_fields=['employee_department'])
+
+            if salary_appraisal.final_working_location:
+                employee.employee_working_location = salary_appraisal.final_working_location
+                employee.save(update_fields=['employee_working_location'])
             
             # 2. Update Employee Salary Structure
             effective_from = salary_appraisal.effective_from
@@ -243,9 +269,13 @@ def apply_salary_appraisal(self, salary_appraisal_id):
                 current_salary=current_salary,
                 current_designation=current_designation,
                 current_salary_structure=current_salary_structure,
+                current_working_location = current_working_location,
+                current_department = current_department,
                 final_salary=salary_appraisal.final_salary,
                 final_designation=salary_appraisal.final_designation if salary_appraisal.final_designation else current_designation,
                 final_salary_structure=final_salary_structure,
+                final_working_location = salary_appraisal.final_working_location if salary_appraisal.final_working_location else current_working_location,
+                final_department = salary_appraisal.final_department if salary_appraisal.final_department else current_department,
                 effective_from=effective_from,
                 effective_to=effective_to
             )
@@ -269,6 +299,8 @@ def apply_salary_appraisal(self, salary_appraisal_id):
                 'change_amount': str(salary_appraisal.change_by),
                 'new_salary': str(salary_appraisal.final_salary),
                 'new_designation': salary_appraisal.final_designation.title if salary_appraisal.final_designation else None,
+                'new_working_location':salary_appraisal.final_working_location.name if salary_appraisal.final_working_location else None,
+                'new_department':salary_appraisal.final_department.name if salary_appraisal.final_department else None,
                 'effective_from': str(effective_from)
             }
             
