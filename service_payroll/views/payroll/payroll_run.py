@@ -2771,6 +2771,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         - department: Department ID filter (optional)
         - min_tax_amount: Minimum tax amount filter (optional)
         - export_format: excel, pdf (optional)
+        - include_zero_tax: Include employees with zero tax (true/false, default: false)
         """
         
         try:
@@ -2784,8 +2785,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             employee_id = request.query_params.get('employee_id')
             department_id = request.query_params.get('department')
             min_tax_amount = request.query_params.get('min_tax_amount')
+            include_zero_tax = request.query_params.get('include_zero_tax', 'false').lower() == 'true'
             export_format = request.query_params.get('export_format', 'excel').lower()
             system_generated = request.query_params.get('system_generated',False)
+
+            if system_generated == 'false':
+                system_generated = False
+            else:
+                system_generated = True
 
             if export_format not in ['excel', 'pdf']:
                 return Response(
@@ -2816,6 +2823,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'employee_id': employee_id,
                     'department_id': department_id,
                     'min_tax_amount': min_tax_amount,
+                    'include_zero_tax': include_zero_tax,
                     'export_format': export_format,
                 }
             )
@@ -2877,7 +2885,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Build payroll records query
             query = Q(employee__employee_company=company)
             query &= Q(employee__employee_working_location__in=target_locations)
-            query &= Q(tax_deductions__gt=0)  # Only records with tax deductions
             
             # Filter by specific payroll run if provided
             if payroll_run_id:
@@ -2998,6 +3005,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Process each payroll record
             name_of_locations = set()
             for record in payroll_records:
+                monthly_tax = record.tax_deductions.get('Monthly Tax', 0) if isinstance(record.tax_deductions, dict) else record.tax_deductions
+                if not include_zero_tax and (monthly_tax is None or monthly_tax <= 0):
+                    continue
                 location_id = record.employee.employee_working_location.id
                 location_name = record.employee.employee_working_location.name
                 name_of_locations.add(location_name)
@@ -3197,6 +3207,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'employee_id': employee_id,
                     'department_id': department_id,
                     'min_tax_amount': min_tax_amount,
+                    'include_zero_tax': include_zero_tax,
                 },
                 'generated_at': timezone.now().strftime('%Y-%m-%d %H:%M:%S'),
                 'report_type': 'Tax Deduction Report by Location and Payroll Run'
@@ -3214,7 +3225,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Handle export formats if requested
             if export_format in ['excel', 'pdf']:
-                return self._export_tax_report(response_data, export_format, company.name,list(name_of_locations),system_generated)
+                return self._export_tax_report(response_data, export_format, company.name,list(name_of_locations),system_generated,include_zero_tax)
             
             # Log successful retrieval
             self.log_action(
@@ -3254,6 +3265,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         'employee_id': request.query_params.get('employee_id'),
                         'department_id': request.query_params.get('department'),
                         'min_tax_amount': request.query_params.get('min_tax_amount'),
+                        'include_zero_tax': request.query_params.get('include_zero_tax')
                     }
                 }
             )
@@ -3263,7 +3275,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    def _export_tax_report(self, data, export_format, company_name,name_of_locations,system_generated=False):
+    def _export_tax_report(self, data, export_format, company_name,name_of_locations,system_generated=False,include_zero_tax=False):
         try:
             timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
             locations_str = "_".join(loc.replace(" ", "_") for loc in name_of_locations)
@@ -3276,43 +3288,28 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             print(filename_base)
             
             if export_format == 'excel':
-                return self._export_tax_report_excel(data, filename_base[:50])
-            # elif export_format == 'csv':
-            #     return self._export_comparison_csv(data, filename_base)  # Keep existing CSV logic
+                return self._export_tax_report_excel(data, filename_base[:50], include_zero_tax)
             elif export_format == 'pdf':
-                return self._export_tax_report_pdf(data, filename_base[:50])
+                return self._export_tax_report_pdf(data, filename_base[:50], include_zero_tax)
                 
         except Exception as e:
             return Response(
                 {"error": f"Export failed: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-        
-    def _flatten_tax_data(self, data):
-        export_data = []
-        for location in data['locations']:
-            for payroll_run in location['payroll_runs']:
-                for employee in payroll_run['employees']:
-                    for tax_detail in employee['tax_details']['tax_breakdown']:
-                        export_data.append({
-                            'Location': location['location_info']['name'],
-                            'Employee ID': employee['employee_id'],
-                            'Employee Name': employee['employee_name'],
-                            'Tax Type': tax_detail['deduction_type'],
-                            'Tax Amount': tax_detail['amount'],
-                            'Total Tax': employee['tax_details']['total_tax_deducted']
-                        })
-        return export_data
     
-    def _export_tax_report_excel(self, data, filename_base):
+    def _export_tax_report_excel(self, data, filename_base,include_zero_tax=False):
         """Export tax report as Excel with matrix view for employee tax breakdown by location"""
         response = HttpResponse(
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
         )
         response['Content-Disposition'] = f'attachment; filename="{filename_base}.xlsx"'
+
+        number_format = '#,##0.00'
         
         with pd.ExcelWriter(response, engine='openpyxl') as writer:
             # -------------------- TAX SUMMARY SHEET --------------------
+            employee_count_label = 'Total Employees' if include_zero_tax else 'Total Employees with Tax'
             summary_data = []
             for location in data['locations']:
                 location_total_tax = location['location_totals']['total_tax_deducted']
@@ -3320,7 +3317,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 summary_data.append({
                     'Location': location['location_info']['name'],
-                    'Total Employees with Tax': location_employee_count,
+                    employee_count_label: location_employee_count,
                     'Total Tax Deducted': location_total_tax
                 })
             
@@ -3328,7 +3325,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             company_totals = data['company_totals']
             summary_data.append({
                 'Location': 'COMPANY TOTAL',
-                'Total Employees with Tax': company_totals['total_employees_with_tax'],
+                employee_count_label: company_totals['total_employees_with_tax'],
                 'Total Tax Deducted': company_totals['total_tax_deducted']
             })
             
@@ -3358,16 +3355,22 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
             # Format data cells
             for row in worksheet.iter_rows(min_row=2, max_row=worksheet.max_row-1, max_col=worksheet.max_column):
-                for cell in row:
+                for idx, cell in enumerate(row, start=1):
                     cell.alignment = center_align
                     cell.border = thin_border
+                    # Apply number format to Total Tax Deducted column (3rd column)
+                    if idx == 3 and cell.value is not None and isinstance(cell.value, (int, float)):
+                        cell.number_format = number_format
 
             # Format total row (last row)
-            for cell in worksheet[worksheet.max_row]:
+            for idx, cell in enumerate(worksheet[worksheet.max_row], start=1):
                 cell.font = Font(bold=True)
                 cell.fill = total_fill
                 cell.alignment = center_align
                 cell.border = thin_border
+                # Apply number format to Total Tax Deducted column (3rd column)
+                if idx == 3 and cell.value is not None and isinstance(cell.value, (int, float)):
+                    cell.number_format = number_format
 
             # Auto adjust column widths
             for col in worksheet.columns:
@@ -3429,6 +3432,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     for cell in row:
                         cell.border = thin_border
                         cell.alignment = center_align
+                        # Apply number format to all numeric cells (except first column which is Tax Details)
+                        if cell.column > 1 and cell.value is not None and isinstance(cell.value, (int, float)):
+                            cell.number_format = number_format
                 
                 # Adjust column widths
                 worksheet.column_dimensions['A'].width = 25  # Tax details column
@@ -3439,7 +3445,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 last_row = len(tax_types) + 5
                 total_tax = sum(emp['tax_details']['total_tax_deducted'] for emp in all_employees)
                 worksheet.cell(row=last_row, column=1, value='LOCATION TAX TOTAL').font = Font(bold=True)
-                worksheet.cell(row=last_row, column=2, value=total_tax)
+                total_cell = worksheet.cell(row=last_row, column=2, value=total_tax)
+                total_cell.number_format = number_format
                 
                 # Apply borders to totals section
                 for row in worksheet.iter_rows(min_row=last_row, max_row=last_row, max_col=2):
@@ -7699,7 +7706,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     
     
     
-    def _export_tax_report_pdf(self, data, filename_base):
+    def _export_tax_report_pdf(self, data, filename_base, include_zero_tax=False):
         """Export tax report as PDF focused on tax details only"""
         import io
         from reportlab.lib import colors
@@ -7806,14 +7813,17 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         section_title = Paragraph("Company Tax Summary", section_header_style)
         elements.append(section_title)
         elements.append(Spacer(1, 10))
+
+        employee_count_label = 'Total Employees' if include_zero_tax else 'Total Employees with Tax Deductions'
+        location_summary_label = 'Total Employees' if include_zero_tax else 'Total Employees with Tax'
         
         company_summary_data = [
             ['Tax Summary', 'Value'],
-            ['Total Employees with Tax Deductions', str(data['company_totals']['total_employees_with_tax'])],
+            [employee_count_label, f"{data['company_totals']['total_employees_with_tax']:,}"],
             ['Total Tax Deducted', f"{data['company_totals']['total_tax_deducted']:,.0f}"],
-            ['Total Payroll Runs Analyzed', str(data['company_totals']['total_payroll_runs'])],
-            ['Total Locations Analyzed', str(data['company_totals']['total_locations'])],
-            ['Total Records Processed', str(data['company_totals']['total_records'])],
+            ['Total Payroll Runs Analyzed', f"{data['company_totals']['total_payroll_runs']:,}"],
+            ['Total Locations Analyzed', f"{data['company_totals']['total_locations']:,}"],
+            ['Total Records Processed', f"{data['company_totals']['total_records']:,}"],
         ]
         
         company_summary_table = Table(company_summary_data, colWidths=[available_width * 0.7, available_width * 0.3])
@@ -7849,7 +7859,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         elements.append(Spacer(1, 10))
         
         # Calculate summary data for each location
-        location_summary_data = [['Location', 'Total Employees', 'Total Tax Deducted']]
+        location_summary_data = [['Location', location_summary_label, 'Total Tax Deducted']]
         
         for location in data['locations']:
             location_total_tax = location['location_totals']['total_tax_deducted']
@@ -7857,7 +7867,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             location_summary_data.append([
                 location['location_info']['name'],
-                str(location_employee_count),
+                f"{location_employee_count:,}",
                 f"{location_total_tax:,.0f}"
             ])
         
@@ -7865,7 +7875,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         company_totals = data['company_totals']
         location_summary_data.append([
             'COMPANY TOTAL',
-            str(company_totals['total_employees_with_tax']),
+            f"{company_totals['total_employees_with_tax']:,}",
             f"{company_totals['total_tax_deducted']:,.0f}"
         ])
         
@@ -7990,7 +8000,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             location_totals = location['location_totals']
             totals_text = f"""
             <b>Location Summary:</b><br/>
-            Total Employees with Tax: {location_totals['total_employees_with_tax']}<br/>
+            {location_summary_label}: {location_totals['total_employees_with_tax']:,}<br/>
             Total Tax Deducted: {location_totals['total_tax_deducted']:,.0f}<br/>
             """
             totals_para = Paragraph(totals_text, styles['Normal'])
@@ -7999,18 +8009,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         # Footer
         elements.append(Spacer(1, 30))
-        footer_text = f"""
-        <i>This report was generated on {data['metadata']['generated_at']} by the Payroll Management System.<br/>
-        Report contains tax deduction data grouped by location for {company_name}.</i>
-        """
-        footer = Paragraph(footer_text, ParagraphStyle(
-            'Footer',
-            parent=styles['Normal'],
-            fontSize=8,
-            alignment=TA_CENTER,
-            textColor=colors.Color(0.5, 0.5, 0.5)
-        ))
-        elements.append(footer)
         
         # Build PDF
         try:

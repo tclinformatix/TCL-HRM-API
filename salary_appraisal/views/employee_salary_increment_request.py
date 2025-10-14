@@ -26,7 +26,7 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
     
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return SalaryIncrementRequest.objects.filter(company__in=companies)
+        return SalaryIncrementRequest.objects.filter(company__in=companies,employee=request.user.employee_profile)
     
     @action(detail=False, methods=['get'],url_name='my-salary-increment-requests',url_path='my-salary-increment-requests')
     def my_salary_increment_requests(self, request):
