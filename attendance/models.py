@@ -58,6 +58,8 @@ class AttendanceSettings(models.Model):
         help_text="Day of the month when previous month's attendance gets locked (e.g., 5 means lock on 5th of each month)"
     )
     time_zone = models.CharField(max_length=100,null=True,blank=True,default="Asia/Dhaka")
+
+    week_start_date = models.IntegerField(default=5) #0=monday, 6=Sunday
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
