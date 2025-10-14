@@ -737,7 +737,7 @@ class BiotimeService:
                     attendance_exists = AttendanceRecord.objects.filter(
                         employee=employee,
                         date=attendance_date
-                    ).exists()
+                    ).first()
                     if not attendance_exists:
                         # Create absent record
                         AttendanceRecord.objects.create(
@@ -757,10 +757,11 @@ class BiotimeService:
                             notes=notes
                         )
                         
-                    else:
+                    elif not attendance_exists.is_locked:
                         AttendanceRecord.objects.filter(
                             employee=employee,
-                            date=attendance_date
+                            date=attendance_date,
+                            is_locked=False
                         ).update(
                             status=status,
                             check_in_method='',
@@ -773,6 +774,12 @@ class BiotimeService:
                             is_regularized=False,
                             notes=notes
                         )
+                    else:
+                        errors.append({
+                            'employee_id': employee.employee_id,
+                            'error': f'Cannot mark absent/on leave as Attendance Date: {attendance_date} is locked. Cannot change now'
+                        })
+                        error_count += 1
                         
                     
         return {

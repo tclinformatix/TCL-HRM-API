@@ -992,6 +992,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Update other fields
             if 'status' in request.data:
                 new_status = request.data.get('status')
+                if new_status == 'holiday':
+                    attendance_record.delete()
+                    return Response({'message': 'Attendance record updated successfully'},status=status.HTTP_200_OK)
                 valid_statuses = [choice[0] for choice in AttendanceRecord.ATTENDANCE_STATUS]
                 if new_status in valid_statuses:
                     
