@@ -1800,23 +1800,25 @@ class PayrollUtils:
             return False, str(e)
 
     @staticmethod 
-    def round_with_threshold(value):
+    def round_with_threshold(amount):
 
-        val = Decimal(value)
-        sign = 1 if val >= 0 else -1
-        val = abs(val)
-        whole = int(val.to_integral_value(rounding=ROUND_HALF_UP))
-        hundreds = whole // 100
-        rem = whole % 100
-
-        if rem < 20:
-            rounded = hundreds * 100
-        elif rem < 70:
-            rounded = hundreds * 100 + 50
+        if amount == 0:
+            return Decimal('0')
+        
+        amount_decimal = Decimal(str(amount))
+        
+        if amount_decimal < 100:
+            rounded = (amount_decimal / 50).quantize(Decimal('1'), rounding=ROUND_HALF_UP) * 50
+            return rounded
+        
+        elif amount_decimal < 1000:
+            rounded = (amount_decimal / 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP) * 100
+            return rounded
+        
         else:
-            rounded = (hundreds + 1) * 100
+            rounded = (amount_decimal / 500).quantize(Decimal('1'), rounding=ROUND_HALF_UP) * 500
+            return rounded
 
-        return Decimal(rounded) * sign
 
 
 class AdvancedPayrollCalculationUtils:

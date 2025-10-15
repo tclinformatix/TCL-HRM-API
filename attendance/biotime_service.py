@@ -321,8 +321,6 @@ class BiotimeService:
             for emp_code, punches in employee_punches.items():
                 employee = None
                 lock_acquired = False
-                if emp_code == "60010":
-                    print(punches)
                 try:
                     try:
                         employee = self._find_employee_by_numeric_id(emp_code)
