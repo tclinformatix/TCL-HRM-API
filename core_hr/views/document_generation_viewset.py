@@ -590,7 +590,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         p = doc.add_paragraph()
         p.paragraph_format.space_before = Pt(6)
         p.paragraph_format.space_after = Pt(6)
-        run = p.add_run(f"Dear {context['employee_first_name']},")
+        run = p.add_run(f"Dear {context['employee_full_name']},")
         run.font.name = 'Times New Roman'
         run.font.size = Pt(12)
         
@@ -782,7 +782,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
             p = doc.add_paragraph()
             p.alignment = WD_ALIGN_PARAGRAPH.LEFT  # Text is left-aligned
             p.paragraph_format.left_indent = Inches(4)  # Push the block to the right
-            p.paragraph_format.space_before = Pt(36)
+            p.paragraph_format.space_before = Pt(26)
             p.paragraph_format.space_after = Pt(0)
             run = p.add_run(context['md_name'])
             run.font.name = 'Times New Roman'

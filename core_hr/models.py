@@ -930,7 +930,7 @@ class DocumentGeneration(models.Model):
         if employee_contactinformation:
             employee_address = employee_contactinformation.employee_present_address
             employee_phone = employee_contactinformation.employee_personal_contact_no
-            employee_email = employee_contactinformation.employee_office_contact_no
+            employee_email = employee_contactinformation.employee_personal_email
         else:
             employee_address = ''
             employee_phone = ''
