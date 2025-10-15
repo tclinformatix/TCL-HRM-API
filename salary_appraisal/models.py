@@ -41,7 +41,6 @@ class SalaryAppraisal(models.Model):
     current_department = models.ForeignKey(CompanyDepartment,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_appraisal_current_department')
     
     change_by = models.IntegerField(default=0)
-    change_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)],null=True,blank=True)
 
     final_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)],null=True,blank=True)
     final_designation = models.ForeignKey(Designation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_appraisal_final_designation')
@@ -66,7 +65,7 @@ class SalaryAppraisal(models.Model):
             return max(0,self.current_salary - (self.current_salary * Decimal((change_by)/100)))
         
     def __str__(self):
-        return f"Employee {self.employee.employee_full_name()}({self.employee.employee_id}): Appraisal Type: {self.appraisal_type}. Change: {self.change_by}%, (amount: {self.change_amount}). Final salary: {self.final_salary}"
+        return f"Employee {self.employee.employee_full_name()}({self.employee.employee_id}): Appraisal Type: {self.appraisal_type}. Change: {self.change_by}%. Final salary: {self.final_salary}"
     
 
 class SalaryIncrementRequest(models.Model):
@@ -88,7 +87,6 @@ class SalaryIncrementRequest(models.Model):
 
     current_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)],null=True,blank=True)
     increment_percentage = models.IntegerField(default=0)
-    increment_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)],null=True,blank=True)
 
     final_salary_structure = models.ForeignKey(SalaryStructure,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_request_final_salary_structure')
     final_designation = models.ForeignKey(Designation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_request_final_designation')
@@ -296,7 +294,6 @@ class SalaryIncrementSignatoryApprovalLayer(models.Model):
     action_by = models.ForeignKey(EmployeeBasicInformation,null=True,blank=True,on_delete=models.DO_NOTHING)
     recommended_salary_structure = models.ForeignKey(SalaryStructure,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_approval_recommended_salary_structure')
     recommended_salary_increment_percentage = models.IntegerField(default=0,blank=True,null=True)
-    recommended_salary_increment_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)],null=True,blank=True)
     recommended_designation = models.ForeignKey(Designation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_approval_recommended_designation')
     recommended_working_location = models.ForeignKey(CompanyLocation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_approval_recommended_working_location')
     recommended_department = models.ForeignKey(CompanyDepartment,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_approval_recommended_department')
@@ -432,10 +429,6 @@ class SalaryIncrementSignatoryApprovalLayer(models.Model):
         final_increment_percentage = None
         final_increment_layer = None
         final_increment_action_by = None
-
-        final_increment_amount = None
-        final_increment_amount_layer = None
-        final_increment_amount_action_by = None
         
         final_structure = None
         final_structure_layer = None
@@ -476,12 +469,6 @@ class SalaryIncrementSignatoryApprovalLayer(models.Model):
                     final_increment_layer = 'Department Lead'
                     final_increment_action_by = department_lead_layer.action_by
                     layer_info['changes_made'].append('salary_increment_percentage')
-
-                if department_lead_layer.recommended_salary_increment_amount is not None and department_lead_layer.recommended_salary_increment_amount > 0:
-                    final_increment_amount = department_lead_layer.recommended_salary_increment_amount
-                    final_increment_amount_layer = 'Department Lead'
-                    final_increment_amount_action_by = department_lead_layer.action_by
-                    layer_info['changes_made'].append('salary_increment_amount')
                 
                 if department_lead_layer.recommended_salary_structure is not None:
                     final_structure = department_lead_layer.recommended_salary_structure
@@ -541,12 +528,6 @@ class SalaryIncrementSignatoryApprovalLayer(models.Model):
                 final_increment_layer = layer.signatory.signatory_layer
                 final_increment_action_by = layer.action_by
                 layer_info['changes_made'].append('salary_increment_percentage')
-
-            if layer.recommended_salary_increment_amount is not None and layer.recommended_salary_increment_amount > 0:
-                final_increment_amount = layer.recommended_salary_increment_amount
-                final_increment_amount_layer = layer.signatory.signatory_layer
-                final_increment_amount_action_by = layer.action_by
-                layer_info['changes_made'].append('salary_increment_amount')
             
             # Check and override salary structure
             if layer.recommended_salary_structure is not None:
@@ -589,7 +570,6 @@ class SalaryIncrementSignatoryApprovalLayer(models.Model):
                 'final_designation': None,
                 'final_working_location': None,
                 'final_department': None,
-                'final_increment_amount':None,
                 'layers_applied': []
             }
         
@@ -605,15 +585,6 @@ class SalaryIncrementSignatoryApprovalLayer(models.Model):
                     'name': final_increment_action_by.employee_full_name() if final_increment_action_by else None
                 } if final_increment_action_by else None
             } if final_increment_percentage is not None else None,
-            'final_salary_increment_amount': {
-                'value': final_increment_amount,
-                'source_layer': final_increment_amount_layer,
-                'action_by': {
-                    'id': final_increment_amount_action_by.employee_id if final_increment_amount_action_by else None,
-                    'employee_id': final_increment_amount_action_by.employee_id if final_increment_amount_action_by else None,
-                    'name': final_increment_amount_action_by.employee_full_name() if final_increment_amount_action_by else None
-                } if final_increment_amount_action_by else None
-            } if final_increment_amount is not None else None,
             'final_salary_structure': {
                 'value': final_structure,
                 'source_layer': final_structure_layer,
@@ -675,8 +646,6 @@ class SalaryIncrementSignatoryApprovalLayer(models.Model):
         # Initialize with None
         effective_increment_percentage = None
         effective_increment_layer = None
-        effective_increment_amount = None
-        effective_increment_amount_layer = None
         effective_structure = None
         effective_structure_layer = None
         effective_designation = None
@@ -699,10 +668,6 @@ class SalaryIncrementSignatoryApprovalLayer(models.Model):
                 if department_lead_layer.recommended_salary_increment_percentage is not None and department_lead_layer.recommended_salary_increment_percentage > 0:
                     effective_increment_percentage = department_lead_layer.recommended_salary_increment_percentage
                     effective_increment_layer = 'Department Lead'
-
-                if department_lead_layer.recommended_salary_increment_amount is not None and department_lead_layer.recommended_salary_increment_amount > 0:
-                    effective_increment_amount = department_lead_layer.recommended_salary_increment_amount
-                    effective_increment_amount_layer = 'Department Lead'
                 
                 if department_lead_layer.recommended_salary_structure is not None:
                     effective_structure = department_lead_layer.recommended_salary_structure
@@ -743,10 +708,6 @@ class SalaryIncrementSignatoryApprovalLayer(models.Model):
             if layer.recommended_salary_increment_percentage is not None and layer.recommended_salary_increment_percentage > 0:
                 effective_increment_percentage = layer.recommended_salary_increment_percentage
                 effective_increment_layer = layer.signatory.signatory_layer
-
-            if layer.recommended_salary_increment_amount is not None and layer.recommended_salary_increment_amount > 0:
-                effective_increment_amount = layer.recommended_salary_increment_amount
-                effective_increment_amount_layer = layer.signatory.signatory_layer
             
             if layer.recommended_salary_structure is not None:
                 effective_structure = layer.recommended_salary_structure
@@ -770,11 +731,6 @@ class SalaryIncrementSignatoryApprovalLayer(models.Model):
                 'value': effective_increment_percentage,
                 'source_layer': effective_increment_layer,
                 'original_request': self.salary_increment_request.increment_percentage
-            },
-            'effective_salary_increment_amount': {
-                'value': effective_increment_amount,
-                'source_layer': effective_increment_amount_layer,
-                'original_request': self.salary_increment_request.increment_amount
             },
             'effective_salary_structure': {
                 'value': {
