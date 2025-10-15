@@ -14,7 +14,7 @@ from core_hr.serializers import (
     DocumentGenerationSerializer,
     NewEmployeeDocumentGenerationSerializer,
     ExistingEmployeeDocumentGenerationSerializer,
-    GenerateDocumentSerializer
+    GenerateDocumentSerializer,BulkExistingEmployeeDocumentGenerationSerializer
 )
 from django.db import models
 
@@ -97,15 +97,74 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['post'])
     def create_for_existing_employee(self, request):
-        """Create document generation for existing employee"""
-        serializer = ExistingEmployeeDocumentGenerationSerializer(data=request.data,context={'request': request})
-        if serializer.is_valid():
-            document_generation = serializer.save()
-
-           
-            response_serializer = DocumentGenerationSerializer(document_generation)
-            return Response(response_serializer.data, status=status.HTTP_201_CREATED)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        """
+        Create document generation for existing employee(s) - single or multiple.
+        If document already exists, returns the existing one instead of creating duplicate.
+        """
+        
+        # BULK: Multiple employees
+        if 'employee_ids' in request.data:
+            serializer = BulkExistingEmployeeDocumentGenerationSerializer(
+                data=request.data,
+                context={'request': request}
+            )
+            if serializer.is_valid():
+                document_generations = serializer.save()
+                response_serializer = DocumentGenerationSerializer(
+                    document_generations, 
+                    many=True
+                )
+                
+                # Get creation stats if available
+                stats = getattr(document_generations, '_creation_stats', {
+                    'total': len(document_generations),
+                    'created': 0,
+                    'existing': len(document_generations)
+                })
+                
+                return Response(
+                    {
+                        'count': stats['total'],
+                        'created': stats['created'],
+                        'existing': stats['existing'],
+                        'message': f"Processed {stats['total']} employees: {stats['created']} new documents created, {stats['existing']} existing documents returned",
+                        'results': response_serializer.data
+                    },
+                    status=status.HTTP_200_OK  
+                )
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        
+        # SINGLE: One employee
+        elif 'employee_id' in request.data:
+            serializer = ExistingEmployeeDocumentGenerationSerializer(
+                data=request.data,
+                context={'request': request}
+            )
+            if serializer.is_valid():
+                document_generation = serializer.save()
+                response_serializer = DocumentGenerationSerializer(document_generation)
+                from django.utils import timezone
+                from datetime import timedelta
+                is_new = (timezone.now() - document_generation.created_at) < timedelta(seconds=5)
+                
+                return Response(
+                    {
+                        'is_new': is_new,
+                        'message': 'Document created successfully' if is_new else 'Document already exists, returning existing document',
+                        'data': response_serializer.data
+                    },
+                    status=status.HTTP_201_CREATED if is_new else status.HTTP_200_OK
+                )
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Neither field provided
+        else:
+            return Response(
+                {
+                    'error': 'Either employee_id (for single) or employee_ids (for multiple) must be provided'
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
     @action(detail=True, methods=['post'])
     def generate_document(self, request, pk=None):
@@ -176,45 +235,115 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
             )
 
 
-    @action(detail=True, methods=['get'])
-    def download_docx(self, request, pk=None):
-        """Download document as DOCX using native python-docx (better formatting control)"""
-        document_generation = get_object_or_404(DocumentGeneration, pk=pk)
-
-        if document_generation.status != 'generated':
+    @action(detail=False, methods=['post'], url_path='download-appointment-docx')
+    def download_docx(self, request):
+        """
+        Universal download endpoint - handles both single and bulk downloads.
+        
+        For single document:
+        {
+            "document_generation_id": 1
+        }
+        
+        For multiple documents:
+        {
+            "document_generation_ids": [1, 2, 3, 4, 5]
+        }
+        
+        Single document: Returns the DOCX file directly for immediate download
+        Multiple documents: Returns JSON with base64-encoded files for frontend to download
+        """
+        
+        # Check if it's single or bulk download
+        single_id = request.data.get('document_generation_id')
+        multiple_ids = request.data.get('document_generation_ids')
+        
+        if not single_id and not multiple_ids:
             return Response(
-                {"error": "Document must be generated before download"}, 
+                {"error": "Either 'document_generation_id' or 'document_generation_ids' is required"},
                 status=status.HTTP_400_BAD_REQUEST
             )
         
-        if not self._can_download_document(request.user, document_generation):
+        if single_id and multiple_ids:
             return Response(
-                {"error": "You are not authorized to download this document"}, 
-                status=status.HTTP_403_FORBIDDEN
+                {"error": "Provide either 'document_generation_id' or 'document_generation_ids', not both"},
+                status=status.HTTP_400_BAD_REQUEST
             )
         
+        # SINGLE DOWNLOAD
+        if single_id:
+            return self._download_single_docx(request, single_id)
+        
+        # BULK DOWNLOAD
+        else:
+            return self._download_bulk_docx(request, multiple_ids)
+
+
+    def _download_single_docx(self, request, doc_id):
+        """Handle single document download - returns DOCX file directly"""
         try:
+            document_generation = get_object_or_404(DocumentGeneration, pk=doc_id)
+            
+            # Check authorization
+            if not self._can_download_document(request.user, document_generation):
+                return Response(
+                    {"error": "You are not authorized to download this document"}, 
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            
+            # If not generated, generate it first
+            if document_generation.status != 'generated':
+                if document_generation.can_be_generated():
+                    try:
+                        # Create or get the employee document tag
+                        EmployeeDocumentTag.objects.get_or_create(
+                            document_generation=document_generation,
+                            generated_for=document_generation.employee
+                        )
+                        
+                        # Generate the document
+                        from core_hr.serializers import GenerateDocumentSerializer
+                        serializer = GenerateDocumentSerializer(
+                            data={'document_generation_id': doc_id}
+                        )
+                        
+                        if serializer.is_valid():
+                            document_generation = serializer.generate_document(user=request.user)
+                        else:
+                            return Response(
+                                {"error": "Failed to generate document", "details": serializer.errors}, 
+                                status=status.HTTP_400_BAD_REQUEST
+                            )
+                    except Exception as e:
+                        return Response(
+                            {"error": f"Failed to generate document: {str(e)}"}, 
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                        )
+                else:
+                    return Response(
+                        {"error": "Document cannot be generated in current status"}, 
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            
+            # Generate DOCX file
             from docx import Document
-            from docx.shared import Inches, Pt
-            from docx.enum.text import WD_ALIGN_PARAGRAPH
-            from docx.oxml.shared import OxmlElement, qn
+            from docx.shared import Inches
             from io import BytesIO
             
-            # Create new document
             doc = Document()
             
             # Set margins
             sections = doc.sections
             for section in sections:
-                section.top_margin = Inches(1.5)      # Reduced from 1.5
-                section.bottom_margin = Inches(0.5)   # Reduced from 1
-                section.left_margin = Inches(0.8)     # Reduced from 1.5
+                section.top_margin = Inches(1.5)
+                section.bottom_margin = Inches(0.5)
+                section.left_margin = Inches(0.8)
                 section.right_margin = Inches(0.8)
             
             # Get context data
             context = document_generation.get_context_data()
             
-            # Build document content manually
+            # Build document content
             self.build_appointment_letter_docx(doc, context)
             
             # Save to memory
@@ -222,6 +351,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
             doc.save(doc_io)
             doc_io.seek(0)
 
+            # Return file for direct download
             response = HttpResponse(
                 doc_io.read(),
                 content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -231,11 +361,150 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
             
         except Exception as e:
             return Response(
-                {"error": f"Failed to generate native DOCX: {str(e)}"}, 
+                {"error": f"Failed to download document: {str(e)}"}, 
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
 
+    def _download_bulk_docx(self, request, document_generation_ids):
+        """Handle bulk document download - returns ZIP file for direct download"""
+
+        if not isinstance(document_generation_ids, list):
+            return Response(
+                {"error": "document_generation_ids must be a list"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if not document_generation_ids:
+            return Response(
+                {"error": "document_generation_ids cannot be empty"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            import io
+            import zipfile
+            from docx import Document
+            from docx.shared import Inches
+
+            zip_buffer = io.BytesIO()
+            newly_generated = []
+            failed_documents = []
+            successful_count = 0
+
+            with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
+                for doc_id in document_generation_ids:
+                    try:
+                        # Fetch the document
+                        document_generation = get_object_or_404(DocumentGeneration, pk=doc_id)
+
+                        # Authorization
+                        if not self._can_download_document(request.user, document_generation):
+                            failed_documents.append({
+                                'id': doc_id,
+                                'employee': document_generation.employee.employee_full_name(),
+                                'employee_id': document_generation.employee.employee_id,
+                                'reason': 'Not authorized to download this document'
+                            })
+                            continue
+
+                        was_already_generated = document_generation.status == 'generated'
+
+                        # Generate document if not ready
+                        if not was_already_generated:
+                            if document_generation.can_be_generated():
+                                try:
+                                    from core_hr.serializers import GenerateDocumentSerializer
+                                    serializer = GenerateDocumentSerializer(
+                                        data={'document_generation_id': doc_id}
+                                    )
+
+                                    if serializer.is_valid():
+                                        document_generation = serializer.generate_document(user=request.user)
+                                        newly_generated.append({
+                                            'id': doc_id,
+                                            'document_number': document_generation.document_number,
+                                            'employee': document_generation.employee.employee_full_name(),
+                                            'employee_id': document_generation.employee.employee_id
+                                        })
+                                    else:
+                                        failed_documents.append({
+                                            'id': doc_id,
+                                            'employee': document_generation.employee.employee_full_name(),
+                                            'employee_id': document_generation.employee.employee_id,
+                                            'reason': 'Failed to generate document',
+                                            'errors': serializer.errors
+                                        })
+                                        continue
+                                except Exception as e:
+                                    failed_documents.append({
+                                        'id': doc_id,
+                                        'employee': document_generation.employee.employee_full_name(),
+                                        'employee_id': document_generation.employee.employee_id,
+                                        'reason': f'Error during generation: {str(e)}'
+                                    })
+                                    continue
+                            else:
+                                failed_documents.append({
+                                    'id': doc_id,
+                                    'employee': document_generation.employee.employee_full_name(),
+                                    'employee_id': document_generation.employee.employee_id,
+                                    'reason': 'Document cannot be generated in current status'
+                                })
+                                continue
+
+                        # Build DOCX
+                        doc = Document()
+                        for section in doc.sections:
+                            section.top_margin = Inches(1.5)
+                            section.bottom_margin = Inches(0.5)
+                            section.left_margin = Inches(0.8)
+                            section.right_margin = Inches(0.8)
+
+                        context = document_generation.get_context_data()
+                        self.build_appointment_letter_docx(doc, context)
+
+                        # Save document to memory
+                        doc_io = io.BytesIO()
+                        doc.save(doc_io)
+                        doc_io.seek(0)
+
+                        filename = f"{document_generation.document_number}_{document_generation.employee.employee_id}.docx"
+                        zip_file.writestr(filename, doc_io.read())
+                        successful_count += 1
+
+                    except DocumentGeneration.DoesNotExist:
+                        failed_documents.append({
+                            'id': doc_id,
+                            'reason': 'Document generation not found'
+                        })
+                    except Exception as e:
+                        failed_documents.append({
+                            'id': doc_id,
+                            'reason': f'Unexpected error: {str(e)}'
+                        })
+
+            # Finalize ZIP
+            zip_buffer.seek(0)
+            response = HttpResponse(
+                zip_buffer.getvalue(),
+                content_type='application/zip'
+            )
+            response['Content-Disposition'] = 'attachment; filename="documents.zip"'
+
+            # Optional headers for summary info
+            response['X-Total-Requested'] = str(len(document_generation_ids))
+            response['X-Successful'] = str(successful_count)
+            response['X-Newly-Generated'] = str(len(newly_generated))
+            response['X-Failed'] = str(len(failed_documents))
+
+            return response
+
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to prepare downloads: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 
     def build_appointment_letter_docx(self, doc, context):
@@ -765,3 +1034,4 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
                 {"error": f"Failed to generate template: {str(e)}"}, 
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+        
