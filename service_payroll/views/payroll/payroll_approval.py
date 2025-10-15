@@ -377,11 +377,12 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     def _notify_next_approval_layer(self, payroll_run):
         """Send notifications to the next approval layer"""
         current_approval_layer = PayrollSignatoryApprovalLayer.get_current_approval_layer_people(payroll_run)
+        current_layer = PayrollSignatoryApprovalLayer.get_current_approval_layer(payroll_run)
         
         if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-            link = 'http://localhost:3000/payroll/payroll-approval/'
+            link = f'http://localhost:3000/payroll/payroll-approval?id={current_layer.pk}'
         else:
-            link = 'https://hrm.tclinformatix.com/payroll/payroll-approval/'
+            link = f'https://hrm.tclinformatix.com/payroll/payroll-approval?id={current_layer.pk}'
         
         for person in current_approval_layer:
             title = f"Payroll Approval Required - Month: {payroll_run.pay_period.start_date.strftime('%B')}"

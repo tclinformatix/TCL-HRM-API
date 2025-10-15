@@ -299,11 +299,14 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
                 )
             
             # Validate that end_time is after start_time if both are provided
-            if start_time is not None and end_time is not None and workshift.start_time >= workshift.end_time:
-                return Response(
-                    {"detail": "End time must be after start time."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
+            if start_time is not None and end_time is not None:
+                if workshift.start_time == workshift.end_time:
+                    logger.info(f"24-hour shift detected for workshift {workshift.id}")
+                elif workshift.start_time > workshift.end_time and not workshift.is_night_shift:
+                    return Response(
+                        {"detail": "End time must be after start time for day shifts."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
             
             # Save in a transaction
             with transaction.atomic():

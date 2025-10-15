@@ -1,20 +1,16 @@
-from django.forms import ValidationError
 from django.shortcuts import get_object_or_404
 from django.db import transaction
-from django.http import Http404,HttpResponse
-from django.utils import timezone
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated,AllowAny
-from django.db.models import Q,Max
+from rest_framework.permissions import IsAuthenticated
 from service_leave_management.audit_utils import AuditLogMixin
 from system_manager.utils import PrivateUserData
 from notification.service import notification_service
-import os,io
+import os
 from employee.models import EmployeeBasicInformation
-from datetime import datetime
-from ..models import (SalaryIncrementRequest,SalaryIncrementSignatoryLayer,SalaryIncrementSignatoryApprovalLayer)
+from ..models import (SalaryIncrementRequest,SalaryIncrementSignatoryLayer,SalaryIncrementSignatoryApprovalLayer,
+                      CompanySalaryAppraisalSettings)
 from ..serializer import (SalaryIncrementRequestSerializer)
 from service_payroll.models import EmployeeSalaryStructure
 from decimal import Decimal
@@ -77,10 +73,11 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
 
         try:
             
+            increment_percentage = Decimal(request.data.get('increment_percentage'))
             increment_amount = Decimal(request.data.get('increment_amount'))
 
-            if not increment_amount:
-                return Response({'error':'Increment amount is required'},status=status.HTTP_400_BAD_REQUEST)
+            if not increment_percentage:
+                return Response({'error':'Increment percentage is required'},status=status.HTTP_400_BAD_REQUEST)
             
             logged_in_employee= request.user
             try:
@@ -95,28 +92,77 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
                 if not signatory_layers.exists():
                     return Response({'error':"No Salary Increment Signatory records found."},status=status.HTTP_400_BAD_REQUEST)
                 
+                try:
+                    company_salary_appraisal_settings = CompanySalaryAppraisalSettings.objects.get(company=employee.employee_company)
+                except:
+                    return Response({'error':'No salary increment settings found'},status=status.HTTP_400_BAD_REQUEST)
+                
                 salary_increment_request = SalaryIncrementRequest.objects.create(
+                    salary_increment_settings = company_salary_appraisal_settings,
                     company=employee.employee_company,
                     employee = employee,
                     status = 'Pending',
                     current_salary = EmployeeSalaryStructure.objects.get(employee=employee).salary_amount,
-                    increment_by = increment_amount
+                    increment_percentage = increment_percentage,
+                    increment_amount=increment_amount
                 )
                 salary_increment_request.save()
 
 
+                if company_salary_appraisal_settings.is_department_lead_first_signatory:
+                    # Get all eligible department leads
+                    department_leads = SalaryIncrementSignatoryApprovalLayer.get_department_leads_for_employee(employee)
+                    
+                    if not department_leads.exists():
+                        return Response(
+                            {'error':'No eligible department leads found. Department leads must have highest designation weight and be marked as management.'},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+                    
+                    # Create ONE department lead approval layer with all department leads
+                    department_lead_layer = SalaryIncrementSignatoryApprovalLayer.objects.create(
+                        salary_increment_request=salary_increment_request,
+                        signatory=None  # No signatory for department lead layer
+                    )
+                    # Add all department leads to the ManyToMany field
+                    department_lead_layer.department_lead.set(department_leads)
+                    department_lead_layer.save()
+                    
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='SalaryIncrementApprovalRecord',
+                        record_id=department_lead_layer.pk
+                    )
+                    
+                    # Notify ALL department leads
+                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                        link = f'?request_id={salary_increment_request.pk}'
+                    else:
+                        link = f'?request_id={salary_increment_request.pk}'
+                    
+                    for dept_lead in department_leads:
+                        title = f"Salary Increment Approval Required"
+                        notification = notification_service.create_notification(
+                            title=title,
+                            link=link,
+                            description=f"Employee - {employee.employee_full_name()}({employee.employee_id}) from your department requested for an increment percentage of: {increment_percentage}%.",
+                            company=employee.employee_company
+                        )
+                        notification_service.send_to_user(notification, dept_lead.employee_id)
+
+                # Create signatory layers (always created regardless of department lead setting)
                 for layer in signatory_layers:
-                    salary_increment, created = SalaryIncrementSignatoryApprovalLayer.objects.get_or_create(
+                    salary_increment_approval = SalaryIncrementSignatoryApprovalLayer.objects.create(
                         salary_increment_request=salary_increment_request,
                         signatory=layer
                     )
-                        
-                    #notify all people in lowest layer
-                    if layer._get_lowest_layer() == layer:
+                
+                    if not company_salary_appraisal_settings.is_department_lead_first_signatory and layer._get_lowest_layer() == layer:
                         if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                            link = f'?id={layer.pk}'
+                            link = f'?request_id={salary_increment_request.pk}'
                         else:
-                            link = f'?id={layer.pk}'
+                            link = f'?request_id={salary_increment_request.pk}'
                         
                         people_in_current_signatory_layer = layer.signatory.all()
                         for people in people_in_current_signatory_layer:
@@ -124,7 +170,7 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
                             notification = notification_service.create_notification(
                                 title=title,
                                 link=link,
-                                description=f"Employee - {employee.employee_full_name()}({employee.employee_id}) requested for an increment of amount: {increment_amount}",
+                                description=f"Employee - {employee.employee_full_name()}({employee.employee_id}) requested for an increment percentage of: {increment_percentage}%",
                                 company=employee.employee_company
                             )
                             notification_service.send_to_user(notification, people.employee_id)
@@ -133,7 +179,7 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
                         request=request,
                         action='CREATE',
                         model_name='SalaryIncrementApprovalRecord',
-                        record_id=layer.pk
+                        record_id=salary_increment_approval.pk
                     )
 
                 self.log_action(
@@ -157,10 +203,11 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
 
         try:
             
+            increment_percentage = Decimal(request.data.get('increment_percentage'))
             increment_amount = Decimal(request.data.get('increment_amount'))
 
-            if not increment_amount:
-                return Response({'error':'Increment amount is required'},status=status.HTTP_400_BAD_REQUEST)
+            if not increment_percentage:
+                return Response({'error':'Increment percentage is required'},status=status.HTTP_400_BAD_REQUEST)
             
             logged_in_employee= request.user
             try:
@@ -168,14 +215,27 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
             except:
                 return Response({'error':'Logged in employee must be Employee'},status=status.HTTP_400_BAD_REQUEST)
             
+            
             salary_increment_request = SalaryIncrementRequest.objects.get(pk=pk)
             if salary_increment_request.status != 'Pending':
                 return Response({'error':'Cannot edit, as request not in Pending state'},status=status.HTTP_400_BAD_REQUEST)
             
+            has_processed_layers = SalaryIncrementSignatoryApprovalLayer.objects.filter(
+                salary_increment_request=salary_increment_request,
+                status__in=['Approved', 'Rejected']
+            ).exists()
+
+            if has_processed_layers:
+                return Response(
+                    {'error':'Cannot edit, as one or more approval layers have already been processed.'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
             with transaction.atomic():
                 
-                old_increment_amount = salary_increment_request.increment_by
-                salary_increment_request.increment_by = increment_amount
+                old_increment_percentage = salary_increment_request.increment_percentage
+                salary_increment_request.increment_percentage = increment_percentage
+                salary_increment_request.increment_amount = increment_amount
                 salary_increment_request.save()
 
                 self.log_action(
@@ -184,8 +244,8 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
                     model_name='SalaryIncrementApprovalRecord',
                     record_id=salary_increment_request.pk,
                     changes={
-                        'old_increment_amount':float(old_increment_amount),
-                        'new_increment_amount':float(increment_amount)
+                        'old_increment_percentage':float(old_increment_percentage),
+                        'new_increment_percentage':float(increment_percentage)
                     }
                 )
 

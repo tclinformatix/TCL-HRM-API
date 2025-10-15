@@ -5,10 +5,93 @@ from django.urls import reverse
 from django.utils.safestring import mark_safe
 
 # Register your models here.
+
+@admin.register(CompanySalaryAppraisalSettings)
+class CompanySalaryAppraisalSettingsAdmin(admin.ModelAdmin):
+    """Admin configuration for CompanySalaryAppraisalSettings model"""
+    
+    list_display = (
+        'id',
+        'company',
+        'policy',
+        'date',
+        'is_department_lead_first_signatory',
+    )
+    
+    list_filter = (
+        'is_department_lead_first_signatory',
+    )
+    
+    search_fields = (
+        'company__name',
+    )
+    
+    fieldsets = (
+        ('Company', {
+            'fields': ('company',)
+        }),
+        ('Settings', {
+            'fields': ('is_department_lead_first_signatory',),
+            'description': 'If enabled, requests will first go to all department leads (highest designation weight + management) for approval. Any one department lead can approve.'
+        }),
+    )
+
+
 @admin.register(SalaryAppraisal)
 class SalaryAppraisalAdmin(admin.ModelAdmin):
     """Admin configuration for SalaryAppraisal model"""
-    pass
+    
+    list_display = (
+        'id',
+        'employee',
+        'company',
+        'appraisal_type',
+        'current_salary',
+        'change_by',
+        'change_amount',
+        'final_salary',
+        'is_applied',
+        'effective_from'
+    )
+    
+    list_filter = (
+        'appraisal_type',
+        'is_applied',
+        'company',
+        'effective_from'
+    )
+    
+    fieldsets = (
+        ('Basic Information', {
+            'fields': ('company', 'employee', 'appraisal_type')
+        }),
+        ('Current Details', {
+            'fields': (
+                'current_salary',
+                'current_designation',
+                'current_salary_structure',
+                'current_working_location',
+                'current_department'
+            )
+        }),
+        ('Change Details', {
+            'fields': ('change_by', 'final_salary')
+        }),
+        ('Final Details', {
+            'fields': (
+                'final_designation',
+                'final_salary_structure',
+                'final_working_location',
+                'final_department'
+            )
+        }),
+        ('Effective Period', {
+            'fields': ('effective_from', 'effective_to')
+        }),
+        ('Status', {
+            'fields': ('is_applied', 'applied_at')
+        })
+    )
 
 
 class SalaryIncrementSignatoryApprovalLayerInline(admin.TabularInline):
@@ -22,9 +105,11 @@ class SalaryIncrementSignatoryApprovalLayerInline(admin.TabularInline):
         'signatory',
         'status',
         'action_by',
-        'recommended_salary_increment',
+        'recommended_salary_increment_percentage',  
         'recommended_salary_structure',
         'recommended_designation',
+        'recommended_working_location', 
+        'recommended_department', 
         'comments',
         'created_at'
     )
@@ -39,7 +124,8 @@ class SalaryIncrementRequestAdmin(admin.ModelAdmin):
         'employee_link',
         'company_link',
         'current_salary',
-        'increment_by',
+        'increment_percentage',
+        'increment_amount',
         'hr_approved',
         'is_applied',
         'applied_at',
@@ -79,7 +165,7 @@ class SalaryIncrementRequestAdmin(admin.ModelAdmin):
         ('Salary Details', {
             'fields': (
                 'current_salary',
-                'increment_by',
+                'increment_percentage',
                 'employee_requested_final_salary'
             )
         }),
@@ -88,7 +174,16 @@ class SalaryIncrementRequestAdmin(admin.ModelAdmin):
                 'final_salary',
                 'final_increment',
                 'final_salary_structure',
-                'final_designation'
+                'final_designation',
+                'final_working_location', 
+                'final_department' 
+            ),
+            'classes': ('collapse',)
+        }),
+        ('Effective Period', { 
+            'fields': (
+                'effective_from',
+                'effective_to'
             ),
             'classes': ('collapse',)
         }),
@@ -199,14 +294,18 @@ class SalaryChangeHistoryAdmin(admin.ModelAdmin):
             'fields': (
                 'current_salary',
                 'current_designation',
-                'current_salary_structure'
+                'current_salary_structure',
+                'current_working_location',  
+                'current_department'  
             )
         }),
         ('Final Details', {
             'fields': (
                 'final_salary',
                 'final_designation',
-                'final_salary_structure'
+                'final_salary_structure',
+                'final_working_location',
+                'final_department'  
             )
         }),
         ('Fiscal & Effective Period', {
@@ -343,10 +442,11 @@ class SalaryIncrementSignatoryApprovalLayerAdmin(admin.ModelAdmin):
     list_display = (
         'id',
         'salary_request_link',
-        'signatory_layer_info',
+        'layer_type', 
+        'signatory_or_department_lead_info', 
         'status_badge',
         'action_by_link',
-        'recommended_salary_increment',
+        'recommended_salary_increment_percentage',
         'created_at'
     )
     
@@ -358,10 +458,12 @@ class SalaryIncrementSignatoryApprovalLayerAdmin(admin.ModelAdmin):
     )
     
     search_fields = (
-        'salary_increment_request__employee__first_name',
-        'salary_increment_request__employee__last_name',
-        'action_by__first_name',
-        'action_by__last_name'
+        'salary_increment_request__employee__employee_first_name',  
+        'salary_increment_request__employee__employee_last_name', 
+        'action_by__employee_first_name',  
+        'action_by__employee_last_name',  
+        'department_lead__employee_first_name',  
+        'department_lead__employee_last_name'  
     )
     
     readonly_fields = (
@@ -374,6 +476,7 @@ class SalaryIncrementSignatoryApprovalLayerAdmin(admin.ModelAdmin):
             'fields': (
                 'salary_increment_request',
                 'signatory',
+                'department_lead', 
                 'status'
             )
         }),
@@ -385,9 +488,11 @@ class SalaryIncrementSignatoryApprovalLayerAdmin(admin.ModelAdmin):
         }),
         ('Recommendations', {
             'fields': (
-                'recommended_salary_increment',
+                'recommended_salary_increment_percentage',
                 'recommended_salary_structure',
-                'recommended_designation'
+                'recommended_designation',
+                'recommended_working_location',
+                'recommended_department'
             )
         }),
         ('Timestamps', {
@@ -399,6 +504,36 @@ class SalaryIncrementSignatoryApprovalLayerAdmin(admin.ModelAdmin):
         })
     )
     
+    filter_horizontal = ('department_lead',) 
+    
+    def layer_type(self, obj): 
+        """Display whether this is a department lead layer or signatory layer"""
+        if obj.department_lead.exists() and not obj.signatory:
+            return format_html(
+                '<span style="background-color: #17A2B8; color: white; padding: 2px 8px; border-radius: 3px;">Dept. Lead</span>'
+            )
+        elif obj.signatory:
+            return format_html(
+                '<span style="background-color: #6C757D; color: white; padding: 2px 8px; border-radius: 3px;">Layer {}</span>',
+                obj.signatory.signatory_layer
+            )
+        return '-'
+    layer_type.short_description = 'Layer Type'
+    
+    def signatory_or_department_lead_info(self, obj):  # UPDATED
+        """Display either signatory layer info or department lead info"""
+        if obj.department_lead.exists() and not obj.signatory:
+            dept_leads = obj.department_lead.all()
+            lead_names = ", ".join([lead.employee_full_name() for lead in dept_leads[:3]])  # Show first 3
+            count = dept_leads.count()
+            if count > 3:
+                lead_names += f" (+{count - 3} more)"
+            return f"Dept. Leads: {lead_names}"
+        elif obj.signatory:
+            return f"Layer {obj.signatory.signatory_layer} - {obj.signatory.company.name}"
+        return '-'
+    signatory_or_department_lead_info.short_description = 'Approval Level'
+    
     def salary_request_link(self, obj):
         """Create clickable link to salary increment request"""
         if obj.salary_increment_request:
@@ -407,13 +542,6 @@ class SalaryIncrementSignatoryApprovalLayerAdmin(admin.ModelAdmin):
             return format_html('<a href="{}">Request #{}</a>', url, obj.salary_increment_request.pk)
         return '-'
     salary_request_link.short_description = 'Salary Request'
-    
-    def signatory_layer_info(self, obj):
-        """Display signatory layer information"""
-        if obj.signatory:
-            return f"Layer {obj.signatory.signatory_layer} - {obj.signatory.company.name}"
-        return '-'
-    signatory_layer_info.short_description = 'Signatory Layer'
     
     def action_by_link(self, obj):
         """Create clickable link to action by employee"""

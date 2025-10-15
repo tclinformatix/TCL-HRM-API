@@ -2069,7 +2069,8 @@ class PayrollSignatoryLayerAdmin(admin.ModelAdmin):
 
 @admin.register(PayrollSignatoryApprovalLayer)
 class PayrollSignatoryApprovalLayerAdmin(admin.ModelAdmin):
-    pass
+    
+    list_display = ('pk','payroll_run','signatory','status')
 
 @admin.register(OutstandingDeductions)
 class OutstandingDeductionsAdmin(admin.ModelAdmin):

@@ -18,7 +18,7 @@ from django.utils import timezone
 from django_celery_beat.models import PeriodicTask, CrontabSchedule
 from datetime import datetime
 from ..tasks import apply_salary_increment,apply_salary_appraisal
-from business_company.models import Company,Designation
+from business_company.models import Company,Designation,CompanyLocation,CompanyDepartment
 from service_payroll.models import SalaryStructure,EmployeeSalaryStructure
 
 SALARY_INCREMENT_REQUEST = 'SalaryIncrementRequest'
@@ -69,8 +69,8 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                 company__in=companies
             ).select_related(
                 'company', 'employee', 'current_designation',
-                'current_salary_structure', 'final_designation',
-                'final_salary_structure'
+                'current_salary_structure','current_working_location','current_department', 'final_designation',
+                'final_salary_structure','final_working_location','final_department'
             ).order_by('-created_at')
             
             # Optional filters
@@ -107,8 +107,24 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                     } if appraisal.employee else None,
                     'appraisal_type': appraisal.appraisal_type,
                     'current_salary': str(appraisal.current_salary),
-                    'change_by': str(appraisal.change_by),
+                    'change_by': f"{str(appraisal.change_by)}%",
                     'final_salary': str(appraisal.final_salary),
+                    'current_working_location': {
+                        'id': appraisal.current_working_location.id,
+                        'name': appraisal.current_working_location.name
+                    } if appraisal.current_working_location else None,
+                    'final_working_location': {
+                        'id': appraisal.final_working_location.id,
+                        'name': appraisal.final_working_location.name
+                    } if appraisal.final_working_location else None,
+                    'current_department': {
+                        'id': appraisal.current_department.id,
+                        'name': appraisal.current_department.name
+                    } if appraisal.current_department else None,
+                    'final_department': {
+                        'id': appraisal.final_department.id,
+                        'name': appraisal.final_department.name
+                    } if appraisal.final_department else None,
                     'current_designation': {
                         'id': appraisal.current_designation.id,
                         'title': appraisal.current_designation.title
@@ -156,8 +172,11 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
             company_id = request.data.get('company_id')
             employee_id = request.data.get('employee_id')
             appraisal_type = request.data.get('appraisal_type', 'increment')
-            change_by = Decimal(request.data.get('change_by'))
+            change_by = int(request.data.get('change_by'))
+            change_amount = Decimal(request.data.get('change_by'))
             effective_from_str = request.data.get('effective_from')
+            final_department_id = request.data.get('final_department_id',None)
+            final_working_location_id = request.data.get('final_location_id',None)
             final_designation_id = request.data.get('final_designation_id', None)
             final_salary_structure_id = request.data.get('final_salary_structure_id', None)
             effective_to_str = request.data.get('effective_to')
@@ -188,6 +207,21 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
             except EmployeeBasicInformation.DoesNotExist:
                 return Response({'error': 'No employee found with this id'}, status=status.HTTP_400_BAD_REQUEST)
             
+            final_working_location = None
+            if final_working_location_id:
+                try:
+                    final_working_location = CompanyLocation.objects.get(pk=final_working_location_id)
+                except CompanyLocation.DoesNotExist:
+                    return Response({'error': 'No final working location found with this id'}, status=status.HTTP_400_BAD_REQUEST)
+                
+            final_department = None
+            if final_department_id:
+                try:
+                    final_department = CompanyDepartment.objects.get(pk=final_department_id)
+                except CompanyLocation.DoesNotExist:
+                    return Response({'error': 'No final department found with this id'}, status=status.HTTP_400_BAD_REQUEST)
+
+            
             final_designation = None
             if final_designation_id:
                 try:
@@ -211,6 +245,8 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                 current_salary_structure = EmployeeSalaryStructure.objects.select_related(
                     'salary_structure'
                 ).get(employee=employee).salary_structure
+                current_department = employee.employee_department
+                current_working_location = employee.employee_working_location
 
                 # Calculate final salary
                 if appraisal_type in ["increment", "INCREMENT"]:
@@ -234,10 +270,15 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                     current_designation=current_designation,
                     current_salary_structure=current_salary_structure,
                     current_salary=current_salary,
+                    current_working_location=current_working_location,
+                    current_department=current_department,
                     change_by=change_by,
+                    change_amount = change_amount,
                     final_salary=final_salary,
                     final_designation=final_designation if final_designation else current_designation,
                     final_salary_structure=final_salary_structure if final_salary_structure else current_salary_structure,
+                    final_working_location=final_working_location if final_working_location else current_working_location,
+                    final_department = final_department if final_department else current_department,
                     effective_from=effective_from,
                     effective_to=effective_to
                 )
@@ -316,14 +357,17 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
             # Get update data
             appraisal_type = request.data.get('appraisal_type', salary_appraisal.appraisal_type)
             change_by_str = request.data.get('change_by')
+            change_amount = request.data.get('change_amount')
             effective_from_str = request.data.get('effective_from')
             effective_to_str = request.data.get('effective_to')
             final_designation_id = request.data.get('final_designation_id')
+            final_department_id = request.data.get('final_department_id',None)
+            final_working_location_id = request.data.get('final_location_id',None)
             final_salary_structure_id = request.data.get('final_salary_structure_id')
             
             # Parse change_by if provided
-            change_by = Decimal(change_by_str) if change_by_str else salary_appraisal.change_by
-            
+            change_by = int(change_by_str) if change_by_str else salary_appraisal.change_by
+            change_amount = Decimal(change_amount)
             # Parse dates if provided
             effective_from = (
                 datetime.strptime(effective_from_str, "%Y-%m-%d").date() 
@@ -371,7 +415,31 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                             {'error': 'No final salary structure found with this id'}, 
                             status=status.HTTP_400_BAD_REQUEST
                         )
+                    
+            final_working_location = salary_appraisal.final_working_location
+            if final_working_location_id is not None:
+                if final_working_location_id == '':  # Allow clearing salary structure
+                    final_working_location = None
+                else:
+                    try:
+                        final_working_location = CompanyLocation.objects.get(pk=final_working_location_id)
+                    except CompanyLocation.DoesNotExist:
+                        return Response(
+                            {'error': 'No final working location found with this id'}, 
+                            status=status.HTTP_400_BAD_REQUEST)
             
+            final_department = salary_appraisal.final_department
+            if final_department_id is not None:
+                if final_department_id == '':  # Allow clearing salary structure
+                    final_department = None
+                else:
+                    try:
+                        final_department = CompanyDepartment.objects.get(pk=final_department_id)
+                    except CompanyLocation.DoesNotExist:
+                        return Response(
+                            {'error': 'No final department found with this id'}, 
+                            status=status.HTTP_400_BAD_REQUEST)
+                    
             with transaction.atomic():
                 # Get current employee information
                 current_emp_salary = EmployeeSalaryStructure.objects.select_related(
@@ -387,6 +455,8 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                 current_salary = current_emp_salary.salary_amount
                 current_designation = salary_appraisal.employee.employee_designation
                 current_salary_structure = current_emp_salary.salary_structure
+                current_department = salary_appraisal.employee.employee_department
+                current_working_location = salary_appraisal.employee.employee_working_location
                 
                 # Recalculate final salary
                 if appraisal_type in ["increment", "INCREMENT"]:
@@ -408,10 +478,15 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                 salary_appraisal.current_salary = current_salary
                 salary_appraisal.current_designation = current_designation
                 salary_appraisal.current_salary_structure = current_salary_structure
+                salary_appraisal.current_department = current_department
+                salary_appraisal.current_working_location = current_working_location
                 salary_appraisal.change_by = change_by
+                salary_appraisal.change_amount = change_amount
                 salary_appraisal.final_salary = final_salary
                 salary_appraisal.final_designation = final_designation if final_designation else current_designation
                 salary_appraisal.final_salary_structure = final_salary_structure if final_salary_structure else current_salary_structure
+                salary_appraisal.final_department = final_department if final_department else current_department
+                salary_appraisal.final_working_location = final_working_location if final_working_location else current_working_location
                 salary_appraisal.effective_from = effective_from
                 salary_appraisal.effective_to = effective_to
                 salary_appraisal.save()

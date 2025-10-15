@@ -365,9 +365,15 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
                     expected_time = timezone.make_naive(expected_time)
 
                 grace_time = expected_time + timedelta(minutes=workshift.grace_period_minutes)
+
+                if workshift.is_24_hour_shift:
+                    hours_diff = (record.check_in_time - expected_time).total_seconds() / 3600
+                    is_late = (record.check_in_time > grace_time) and (0 <= hours_diff <= 24)
+                else:
+                    is_late = record.check_in_time and record.check_in_time > grace_time
                 
                 # Update status if late
-                if record.check_in_time and record.check_in_time > grace_time:
+                if is_late:
                     record.status = 'late'
                     record.notes = f"{record.notes or ''}\nMarked late - arrived after grace period ({workshift.name})".strip()
                     record.save()
