@@ -48,6 +48,7 @@ class SalaryAppraisalAdmin(admin.ModelAdmin):
         'appraisal_type',
         'current_salary',
         'change_by',
+        'change_amount',
         'final_salary',
         'is_applied',
         'effective_from'
@@ -124,6 +125,7 @@ class SalaryIncrementRequestAdmin(admin.ModelAdmin):
         'company_link',
         'current_salary',
         'increment_percentage',
+        'increment_amount',
         'hr_approved',
         'is_applied',
         'applied_at',

@@ -172,7 +172,8 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
             company_id = request.data.get('company_id')
             employee_id = request.data.get('employee_id')
             appraisal_type = request.data.get('appraisal_type', 'increment')
-            change_by = Decimal(request.data.get('change_by'))
+            change_by = int(request.data.get('change_by'))
+            change_amount = Decimal(request.data.get('change_by'))
             effective_from_str = request.data.get('effective_from')
             final_department_id = request.data.get('final_department_id',None)
             final_working_location_id = request.data.get('final_location_id',None)
@@ -272,6 +273,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                     current_working_location=current_working_location,
                     current_department=current_department,
                     change_by=change_by,
+                    change_amount = change_amount,
                     final_salary=final_salary,
                     final_designation=final_designation if final_designation else current_designation,
                     final_salary_structure=final_salary_structure if final_salary_structure else current_salary_structure,
@@ -355,6 +357,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
             # Get update data
             appraisal_type = request.data.get('appraisal_type', salary_appraisal.appraisal_type)
             change_by_str = request.data.get('change_by')
+            change_amount = request.data.get('change_amount')
             effective_from_str = request.data.get('effective_from')
             effective_to_str = request.data.get('effective_to')
             final_designation_id = request.data.get('final_designation_id')
@@ -364,7 +367,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Parse change_by if provided
             change_by = int(change_by_str) if change_by_str else salary_appraisal.change_by
-            
+            change_amount = Decimal(change_amount)
             # Parse dates if provided
             effective_from = (
                 datetime.strptime(effective_from_str, "%Y-%m-%d").date() 
@@ -478,6 +481,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                 salary_appraisal.current_department = current_department
                 salary_appraisal.current_working_location = current_working_location
                 salary_appraisal.change_by = change_by
+                salary_appraisal.change_amount = change_amount
                 salary_appraisal.final_salary = final_salary
                 salary_appraisal.final_designation = final_designation if final_designation else current_designation
                 salary_appraisal.final_salary_structure = final_salary_structure if final_salary_structure else current_salary_structure

@@ -321,6 +321,8 @@ class BiotimeService:
             for emp_code, punches in employee_punches.items():
                 employee = None
                 lock_acquired = False
+                if emp_code == "60010":
+                    print(punches)
                 try:
                     try:
                         employee = self._find_employee_by_numeric_id(emp_code)
@@ -410,16 +412,21 @@ class BiotimeService:
                     filtered_punches = []
                     
                     if is_24_hour_shift:
+                        flexible_start = shift_start_datetime  # Oct 8, 9:00 AM
+                        flexible_end = shift_end_datetime      # Oct 9, 9:00 AM
+                        
                         for punch in sorted_punches:
                             punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
                             if timezone.is_naive(punch_time):
                                 punch_time = timezone.make_aware(punch_time)
-                            if (punch_time >= shift_start_datetime - datetime.timedelta(hours=2) and 
-                                punch_time <= shift_end_datetime):
+                            
+                            # Accept punches from shift start to just before next shift start
+                            if flexible_start <= punch_time < flexible_end:
                                 filtered_punches.append(punch)
                         
-                        # For 24-hour shifts, use filtered punches but keep the variable name for compatibility
                         nightshift_punches = filtered_punches
+                        self.logger.info(f"24-hour shift: Window {flexible_start} to {flexible_end}, captured {len(filtered_punches)} punches")
+
                     elif is_night_shift:
                         nightshift_punches = []
                         for punch in sorted_punches:

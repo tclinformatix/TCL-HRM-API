@@ -108,6 +108,7 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
             approval = get_object_or_404(SalaryIncrementSignatoryApprovalLayer, pk=pk)
             recommended_salary_structure_id = request.data.get('recommended_salary_structure_id', None)
             recommended_salary_increment_percentage = request.data.get('recommended_salary_increment_percentage', None)
+            recommended_salary_increment_amount = request.data.get('recommended_salary_increment_amount', None)
             recommended_designation_id = request.data.get('recommended_designation_id', None)
             recommended_working_location_id = request.data.get('recommended_working_location_id', None)
             recommended_department_id = request.data.get('recommended_department_id', None)
@@ -194,6 +195,9 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
                 # Save recommendations
                 if recommended_salary_increment_percentage is not None and recommended_salary_increment_percentage != '':
                     approval.recommended_salary_increment_percentage = int(recommended_salary_increment_percentage)
+
+                if recommended_salary_increment_amount is not None and recommended_salary_increment_amount != '':
+                    approval.recommended_salary_increment_amount = int(recommended_salary_increment_amount)
                 
                 if recommended_designation_id:
                     try:
