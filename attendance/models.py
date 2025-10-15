@@ -94,6 +94,10 @@ class WorkShift(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    @property
+    def is_24_hour_shift(self):
+        return self.start_time == self.end_time
+
     def __str__(self):
         try:
             company_names = list(self.company.values_list('name', flat=True))
@@ -219,6 +223,17 @@ class AttendanceRecord(models.Model):
                 expected_start_time, 
                 pytz.timezone(attendance_settings.time_zone)
             )
+
+            if workshift.is_24_hour_shift:
+                grace_end_time = expected_start_time + timedelta(minutes=workshift.grace_period_minutes)
+                
+                if self.check_in_time > grace_end_time:
+                    # Check if it's within 24 hours
+                    hours_diff = (self.check_in_time - expected_start_time).total_seconds() / 3600
+                    if 0 <= hours_diff <= 24:
+                        late_duration = self.check_in_time - grace_end_time
+                        return max(0, int(late_duration.total_seconds() / 60))
+                return 0
             
             # Add grace period
             grace_end_time = expected_start_time + timedelta(minutes=workshift.grace_period_minutes)

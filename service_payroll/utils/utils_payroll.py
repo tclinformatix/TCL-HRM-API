@@ -1155,6 +1155,10 @@ class PayrollUtils:
 
         monthly_remaining_tax = Decimal(remaining_tax_amount / 12).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         monthly_payable_tax = Decimal(company_tax_amount / 12).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+
+        #rounding
+        # monthly_remaining_tax = PayrollUtils.round_with_threshold(monthly_remaining_tax)
+        # monthly_payable_tax = PayrollUtils.round_with_threshold(monthly_payable_tax)
         
         line_items.append({
             'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
@@ -1794,6 +1798,25 @@ class PayrollUtils:
         except Exception as e:
             print(f"Error sending payroll email: {str(e)}")
             return False, str(e)
+
+    @staticmethod 
+    def round_with_threshold(value):
+
+        val = Decimal(value)
+        sign = 1 if val >= 0 else -1
+        val = abs(val)
+        whole = int(val.to_integral_value(rounding=ROUND_HALF_UP))
+        hundreds = whole // 100
+        rem = whole % 100
+
+        if rem < 20:
+            rounded = hundreds * 100
+        elif rem < 70:
+            rounded = hundreds * 100 + 50
+        else:
+            rounded = (hundreds + 1) * 100
+
+        return Decimal(rounded) * sign
 
 
 class AdvancedPayrollCalculationUtils:

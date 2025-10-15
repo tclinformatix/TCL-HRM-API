@@ -10,7 +10,7 @@ from notification.service import notification_service
 import os
 from employee.models import EmployeeBasicInformation
 from ..models import (SalaryIncrementRequest,SalaryIncrementSignatoryLayer,SalaryIncrementSignatoryApprovalLayer,
-                      CompanySalaryIncrementSettings)
+                      CompanySalaryAppraisalSettings)
 from ..serializer import (SalaryIncrementRequestSerializer)
 from service_payroll.models import EmployeeSalaryStructure
 from decimal import Decimal
@@ -92,12 +92,12 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
                     return Response({'error':"No Salary Increment Signatory records found."},status=status.HTTP_400_BAD_REQUEST)
                 
                 try:
-                    company_salary_increment_settings = CompanySalaryIncrementSettings.objects.get(company=employee.employee_company)
+                    company_salary_appraisal_settings = CompanySalaryAppraisalSettings.objects.get(company=employee.employee_company)
                 except:
                     return Response({'error':'No salary increment settings found'},status=status.HTTP_400_BAD_REQUEST)
                 
                 salary_increment_request = SalaryIncrementRequest.objects.create(
-                    salary_increment_settings = company_salary_increment_settings,
+                    salary_increment_settings = company_salary_appraisal_settings,
                     company=employee.employee_company,
                     employee = employee,
                     status = 'Pending',
@@ -107,7 +107,7 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
                 salary_increment_request.save()
 
 
-                if company_salary_increment_settings.is_department_lead_first_signatory:
+                if company_salary_appraisal_settings.is_department_lead_first_signatory:
                     # Get all eligible department leads
                     department_leads = SalaryIncrementSignatoryApprovalLayer.get_department_leads_for_employee(employee)
                     

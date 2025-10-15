@@ -49,23 +49,31 @@ class SalaryAppraisalReportViewSet(viewsets.ViewSet):
         except Company.DoesNotExist:
             return None, "Company not found"
         
-        # Base queryset
         queryset = SalaryChangeHistory.objects.filter(
             employee__employee_company=company
         ).select_related(
             'employee',
             'employee__employee_designation',
             'employee__employee_working_location',
+            'employee__employee_department',  
             'current_designation',
             'current_salary_structure',
+            'current_working_location', 
+            'current_department',  
             'final_designation',
-            'final_salary_structure'
+            'final_salary_structure',
+            'final_working_location',  
+            'final_department'
         ).order_by('-effective_from', 'employee__employee_id')
         
         # Optional filters
         location_id = request.query_params.get('location')
         if location_id:
             queryset = queryset.filter(employee__employee_working_location_id=location_id)
+        
+        department_id = request.query_params.get('department')
+        if department_id:
+            queryset = queryset.filter(employee__employee_department_id=department_id)
         
         employee_id = request.query_params.get('employee_id')
         if employee_id:
@@ -105,6 +113,7 @@ class SalaryAppraisalReportViewSet(viewsets.ViewSet):
         Query Parameters:
             - company (required): Company ID
             - location (optional): Location ID
+            - department (optional): Department ID
             - employee_id (optional): Specific employee ID
             - start_date (optional): Start date (YYYY-MM-DD)
             - end_date (optional): End date (YYYY-MM-DD)
@@ -124,13 +133,15 @@ class SalaryAppraisalReportViewSet(viewsets.ViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Prepare data for PDF
             data = []
             for history in queryset:
                 data.append({
                     'Employee ID': history.employee.employee_id,
                     'Employee Name': history.employee.employee_full_name(),
-                    'Location': history.employee.employee_working_location.name if history.employee.employee_working_location else 'N/A',
+                    'Current Location': history.current_working_location.name if history.current_working_location else 'N/A',  
+                    'Final Location': history.final_working_location.name if history.final_working_location else 'N/A',  
+                    'Current Department': history.current_department.name if history.current_department else 'N/A',  
+                    'Final Department': history.final_department.name if history.final_department else 'N/A',  
                     'Current Designation': history.current_designation.title if history.current_designation else 'N/A',
                     'Final Designation': history.final_designation.title if history.final_designation else 'N/A',
                     'Current Salary': f"{history.current_salary:,.2f}" if history.current_salary else '0.00',
@@ -172,6 +183,7 @@ class SalaryAppraisalReportViewSet(viewsets.ViewSet):
         Query Parameters:
             - company (required): Company ID
             - location (optional): Location ID
+            - department (optional): Department ID
             - employee_id (optional): Specific employee ID
             - start_date (optional): Start date (YYYY-MM-DD)
             - end_date (optional): End date (YYYY-MM-DD)
@@ -191,7 +203,6 @@ class SalaryAppraisalReportViewSet(viewsets.ViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Prepare data for Excel
             data = []
             for history in queryset:
                 increment = (history.final_salary - history.current_salary) if history.current_salary and history.final_salary else 0
@@ -200,7 +211,10 @@ class SalaryAppraisalReportViewSet(viewsets.ViewSet):
                 data.append({
                     'Employee ID': history.employee.employee_id,
                     'Employee Name': history.employee.employee_full_name(),
-                    'Location': history.employee.employee_working_location.name if history.employee.employee_working_location else 'N/A',
+                    'Current Location': history.current_working_location.name if history.current_working_location else 'N/A',  
+                    'Final Location': history.final_working_location.name if history.final_working_location else 'N/A',  
+                    'Current Department': history.current_department.name if history.current_department else 'N/A',  
+                    'Final Department': history.final_department.name if history.final_department else 'N/A',  
                     'Current Designation': history.current_designation.title if history.current_designation else 'N/A',
                     'Final Designation': history.final_designation.title if history.final_designation else 'N/A',
                     'Current Salary Structure': history.current_salary_structure.structure_name if history.current_salary_structure else 'N/A',
@@ -258,7 +272,7 @@ class SalaryAppraisalReportViewSet(viewsets.ViewSet):
     def _generate_pdf(self, data, metadata, company):
         """Generate PDF document"""
         buffer = io.BytesIO()
-        page_size = A4  # Changed to A4 portrait
+        page_size = landscape(legal) 
         
         doc = SimpleDocTemplate(
             buffer,
@@ -305,21 +319,21 @@ class SalaryAppraisalReportViewSet(viewsets.ViewSet):
         # Styles for table cells
         header_cell_style = ParagraphStyle(
             'HeaderCell',
-            fontSize=8,
+            fontSize=7,  
             alignment=TA_CENTER,
             textColor=colors.whitesmoke,
             fontName='Helvetica-Bold',
-            leading=11,
+            leading=9,
             wordWrap='CJK'
         )
         
         data_cell_style = ParagraphStyle(
             'DataCell',
-            fontSize=7,
+            fontSize=6, 
             alignment=TA_LEFT,
             textColor=colors.black,
             fontName='Helvetica',
-            leading=9,
+            leading=8,
             wordWrap='CJK'
         )
         
@@ -392,9 +406,9 @@ class SalaryAppraisalReportViewSet(viewsets.ViewSet):
                 ('VALIGN', (0, 0), (-1, 0), 'MIDDLE'),
                 ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, 0), 9),
-                ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
-                ('TOPPADDING', (0, 0), (-1, 0), 8),
+                ('FONTSIZE', (0, 0), (-1, 0), 8),
+                ('BOTTOMPADDING', (0, 0), (-1, 0), 6),
+                ('TOPPADDING', (0, 0), (-1, 0), 6),
                 
                 # Data rows
                 ('BACKGROUND', (0, 1), (-1, -1), colors.white),
@@ -402,11 +416,11 @@ class SalaryAppraisalReportViewSet(viewsets.ViewSet):
                 ('VALIGN', (0, 1), (-1, -1), 'TOP'),
                 ('ALIGN', (0, 1), (-1, -1), 'LEFT'),
                 ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-                ('FONTSIZE', (0, 1), (-1, -1), 7),
-                ('TOPPADDING', (0, 1), (-1, -1), 4),
-                ('BOTTOMPADDING', (0, 1), (-1, -1), 4),
-                ('LEFTPADDING', (0, 1), (-1, -1), 3),
-                ('RIGHTPADDING', (0, 1), (-1, -1), 3),
+                ('FONTSIZE', (0, 1), (-1, -1), 6),
+                ('TOPPADDING', (0, 1), (-1, -1), 3),
+                ('BOTTOMPADDING', (0, 1), (-1, -1), 3),
+                ('LEFTPADDING', (0, 1), (-1, -1), 2),
+                ('RIGHTPADDING', (0, 1), (-1, -1), 2),
                 
                 # Grid
                 ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
@@ -519,7 +533,7 @@ class SalaryAppraisalReportViewSet(viewsets.ViewSet):
             
             # Auto-adjust column widths and apply number formatting
             for col_idx, column_name in enumerate(df.columns, start=1):
-                column_letter = get_column_letter(col_idx)  # Use get_column_letter instead
+                column_letter = get_column_letter(col_idx)
                 
                 # Set column width
                 max_length = len(str(column_name))

@@ -10,12 +10,15 @@ from decimal import Decimal
 
 # Create your models here.
 
-class CompanySalaryIncrementSettings(models.Model):
+class CompanySalaryAppraisalSettings(models.Model):
 
-    company = models.OneToOneField(Company,on_delete=models.CASCADE,related_name='salary_increment_settings')
+    company = models.OneToOneField(Company,on_delete=models.CASCADE,related_name='salary_appraisal_settings')
     policy = models.IntegerField(default=0)
-    date = models.DateField(null=True,blank=True)
+    date = models.DateField(null=True,blank=True,default='2025-07-01')
     is_department_lead_first_signatory = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name = 'Company Salary Appraisal Settings'
 
     def __str__(self):
         return f"Salary increment settings for the company: {self.company.name} with department lead first signatory: {self.is_department_lead_first_signatory}"
@@ -51,6 +54,9 @@ class SalaryAppraisal(models.Model):
     is_applied = models.BooleanField(default=False, help_text="Whether the appraisal has been applied")
     applied_at = models.DateTimeField(null=True, blank=True, help_text="When the appraisal was applied")
 
+    class Meta:
+        verbose_name = 'Salary Appraisal'
+
     def get_final_salary(self):
         if self.appraisal_type == 'increment' or self.appraisal_type == 'INCREMENT':
             change_by = self.change_by
@@ -73,7 +79,7 @@ class SalaryIncrementRequest(models.Model):
         ('Cancelled', 'Cancelled'),
     ]
 
-    salary_increment_settings = models.ForeignKey(CompanySalaryIncrementSettings,on_delete=models.CASCADE,null=False,blank=False)
+    salary_increment_settings = models.ForeignKey(CompanySalaryAppraisalSettings,on_delete=models.CASCADE,null=False,blank=False)
 
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='salary_increment_request')
     employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE,related_name='salary_increment_request')
@@ -110,6 +116,8 @@ class SalaryIncrementRequest(models.Model):
         self.clean()
         super().save()
 
+    class Meta:
+        verbose_name = 'Salary Increment Request'
 
     @property
     def employee_requested_final_salary(self): 
@@ -154,6 +162,9 @@ class SalaryChangeHistory(models.Model):
         self.fiscal_start_year = payroll_settings.fiscal_start.year
         self.fiscal_end_year = payroll_settings.fiscal_end.year
         super().save()
+
+    class Meta:
+        verbose_name = 'Salary Change History'
 
     def __str__(self):
         return f"Employee: {self.employee.employee_full_name()}({self.employee.employee_id}) -> final salary: {self.final_salary}, salary before increment/decrement: {self.current_salary}"

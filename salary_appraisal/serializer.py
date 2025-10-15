@@ -3,6 +3,33 @@ from .models import *
 from service_payroll.models import EmployeeSalaryStructure
 from decimal import Decimal
 
+class CompanySalaryAppraisalSettingsSerializer(serializers.ModelSerializer):
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    
+    class Meta:
+        model = CompanySalaryAppraisalSettings
+        fields = [
+            'id',
+            'company',
+            'company_name',
+            'policy',
+            'date',
+            'is_department_lead_first_signatory',
+        ]
+        read_only_fields = ['id']
+    
+    def validate_company(self, value):
+        """Ensure company exists"""
+        if not Company.objects.filter(pk=value.pk).exists():
+            raise serializers.ValidationError("Company does not exist")
+        return value
+    
+    def validate_policy(self, value):
+        """Validate policy value"""
+        if value < 0:
+            raise serializers.ValidationError("Policy value cannot be negative")
+        return value
+
 
 class SalaryIncrementRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()

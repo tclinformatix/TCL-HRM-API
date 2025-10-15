@@ -6,9 +6,9 @@ from django.utils.safestring import mark_safe
 
 # Register your models here.
 
-@admin.register(CompanySalaryIncrementSettings)
-class CompanySalaryIncrementSettingsAdmin(admin.ModelAdmin):
-    """Admin configuration for SalaryIncrementSettings model"""
+@admin.register(CompanySalaryAppraisalSettings)
+class CompanySalaryAppraisalSettingsAdmin(admin.ModelAdmin):
+    """Admin configuration for CompanySalaryAppraisalSettings model"""
     
     list_display = (
         'id',
