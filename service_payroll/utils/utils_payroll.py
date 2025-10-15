@@ -1157,8 +1157,8 @@ class PayrollUtils:
         monthly_payable_tax = Decimal(company_tax_amount / 12).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 
         #rounding
-        # monthly_remaining_tax = PayrollUtils.round_with_threshold(monthly_remaining_tax)
-        # monthly_payable_tax = PayrollUtils.round_with_threshold(monthly_payable_tax)
+        monthly_remaining_tax = PayrollUtils.round_with_threshold(monthly_remaining_tax)
+        monthly_payable_tax = PayrollUtils.round_with_threshold(monthly_payable_tax)
         
         line_items.append({
             'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
