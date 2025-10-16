@@ -23,6 +23,7 @@ from django.contrib.auth import get_user_model
 import re
 from service_leave_management.models import EmployeeLeaveBalance,CompanyLeavePolicy
 from django.utils import timezone
+from service_payroll.models import SalaryStructure,EmployeeSalaryStructure
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -76,6 +77,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
             
             # Define all headers
             headers = [
+                'S/N',
                 # Basic Information (Required)
                 'Employee ID*', 'First Name', 'Middle Name', 'Last Name',
                 'Department Code*', 'Designation Code*',
@@ -95,6 +97,10 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                 # Bank Information (Optional)
                 'Bank Name', 'Branch Name', 'Bank Address',
                 'Account Holder Name', 'Account Number', 'Account Type'
+
+                #Salary Structure Information
+                'Salary Structure ID', 'Effective From', 
+                'Custom Base Salary', 'Custom Hourly Rate'
             ]
             
             # Add headers with formatting
@@ -108,6 +114,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
             
             # Add sample data row
             sample_data = [
+                '1',
                 # Basic Info
                 'EMP001', 'John', 'Michael', 'Doe',
                 'DEPT001', 'DES001',
@@ -126,7 +133,9 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                 
                 # Bank Info
                 'Sample Bank', 'Main Branch', '123 Bank Street, City',
-                'John Doe', '1234567890', 'Salary'
+                'John Doe', '1234567890', 'Salary',
+
+                'SS001', '2024-01-20', '50000', ''
             ]
             ws.append(sample_data)
             
@@ -138,6 +147,8 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
             ws.append(['* Date Format: YYYY-MM-DD (e.g., 2024-01-15)'])
             ws.append(['* Refer to reference sheets for valid codes and options'])
             ws.append(['* For choice fields, use exact values from reference sheets'])
+            ws.append(['* For Salary Structure: Either Custom Base Salary OR Custom Hourly Rate (not both)']) 
+            ws.append(['* Use Salary Structure ID from Salary Structures Reference sheet'])
             
             # ==================== 2) DESIGNATIONS REFERENCE SHEET ====================
             ws_desig = wb.create_sheet('Designations Reference')
@@ -180,28 +191,24 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
             
             # Gender options
             ws_choices.append(['GENDER OPTIONS'])
-            ws_choices.append(['Value'])
             for choice in EmployeePersonalInformation.GENDER_CHOICE_LIST:
                 ws_choices.append([choice[0]])
             ws_choices.append([])
             
             # Marital Status options
             ws_choices.append(['MARITAL STATUS OPTIONS'])
-            ws_choices.append(['Value'])
             for choice in EmployeePersonalInformation.MARITAL_STATUS_CHOICE_LIST:
                 ws_choices.append([choice[0]])
             ws_choices.append([])
             
             # Blood Group options
             ws_choices.append(['BLOOD GROUP OPTIONS'])
-            ws_choices.append(['Value'])
             for choice in EmployeePersonalInformation.BLOOD_GROUP_CHOICE_LIST:
                 ws_choices.append([choice[0]])
             ws_choices.append([])
             
             # Account Type options
             ws_choices.append(['ACCOUNT TYPE OPTIONS'])
-            ws_choices.append(['Value'])
             for choice in EmployeeBankInformation.ACCOUNT_TYPE:
                 ws_choices.append([choice[0]])
             
@@ -211,6 +218,29 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                 if row[0].value and 'OPTIONS' in str(row[0].value):
                     row[0].fill = choice_header_fill
                     row[0].font = Font(bold=True, color="FFFFFF")
+
+            # ==================== 6) SALARY STRUCTURES REFERENCE SHEET ====================
+            ws_salary = wb.create_sheet('Salary Structures Reference')
+            ws_salary.append(['Salary Structure ID', 'Structure Name', 'Salary Grade', 'Base Salary', 'Hourly Rate', 'Salary Type'])
+
+            # Fetch all salary structures for the company
+            all_salary_structures = SalaryStructure.objects.filter(
+                company=company_obj, is_active=True
+            ).select_related('salary_grade')
+
+            for ss in all_salary_structures:
+                ws_salary.append([
+                    ss.id,  # Use ID as reference
+                    ss.structure_name,
+                    ss.salary_grade.grade_name if ss.salary_grade else '',
+                    str(ss.base_salary) if ss.base_salary else '',
+                    str(ss.hourly_rate) if ss.hourly_rate else '',
+                    ss.salary_type
+                ])
+
+            for cell in ws_salary[1]:
+                cell.fill = header_fill
+                cell.font = header_font
             
             # Save in-memory buffer
             output = io.BytesIO()
@@ -343,6 +373,12 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                     account_holder_name = str(row[27]).strip() if row[27] else None
                     account_number = str(row[28]).strip() if row[28] else None
                     account_type = str(row[29]).strip() if row[29] else None
+
+                    # ========== SALARY STRUCTURE INFORMATION (OPTIONAL) ========== 
+                    salary_structure_id = str(row[30]).strip() if row[30] else None
+                    effective_from = row[31]
+                    custom_base_salary = row[32]
+                    custom_hourly_rate = row[33]
                     
                     # ========== VALIDATE REQUIRED BASIC FIELDS ==========
                     if not all([employee_id, department_code, designation_code, 
@@ -529,6 +565,56 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                             'account_number': account_number,
                             'account_type': account_type or 'Salary'
                         })
+
+                    # ========== PROCESS SALARY STRUCTURE (IF PROVIDED) ==========
+                    salary_structure_to_create = [] 
+
+                    has_salary_structure = salary_structure_id is not None
+
+                    if has_salary_structure:
+                        # Validate that exactly one salary field is provided
+                        has_custom_base = custom_base_salary and float(custom_base_salary) > 0
+                        has_custom_hourly = custom_hourly_rate and float(custom_hourly_rate) > 0
+                        
+                        if has_custom_base and has_custom_hourly:
+                            errors.append(
+                                f"Row {index}: Cannot provide both Custom Base Salary and Custom Hourly Rate"
+                            )
+                            continue
+                        
+                        # Validate salary structure exists
+                        try:
+                            salary_structure = SalaryStructure.objects.get(
+                                id=salary_structure_id, company=company, is_active=True
+                            )
+                        except SalaryStructure.DoesNotExist:
+                            errors.append(
+                                f"Row {index}: Salary Structure '{salary_structure_id}' not found"
+                            )
+                            continue
+                        
+                        # Validate effective_from date
+                        if not effective_from:
+                            errors.append(
+                                f"Row {index}: Effective From date is required for salary structure"
+                            )
+                            continue
+                        
+                        try:
+                            effective_from_date = DateConversion.convert_to_date(effective_from)
+                        except (ValueError, TypeError):
+                            errors.append(
+                                f"Row {index}: Invalid Effective From date format"
+                            )
+                            continue
+                        
+                        salary_structure_to_create.append({
+                            'employee_id': employee_id,
+                            'salary_structure': salary_structure,
+                            'effective_from': effective_from_date,
+                            'custom_base_salary': float(custom_base_salary) if has_custom_base else None,
+                            'custom_hourly_rate': float(custom_hourly_rate) if has_custom_hourly else None
+                        })
                     
                     success_count += 1
                     created_employee_ids.append(employee_id)
@@ -609,6 +695,23 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                             bank_objects.append(EmployeeBankInformation(**info))
                         
                         EmployeeBankInformation.objects.bulk_create(bank_objects)
+
+                    if salary_structure_to_create:
+                        salary_assignment_objects = []
+                        for info in salary_structure_to_create:
+                            emp = EmployeeBasicInformation.objects.get(
+                                employee_id=info['employee_id']
+                            )
+                            salary_assignment_objects.append(EmployeeSalaryStructure(
+                                employee=emp,
+                                salary_structure=info['salary_structure'],
+                                effective_from=info['effective_from'],
+                                custom_base_salary=info['custom_base_salary'],
+                                custom_hourly_rate=info['custom_hourly_rate'],
+                                is_active=True
+                            ))
+                        
+                        EmployeeSalaryStructure.objects.bulk_create(salary_assignment_objects)
                     
                     # Log the action
                     self.log_action(
@@ -634,6 +737,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                     'personal_info_created': len(personal_info_to_create),
                     'contact_info_created': len(contact_info_to_create),
                     'bank_info_created': len(bank_info_to_create),
+                    'salary_structures_assigned': len(salary_structure_to_create),
                     'errors_count': len(errors)
                 },
                 'created_employee_ids': created_employee_ids,
