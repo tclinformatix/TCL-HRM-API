@@ -96,7 +96,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                 
                 # Bank Information (Optional)
                 'Bank Name', 'Branch Name', 'Bank Address',
-                'Account Holder Name', 'Account Number', 'Account Type'
+                'Account Holder Name', 'Account Number', 'Account Type',
 
                 #Salary Structure Information
                 'Salary Structure ID', 'Effective From', 
@@ -221,7 +221,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
 
             # ==================== 6) SALARY STRUCTURES REFERENCE SHEET ====================
             ws_salary = wb.create_sheet('Salary Structures Reference')
-            ws_salary.append(['Salary Structure ID', 'Structure Name', 'Salary Grade', 'Base Salary', 'Hourly Rate', 'Salary Type'])
+            ws_salary.append(['Salary Structure ID', 'Structure Name', 'Salary Grade', 'Base Salary', 'Hourly Rate'])
 
             # Fetch all salary structures for the company
             all_salary_structures = SalaryStructure.objects.filter(
@@ -234,8 +234,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                     ss.structure_name,
                     ss.salary_grade.grade_name if ss.salary_grade else '',
                     str(ss.base_salary) if ss.base_salary else '',
-                    str(ss.hourly_rate) if ss.hourly_rate else '',
-                    ss.salary_type
+                    str(ss.hourly_rate) if ss.hourly_rate else ''
                 ])
 
             for cell in ws_salary[1]:
@@ -247,7 +246,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
             wb.save(output)
             output.seek(0)
             
-            filename = f"{company_obj.name.replace(' ', '_')}_comprehensive_employee_template.xlsx"
+            filename = f"{company_obj.name.replace(' ', '_')}_bulk_employee_template.xlsx"
             
             response = HttpResponse(
                 output,
@@ -314,11 +313,18 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                 )
             
             employees_to_create = []
+            employees_to_update = []
             personal_info_to_create = []
+            personal_info_to_update = []
             contact_info_to_create = []
+            contact_info_to_update = []
             bank_info_to_create = []
+            bank_info_to_update = []
+            salary_structure_to_create = [] 
+            salary_structure_to_update = []
             
             created_employee_ids = []
+            updated_employee_ids = []
             errors = []
             success_count = 0
             
@@ -337,48 +343,48 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                 
                 try:
                     # ========== BASIC INFORMATION (REQUIRED) ==========
-                    employee_id = str(row[0]).strip() if row[0] else None
-                    employee_first_name = str(row[1]).strip() if row[1] else None
-                    employee_middle_name = str(row[2]).strip() if row[2] else None
-                    employee_last_name = str(row[3]).strip() if row[3] else None
-                    department_code = str(row[4]).strip() if row[4] else None
-                    designation_code = str(row[5]).strip() if row[5] else None
-                    appointment_location_code = str(row[6]).strip() if row[6] else None
-                    working_location_code = str(row[7]).strip() if row[7] else None
-                    employee_hiring_date = row[8]
-                    employee_joining_date = row[9]
-                    
+                    employee_id = str(row[1]).strip() if row[1] else None  # was row[0]
+                    employee_first_name = str(row[2]).strip() if row[2] else None  # was row[1]
+                    employee_middle_name = str(row[3]).strip() if row[3] else None  # was row[2]
+                    employee_last_name = str(row[4]).strip() if row[4] else None  # was row[3]
+                    department_code = str(row[5]).strip() if row[5] else None  # was row[4]
+                    designation_code = str(row[6]).strip() if row[6] else None  # was row[5]
+                    appointment_location_code = str(row[7]).strip() if row[7] else None  # was row[6]
+                    working_location_code = str(row[8]).strip() if row[8] else None  # was row[7]
+                    employee_hiring_date = row[9]  # was row[8]
+                    employee_joining_date = row[10]  # was row[9]
+
                     # ========== PERSONAL INFORMATION (OPTIONAL) ==========
-                    gender = str(row[10]).strip().lower() if row[10] else None
-                    fathers_name = str(row[11]).strip() if row[11] else None
-                    mothers_name = str(row[12]).strip() if row[12] else None
-                    marital_status = str(row[13]).strip() if row[13] else None
-                    spouse_name = str(row[14]).strip() if row[14] else None
-                    blood_group = str(row[15]).strip() if row[15] else None
-                    date_of_birth = row[16]
-                    
+                    gender = str(row[11]).strip().lower() if row[11] else None  # was row[10]
+                    fathers_name = str(row[12]).strip() if row[12] else None  # was row[11]
+                    mothers_name = str(row[13]).strip() if row[13] else None  # was row[12]
+                    marital_status = str(row[14]).strip() if row[14] else None  # was row[13]
+                    spouse_name = str(row[15]).strip() if row[15] else None  # was row[14]
+                    blood_group = str(row[16]).strip() if row[16] else None  # was row[15]
+                    date_of_birth = row[17]  # was row[16]
+
                     # ========== CONTACT INFORMATION (OPTIONAL) ==========
-                    personal_contact = str(row[17]).strip() if row[17] else None
-                    alternative_contact = str(row[18]).strip() if row[18] else None
-                    office_contact = str(row[19]).strip() if row[19] else None
-                    personal_email = str(row[20]).strip() if row[20] else None
-                    office_email = str(row[21]).strip() if row[21] else None
-                    present_address = str(row[22]).strip() if row[22] else None
-                    permanent_address = str(row[23]).strip() if row[23] else None
-                    
+                    personal_contact = str(row[18]).strip() if row[18] else None  # was row[17]
+                    alternative_contact = str(row[19]).strip() if row[19] else None  # was row[18]
+                    office_contact = str(row[20]).strip() if row[20] else None  # was row[19]
+                    personal_email = str(row[21]).strip() if row[21] else 'hr@tcl-bd.com'  # was row[20]
+                    office_email = str(row[22]).strip() if row[22] else None  # was row[21]
+                    present_address = str(row[23]).strip() if row[23] else None  # was row[22]
+                    permanent_address = str(row[24]).strip() if row[24] else None  # was row[23]
+
                     # ========== BANK INFORMATION (OPTIONAL) ==========
-                    bank_name = str(row[24]).strip() if row[24] else None
-                    branch_name = str(row[25]).strip() if row[25] else None
-                    bank_address = str(row[26]).strip() if row[26] else None
-                    account_holder_name = str(row[27]).strip() if row[27] else None
-                    account_number = str(row[28]).strip() if row[28] else None
-                    account_type = str(row[29]).strip() if row[29] else None
+                    bank_name = str(row[25]).strip() if row[25] else None  # was row[24]
+                    branch_name = str(row[26]).strip() if row[26] else None  # was row[25]
+                    bank_address = str(row[27]).strip() if row[27] else None  # was row[26]
+                    account_holder_name = str(row[28]).strip() if row[28] else None  # was row[27]
+                    account_number = str(row[29]).strip() if row[29] else None  # was row[28]
+                    account_type = str(row[30]).strip() if row[30] else None  # was row[29]
 
                     # ========== SALARY STRUCTURE INFORMATION (OPTIONAL) ========== 
-                    salary_structure_id = str(row[30]).strip() if row[30] else None
-                    effective_from = row[31]
-                    custom_base_salary = row[32]
-                    custom_hourly_rate = row[33]
+                    salary_structure_id = str(row[31]).strip() if row[31] else None  # was row[30]
+                    effective_from = row[32]  # was row[31]
+                    custom_base_salary = row[33]  # was row[32]
+                    custom_hourly_rate = row[34]  # was row[33]
                     
                     # ========== VALIDATE REQUIRED BASIC FIELDS ==========
                     if not all([employee_id, department_code, designation_code, 
@@ -390,9 +396,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                         continue
                     
                     # Check if employee already exists
-                    if EmployeeBasicInformation.objects.filter(employee_id=employee_id).exists():
-                        errors.append(f"Row {index}: Employee '{employee_id}' already exists")
-                        continue
+                    employee_exists = EmployeeBasicInformation.objects.filter(employee_id=employee_id).exists()
                     
                     # ========== LOOKUP RELATED OBJECTS ==========
                     try:
@@ -429,20 +433,34 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                         continue
                     
                     # ========== CREATE BASIC EMPLOYEE OBJECT ==========
-                    employee = EmployeeBasicInformation(
-                        employee_id=employee_id,
-                        employee_first_name=employee_first_name,
-                        employee_middle_name=employee_middle_name,
-                        employee_last_name=employee_last_name,
-                        employee_department=department,
-                        employee_designation=designation,
-                        employee_appointment_location=appointment_loc,
-                        employee_working_location=working_loc,
-                        employee_hiring_date=hiring_date,
-                        employee_joining_date=joining_date,
-                        employee_company=company
-                    )
-                    employees_to_create.append(employee)
+                    if not employee_exists:
+                        employee = EmployeeBasicInformation(
+                            employee_id=employee_id,
+                            employee_first_name=employee_first_name,
+                            employee_middle_name=employee_middle_name,
+                            employee_last_name=employee_last_name,
+                            employee_department=department,
+                            employee_designation=designation,
+                            employee_appointment_location=appointment_loc,
+                            employee_working_location=working_loc,
+                            employee_hiring_date=hiring_date,
+                            employee_joining_date=joining_date,
+                            employee_company=company
+                        )
+                        employees_to_create.append(employee)
+                    else:
+                        # Update existing employee
+                        existing_employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+                        existing_employee.employee_first_name = employee_first_name
+                        existing_employee.employee_middle_name = employee_middle_name
+                        existing_employee.employee_last_name = employee_last_name
+                        existing_employee.employee_department = department
+                        existing_employee.employee_designation = designation
+                        existing_employee.employee_appointment_location = appointment_loc
+                        existing_employee.employee_working_location = working_loc
+                        existing_employee.employee_hiring_date = hiring_date
+                        existing_employee.employee_joining_date = joining_date
+                        existing_employee.save()
                     
                     # ========== PROCESS PERSONAL INFORMATION (IF PROVIDED) ==========
                     has_personal_info = any([
@@ -487,14 +505,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                             )
                             continue
                         
-                        # Validate spouse name for married status
-                        if marital_status == 'Married' and not spouse_name:
-                            errors.append(
-                                f"Row {index}: Spouse name required for married employees"
-                            )
-                            continue
-                        
-                        personal_info_to_create.append({
+                        personal_data = {
                             'employee_id': employee_id,
                             'employee_gender': gender or 'male',
                             'employee_fathers_name': fathers_name,
@@ -503,7 +514,11 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                             'employee_spouse_name': spouse_name if marital_status == 'Married' else None,
                             'employee_blood_group': blood_group or 'A+',
                             'employee_date_of_birth': dob
-                        })
+                        }
+                        if employee_exists:
+                            personal_info_to_update.append(personal_data)
+                        else:
+                            personal_info_to_create.append(personal_data)
                     
                     # ========== PROCESS CONTACT INFORMATION (IF PROVIDED) ==========
                     has_contact_info = any([
@@ -532,7 +547,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                             )
                             continue
                         
-                        contact_info_to_create.append({
+                        contact_data = {
                             'employee_id': employee_id,
                             'employee_personal_contact_no': personal_contact,
                             'employee_alternative_contact_no': alternative_contact,
@@ -541,7 +556,12 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                             'employee_office_email': office_email,
                             'employee_present_address': present_address,
                             'employee_permanent_address': permanent_address
-                        })
+                        }
+                        
+                        if employee_exists:
+                            contact_info_to_update.append(contact_data)
+                        else:
+                            contact_info_to_create.append(contact_data)
                     
                     # ========== PROCESS BANK INFORMATION (IF PROVIDED) ==========
                     has_bank_info = any([
@@ -556,7 +576,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                             )
                             continue
                         
-                        bank_info_to_create.append({
+                        bank_data = {
                             'employee_id': employee_id,
                             'bank_name': bank_name,
                             'branch_name': branch_name,
@@ -564,10 +584,14 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                             'account_holder_name': account_holder_name,
                             'account_number': account_number,
                             'account_type': account_type or 'Salary'
-                        })
+                        }
+                        
+                        if employee_exists:
+                            bank_info_to_update.append(bank_data)
+                        else:
+                            bank_info_to_create.append(bank_data)
 
                     # ========== PROCESS SALARY STRUCTURE (IF PROVIDED) ==========
-                    salary_structure_to_create = [] 
 
                     has_salary_structure = salary_structure_id is not None
 
@@ -608,57 +632,66 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                             )
                             continue
                         
-                        salary_structure_to_create.append({
+                        salary_data = {
                             'employee_id': employee_id,
                             'salary_structure': salary_structure,
                             'effective_from': effective_from_date,
                             'custom_base_salary': float(custom_base_salary) if has_custom_base else None,
                             'custom_hourly_rate': float(custom_hourly_rate) if has_custom_hourly else None
-                        })
+                        }
+                        
+                        if employee_exists:
+                            salary_structure_to_update.append(salary_data)
+                        else:
+                            salary_structure_to_create.append(salary_data)
                     
                     success_count += 1
-                    created_employee_ids.append(employee_id)
+                    if employee_exists:
+                        updated_employee_ids.append(employee_id)
+                    else:
+                        created_employee_ids.append(employee_id)
                     
                 except Exception as row_error:
                     errors.append(f"Row {index}: {str(row_error)}")
                     continue
             
             # ========== BULK CREATE ALL RECORDS ==========
-            if employees_to_create:
+            if employees_to_create or updated_employee_ids:
                 with transaction.atomic():
                     # Create employees
-                    created_employees = EmployeeBasicInformation.objects.bulk_create(
-                        employees_to_create
-                    )
+                    if employees_to_create:
+                        created_employees = EmployeeBasicInformation.objects.bulk_create(
+                            employees_to_create
+                        )
                     
-                    # Create users for employees
-                    users_to_create = []
-                    company_leave_policies = CompanyLeavePolicy.objects.filter(company=employee.employee_company)
-                    for employee in created_employees:
-                        if not User.objects.filter(username=employee.employee_id).exists():
-                            user = User(
-                                username=employee.employee_id,
-                                employee_profile=employee,
-                                is_active=True,
-                                is_verified=True
-                            )
-                            pre_fix = employee.employee_company.employee_id_prefix
-                            user.set_password(f"{pre_fix}@{employee.employee_id}")
-                            users_to_create.append(user)
+                        # Create users for employees
+                        users_to_create = []
+                        company_leave_policies = CompanyLeavePolicy.objects.filter(company=company)
+                        for employee in created_employees:
+                            if not User.objects.filter(username=employee.employee_id).exists():
+                                user = User(
+                                    username=employee.employee_id,
+                                    employee_profile=employee,
+                                    is_active=True,
+                                    is_verified=True
+                                )
+                                pre_fix = employee.employee_company.employee_id_prefix
+                                user.set_password(f"{pre_fix}@{employee.employee_id}")
+                                users_to_create.append(user)
 
-                        #employee leave balance creation
-                        for _ in company_leave_policies:
-                            balance = EmployeeLeaveBalance.objects.create(
-                                employee = employee,
-                                year = timezone.now().year,
-                                leave_policy = _,
-                                total_used_days = 0,
-                                leave_balance = _.leave_days_per_year
-                            )
-                            balance.save()
-                    
-                    if users_to_create:
-                        User.objects.bulk_create(users_to_create)
+                            #employee leave balance creation
+                            for _ in company_leave_policies:
+                                balance = EmployeeLeaveBalance.objects.create(
+                                    employee = employee,
+                                    year = timezone.now().year,
+                                    leave_policy = _,
+                                    total_used_days = 0,
+                                    leave_balance = _.leave_days_per_year
+                                )
+                                balance.save()
+                        
+                        if users_to_create:
+                            User.objects.bulk_create(users_to_create)
                     
                     # Create personal information
                     if personal_info_to_create:
@@ -671,6 +704,24 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                             personal_objects.append(EmployeePersonalInformation(**info))
                         
                         EmployeePersonalInformation.objects.bulk_create(personal_objects)
+
+                    if personal_info_to_update:
+                        for info in personal_info_to_update:
+                            emp = EmployeeBasicInformation.objects.get(
+                                employee_id=info['employee_id']
+                            )
+                            EmployeePersonalInformation.objects.update_or_create(
+                                employee_id=emp,
+                                defaults={
+                                    'employee_gender': info['employee_gender'],
+                                    'employee_fathers_name': info['employee_fathers_name'],
+                                    'employee_mothers_name': info['employee_mothers_name'],
+                                    'employee_marital_status': info['employee_marital_status'],
+                                    'employee_spouse_name': info['employee_spouse_name'],
+                                    'employee_blood_group': info['employee_blood_group'],
+                                    'employee_date_of_birth': info['employee_date_of_birth']
+                                }
+                            )
                     
                     # Create contact information
                     if contact_info_to_create:
@@ -683,6 +734,24 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                             contact_objects.append(EmployeeContactInformation(**info))
                         
                         EmployeeContactInformation.objects.bulk_create(contact_objects)
+
+                    if contact_info_to_update:
+                        for info in contact_info_to_update:
+                            emp = EmployeeBasicInformation.objects.get(
+                                employee_id=info['employee_id']
+                            )
+                            EmployeeContactInformation.objects.update_or_create(
+                                employee_id=emp,
+                                defaults={
+                                    'employee_personal_contact_no': info['employee_personal_contact_no'],
+                                    'employee_alternative_contact_no': info['employee_alternative_contact_no'],
+                                    'employee_office_contact_no': info['employee_office_contact_no'],
+                                    'employee_personal_email': info['employee_personal_email'],
+                                    'employee_office_email': info['employee_office_email'],
+                                    'employee_present_address': info['employee_present_address'],
+                                    'employee_permanent_address': info['employee_permanent_address']
+                                }
+                            )
                     
                     # Create bank information
                     if bank_info_to_create:
@@ -695,6 +764,23 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                             bank_objects.append(EmployeeBankInformation(**info))
                         
                         EmployeeBankInformation.objects.bulk_create(bank_objects)
+
+                    if bank_info_to_update:
+                        for info in bank_info_to_update:
+                            emp = EmployeeBasicInformation.objects.get(
+                                employee_id=info['employee_id']
+                            )
+                            EmployeeBankInformation.objects.update_or_create(
+                                employee_id=emp,
+                                defaults={
+                                    'bank_name': info['bank_name'],
+                                    'branch_name': info['branch_name'],
+                                    'bank_address': info['bank_address'],
+                                    'account_holder_name': info['account_holder_name'],
+                                    'account_number': info['account_number'],
+                                    'account_type': info['account_type']
+                                }
+                            )
 
                     if salary_structure_to_create:
                         salary_assignment_objects = []
@@ -712,16 +798,44 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                             ))
                         
                         EmployeeSalaryStructure.objects.bulk_create(salary_assignment_objects)
+
+                    if salary_structure_to_update:
+                        for info in salary_structure_to_update:
+                            emp = EmployeeBasicInformation.objects.get(
+                                employee_id=info['employee_id']
+                            )
+                            
+                            try:
+                                existing_salary = EmployeeSalaryStructure.objects.get(employee=emp)
+                                # Update existing record
+                                existing_salary.salary_structure = info['salary_structure']
+                                existing_salary.effective_from = info['effective_from']
+                                existing_salary.custom_base_salary = info['custom_base_salary']
+                                existing_salary.custom_hourly_rate = info['custom_hourly_rate']
+                                existing_salary.is_active = True
+                                existing_salary.effective_to = None 
+                                existing_salary.save()
+                            except EmployeeSalaryStructure.DoesNotExist:
+                                # Create new record if doesn't exist
+                                EmployeeSalaryStructure.objects.create(
+                                    employee=emp,
+                                    salary_structure=info['salary_structure'],
+                                    effective_from=info['effective_from'],
+                                    custom_base_salary=info['custom_base_salary'],
+                                    custom_hourly_rate=info['custom_hourly_rate'],
+                                    is_active=True
+                                )
                     
                     # Log the action
                     self.log_action(
                         request=request,
-                        action='CREATE',
+                        action='CREATE_UPDATE',
                         operation='BULK_EMPLOYEE_UPLOAD',
                         model_name='EmployeeBasicInformation',
-                        record_id=created_employee_ids,
+                        record_id=created_employee_ids + updated_employee_ids,
                         changes={
-                            'total_employees': len(created_employees),
+                            'total_employees_created': len(employees_to_create),
+                            'total_employees_updated': len(updated_employee_ids),
                             'with_personal_info': len(personal_info_to_create),
                             'with_contact_info': len(contact_info_to_create),
                             'with_bank_info': len(bank_info_to_create)
@@ -734,13 +848,19 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                 'summary': {
                     'total_processed': success_count,
                     'employees_created': len(employees_to_create),
+                    'employees_updated': len(updated_employee_ids),  
                     'personal_info_created': len(personal_info_to_create),
+                    'personal_info_updated': len(personal_info_to_update),  
                     'contact_info_created': len(contact_info_to_create),
+                    'contact_info_updated': len(contact_info_to_update),  
                     'bank_info_created': len(bank_info_to_create),
+                    'bank_info_updated': len(bank_info_to_update),  
                     'salary_structures_assigned': len(salary_structure_to_create),
+                    'salary_structures_updated': len(salary_structure_to_update),  
                     'errors_count': len(errors)
                 },
                 'created_employee_ids': created_employee_ids,
+                'updated_employee_ids': updated_employee_ids,  
                 'errors': errors
             }
             
