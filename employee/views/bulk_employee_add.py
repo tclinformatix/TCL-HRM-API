@@ -84,12 +84,12 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                 'Appointment Location Code*', 'Working Location Code*',
                 'Hiring Date*', 'Joining Date*',
                 
-                # Personal Information (Optional)
+                # Personal Information (Conditional - see instructions)
                 'Gender', 'Fathers Name', 'Mothers Name',
                 'Marital Status', 'Spouse Name', 'Blood Group',
                 'Date of Birth',
                 
-                # Contact Information (Optional)
+                # Contact Information (Conditional - see instructions)
                 'Personal Contact', 'Alternative Contact', 'Office Contact',
                 'Personal Email', 'Office Email',
                 'Present Address', 'Permanent Address',
@@ -98,19 +98,47 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                 'Bank Name', 'Branch Name', 'Bank Address',
                 'Account Holder Name', 'Account Number', 'Account Type',
 
-                #Salary Structure Information
+                # Salary Structure Information (Conditional - see instructions)
                 'Salary Structure ID', 'Effective From', 
                 'Custom Base Salary', 'Custom Hourly Rate'
             ]
             
             # Add headers with formatting
             ws.append(headers)
-            header_fill = PatternFill(start_color="00B050", end_color="00B050", fill_type="solid")
-            header_font = Font(bold=True, color="FFFFFF")
             
-            for cell in ws[1]:
-                cell.fill = header_fill
-                cell.font = header_font
+            # Define color fills for different sections
+            required_fill = PatternFill(start_color="00B050", end_color="00B050", fill_type="solid")
+            personal_fill = PatternFill(start_color="FFD966", end_color="FFD966", fill_type="solid")
+            contact_fill = PatternFill(start_color="F4B183", end_color="F4B183", fill_type="solid")
+            optional_fill = PatternFill(start_color="92D050", end_color="92D050", fill_type="solid")
+            salary_fill = PatternFill(start_color="9DC3E6", end_color="9DC3E6", fill_type="solid")
+            header_font = Font(bold=True, color="000000")
+            
+            # Apply color coding to headers
+            # S/N and Basic Info (Required) - Dark Green
+            for col_idx in range(1, 12):  # Columns A to K
+                ws.cell(1, col_idx).fill = required_fill
+                ws.cell(1, col_idx).font = header_font
+            
+            # Personal Info (Conditional) - Yellow
+            for col_idx in range(12, 19):  # Columns L to R
+                ws.cell(1, col_idx).fill = personal_fill
+                ws.cell(1, col_idx).font = header_font
+            
+            # Contact Info (Conditional) - Orange
+            for col_idx in range(19, 26):  # Columns S to Y
+                ws.cell(1, col_idx).fill = contact_fill
+                ws.cell(1, col_idx).font = header_font
+            
+            # Bank Info (Optional) - Light Green
+            for col_idx in range(26, 32):  # Columns Z to AE
+                ws.cell(1, col_idx).fill = optional_fill
+                ws.cell(1, col_idx).font = header_font
+            
+            # Salary Structure Info (Conditional) - Light Blue
+            for col_idx in range(32, 36):  # Columns AF to AI
+                ws.cell(1, col_idx).fill = salary_fill
+                ws.cell(1, col_idx).font = header_font
             
             # Add sample data row
             sample_data = [
@@ -135,20 +163,83 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                 'Sample Bank', 'Main Branch', '123 Bank Street, City',
                 'John Doe', '1234567890', 'Salary',
 
+                # Salary Structure
                 'SS001', '2024-01-20', '50000', ''
             ]
             ws.append(sample_data)
             
-            # Add instructions
+            # Add instructions with enhanced conditional rules
             ws.append([])
-            ws.append(['INSTRUCTIONS:'])
-            ws.append(['* Fields marked with asterisk (*) are REQUIRED'])
-            ws.append(['* All other fields are OPTIONAL - leave blank if not available'])
-            ws.append(['* Date Format: YYYY-MM-DD (e.g., 2024-01-15)'])
-            ws.append(['* Refer to reference sheets for valid codes and options'])
-            ws.append(['* For choice fields, use exact values from reference sheets'])
-            ws.append(['* For Salary Structure: Either Custom Base Salary OR Custom Hourly Rate (not both)']) 
-            ws.append(['* Use Salary Structure ID from Salary Structures Reference sheet'])
+            ws.append(['INSTRUCTIONS & VALIDATION RULES'])
+            ws.append([])
+            
+            ws.append(['COLOR CODING LEGEND:'])
+            ws.append([])
+            ws.append(['DARK GREEN - REQUIRED FIELDS (Must always be filled)'])
+            ws.append(['   • Employee ID, First Name, Department Code, Designation Code'])
+            ws.append(['   • Appointment Location Code, Working Location Code'])
+            ws.append(['   • Hiring Date, Joining Date'])
+            ws.append([])
+            
+            ws.append(['YELLOW - PERSONAL INFORMATION (Conditional Required)'])
+            ws.append(['   • If you fill ANY personal field, these 3 fields become REQUIRED:'])
+            ws.append(['     - Fathers Name'])
+            ws.append(['     - Mothers Name'])
+            ws.append(['     - Date of Birth'])
+            ws.append(['   • Other fields (Gender, Marital Status, Spouse Name, Blood Group) are optional'])
+            ws.append(['   • You can leave the entire section blank'])
+            ws.append([])
+            
+            ws.append(['ORANGE - CONTACT INFORMATION (Conditional Required)'])
+            ws.append(['   • If you fill ANY contact field, these 4 fields become REQUIRED:'])
+            ws.append(['     - Personal Contact'])
+            ws.append(['     - Personal Email'])
+            ws.append(['     - Present Address'])
+            ws.append(['     - Permanent Address'])
+            ws.append(['   • Other fields (Alternative Contact, Office Contact, Office Email) are optional'])
+            ws.append(['   • You can leave the entire section blank'])
+            ws.append([])
+            
+            ws.append(['LIGHT GREEN - BANK INFORMATION (Fully Optional)'])
+            ws.append(['   • All bank fields are independent and optional'])
+            ws.append(['   • Fill any or all fields as needed'])
+            ws.append(['   • No conditional requirements'])
+            ws.append([])
+            
+            ws.append(['LIGHT BLUE - SALARY STRUCTURE (Conditional Required)'])
+            ws.append(['   • If Salary Structure ID is provided:'])
+            ws.append(['     - Effective From date is REQUIRED'])
+            ws.append(['     - Either Custom Base Salary OR Custom Hourly Rate (NOT BOTH)'])
+            ws.append(['     - Both custom fields can be left blank to use structure defaults'])
+            ws.append(['   • If Salary Structure ID is blank, all other salary fields are ignored'])
+            ws.append([])
+            
+
+            ws.append(['GENERAL RULES'])
+            ws.append([])
+            ws.append(['Date Format: YYYY-MM-DD (e.g., 2024-01-15)'])
+            ws.append([])
+            ws.append(['Choice Fields: Use exact values from "Choice Fields Reference" sheet'])
+            ws.append(['   • Gender: male, female, other'])
+            ws.append(['   • Marital Status: Single, Married, Divorced, Widowed'])
+            ws.append(['   • Blood Group: A+, A-, B+, B-, O+, O-, AB+, AB-'])
+            ws.append(['   • Account Type: Salary, Savings, Current'])
+            ws.append([])
+            ws.append(['Reference Sheets: Use codes from respective reference sheets'])
+            ws.append(['   • Department Code → "Departments Reference" sheet'])
+            ws.append(['   • Designation Code → "Designations Reference" sheet'])
+            ws.append(['   • Location Codes → "Locations Reference" sheet'])
+            ws.append(['   • Salary Structure ID → "Salary Structures Reference" sheet'])
+            ws.append([])
+            ws.append(['Email Validation: Must be valid email format (example@domain.com)'])
+            ws.append([])
+            ws.append(['IMPORTANT NOTES:'])
+            ws.append(['   • Fields marked with asterisk (*) are always REQUIRED'])
+            ws.append(['   • Empty rows and instruction rows are automatically skipped'])
+            ws.append(['   • If employee ID already exists, record will be UPDATED'])
+            ws.append(['   • If employee ID is new, a new record will be CREATED'])
+            ws.append(['   • Default password for new employees: {company_prefix}@{employee_id}'])
+            ws.append([])
             
             # ==================== 2) DESIGNATIONS REFERENCE SHEET ====================
             ws_desig = wb.create_sheet('Designations Reference')
@@ -163,7 +254,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
             
             # Format header
             for cell in ws_desig[1]:
-                cell.fill = header_fill
+                cell.fill = required_fill
                 cell.font = header_font
             
             # ==================== 3) DEPARTMENTS REFERENCE SHEET ====================
@@ -173,7 +264,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                 ws_dept.append([d['department_code'], d['name'], d['location__name']])
             
             for cell in ws_dept[1]:
-                cell.fill = header_fill
+                cell.fill = required_fill
                 cell.font = header_font
             
             # ==================== 4) LOCATIONS REFERENCE SHEET ====================
@@ -183,7 +274,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                 ws_location.append([d['location_code'], d['name']])
             
             for cell in ws_location[1]:
-                cell.fill = header_fill
+                cell.fill = required_fill
                 cell.font = header_font
             
             # ==================== 5) CHOICE FIELDS REFERENCE SHEET ====================
@@ -238,8 +329,13 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                 ])
 
             for cell in ws_salary[1]:
-                cell.fill = header_fill
+                cell.fill = required_fill
                 cell.font = header_font
+            
+            # Adjust column widths for better readability
+            ws.column_dimensions['A'].width = 6
+            for col_idx in range(2, 36):
+                ws.column_dimensions[ws.cell(1, col_idx).column_letter].width = 22
             
             # Save in-memory buffer
             output = io.BytesIO()
