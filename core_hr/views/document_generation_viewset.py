@@ -1035,3 +1035,86 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
+    
+    @action(detail=True,methods=['post'],url_path='download-agreement-letter')
+    def download_agreement_letter(self,request,pk=None):
+        pass
+
+    def _auto_build_agreement_letter(self,appointment_doc,user):
+        """
+        Autometically generates agreement letter when an appointment letter is generated. 
+        ARGS:
+            appointment_doc: The document instance of the appointment letter
+            user : The user who generated the appointment letter
+        """
+
+        try:
+            agreement_doc_type=EmployeeDocumentType.objects.filter(
+                slug='agreement-letter',
+                is_active=True
+            ).first()
+
+            if not agreement_doc_type:
+                return Response({
+                    "error":"Document type of agreement letter not found"
+                })
+            agreement_template=DocumentTemplate.objects.filter(
+                document_type=agreement_doc_type,
+                is_active=True,
+                is_default=True,
+                company=appointment_doc.employee.employee_company
+            ).first()
+
+            if not agreement_template:
+                agreement_template=DocumentTemplate.objects.filter(
+                    document_type=agreement_doc_type,
+                    is_active=True,
+                    company=appointment_doc.employee.employee_company
+                ).first()
+            if not agreement_template:
+                return Response({
+                    "error":"No agreement letter template found for this company"
+                })
+
+            existing_agreement = DocumentGeneration.objects.filter(
+                employee=appointment_doc.employee,
+                template__document_type=agreement_doc_type,
+                status='generated'
+            ).first()
+
+            if existing_agreement:
+                print(f"Agreement letter already exists for employee {appointment_doc.employee.employee_id}")
+                return existing_agreement
+        
+            # Create new agreement letter document generation
+            agreement_doc = DocumentGeneration.objects.create(
+                employee=appointment_doc.employee,
+                template=agreement_template,
+                employee_type=appointment_doc.employee_type,
+                generated_by=user,
+                status='draft',
+                notes=appointment_doc.notes or ''
+            )
+
+            EmployeeDocumentTag.objects.get_or_create(
+                document_generation=agreement_doc,
+                generated_for=appointment_doc.employee
+            )
+        
+            from core_hr.serializers import GenerateDocumentSerializer
+            serializer = GenerateDocumentSerializer(
+                data={'document_generation_id': agreement_doc.id}
+            )
+        
+            if serializer.is_valid():
+                generated_agreement = serializer.generate_document(user=user)
+                print(f"Successfully auto-generated agreement letter {generated_agreement.document_number}")
+                return generated_agreement
+            else:
+                print(f"Failed to generate agreement letter: {serializer.errors}")
+                return None
+            
+        except Exception as e:
+            print(f"Error auto-generating agreement letter: {str(e)}")
+            return None               
+            
