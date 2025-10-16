@@ -3,6 +3,33 @@ from .models import *
 from service_payroll.models import EmployeeSalaryStructure
 from decimal import Decimal
 
+class CompanySalaryAppraisalSettingsSerializer(serializers.ModelSerializer):
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    
+    class Meta:
+        model = CompanySalaryAppraisalSettings
+        fields = [
+            'id',
+            'company',
+            'company_name',
+            'policy',
+            'date',
+            'is_department_lead_first_signatory',
+        ]
+        read_only_fields = ['id']
+    
+    def validate_company(self, value):
+        """Ensure company exists"""
+        if not Company.objects.filter(pk=value.pk).exists():
+            raise serializers.ValidationError("Company does not exist")
+        return value
+    
+    def validate_policy(self, value):
+        """Validate policy value"""
+        if value < 0:
+            raise serializers.ValidationError("Policy value cannot be negative")
+        return value
+
 
 class SalaryIncrementRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
@@ -102,10 +129,8 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
         decimal_places=2,
         read_only=True
     )
-    requested_increment = serializers.DecimalField(
-        source='salary_increment_request.increment_by',
-        max_digits=15,
-        decimal_places=2,
+    requested_increment_percentage = serializers.IntegerField(
+        source='salary_increment_request.increment_percentage',
         read_only=True
     )
     request_status = serializers.CharField(
@@ -113,12 +138,16 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
         read_only=True
     )
     
-    # Signatory layer details
     signatory_layer_number = serializers.IntegerField(
         source='signatory.signatory_layer', 
-        read_only=True
+        read_only=True,
+        allow_null=True
     )
     signatory_details = serializers.SerializerMethodField()
+    
+    is_department_lead_layer = serializers.SerializerMethodField()
+    department_lead_details = serializers.SerializerMethodField()
+    all_department_leads = serializers.SerializerMethodField()
     
     # Approval layer details
     status_display = serializers.CharField(
@@ -138,6 +167,16 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
         read_only=True,
         allow_null=True
     )
+    recommended_working_location_name = serializers.CharField(
+        source='recommended_working_location.name',
+        read_only=True,
+        allow_null=True
+    )
+    recommended_department_name = serializers.CharField(
+        source='recommended_department.name',
+        read_only=True,
+        allow_null=True
+    )
     employee_details = serializers.SerializerMethodField()
     
     # Effective recommendations (cascading)
@@ -153,8 +192,12 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
             'employee_id',
             'company_name',
             'current_salary',
-            'requested_increment',
+            'requested_increment_percentage',
             'request_status',
+            'is_department_lead_layer',  
+            'department_lead',  
+            'department_lead_details',  
+            'all_department_leads',  
             'signatory',
             'signatory_layer_number',
             'signatory_details',
@@ -162,11 +205,15 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
             'status_display',
             'action_by',
             'action_by_details',
-            'recommended_salary_increment',
+            'recommended_salary_increment_percentage',
             'recommended_salary_structure',
             'recommended_salary_structure_name',
             'recommended_designation',
             'recommended_designation_title',
+            'recommended_working_location',
+            'recommended_working_location_name',
+            'recommended_department',
+            'recommended_department_name',
             'effective_recommendations',
             'comments',
             'created_at',
@@ -174,18 +221,54 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
     
+    def get_is_department_lead_layer(self, obj):
+        """Check if this is a department lead layer"""
+        return obj.department_lead.exists() and obj.signatory is None
+    
     def get_signatory_details(self, obj):
         """Get all signatories in this layer with their details"""
-        return [
-            {
-                'id': emp.employee_id,
-                'employee_id': emp.employee_id,
-                'name': emp.employee_full_name(),
-                'designation': emp.employee_designation.title if emp.employee_designation else None,
-                'email': getattr(emp, 'email', None)
-            }
-            for emp in obj.signatory.signatory.all()
-        ]
+        if obj.signatory:
+            return [
+                {
+                    'id': emp.employee_id,
+                    'employee_id': emp.employee_id,
+                    'name': emp.employee_full_name(),
+                    'designation': emp.employee_designation.title if emp.employee_designation else None,
+                    'email': getattr(emp, 'email', None)
+                }
+                for emp in obj.signatory.signatory.all()
+            ]
+        return None
+    
+    def get_department_lead_details(self, obj):
+        """Get details of all department leads in this layer"""
+        if obj.department_lead.exists():
+            return [
+                {
+                    'id': emp.employee_id,
+                    'employee_id': emp.employee_id,
+                    'name': emp.employee_full_name(),
+                    'designation': emp.employee_designation.title if emp.employee_designation else None,
+                    'designation_weight': emp.employee_designation.designation_weight if emp.employee_designation else None,
+                    'email': getattr(emp, 'email', None)
+                }
+                for emp in obj.department_lead.all()
+            ]
+        return None
+    
+    def get_all_department_leads(self, obj):
+        """Get all department leads with their approval status (for department lead layers)"""
+        if obj.department_lead.exists() and not obj.signatory:
+            return [
+                {
+                    'employee_id': emp.employee_id,
+                    'name': emp.employee_full_name(),
+                    'designation': emp.employee_designation.title if emp.employee_designation else None,
+                    'is_approver': obj.action_by.employee_id == emp.employee_id if obj.action_by else False
+                }
+                for emp in obj.department_lead.all()
+            ]
+        return None
     
     def get_action_by_details(self, obj):
         """Get details of the employee who took action on this approval"""
@@ -205,11 +288,14 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
         except Exception as e:
             return None
         
-    def get_employee_details(self,obj):
+    def get_employee_details(self, obj):
         if obj.salary_increment_request.employee:
+            employee = obj.salary_increment_request.employee
             return {
-                'company':obj.salary_increment_request.employee.employee_company.pk,
-                'location': obj.salary_increment_request.employee.employee_working_location.pk,
-                'current_salary_structure': EmployeeSalaryStructure.objects.get(employee=obj.salary_increment_request.employee).salary_structure.pk,
-                'designation': obj.salary_increment_request.employee.employee_designation.pk
+                'company': employee.employee_company.pk,
+                'location': employee.employee_working_location.pk if employee.employee_working_location else None,
+                'current_salary_structure': EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.pk,
+                'designation': employee.employee_designation.pk if employee.employee_designation else None,
+                'department': employee.employee_department.pk if employee.employee_department else None
             }
+        return None

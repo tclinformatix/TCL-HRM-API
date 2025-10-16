@@ -12,12 +12,12 @@ from ..models import (SalaryIncrementSignatoryApprovalLayer,SalaryIncrementReque
                       SalaryChangeHistory)
 from employee.models import EmployeeBasicInformation
 from ..serializer import (SalaryIncrementSignatoryApprovalLayerSerializer)
-from decimal import Decimal,ROUND_HALF_UP
+from decimal import Decimal
 from django.db import transaction
 from manage_permissions.models import Permission
 from manage_permissions.utils import ManagePermission
 from django.utils import timezone
-from business_company.models import Designation
+from business_company.models import Designation,CompanyDepartment,CompanyLocation
 from service_payroll.models import SalaryStructure
 
 SALARY_INCREMENT_SIGNATORY_APPROVAL_LAYER = 'SalaryIncrementSignatoryApprovalLayer'
@@ -32,9 +32,7 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
     
     @action(detail=False, methods=['get'],url_path='fetch-all-by-salary-request-id')
     def fetch_all_salary_increment_approval_status(self,request):
-
         try:
-
             salary_increment_request_id = request.query_params.get('salary_increment_request_id')
             if not salary_increment_request_id:
                 return Response({"error": "salary_increment_request_id is required"}, status=status.HTTP_400_BAD_REQUEST)
@@ -57,7 +55,6 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
         
     @action(detail=False, methods=['get'],url_path='fetch-all')
     def fetch_all(self, request):
-
         user = request.user
         try:
             employee = EmployeeBasicInformation.objects.get(employee_id=user.username)
@@ -68,7 +65,8 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
             return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
         
         queryset = self.get_queryset(request).filter(
-            signatory__signatory__in=[employee]
+            Q(signatory__signatory__in=[employee]) |  
+            Q(department_lead__in=[employee]) 
         )
         
         if user.is_superuser:
@@ -109,8 +107,10 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
         try:
             approval = get_object_or_404(SalaryIncrementSignatoryApprovalLayer, pk=pk)
             recommended_salary_structure_id = request.data.get('recommended_salary_structure_id', None)
-            recommended_salary_increment = request.data.get('recommended_salary_increment', None)
+            recommended_salary_increment_percentage = request.data.get('recommended_salary_increment_percentage', None)
             recommended_designation_id = request.data.get('recommended_designation_id', None)
+            recommended_working_location_id = request.data.get('recommended_working_location_id', None)
+            recommended_department_id = request.data.get('recommended_department_id', None)
             comments = request.data.get('comments', '')
 
             if approval.status != 'Pending':
@@ -127,34 +127,46 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
                     {"error": "Employee profile not found"}, 
                     status=status.HTTP_400_BAD_REQUEST
                 )
-
-            # Check authorization
-            if not approval.signatory.signatory.filter(employee_id=current_employee.employee_id).exists():
+            
+            is_authorized = False
+            
+            if approval.department_lead.exists() and not approval.signatory:
+                is_authorized = approval.department_lead.filter(employee_id=current_employee.employee_id).exists()
+            elif approval.signatory:
+                is_authorized = approval.signatory.signatory.filter(employee_id=current_employee.employee_id).exists()
+            
+            if not is_authorized:
                 return Response(
                     {"error": "You are not authorized to approve this salary increment approval layer."}, 
                     status=status.HTTP_403_FORBIDDEN
                 )
-
-            # Check if previous layer is approved
-            if not SalaryIncrementSignatoryLayer.is_employee_in_highest_layer(
-                current_employee, 
-                current_employee.employee_company
-            ) and not approval.is_previous_layer_approved():
+            if not approval.is_previous_layer_approved():
                 return Response(
                     {"error": "Previous layer approval is still pending. You cannot approve now."}, 
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            # Check if top layer already approved
-            top_most_layer = SalaryIncrementSignatoryApprovalLayer.objects.filter(
-                salary_increment_request=approval.salary_increment_request
-            ).order_by('-signatory__signatory_layer').first()
+            # For department leads, check if another department lead already approved
+            if approval.department_lead.exists() and not approval.signatory:
+                # This is a department lead layer, check if already approved by someone else
+                if approval.status == 'Approved':
+                    return Response(
+                        {"error": "This request has already been approved by another department lead."}, 
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
             
-            if top_most_layer and top_most_layer.pk != approval.pk and top_most_layer.status == 'Approved':
-                return Response(
-                    {"error": "Cannot approve now, top layer has already approved the request"}, 
-                    status=status.HTTP_400_BAD_REQUEST
-                )
+            # Check if top layer already approved (for signatory layers)
+            if approval.signatory:
+                top_most_layer = SalaryIncrementSignatoryApprovalLayer.objects.filter(
+                    salary_increment_request=approval.salary_increment_request,
+                    signatory__isnull=False
+                ).order_by('-signatory__signatory_layer').first()
+                
+                if top_most_layer and top_most_layer.pk != approval.pk and top_most_layer.status == 'Approved':
+                    return Response(
+                        {"error": "Cannot approve now, top layer has already approved the request"}, 
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
             
             with transaction.atomic():
                 # Lock the approval record
@@ -179,9 +191,9 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
                 approval.comments[timestamp] = comments
                 approval.action_by = current_employee
 
-                # Save recommendations provided by this layer
-                if recommended_salary_increment is not None and recommended_salary_increment != '':
-                    approval.recommended_salary_increment = Decimal(str(recommended_salary_increment))
+                # Save recommendations
+                if recommended_salary_increment_percentage is not None and recommended_salary_increment_percentage != '':
+                    approval.recommended_salary_increment_percentage = int(recommended_salary_increment_percentage)
                 
                 if recommended_designation_id:
                     try:
@@ -196,66 +208,84 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
                         approval.recommended_salary_structure = salary_structure
                     except SalaryStructure.DoesNotExist:
                         return Response({'error':"No Salary Structure found"},status=status.HTTP_400_BAD_REQUEST)
+                
+                if recommended_working_location_id:
+                    try:
+                        working_location = CompanyLocation.objects.get(pk=recommended_working_location_id)
+                        approval.recommended_working_location = working_location
+                    except CompanyLocation.DoesNotExist:
+                        return Response({'error':"No Working Location found"},status=status.HTTP_400_BAD_REQUEST)
+                
+                if recommended_department_id:
+                    try:
+                        department = CompanyDepartment.objects.get(pk=recommended_department_id)
+                        approval.recommended_department = department
+                    except CompanyDepartment.DoesNotExist:
+                        return Response({'error':"No Department found"},status=status.HTTP_400_BAD_REQUEST)
 
                 approval.save()
 
-                # Check if this is the highest/final layer
-                highest_layer = approval.signatory._get_highest_layer()
-                is_final_approval = (approval.signatory.signatory_layer == highest_layer.signatory_layer)
+                # UPDATED: Check if this is the highest/final layer
+                is_final_approval = False
+                
+                # If this is a signatory layer, check if it's the highest signatory layer
+                if approval.signatory:
+                    highest_signatory_layer = approval.signatory._get_highest_layer()
+                    is_final_approval = (approval.signatory.signatory_layer == highest_signatory_layer.signatory_layer)
+                # If this is a department lead layer, it's not the final approval
+                else:
+                    is_final_approval = False
 
                 if is_final_approval:
-                    # Final approval - get cascading recommendations from all layers
+                    # Final approval logic
                     final_recommendations = SalaryIncrementSignatoryApprovalLayer.get_final_effective_recommendations(
                         approval.salary_increment_request
                     )
                     
-                    # Update salary increment request with final cascaded values
                     salary_request = approval.salary_increment_request
                     salary_request.status = 'Approved'
                     
                     # Apply cascading logic
                     if final_recommendations['use_original_request']:
-                        # No layers provided any recommendations, use employee's original request
-                        salary_request.final_increment = salary_request.increment_by
+                        salary_request.final_increment = salary_request.current_salary * (salary_request.increment_percentage / 100)
                         salary_request.final_salary = salary_request.employee_requested_final_salary
                     else:
                         # Apply values from layers (cascading)
-                        
-                        # Salary Increment: Use layer's value if provided, else use original request
-                        if final_recommendations['final_salary_increment'] and final_recommendations['final_salary_increment']['value']:
-                            salary_request.final_increment = final_recommendations['final_salary_increment']['value']
-                            salary_request.final_salary = salary_request.current_salary + final_recommendations['final_salary_increment']['value']
+                        if final_recommendations['final_salary_increment_percentage'] and final_recommendations['final_salary_increment_percentage']['value']:
+                            increment_percentage = final_recommendations['final_salary_increment_percentage']['value']
+                            salary_request.final_increment = salary_request.current_salary * (increment_percentage / 100)
+                            salary_request.final_salary = salary_request.current_salary + salary_request.final_increment
                         else:
-                            # No layer provided increment, use employee's original request
-                            salary_request.final_increment = salary_request.increment_by
+                            salary_request.final_increment = salary_request.current_salary * (salary_request.increment_percentage / 100)
                             salary_request.final_salary = salary_request.employee_requested_final_salary
                         
-                        # Salary Structure: Use layer's value if provided
                         if final_recommendations['final_salary_structure'] and final_recommendations['final_salary_structure']['value']:
                             salary_request.final_salary_structure = final_recommendations['final_salary_structure']['value']
-                        # else: remains None if no layer provided it
                         
-                        # Designation: Use layer's value if provided
                         if final_recommendations['final_designation'] and final_recommendations['final_designation']['value']:
                             salary_request.final_designation = final_recommendations['final_designation']['value']
-                        # else: remains None if no layer provided it
+                        
+                        if final_recommendations['final_working_location'] and final_recommendations['final_working_location']['value']:
+                            salary_request.final_working_location = final_recommendations['final_working_location']['value']
+                        
+                        if final_recommendations['final_department'] and final_recommendations['final_department']['value']:
+                            salary_request.final_department = final_recommendations['final_department']['value']
                     
                     salary_request.save()
-                    
-                    # Send notifications
                     self._notify_hr(salary_request, final_recommendations)
                 else:
                     # Not final - notify next layer
                     self._notify_next_approval_layer(approval.salary_increment_request)
 
-            # Log the approval action
+
+            layer_description = "department lead" if (approval.department_lead.exists() and not approval.signatory) else f"layer {approval.signatory.signatory_layer}"
             self.log_action(
                 request=request,
                 action='APPROVE',
                 model_name=SALARY_INCREMENT_SIGNATORY_APPROVAL_LAYER,
                 record_id=pk,
                 changes={
-                    'action': f"{current_employee.employee_full_name()} approved salary increment layer {approval.signatory.signatory_layer}",
+                    'action': f"{current_employee.employee_full_name()} approved salary increment {layer_description}",
                     'is_final': is_final_approval
                 }
             )
@@ -278,7 +308,6 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
         
     @action(detail=True, methods=['post'],url_path='reject')
     def reject(self, request, pk=None):
-
         try:
             reject_layer = get_object_or_404(SalaryIncrementSignatoryApprovalLayer, pk=pk)
             comments = request.data.get('comments', '')
@@ -294,52 +323,76 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
             except EmployeeBasicInformation.DoesNotExist:
                 return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
 
-            # Check authorization - is user a signatory for THIS specific approval layer?
-            if not reject_layer.signatory.signatory.filter(employee_id=current_employee.employee_id).exists():
-                return Response({"error": "You are not authorized to reject this salary increment layer."}, status=status.HTTP_403_FORBIDDEN)
+            # UPDATED: Check authorization based on layer type
+            is_authorized = False
             
-            if not SalaryIncrementSignatoryLayer.is_employee_in_highest_layer(current_employee,current_employee.employee_company) and not reject_layer.is_previous_layer_approved():
-                return Response({"error": "Previous layer approval is still pending. You cannot reject now."}, status=status.HTTP_400_BAD_REQUEST)
+            # If this is a department lead layer
+            if reject_layer.department_lead.exists() and not reject_layer.signatory:
+                is_authorized = reject_layer.department_lead.filter(employee_id=current_employee.employee_id).exists()
+            # If this is a signatory layer
+            elif reject_layer.signatory:
+                is_authorized = reject_layer.signatory.signatory.filter(employee_id=current_employee.employee_id).exists()
             
-            top_most_layer = SalaryIncrementSignatoryApprovalLayer.objects.filter(salary_increment_request=reject_layer.salary_increment_request).order_by('-signatory__signatory_layer').first()
-            if top_most_layer.status == 'Rejected':
-                return Response({"error": "Cannot approve now, top layer has rejected the request"}, status=status.HTTP_400_BAD_REQUEST)
+            if not is_authorized:
+                return Response(
+                    {"error": "You are not authorized to reject this salary increment layer."}, 
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            
+            # Check if previous layer is approved
+            if not reject_layer.is_previous_layer_approved():
+                return Response(
+                    {"error": "Previous layer approval is still pending. You cannot reject now."}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Check if top layer already rejected (for signatory layers only)
+            if reject_layer.signatory:
+                top_most_layer = SalaryIncrementSignatoryApprovalLayer.objects.filter(
+                    salary_increment_request=reject_layer.salary_increment_request,
+                    signatory__isnull=False
+                ).order_by('-signatory__signatory_layer').first()
+                if top_most_layer and top_most_layer.status == 'Rejected':
+                    return Response({"error": "Cannot reject now, top layer has already rejected the request"}, status=status.HTTP_400_BAD_REQUEST)
             
             with transaction.atomic():
-
                 reject_layer = SalaryIncrementSignatoryApprovalLayer.objects.select_for_update().get(pk=pk)
 
                 if reject_layer.status != 'Pending':
                     return Response({"error": "This layer has already been processed"}, status=status.HTTP_400_BAD_REQUEST)
                 
-                # Reject this layer, and mark all layers and pending and notify
+                # Reject this layer
                 reject_layer.status = 'Rejected'
                 if reject_layer.comments is None:
                     reject_layer.comments = {}
                 elif not isinstance(reject_layer.comments, dict):
                     reject_layer.comments = {}
-                timestamp = timezone.now().strftime("%Y-%m-%d %I:%M %p")  
+                timestamp = timezone.now().strftime("%Y-%m-%d %I:%M %p")
                 reject_layer.comments[timestamp] = comments
                 reject_layer.action_by = current_employee
                 reject_layer.save()
 
+                # Mark request as rejected
                 salary_increment_request = reject_layer.salary_increment_request
                 salary_increment_request.status = 'Rejected'
                 salary_increment_request.save()
 
+                # Notify employee
                 if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = ''
+                    link = '?'
                 else:
-                    link = ''
+                    link = '?'
 
+                # UPDATED: Dynamic layer description
+                layer_description = "department lead" if (reject_layer.department_lead.exists() and not reject_layer.signatory) else f"approval layer {reject_layer.signatory.signatory_layer}"
+                
                 notification = notification_service.create_notification(
                     title=f"Salary Increment Request Rejected",
-                    description=f"Your salary increment request has been rejected at approval layer {reject_layer.signatory.signatory_layer} by {current_employee.employee_full_name()}.",
+                    description=f"Your salary increment request has been rejected at {layer_description} by {current_employee.employee_full_name()}.",
                     link=link,
                     company=current_employee.employee_company
                 )
-                notification_service.send_to_user(notification,salary_increment_request.employee)
-
+                notification_service.send_to_user(notification, salary_increment_request.employee)
 
                 self.log_action(
                     request=request,
@@ -350,8 +403,10 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
 
                 serializer = SalaryIncrementSignatoryApprovalLayerSerializer(reject_layer)
 
-                return Response({"message": "Salary Increment rejected successfully",
-                                "data": serializer.data}, status=status.HTTP_200_OK)
+                return Response({
+                    "message": "Salary Increment rejected successfully",
+                    "data": serializer.data
+                }, status=status.HTTP_200_OK)
         
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -359,14 +414,10 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
 
     @action(detail=True, methods=['get'], url_path='effective-recommendations')
     def get_effective_recommendations(self, request, pk=None):
-        """
-        Get effective recommendations for the current layer by cascading through approved layers.
-        Shows what values are currently effective for this layer to see.
-        """
+        """Get effective recommendations for the current layer"""
         try:
             approval = get_object_or_404(SalaryIncrementSignatoryApprovalLayer, pk=pk)
             
-            # Get current employee
             try:
                 current_employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
             except EmployeeBasicInformation.DoesNotExist:
@@ -375,16 +426,28 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            # Check authorization
+            # UPDATED: Check authorization for both layer types
             if not request.user.is_superuser:
-                if not approval.signatory.signatory.filter(employee_id=current_employee.employee_id).exists():
+                is_authorized = False
+                if approval.department_lead.exists() and not approval.signatory:
+                    is_authorized = approval.department_lead.filter(employee_id=current_employee.employee_id).exists()
+                elif approval.signatory:
+                    is_authorized = approval.signatory.signatory.filter(employee_id=current_employee.employee_id).exists()
+                
+                if not is_authorized:
                     return Response(
                         {"error": "You are not authorized to view this approval layer's information."}, 
                         status=status.HTTP_403_FORBIDDEN
                     )
             
             # Get effective recommendations
-            effective = approval.get_effective_recommendations_for_current_layer()
+            if approval.signatory:
+                effective = approval.get_effective_recommendations_for_current_layer()
+                layer_info = approval.signatory.signatory_layer
+            else:
+                # Department lead layer - no previous recommendations
+                effective = None
+                layer_info = "Department Lead"
             
             self.log_action(
                 request=request,
@@ -395,7 +458,7 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
             )
             
             return Response({
-                'current_layer': approval.signatory.signatory_layer,
+                'current_layer': layer_info,
                 'approval_status': approval.status,
                 'effective_recommendations': effective
             }, status=status.HTTP_200_OK)
@@ -403,25 +466,6 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
-    def _create_salary_change_history(self, salary_request, final_recommendations):
-        """Create salary change history record with final cascaded values"""
-        try:
-            history = SalaryChangeHistory(
-                employee=salary_request.employee,
-                current_salary=salary_request.current_salary,
-                current_designation=salary_request.employee.employee_designation,
-                current_salary_structure=getattr(salary_request.employee, 'salary_structure', None),
-                final_salary=salary_request.final_salary,
-                final_designation=salary_request.final_designation,
-                final_salary_structure=salary_request.final_salary_structure,
-                effective_from=timezone.now().date()
-            )
-            history.save()
-            return history
-        except Exception as e:
-            # Log error but don't fail the approval
-            print(f"Salary change history creation error: {str(e)}")
-            return None
     
     def _notify_hr(self, salary_request, final_recommendations):
         """Send notifications when final approval is granted"""

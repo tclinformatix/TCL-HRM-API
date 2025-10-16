@@ -73,6 +73,7 @@ class WorkShiftSerializer(serializers.ModelSerializer):
     """
     Serializer for the WorkShift model with validation.
     """
+    is_24_hour_shift = serializers.SerializerMethodField()
     class Meta:
         model = WorkShift
         fields = [
@@ -88,9 +89,13 @@ class WorkShiftSerializer(serializers.ModelSerializer):
             'grace_period_minutes',
             'is_night_shift',
             'repeat_late_schedule',
+            'is_24_hour_shift',
             'created_at',
             'updated_at'
         ]
+
+    def get_is_24_hour_shift(self, obj):
+        return obj.is_24_hour_shift
         
     def validate(self, data):
         validated_data = super().validate(data)
@@ -101,8 +106,7 @@ class WorkShiftSerializer(serializers.ModelSerializer):
         night_shift = validated_data.get('is_night_shift')
         name = validated_data.get('name')
 
-        if start_time and end_time and start_time >= end_time and not night_shift:
-            raise serializers.ValidationError("End time must be after start time")
+
         if break_minutes is not None and break_minutes < 0:
             raise serializers.ValidationError("Break duration cannot be negative")
 

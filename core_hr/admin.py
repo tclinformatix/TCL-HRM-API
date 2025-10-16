@@ -626,9 +626,9 @@ NoticeReadStatusAdmin.actions = [mark_as_read_bulk]
 NoticeStatisticsAdmin.actions = [update_statistics_bulk]
 
 # Register admin site customizations
-admin.site.site_header = "Notice Management System"
-admin.site.site_title = "Notice Admin"
-admin.site.index_title = "Welcome to Notice Management"
+admin.site.site_header = "Human Resource Management System"
+admin.site.site_title = "Nexora Admin"
+admin.site.index_title = "Welcome to Nexora"
 
 
 
