@@ -21,6 +21,12 @@ class CompanySerializer(serializers.ModelSerializer):
             'email',
             'phone',
             'website',
+            'address_line1',
+            'address_line2',
+            'city',
+            'state_province',
+            'country',
+            'postal_code',
             'created_at',
             'updated_at',
         ]
