@@ -154,9 +154,9 @@ class EmployeeInvestmentsViewSet(AuditLogMixin, viewsets.ViewSet):
                         # Notify all people in lowest layer
                         if layer._get_lowest_layer() == layer:
                             if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                link = ''
+                                link = f'localhost:3000/investment/investment-approval?id={investment_approval_layer.pk}'
                             else:
-                                link = ''
+                                link = f'https://hrm.tclinformatix.com/investment/investment-approval?id={investment_approval_layer.pk}'
                             
                             people_in_current_signatory_layer = layer.signatory_employee.all()
                             for people in people_in_current_signatory_layer:

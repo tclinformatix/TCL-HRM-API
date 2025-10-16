@@ -161,9 +161,9 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                         lay.approval_status= 'Approved'
                         lay.save()
                     if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                        link = 'http://localhost:3000/employees/employee-investment'
+                        link = f'http://localhost:3000/employees/employee-investment?id={approval.investment.pk}'
                     else:
-                        link = 'https://hrm.tclinformatix.com/employees/employee-investment'
+                        link = f'https://hrm.tclinformatix.com/employees/employee-investment?id={approval.investment.pk}'
                     title = f"Investments Approved"
                     notification = notification_service.create_notification(
                         title=title,
@@ -244,9 +244,9 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 #notify employee
                 employee = reject_layer.investment.employee
                 if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = ''
+                    link = f'http://localhost:3000/employees/employee-investment?id={reject_layer.investment.pk}'
                 else:
-                    link = ''
+                    link = f'http://localhost:3000/employees/employee-investment?id={reject_layer.investment.pk}'
 
                 notification = notification_service.create_notification(title=f"Your request for the investment has been rejected",description=f"Signatory layer - {current_employee.employee_full_name()} has rejected your investment request - {reject_layer.investment.investment_type}.",
                                                                     link=link,company=current_employee.employee_company)
@@ -274,11 +274,12 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     def _notify_next_approval_layer(self, investment):
         """Send notifications to the next approval layer"""
         current_approval_layer = InvestmentSignatoryApproval.get_current_approval_layer_people(investment)
+        current_layer = InvestmentSignatoryApproval.get_current_approval_layer(investment)
         
         if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-            link = 'http://localhost:3000/investment/investment-approval'
+            link = f'http://localhost:3000/investment/investment-approval?id={current_layer.pk}'
         else:
-            link = 'https://hrm.tclinformatix.com/investment/investment-approval'
+            link = f'https://hrm.tclinformatix.com/investment/investment-approvalid={current_layer.pk}'
         
         for person in current_approval_layer:
             title = f"Investment Approval Required - Employee: {investment.employee.employee_full_name()}"

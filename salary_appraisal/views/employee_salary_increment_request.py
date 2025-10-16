@@ -74,7 +74,6 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             
             increment_percentage = Decimal(request.data.get('increment_percentage'))
-            increment_amount = Decimal(request.data.get('increment_amount'))
 
             if not increment_percentage:
                 return Response({'error':'Increment percentage is required'},status=status.HTTP_400_BAD_REQUEST)
@@ -103,8 +102,7 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
                     employee = employee,
                     status = 'Pending',
                     current_salary = EmployeeSalaryStructure.objects.get(employee=employee).salary_amount,
-                    increment_percentage = increment_percentage,
-                    increment_amount=increment_amount
+                    increment_percentage = increment_percentage
                 )
                 salary_increment_request.save()
 
@@ -204,7 +202,6 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             
             increment_percentage = Decimal(request.data.get('increment_percentage'))
-            increment_amount = Decimal(request.data.get('increment_amount'))
 
             if not increment_percentage:
                 return Response({'error':'Increment percentage is required'},status=status.HTTP_400_BAD_REQUEST)
@@ -235,7 +232,6 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 old_increment_percentage = salary_increment_request.increment_percentage
                 salary_increment_request.increment_percentage = increment_percentage
-                salary_increment_request.increment_amount = increment_amount
                 salary_increment_request.save()
 
                 self.log_action(
