@@ -100,7 +100,7 @@ class CompanySalaryAppraisalSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
     def create_settings(self, request):
         """Create salary appraisal settings for a company"""
         try:
-            company_id = request.data.get('company_id')
+            company_id = request.data.get('company')
             
             if not company_id:
                 return Response(
@@ -169,6 +169,7 @@ class CompanySalaryAppraisalSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
             old_values = {
                 'policy': settings.policy,
                 'date': str(settings.date) if settings.date else None,
+                'month':str(settings.month) if settings.month else None,
                 'is_department_lead_first_signatory': settings.is_department_lead_first_signatory
             }
             
@@ -186,6 +187,7 @@ class CompanySalaryAppraisalSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
                     new_values = {
                         'policy': updated_settings.policy,
                         'date': str(updated_settings.date) if updated_settings.date else None,
+                        'month':str(updated_settings.month) if updated_settings.month else None,
                         'is_department_lead_first_signatory': updated_settings.is_department_lead_first_signatory
                     }
                     
