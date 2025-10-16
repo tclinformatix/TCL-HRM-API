@@ -15,6 +15,7 @@ class CompanySalaryAppraisalSettingsAdmin(admin.ModelAdmin):
         'company',
         'policy',
         'date',
+        'month',
         'is_department_lead_first_signatory',
     )
     
