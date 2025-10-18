@@ -30,7 +30,7 @@ def update_salary_increment_task(sender, instance, created, **kwargs):
                 task, task_created = PeriodicTask.objects.update_or_create(
                     name=task_name,
                     defaults={
-                        'task': 'salary_appraisal.tasks.apply_salary_increment_policy',  #add function here
+                        'task': 'salary_appraisal.tasks.apply_comapny_salary_increment_policy',
                         'crontab': schedule,
                         'args': json.dumps([instance.company.id, instance.policy]),
                         'kwargs': json.dumps({}),

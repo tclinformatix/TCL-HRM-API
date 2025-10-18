@@ -15,6 +15,7 @@ class CompanySalaryAppraisalSettingsSerializer(serializers.ModelSerializer):
             'policy',
             'date',
             'month',
+            'skip_employees',
             'is_department_lead_first_signatory',
         ]
         read_only_fields = ['id']
