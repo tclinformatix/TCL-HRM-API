@@ -1038,83 +1038,153 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
     
     @action(detail=True,methods=['post'],url_path='download-agreement-letter')
     def download_agreement_letter(self,request,pk=None):
-        pass
-
-    def _auto_build_agreement_letter(self,appointment_doc,user):
         """
-        Autometically generates agreement letter when an appointment letter is generated. 
-        ARGS:
-            appointment_doc: The document instance of the appointment letter
-            user : The user who generated the appointment letter
+        Download agreement letter for a single document generation for existing employees only.
+        Requires that an appointment letter has already been generated for this employee
         """
 
         try:
-            agreement_doc_type=EmployeeDocumentType.objects.filter(
-                slug='agreement-letter',
-                is_active=True
+            document_generation=get_object_or_404(DocumentGeneration,pk=pk)
+
+            appointment_letter_type=EmployeeDocumentType.objects.filter(
+                slug='appointment-letter'
             ).first()
 
-            if not agreement_doc_type:
-                return Response({
-                    "error":"Document type of agreement letter not found"
-                })
-            agreement_template=DocumentTemplate.objects.filter(
-                document_type=agreement_doc_type,
-                is_active=True,
-                is_default=True,
-                company=appointment_doc.employee.employee_company
-            ).first()
-
-            if not agreement_template:
-                agreement_template=DocumentTemplate.objects.filter(
-                    document_type=agreement_doc_type,
-                    is_active=True,
-                    company=appointment_doc.employee.employee_company
-                ).first()
-            if not agreement_template:
-                return Response({
-                    "error":"No agreement letter template found for this company"
-                })
-
-            existing_agreement = DocumentGeneration.objects.filter(
-                employee=appointment_doc.employee,
-                template__document_type=agreement_doc_type,
+            """check if appointment letter is generated for this employee"""
+            appointment_letter_exists=DocumentGeneration.objects.filter(
+                employee=document_generation.employee,
+                template__document_type=appointment_letter_type,
                 status='generated'
-            ).first()
-
-            if existing_agreement:
-                print(f"Agreement letter already exists for employee {appointment_doc.employee.employee_id}")
-                return existing_agreement
-        
-            # Create new agreement letter document generation
-            agreement_doc = DocumentGeneration.objects.create(
-                employee=appointment_doc.employee,
-                template=agreement_template,
-                employee_type=appointment_doc.employee_type,
-                generated_by=user,
-                status='draft',
-                notes=appointment_doc.notes or ''
             )
 
-            EmployeeDocumentTag.objects.get_or_create(
-                document_generation=agreement_doc,
-                generated_for=appointment_doc.employee
-            )
-        
-            from core_hr.serializers import GenerateDocumentSerializer
-            serializer = GenerateDocumentSerializer(
-                data={'document_generation_id': agreement_doc.id}
-            )
-        
-            if serializer.is_valid():
-                generated_agreement = serializer.generate_document(user=user)
-                print(f"Successfully auto-generated agreement letter {generated_agreement.document_number}")
-                return generated_agreement
-            else:
-                print(f"Failed to generate agreement letter: {serializer.errors}")
-                return None
+            if not appointment_letter_exists:
+                return Response({
+                    "error":"Appointment letter not found for this employee",
+                    "message":"An appointment letter must be generated before creating agreement letter",
+                    "employee":document_generation.employee.employee_id,
+                    "employee_name":document_generation.employee.employee_full_name()
+                })
+            from docx import Document
+            from docx.shared import Inches
+            from io import BytesIO
             
+            doc = Document()
+            
+            # Set margins
+            sections = doc.sections
+            for section in sections:
+                section.top_margin = Inches(1.5)
+                section.bottom_margin = Inches(0.5)
+                section.left_margin = Inches(0.8)
+                section.right_margin = Inches(0.8)
+            
+            # Get context data
+            context = document_generation.get_context_data()
+            
+            # Build agreement letter document content
+            self.build_agreement_letter_docx(doc, context)
+            
+            # Save to memory
+            doc_io = BytesIO()
+            doc.save(doc_io)
+            doc_io.seek(0)
+
+            # Return file for direct download
+            response = HttpResponse(
+                doc_io.read(),
+                content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            )
+            filename = f"{document_generation.document_number}_Agreement.docx"
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            return response
+        
         except Exception as e:
-            print(f"Error auto-generating agreement letter: {str(e)}")
-            return None               
-            
+            return Response(
+                {"error": f"Failed to download agreement letter: {str(e)}"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    def build_agreement_letter_docx(self, doc, context):
+        """
+        Build agreement letter using native python-docx with proper spacing.
+        Customize this method based on your agreement letter format.
+        """
+        from docx.shared import Pt
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        from docx.shared import Inches
+        
+        # Set document margins
+        section = doc.sections[0]
+        section.top_margin = Inches(2)
+        section.bottom_margin = Inches(1)
+        section.left_margin = Inches(1.2)
+        section.right_margin = Inches(1)
+        
+        # Set default paragraph spacing
+        style = doc.styles['Normal']
+        style.paragraph_format.space_before = Pt(0)
+        style.paragraph_format.space_after = Pt(6)
+        style.paragraph_format.line_spacing = 1.2
+        
+        # Title
+        p = doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(24)
+        run = p.add_run("EMPLOYMENT AGREEMENT")
+        run.font.name = 'Times New Roman'
+        run.font.size = Pt(16)
+        run.font.bold = True
+        
+        # Reference and Date
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(12)
+        p.paragraph_format.space_after = Pt(12)
+        run = p.add_run(f"Reference: {context['document_number']}")
+        run.font.name = 'Times New Roman'
+        run.font.size = Pt(12)
+        run.font.bold = True
+        
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(12)
+        run = p.add_run(f"Date: {context['generated_date']}")
+        run.font.name = 'Times New Roman'
+        run.font.size = Pt(12)
+        run.font.bold = True
+        
+        # Introduction paragraph
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(12)
+        p.paragraph_format.space_after = Pt(12)
+        intro_text = f"This Employment Agreement ('Agreement') is entered into on {context['joining_date']} between {context['company_name']} ('Employer') and {context['employee_full_name']} ('Employee')."
+        run = p.add_run(intro_text)
+        run.font.name = 'Times New Roman'
+        run.font.size = Pt(12)
+        
+        # Agreement terms section
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(12)
+        p.paragraph_format.space_after = Pt(10)
+        run = p.add_run("Terms and Conditions:")
+        run.font.name = 'Times New Roman'
+        run.font.size = Pt(12)
+        run.font.bold = True
+        run.font.underline = True
+        
+        # Add more sections as needed for your agreement letter
+        # ...
+        
+        # Signature section
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(36)
+        p.paragraph_format.space_after = Pt(6)
+        run = p.add_run("Employer's Signature: _______________________")
+        run.font.name = 'Times New Roman'
+        run.font.size = Pt(12)
+        
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(24)
+        p.paragraph_format.space_after = Pt(6)
+        run = p.add_run("Employee's Signature: _______________________")
+        run.font.name = 'Times New Roman'
+        run.font.size = Pt(12)

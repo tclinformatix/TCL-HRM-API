@@ -279,7 +279,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                 'blood_group': '',
                 'date_of_birth': '',
             })
-            record['full_name'] = ''
+            # record['full_name'] = ''
         
         # Add contact information
         try:
@@ -718,6 +718,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Get export parameters
             include_detailed = request.query_params.get('detailed', 'false').lower() == 'true'
+            print(include_detailed)
             
             # Get data
             data = self.get_export_data(queryset_result, include_detailed)
