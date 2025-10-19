@@ -18,6 +18,8 @@ class CompanySalaryAppraisalSettings(models.Model):
     month = models.IntegerField(default=1)
     is_department_lead_first_signatory = models.BooleanField(default=True)
 
+    skip_employees = models.ManyToManyField(EmployeeBasicInformation)
+
     class Meta:
         verbose_name = 'Company Salary Appraisal Settings'
 
