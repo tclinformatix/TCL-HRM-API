@@ -32,7 +32,8 @@ def apply_comapny_salary_increment_policy(self,company_id=None,policy=None):
                     current_salary = _.salary_amount,
                     current_working_location = _.employee.employee_working_location,
                     current_department = _.employee.employee_department,
-                    change_by = policy
+                    change_by = policy,
+                    auto_created = True
                 )
                 salary_appraisal.final_salary = salary_appraisal.get_final_salary()
                 salary_appraisal.save()
