@@ -185,10 +185,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
             today = timezone.now().date()
             
             schedule = EmployeeWorkSchedule.objects.filter(
-                employee=employee_code,
-                effective_from__lte=today,
-                effective_to__gte=today,
-                is_current=True
+                employee=employee_code
             ).first()
             
             if not schedule:
