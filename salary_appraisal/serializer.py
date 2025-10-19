@@ -32,6 +32,17 @@ class CompanySalaryAppraisalSettingsSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Policy value cannot be negative")
         return value
 
+class SalaryAppraisalSerializer(serializers.ModelSerializer):
+    employee_name = serializers.SerializerMethodField()
+    class Meta:
+        model = SalaryAppraisal
+        fields = '__all__'
+
+    def get_employee_name(self, obj):
+        if obj.employee:
+            return obj.employee.employee_full_name()
+        else:
+            return ""
 
 class SalaryIncrementRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()

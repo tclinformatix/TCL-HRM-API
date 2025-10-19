@@ -10,7 +10,7 @@ from ..models import CompanySalaryAppraisalSettings
 from ..serializer import CompanySalaryAppraisalSettingsSerializer
 from business_company.models import Company
 
-COMPANY_SALARY_APPRAISAL_SETTINGS = 'CompanySalaryAppraisaltSettings'
+COMPANY_SALARY_APPRAISAL_SETTINGS = 'CompanySalaryAppraisalSettings'
 
 class CompanySalaryAppraisalSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
     
