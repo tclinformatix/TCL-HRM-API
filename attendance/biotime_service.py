@@ -19,6 +19,9 @@ import warnings
 warnings.filterwarnings('ignore', message='.*naive datetime.*')
 from collections import defaultdict
 from django.db.models import F
+from notification.service import notification_service
+from manage_permissions.models import Permission
+from manage_permissions.utils import ManagePermission
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -921,6 +924,13 @@ class BiotimeService:
                             overtime_code = "NP-OT"
                         )
                         try:
+    
+                            permissions = Permission.objects.filter(
+                                feature__name='overtime-records',
+                                actions__name__in=['approve']
+                            )
+                            users = ManagePermission.get_users_with_permission(permissions)
+
                             with transaction.atomic():
                                 try:
                                     overtime_record = OvertimeRecord.objects.select_for_update().get(
@@ -931,8 +941,24 @@ class BiotimeService:
                                     )
                                     overtime_record.hours_worked = overtime_hours
                                     overtime_record.hourly_rate = 0
+                                    overtime_record.approved_at = None
+                                    overtime_record.approved_by = None
                                     overtime_record.save()
                                     created=False
+
+                                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                                        link = f'http://localhost:3000/attendance/attendance/overtime-records?id={overtime_record.pk}'
+                                    else:
+                                        link = f'https://hrm.tclinformatix.com/attendance/overtime-records?id={overtime_record.pk}'
+
+                                    notification_description = f"Overtime Record for employee {employee.employee_full_name()} was updated and requires approval for the date: {attendance_date}"
+                                    notification = notification_service.create_notification(
+                                        title=f"Approve overtime record",
+                                        description=notification_description,
+                                        link=link,
+                                        company=employee.employee_company
+                                    )
+                                    notification_service.send_to_multiple_users(notification=notification, users=users)
                                 except OvertimeRecord.DoesNotExist:
                                     overtime_record = OvertimeRecord.objects.create(
                                         employee = employee,
@@ -943,6 +969,20 @@ class BiotimeService:
                                         hourly_rate = 0
                                     )
                                     created=True
+                                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                                        link = f'http://localhost:3000/attendance/attendance/overtime-records?id={overtime_record.pk}'
+                                    else:
+                                        link = f'https://hrm.tclinformatix.com/attendance/overtime-records?id={overtime_record.pk}'
+
+                                    notification_description = f"Overtime Record for employee {employee.employee_full_name()} requires approval for the date: {attendance_date}"
+                                    notification = notification_service.create_notification(
+                                        title=f"Approve overtime record",
+                                        description=notification_description,
+                                        link=link,
+                                        company=employee.employee_company
+                                    )
+                                    notification_service.send_to_multiple_users(notification=notification, users=users)
+                                    
                         except IntegrityError:
                             self.logger.error(f"Race condition could not be resolved")
                             raise
