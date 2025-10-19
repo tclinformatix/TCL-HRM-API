@@ -982,6 +982,7 @@ class DocumentGeneration(models.Model):
             'custom_base_salary': current_salary_assignment.custom_base_salary if current_salary_assignment else None,
             'md_name': EmployeeBasicInformation.objects.filter(employee_designation=md,employee_company=self.employee.employee_company).first().employee_full_name() if md else ''
         }
+
         
         return context_data
     

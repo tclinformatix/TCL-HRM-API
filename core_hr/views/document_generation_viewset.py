@@ -1039,7 +1039,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
     @action(detail=True,methods=['post'],url_path='download-agreement-letter')
     def download_agreement_letter(self,request,pk=None):
         """
-        Download agreement letter for a single document generation for existing employees only.
+        Download agreement letter for a single document generation for employees.
         Requires that an appointment letter has already been generated for this employee
         """
 
@@ -1103,6 +1103,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
                 {"error": f"Failed to download agreement letter: {str(e)}"}, 
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+        
     def build_agreement_letter_docx(self, doc, context):
         """
         Build agreement letter using native python-docx with proper spacing.
@@ -1112,6 +1113,20 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         from docx.enum.text import WD_ALIGN_PARAGRAPH
         from docx.shared import Inches
         
+        context_bn={
+            "employee_full_name":self.translate_to_bangla(context['employee_full_name']),
+            'designation': self.translate_to_bangla(context['designation']),
+            'department': self.translate_to_bangla(context['department']),
+            'company_name': self.translate_to_bangla(context['company_name']),
+            'working_location': self.translate_to_bangla(context['working_location']),
+            'joining_date': self.translate_to_bangla(context['joining_date']),
+            'document_number': self.translate_to_bangla(context['document_number']),
+            'generated_date':self.translate_to_bangla(context['generated_date']),
+            'employee_address':self.translate_to_bangla(context['employee_address']),
+            'employee_phone':self.translate_to_bangla(context['employee_phone']),
+            
+
+        }
         # Set document margins
         section = doc.sections[0]
         section.top_margin = Inches(2)
@@ -1125,13 +1140,13 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         style.paragraph_format.space_after = Pt(6)
         style.paragraph_format.line_spacing = 1.2
         
-        # Title
+        # Title in Bangla
         p = doc.add_paragraph()
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p.paragraph_format.space_before = Pt(0)
         p.paragraph_format.space_after = Pt(24)
-        run = p.add_run("EMPLOYMENT AGREEMENT")
-        run.font.name = 'Times New Roman'
+        run = p.add_run("চুক্তিপত্র")  # "Employment Agreement" in Bangla
+        run.font.name = 'SutonnyMJ'  # Use a Bangla font
         run.font.size = Pt(16)
         run.font.bold = True
         
@@ -1139,52 +1154,41 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         p = doc.add_paragraph()
         p.paragraph_format.space_before = Pt(12)
         p.paragraph_format.space_after = Pt(12)
-        run = p.add_run(f"Reference: {context['document_number']}")
-        run.font.name = 'Times New Roman'
+        run = p.add_run(f"স্মারক: {context_bn['document_number']}")
+        run.font.name = 'SutonnyMJ'
         run.font.size = Pt(12)
         run.font.bold = True
         
         p = doc.add_paragraph()
         p.paragraph_format.space_before = Pt(0)
         p.paragraph_format.space_after = Pt(12)
-        run = p.add_run(f"Date: {context['generated_date']}")
-        run.font.name = 'Times New Roman'
+        run = p.add_run(f"তারিখ: {context_bn['generated_date']}")
+        run.font.name = 'SutonnyMJ'
         run.font.size = Pt(12)
         run.font.bold = True
         
-        # Introduction paragraph
+        # Introduction paragraph with translated data
         p = doc.add_paragraph()
         p.paragraph_format.space_before = Pt(12)
         p.paragraph_format.space_after = Pt(12)
-        intro_text = f"This Employment Agreement ('Agreement') is entered into on {context['joining_date']} between {context['company_name']} ('Employer') and {context['employee_full_name']} ('Employee')."
+        intro_text = f"এই চুক্তিপত্র {context_bn['joining_date']} তারিখে {context_bn['company_name']} ('নিয়োগকর্তা') এবং {context_bn['employee_full_name']} এর মধ্যে স্বাক্ষরিত হয়েছে। {context_bn['designation']} {context_bn['employee_address']}"
         run = p.add_run(intro_text)
-        run.font.name = 'Times New Roman'
+        run.font.name = 'SutonnyMJ'
         run.font.size = Pt(12)
-        
-        # Agreement terms section
-        p = doc.add_paragraph()
-        p.paragraph_format.space_before = Pt(12)
-        p.paragraph_format.space_after = Pt(10)
-        run = p.add_run("Terms and Conditions:")
-        run.font.name = 'Times New Roman'
-        run.font.size = Pt(12)
-        run.font.bold = True
-        run.font.underline = True
-        
-        # Add more sections as needed for your agreement letter
-        # ...
-        
-        # Signature section
-        p = doc.add_paragraph()
-        p.paragraph_format.space_before = Pt(36)
-        p.paragraph_format.space_after = Pt(6)
-        run = p.add_run("Employer's Signature: _______________________")
-        run.font.name = 'Times New Roman'
-        run.font.size = Pt(12)
-        
-        p = doc.add_paragraph()
-        p.paragraph_format.space_before = Pt(24)
-        p.paragraph_format.space_after = Pt(6)
-        run = p.add_run("Employee's Signature: _______________________")
-        run.font.name = 'Times New Roman'
-        run.font.size = Pt(12)
+
+    def translate_to_bangla(self,text):
+        """
+        Translate english text to bangla using google translate
+        returns the original text if translation fails
+        """
+
+        if not text:
+            return text
+        try:
+            from googletrans import Translator
+            translator=Translator()
+            translated=translator.translate(str(text),src='en',dest='bn')
+            return translated.text
+        except Exception as e:
+            print(f"Error {str(e)}")
+            return text
