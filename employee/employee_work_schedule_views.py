@@ -238,9 +238,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
             # Find the current schedule using employee code
             schedule = EmployeeWorkSchedule.objects.filter(
                 employee=employee_code,  # Use the employee field for the code
-                effective_from__lte=today,
-                effective_to__gte=today,
-                is_current=True
+                effective_from__lte=today
             ).first()
             
             if not schedule:
