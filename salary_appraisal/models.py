@@ -8,6 +8,7 @@ from django.core.validators import MinValueValidator
 from django.db.models import Max
 from decimal import Decimal
 
+
 # Create your models here.
 
 class CompanySalaryAppraisalSettings(models.Model):
@@ -17,6 +18,8 @@ class CompanySalaryAppraisalSettings(models.Model):
     date = models.IntegerField(default=1)
     month = models.IntegerField(default=1)
     is_department_lead_first_signatory = models.BooleanField(default=True)
+
+    skip_employees = models.ManyToManyField(EmployeeBasicInformation)
 
     class Meta:
         verbose_name = 'Company Salary Appraisal Settings'
@@ -52,8 +55,13 @@ class SalaryAppraisal(models.Model):
     effective_from = models.DateField(blank=True,null=True)
     effective_to = models.DateField(blank=True,null=True)
 
-    is_applied = models.BooleanField(default=False, help_text="Whether the appraisal has been applied")
-    applied_at = models.DateTimeField(null=True, blank=True, help_text="When the appraisal was applied")
+    is_applied = models.BooleanField(default=False, help_text="Whether the appraisal has been applied when hr approved it")
+    applied_at = models.DateTimeField(null=True, blank=True, help_text="When the appraisal was applied, when hr approved it")
+
+    auto_created = models.BooleanField(default=False,help_text="For system generated appraisal, which is auto")
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         verbose_name = 'Salary Appraisal'

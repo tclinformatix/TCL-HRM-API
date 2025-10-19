@@ -4,13 +4,80 @@ from django.utils import timezone
 from decimal import Decimal
 from datetime import datetime, timedelta
 
-from .models import SalaryIncrementRequest, SalaryChangeHistory,SalaryAppraisal
+from .models import SalaryIncrementRequest, SalaryChangeHistory,SalaryAppraisal,CompanySalaryAppraisalSettings
 import os
 from employee.models import EmployeeBasicInformation
 from service_payroll.models import EmployeeSalaryStructure, SalaryStructure
-from business_company.models import Designation
+from business_company.models import Designation,Company
 from notification.service import notification_service
+from manage_permissions.models import Permission
+from manage_permissions.utils import ManagePermission
 
+@shared_task(bind=True,max_retries=3)
+def apply_comapny_salary_increment_policy(self,company_id=None,policy=None):
+    try:
+        company = Company.objects.get(id=company_id)
+        company_policy = CompanySalaryAppraisalSettings.objects.get(company=company)
+        policy = company_policy.policy
+        employee_salary_structures = EmployeeSalaryStructure.objects.select_related('employee','employee__employee_designation','employee__employee_working_location','employee__employee_department').filter(employee__employee_working_company=company)
+
+        for _ in employee_salary_structures:
+            if _.employee not in company_policy.skip_employees:
+                salary_appraisal = SalaryAppraisal.objects.create(
+                    company = company,
+                    employee = _.employee,
+                    appraisal_type = 'increment',
+                    current_designation = _.employee.employee_designation,
+                    current_salary_structure = _.salary_structure,
+                    current_salary = _.salary_amount,
+                    current_working_location = _.employee.employee_working_location,
+                    current_department = _.employee.employee_department,
+                    change_by = policy,
+                    auto_created = True
+                )
+                salary_appraisal.final_salary = salary_appraisal.get_final_salary()
+                salary_appraisal.save()
+        company_policy.skip_employees.clear()
+        company_policy.save()
+
+        permissions = Permission.objects.filter(
+            feature__name='company-salary-appraisal-request',
+            actions__name__in=['approve', 'reject']
+        )
+        users = ManagePermission.get_users_with_permission(permissions)
+
+        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+            link = ''
+        else:
+            link = ''
+
+        notification_description = f"Salary Incremented for all employees by {policy}%"
+
+        notification = notification_service.create_notification(
+            title=f"Salary Increment",
+            description=notification_description,
+            link=link,
+            company=company
+        )
+        notification_service.send_to_multiple_users(notification=notification, users=users)
+
+        return {
+                'success': True,
+                'message': f'Salary increment applied for year end, for all employees'
+            }
+
+    except Exception as e:
+        # Retry logic
+        error_msg = f'Error applying company salary increment: {str(e)}'
+        
+        # Retry the task with exponential backoff
+        try:
+            raise self.retry(exc=e, countdown=60 * (2 ** self.request.retries))
+        except self.MaxRetriesExceededError:
+            return {
+                'success': False,
+                'error': f'Max retries exceeded. {error_msg}'
+            }
 
 @shared_task(bind=True, max_retries=3)
 def apply_salary_increment(self, salary_increment_request_id):

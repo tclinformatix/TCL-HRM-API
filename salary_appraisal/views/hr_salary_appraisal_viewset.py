@@ -9,7 +9,7 @@ from notification.service import notification_service
 import os,json
 from django.db.models import Q,Max
 from ..models import (SalaryIncrementRequest,SalaryIncrementSignatoryLayer,
-                      SalaryChangeHistory,SalaryAppraisal)
+                      SalaryChangeHistory,SalaryAppraisal,CompanySalaryAppraisalSettings)
 from employee.models import EmployeeBasicInformation
 from ..serializer import (SalaryIncrementRequestSerializer)
 from decimal import Decimal,ROUND_HALF_UP
@@ -179,6 +179,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
             final_designation_id = request.data.get('final_designation_id', None)
             final_salary_structure_id = request.data.get('final_salary_structure_id', None)
             effective_to_str = request.data.get('effective_to')
+            exclude_auto_approval = request.data.get('exclude',False)
 
             effective_from = datetime.strptime(effective_from_str, "%Y-%m-%d").date() if effective_from_str else None
             effective_to = datetime.strptime(effective_to_str, "%Y-%m-%d").date() if effective_to_str else None
@@ -236,6 +237,11 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                     return Response({'error': 'No final salary structure found with this id'}, status=status.HTTP_400_BAD_REQUEST)
 
             with transaction.atomic():
+
+                if exclude_auto_approval:
+                    salary_appraisal_settings = CompanySalaryAppraisalSettings.objects.get(company=company)
+                    salary_appraisal_settings.skip_employees.add(employee)
+                    salary_appraisal_settings.save()
                 # Get current employee information
                 current_salary = EmployeeSalaryStructure.objects.select_related(
                     'salary_structure'
@@ -361,6 +367,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
             final_department_id = request.data.get('final_department_id',None)
             final_working_location_id = request.data.get('final_location_id',None)
             final_salary_structure_id = request.data.get('final_salary_structure_id')
+            exclude_auto_approval = request.data.get('exclude',False)
             
             # Parse change_by if provided
             change_by = int(change_by_str) if change_by_str else salary_appraisal.change_by
@@ -439,6 +446,14 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                     
             with transaction.atomic():
                 # Get current employee information
+                company = salary_appraisal.company
+                salary_appraisal_settings = CompanySalaryAppraisalSettings.objects.get(company=company)
+                if exclude_auto_approval:
+                    salary_appraisal_settings.skip_employees.remove(salary_appraisal.employee)
+                    salary_appraisal_settings.skip_employees.add(salary_appraisal.employee)
+                if not exclude_auto_approval:
+                    salary_appraisal_settings.skip_employees.remove(salary_appraisal.employee)
+                salary_appraisal_settings.save()
                 current_emp_salary = EmployeeSalaryStructure.objects.select_related(
                     'salary_structure'
                 ).filter(employee=salary_appraisal.employee, is_active=True).first()
@@ -619,6 +634,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
             salary_increment_request = get_object_or_404(SalaryIncrementRequest, pk=pk)
 
             approve_request = request.data.get('approve',False)
+            exclude_auto_approval = request.data.get('exclude',False)
 
             if salary_increment_request.status != 'Approved':
                 return Response(
@@ -635,6 +651,12 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({'success':'Rejected'},status=status.HTTP_200_OK)
 
             with transaction.atomic():
+                if exclude_auto_approval:
+                    company = salary_increment_request.company
+                    salary_appraisal_settings = CompanySalaryAppraisalSettings.objects.get(company=company)
+                    salary_appraisal_settings.skip_employees.add(salary_increment_request.employee)
+                    salary_appraisal_settings.save()
+
                 if approve_request:
                     effective_from_str = request.data.get('effective_from')
                     effective_to_str = request.data.get('effective_to')
