@@ -167,7 +167,6 @@ class EmployeePersonalInformation(models.Model):
     )
     
     BLOOD_GROUP_CHOICE_LIST = (
-        ('-','-'),
         ('A+', 'A+'),
         ('A-', 'A-'),
         ('B+', 'B+'),
