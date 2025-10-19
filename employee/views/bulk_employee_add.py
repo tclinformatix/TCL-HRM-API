@@ -608,7 +608,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                             'employee_mothers_name': mothers_name,
                             'employee_marital_status': marital_status or 'Single',
                             'employee_spouse_name': spouse_name if marital_status == 'Married' else None,
-                            'employee_blood_group': blood_group or 'A+',
+                            'employee_blood_group': blood_group or None,
                             'employee_date_of_birth': dob
                         }
                         if employee_exists:
