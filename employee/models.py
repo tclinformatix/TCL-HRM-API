@@ -183,7 +183,7 @@ class EmployeePersonalInformation(models.Model):
     employee_mothers_name = models.CharField(max_length=100, null=False, blank=False, verbose_name="Employee Mothers Name")
     employee_marital_status = models.CharField(max_length=20, choices=MARITAL_STATUS_CHOICE_LIST, default='Single', null=False, blank=False, verbose_name="Employee Marital Status")
     employee_spouse_name = models.CharField(max_length=100, null=True, blank=True, verbose_name="Employee Spouse Name")
-    employee_blood_group = models.CharField(max_length=5, choices=BLOOD_GROUP_CHOICE_LIST, default='A+', null=False, blank=False, verbose_name="Employee Blood Group")
+    employee_blood_group = models.CharField(max_length=5, choices=BLOOD_GROUP_CHOICE_LIST, null=True, blank=True, verbose_name="Employee Blood Group")
     employee_date_of_birth = models.DateField(null=False, blank=False, verbose_name="Employee Date of Birth")
     
     class Meta:

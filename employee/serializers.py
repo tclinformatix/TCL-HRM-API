@@ -28,6 +28,8 @@ class EmployeeBasicInformationSerializer(serializers.ModelSerializer):
     employee_department_name = serializers.SerializerMethodField()
     employee_designation_name = serializers.SerializerMethodField()
     employee_photo_url = serializers.SerializerMethodField() 
+    employee_contact_number = serializers.SerializerMethodField()
+    employee_email = serializers.SerializerMethodField()
     
     class Meta:
         model = EmployeeBasicInformation
@@ -45,6 +47,20 @@ class EmployeeBasicInformationSerializer(serializers.ModelSerializer):
 
         
         return super().update(instance, validated_data)
+    
+    def get_employee_contact_number(self,obj):
+        try:
+            employee_personal_information = EmployeeContactInformation.objects.get(employee_id=obj)
+            return employee_personal_information.employee_personal_contact_no if employee_personal_information else ''
+        except:
+            return None
+        
+    def get_employee_email(self,obj):
+        try:
+            employee_personal_information = EmployeeContactInformation.objects.get(employee_id=obj)
+            return employee_personal_information.employee_office_email if employee_personal_information else ''
+        except:
+            return None
         
     def get_employee_full_name(self, obj):
         return obj.employee_full_name()
