@@ -574,47 +574,50 @@ class LeaveRequestApproval(models.Model):
 
     def _can_user_act_now(self):
         """Check if this user can approve/reject at this time"""
-
-        if LeaveRequestApproval.objects.filter(leave_request=self.leave_request,status='Rejected').exists():
+        
+        # Check if request already rejected
+        if LeaveRequestApproval.objects.filter(leave_request=self.leave_request, status='Rejected').exists():
             # If the request is rejected, only the highest layer can act
-            employee_location = self.leave_request.employee.employee_working_location
-
-            all_layers = CompanyLeaveSignatoryLayer.objects.filter(
-                company_leave_policy=self.leave_request.leave_policy,
-                signatory_location=employee_location
-            ).order_by('signatory_layer')
-            
-            if not all_layers.exists():
+            if self.signatory:
+                employee_location = self.leave_request.employee.employee_working_location
+                
                 all_layers = CompanyLeaveSignatoryLayer.objects.filter(
                     company_leave_policy=self.leave_request.leave_policy,
-                    signatory_location__isnull=True
+                    signatory_location=employee_location
                 ).order_by('signatory_layer')
-
-            highest_layer_num = all_layers.aggregate(models.Max('signatory_layer'))['signatory_layer__max']
-            if not (self.signatory and self.signatory.signatory_layer == highest_layer_num):
-                return False
-
+                
+                if not all_layers.exists():
+                    all_layers = CompanyLeaveSignatoryLayer.objects.filter(
+                        company_leave_policy=self.leave_request.leave_policy,
+                        signatory_location__isnull=True
+                    ).order_by('signatory_layer')
+                
+                highest_layer_num = all_layers.aggregate(models.Max('signatory_layer'))['signatory_layer__max']
+                if not (self.signatory and self.signatory.signatory_layer == highest_layer_num):
+                    return False
+        
+        # Department head logic
         if self.department_lead:
+            # Check if another department head has already decided
             existing_dept_decision = LeaveRequestApproval.objects.filter(
                 leave_request=self.leave_request,
                 department_lead__isnull=False,
                 status__in=['Approved', 'Rejected']
             ).exclude(id=self.id if self.id else 0).exists()
-            if not existing_dept_decision:
-                return True
-            else:
-                return False
+            return not existing_dept_decision
         
+        # Signatory logic
         if not self.signatory:
             return False
-
+        
         employee_location = self.leave_request.employee.employee_working_location
-
+        
+        # Get all layers
         all_layers = CompanyLeaveSignatoryLayer.objects.filter(
             company_leave_policy=self.leave_request.leave_policy,
             signatory_location=employee_location
         ).order_by('signatory_layer')
-
+        
         if not all_layers.exists():
             all_layers = CompanyLeaveSignatoryLayer.objects.filter(
                 company_leave_policy=self.leave_request.leave_policy,
@@ -623,27 +626,34 @@ class LeaveRequestApproval(models.Model):
         
         highest_layer_num = all_layers.aggregate(models.Max('signatory_layer'))['signatory_layer__max']
         
-        # Check if this is the highest layer (can always act)
+        # Highest layer can always act (override capability)
         if self.signatory.signatory_layer == highest_layer_num:
             return True
         
+        # For non-highest layers, check department head requirement
         if self.leave_request.leave_policy.is_department_lead_first_signatory:
-            if not LeaveRequestApproval.objects.filter(
+            # Check if department head approvals exist for this request
+            dept_head_approvals = LeaveRequestApproval.objects.filter(
                 leave_request=self.leave_request,
-                department_lead=self.leave_request.employee
-            ).exists():
-                # No department head in approval flow, assume it's the applicant themselves
-                pass
-            else:
-                dept_head_approved = LeaveRequestApproval.objects.filter(
-                    leave_request=self.leave_request,
-                    department_lead__isnull=False,
-                    status='Approved'
-                ).exists()
-                if not dept_head_approved:
+                department_lead__isnull=False
+            )
+            
+            if dept_head_approvals.exists():
+                # Department head approval required and exists in workflow
+                dept_head_approved = dept_head_approvals.filter(status='Approved').exists()
+                dept_head_rejected = dept_head_approvals.filter(status='Rejected').exists()
+                
+                if dept_head_rejected:
+                    # If department head rejected, signatories cannot act (except highest layer)
                     return False
+                elif not dept_head_approved:
+                    # Department head hasn't approved yet, signatories must wait
+                    return False
+                # If department head approved, continue to check turn-based logic
+            # If no department head approvals exist, it means the employee is their own department head
+            # or no department head was found, so continue with normal flow
         
-        # For lower layers, check if it's their turn
+        # Check if it's this signatory's turn in the sequence
         return self._is_users_turn()
 
     def _is_users_turn(self):

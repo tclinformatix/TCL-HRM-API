@@ -994,16 +994,6 @@ class BiotimeService:
                     overtime_record.approved_at = None
                     overtime_record.approved_by = None
                     overtime_record.save()
-                    link = notification_service.generate_link(f'attendance/attendance/overtime-records?id={overtime_record.pk}')
-
-                    notification_description = f"Overtime Record for employee {employee.employee_full_name()} was updated and requires approval for the date: {attendance_date}"
-                    notification = notification_service.create_notification(
-                        title=f"Approve Overtime Record",
-                        description=notification_description,
-                        link=link,
-                        company=employee.employee_company
-                    )
-                    notification_service.send_to_multiple_users(notification=notification, users=users)
                 except OvertimeRecord.DoesNotExist:
                     overtime_record = OvertimeRecord.objects.create(
                         employee = employee,
@@ -1013,16 +1003,6 @@ class BiotimeService:
                         hours_worked = overtime_hours,
                         hourly_rate = 0
                     )
-                    link = notification_service.generate_link(f'attendance/attendance/overtime-records?id={overtime_record.pk}')
-
-                    notification_description = f"Overtime Record for employee {employee.employee_full_name()} requires approval for the date: {attendance_date}"
-                    notification = notification_service.create_notification(
-                        title=f"Approve Overtime Record",
-                        description=notification_description,
-                        link=link,
-                        company=employee.employee_company
-                    )
-                    notification_service.send_to_multiple_users(notification=notification, users=users)
                     
         except IntegrityError:
             self.logger.error(f"Race condition could not be resolved")

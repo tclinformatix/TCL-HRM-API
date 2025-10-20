@@ -1999,49 +1999,49 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                                     company=employee.employee_company
                                 )
                                 notification_service.send_to_user(dept_head_notification, approval.department_lead.employee_id)
-                    
-                    # Get ALL signatories in first layer and notify them
-                    first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
-                        company_leave_policy=leave_request.leave_policy,
-                        signatory_location=employee_location
-                    ).order_by('signatory_layer')
-
-                    if not first_layer_signatories.exists():
+                    else:
+                        # Get ALL signatories in first layer and notify them
                         first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
                             company_leave_policy=leave_request.leave_policy,
-                            signatory_location__isnull=True
+                            signatory_location=employee_location
                         ).order_by('signatory_layer')
 
-                    # Get first layer number and notify ALL signatories in that layer
-                    if first_layer_signatories.exists():
-                        first_layer_num = first_layer_signatories.first().signatory_layer
-                        first_layer_all = first_layer_signatories.filter(signatory_layer=first_layer_num)
+                        if not first_layer_signatories.exists():
+                            first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+                                company_leave_policy=leave_request.leave_policy,
+                                signatory_location__isnull=True
+                            ).order_by('signatory_layer')
 
-                        created_approvals = LeaveRequestApproval.objects.filter(
-                            leave_request=leave_request,
-                            signatory__in=first_layer_all,
-                            status='Pending'
-                        )
-                        
-                        signatory_title = "New Leave Request for Approval"
-                        for approval in created_approvals:
-                            layer = approval.signatory
-                            signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {first_layer_num}."
+                        # Get first layer number and notify ALL signatories in that layer
+                        if first_layer_signatories.exists():
+                            first_layer_num = first_layer_signatories.first().signatory_layer
+                            first_layer_all = first_layer_signatories.filter(signatory_layer=first_layer_num)
 
-                            signatory_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')                   
-                            signatory_notification = notification_service.create_notification(
-                                title=signatory_title,
-                                link=signatory_link,
-                                description=signatory_description,
-                                company=employee.employee_company
+                            created_approvals = LeaveRequestApproval.objects.filter(
+                                leave_request=leave_request,
+                                signatory__in=first_layer_all,
+                                status='Pending'
                             )
                             
-                            if layer.signatory and layer.signatory != leave_request.employee:
-                                notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
-                            elif layer.signatory_department:
-                                department_employees = layer.signatory_department.employees.all()
-                                for dept_employee in department_employees:
-                                    notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
+                            signatory_title = "New Leave Request for Approval"
+                            for approval in created_approvals:
+                                layer = approval.signatory
+                                signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {first_layer_num}."
+
+                                signatory_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')                   
+                                signatory_notification = notification_service.create_notification(
+                                    title=signatory_title,
+                                    link=signatory_link,
+                                    description=signatory_description,
+                                    company=employee.employee_company
+                                )
+                                
+                                if layer.signatory and layer.signatory != leave_request.employee:
+                                    notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
+                                elif layer.signatory_department:
+                                    department_employees = layer.signatory_department.employees.all()
+                                    for dept_employee in department_employees:
+                                        notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
                 
                     # Log the create action
                     self.log_action(
