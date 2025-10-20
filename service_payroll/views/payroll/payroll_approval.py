@@ -19,9 +19,6 @@ from manage_permissions.models import Permission
 from manage_permissions.utils import ManagePermission
 from django.utils import timezone
 
-DEVELOPEMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
-PRODUCTION_BASE_LINK = os.environ.get('PRODUCTION_BASE_LINK')
-
 class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing payroll approval viewsets.
@@ -265,10 +262,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 permissions = Permission.objects.filter(feature__name='payroll-run-management',actions__name__in=['calculate', 'finalize'])
                 users = ManagePermission.get_users_with_permission(permissions)
 
-                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = f'{DEVELOPEMENT_BASE_LINK}payroll/payroll-approval/'
-                else:
-                    link = f'{PRODUCTION_BASE_LINK}payroll/payroll-approval/'
+                link = notification_service.generate_link('payroll/payroll-approval/')
 
                 notification = notification_service.create_notification(title=f"Payroll Rejected for the Month {payroll_run_instance.pay_period.start_date.strftime('%B')}",description=f"Signatory layer - {current_employee.employee_full_name()} has rejected the payroll for the month {payroll_run_instance.pay_period.start_date.strftime('%B')}.",
                                                                     link=link,company=current_employee.employee_company)
@@ -382,10 +376,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         current_approval_layer = PayrollSignatoryApprovalLayer.get_current_approval_layer_people(payroll_run)
         current_layer = PayrollSignatoryApprovalLayer.get_current_approval_layer(payroll_run)
         
-        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-            link = f'{DEVELOPEMENT_BASE_LINK}payroll/payroll-approval?id={current_layer.pk}'
-        else:
-            link = f'{PRODUCTION_BASE_LINK}payroll/payroll-approval?id={current_layer.pk}'
+        link = notification_service.generate_link(f'payroll/payroll-approval?id={current_layer.pk}')
         
         for person in current_approval_layer:
             title = f"Payroll Approval Required - Month: {payroll_run.pay_period.start_date.strftime('%B')}"

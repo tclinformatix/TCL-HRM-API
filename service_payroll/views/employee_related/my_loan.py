@@ -17,9 +17,6 @@ from manage_permissions.models import Permission
 from manage_permissions.utils import ManagePermission
 from datetime import timedelta
 
-DEVELOPEMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
-PRODUCTION_BASE_LINK = os.environ.get('PRODUCTION_BASE_LINK')
-
 class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing employee loans with employee functionality.
@@ -290,10 +287,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     permissions = Permission.objects.filter(feature__name='employee-loans',actions__name__in=['approve', 'reject'])
                     users = ManagePermission.get_users_with_permission(permissions)
 
-                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                        link = f'{DEVELOPEMENT_BASE_LINK}employees/employee-loans'
-                    else:
-                        link = f'{PRODUCTION_BASE_LINK}employees/employee-loans'
+                    link = notification_service.generate_link('employees/employee-loans')
 
                     title = f"Employee ({employee.employee_id}), requested for a loan"
                     description = f"Loan amount requested - {loan_amount}."

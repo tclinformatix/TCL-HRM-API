@@ -39,10 +39,6 @@ import io
 from reportlab.lib.units import inch
 from manage_permissions.manage_permission_decorators import require_permission
 
-
-DEVELOPEMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
-PRODUCTION_BASE_LINK = os.environ.get('PRODUCTION_BASE_LINK')
-
 class NumberedCanvas(canvas.Canvas):
     """Custom Canvas class to add page numbers to PDF"""
     
@@ -771,10 +767,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     serializer = self.get_serializer(attendance_record)
                     created_records.append(serializer.data)
 
-                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                        link = f'{DEVELOPEMENT_BASE_LINK}dashboards/my-attendance-report'
-                    else:
-                        link = f'{PRODUCTION_BASE_LINK}dashboards/my-attendance-report'
+                    link = notification_service.generate_link('dashboards/my-attendance-report')
 
                     notification = notification_service.create_notification(title=f"Attendance Submitted",description=f"Your attendance, for the date - {target_date}, has been created.",
                                                                     link=link,company=employee.employee_company)
@@ -1207,10 +1200,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Serialize and return the updated record
             serializer = self.get_serializer(attendance_record)
-            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                link = f'{DEVELOPEMENT_BASE_LINK}dashboards/my-attendance-report'
-            else:
-                link = f'{PRODUCTION_BASE_LINK}dashboards/my-attendance-report'
+            link = notification_service.generate_link('dashboards/my-attendance-report')
             notification = notification_service.create_notification(title=f"Attendance Updated",description=f"Your attendance, for the date - {target_date}, has been updated.",
                                                                     link=link,company=employee.employee_company)
             notification_service.send_to_user(notification,employee.employee_id)
@@ -1321,10 +1311,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'notes': notes
                 }
             )
-            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                link = f'{DEVELOPEMENT_BASE_LINK}dashboards/my-attendance-report'
-            else:
-                link = f'{PRODUCTION_BASE_LINK}dashboards/my-attendance-report'
+            link = notification_service.generate_link('dashboards/my-attendance-report')
             serializer = self.get_serializer(attendance_record)
             notification = notification_service.create_notification(title=f"Attendance Status Updated",description=f"Your attendance status, for the date - {target_date}, has been updated from {original_status} to {new_status}",
                                                                     link=link,company=employee.employee_company)

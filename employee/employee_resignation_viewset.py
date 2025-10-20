@@ -14,9 +14,6 @@ from system_manager.utils import PrivateUserData
 from notification.service import notification_service
 from .celery_beat import setup_employee_termination_schedule, disable_employee_termination_schedule
 
-DEVELOPEMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
-PRODUCTION_BASE_LINK = os.environ.get('PRODUCTION_BASE_LINK')
-
 
 class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
     """
@@ -82,10 +79,7 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                             )
                         
                         # Send confirmation notification to employee
-                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                            link = f'{DEVELOPEMENT_BASE_LINK}employees/employee-resignation'
-                        else:
-                            link = f'{PRODUCTION_BASE_LINK}employees/employee-resignation'
+                        link = notification_service.generate_link('employees/employee-resignation')
                         
                         employee_title = "Resignation Request Submitted"
                         employee_notification = notification_service.create_notification(
@@ -111,10 +105,7 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                                 signatory_title = "Employee Resignation Request for Approval"
                                 signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at signatory layer {first_layer.signatory_layer}."
                             
-                            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                link = f'{DEVELOPEMENT_BASE_LINK}employees/termination-approval'
-                            else:
-                                link = f'{PRODUCTION_BASE_LINK}employees/termination-approval'
+                            link = notification_service.generate_link('employees/termination-approval')
                             
                             signatory_notification = notification_service.create_notification(
                                 title=signatory_title,
@@ -487,10 +478,7 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
                                 signatory_title = "Company Termination Request - Approval Required"
                                 signatory_description = f"Company termination request for {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at signatory layer {first_layer.signatory_layer}."
                             
-                            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                link = f'{DEVELOPEMENT_BASE_LINK}employees/termination-approval'
-                            else:
-                                link = f'{PRODUCTION_BASE_LINK}employees/termination-approval'
+                            link = notification_service.generate_link('employees/termination-approval')
                             
                             signatory_notification = notification_service.create_notification(
                                 title=signatory_title,
@@ -1297,10 +1285,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                         termination_instance.status = 'approved'
                         termination_instance.save()
                         
-                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                            link = f'{DEVELOPEMENT_BASE_LINK}employees/employee-resignation'
-                        else:
-                            link = f'{PRODUCTION_BASE_LINK}employees/employee-resignation'
+                        link = notification_service.generate_link('employees/employee-resignation')
                         
                         final_approval_title = "Resignation Request Approved"
                         final_approval_notification = notification_service.create_notification(
@@ -1348,10 +1333,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                 next_signatory_title = "Employee Resignation Request - Approval Required"
                                 next_signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at layer {next_layer.signatory_layer}."
                             
-                            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                link = f'{DEVELOPEMENT_BASE_LINK}employees/termination-approval'
-                            else:
-                                link = f'{PRODUCTION_BASE_LINK}employees/termination-approval'
+                            link = notification_service.generate_link('employees/termination-approval')
                             
                             next_signatory_notification = notification_service.create_notification(
                                 title=next_signatory_title,
@@ -1434,10 +1416,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 rejection_title = "Resignation Request Rejected"
                 rejection_description = f"Your resignation request has been rejected. Reason: {comments if comments else 'No specific reason provided'}."
 
-                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = f'{DEVELOPEMENT_BASE_LINK}employees/employee-resignation'
-                else:
-                    link = f'{PRODUCTION_BASE_LINK}employees/employee-resignation'
+                link = notification_service.generate_link('employees/employee-resignation')
                 
                 rejection_notification = notification_service.create_notification(
                     title=rejection_title,
@@ -1529,10 +1508,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 reversal_title = "Resignation Request Status Reversed"
                 reversal_description = f"The status of your resignation request has been reversed and is now pending review again. Reason: {comments if comments else 'Decision under review'}."
 
-                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = f'{DEVELOPEMENT_BASE_LINK}employees/employee-resignation'
-                else:
-                    link = f'{PRODUCTION_BASE_LINK}employees/employee-resignation'
+                link = notification_service.generate_link('employees/employee-resignation')
                 
                 reversal_notification = notification_service.create_notification(
                     title=reversal_title,

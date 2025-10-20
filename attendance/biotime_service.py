@@ -23,9 +23,6 @@ from notification.service import notification_service
 from manage_permissions.models import Permission
 from manage_permissions.utils import ManagePermission
 
-DEVELOPEMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
-PRODUCTION_BASE_LINK = os.environ.get('PRODUCTION_BASE_LINK')
-
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
     
@@ -948,11 +945,7 @@ class BiotimeService:
                                     overtime_record.approved_by = None
                                     overtime_record.save()
                                     created=False
-
-                                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                        link = f'{DEVELOPEMENT_BASE_LINK}attendance/attendance/overtime-records?id={overtime_record.pk}'
-                                    else:
-                                        link = f'{PRODUCTION_BASE_LINK}attendance/overtime-records?id={overtime_record.pk}'
+                                    link = notification_service.generate_link(f'attendance/attendance/overtime-records?id={overtime_record.pk}')
 
                                     notification_description = f"Overtime Record for employee {employee.employee_full_name()} was updated and requires approval for the date: {attendance_date}"
                                     notification = notification_service.create_notification(
@@ -972,10 +965,7 @@ class BiotimeService:
                                         hourly_rate = 0
                                     )
                                     created=True
-                                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                        link = f'{DEVELOPEMENT_BASE_LINK}attendance/attendance/overtime-records?id={overtime_record.pk}'
-                                    else:
-                                        link = f'{PRODUCTION_BASE_LINK}attendance/overtime-records?id={overtime_record.pk}'
+                                    link = notification_service.generate_link(f'attendance/attendance/overtime-records?id={overtime_record.pk}')
 
                                     notification_description = f"Overtime Record for employee {employee.employee_full_name()} requires approval for the date: {attendance_date}"
                                     notification = notification_service.create_notification(

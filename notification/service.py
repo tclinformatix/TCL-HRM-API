@@ -6,6 +6,7 @@ from business_company.models import Company,CompanyDepartment,CompanyLocation
 from employee.models import EmployeeBasicInformation
 from authentication.models import HRMUser
 from tcl_hrm_api.settings.base import FIREBASE_CONFIG
+import os
 
 try:
     import firebase_admin
@@ -15,6 +16,9 @@ except ImportError:
     FIREBASE_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
+
+DEVELOPMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
+PRODUCTION_BASE_LINK = os.environ.get('PRODUCTION_BASE_LINK')
 
 class NotificationService:
     
@@ -66,6 +70,19 @@ class NotificationService:
         )
         
         return notification
+    
+    def generate_link(self,url):
+        '''Creates the full notification url
+        DEVELOPEMENT_BASE_LINK and PRODUCTION_BASE_LINK must be set in environment variables and should end with a slash (/)
+        Example:
+            DEVELOPEMENT_BASE_LINK = 'http://localhost:8000/'
+            PRODUCTION_BASE_LINK = 'https://hrm.yourdomain.com/'
+        '''
+        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+            link = f'{DEVELOPMENT_BASE_LINK}{url}'
+        else:
+            link = f'{PRODUCTION_BASE_LINK}{url}'
+        return link
     
     def send_to_user(self, notification: Union[Notification, int],user: Union[HRMUser, int, str]) -> UserNotification:
         '''
@@ -419,76 +436,3 @@ class NotificationService:
 
 
 notification_service = NotificationService()
-
-# def create_and_send_notification(title: str, 
-#                                 description: str,
-#                                 users: List[Union[HRMUser, int, str]],
-#                                 notification_type: str = 'info',
-#                                 link: str = None,
-#                                 company: Union[Company, int] = None,
-#                                 created_by: Union[HRMUser, int] = None):
- 
-    
-#     notification = notification_service.create_notification(
-#         title=title,
-#         description=description,
-#         notification_type=notification_type,
-#         link=link,
-#         company=company,
-#         created_by=created_by
-#     )
-    
-#     return notification_service.send_to_multiple_users(notification, users)
-
-# def send_employee_notification(employee_id: str, 
-#                              title: str, 
-#                              description: str,
-#                              notification_type: str = 'info',
-#                              link: str = None):
-#     """Quick function to send notification to an employee"""
-    
-#     notification = notification_service.create_notification(
-#         title=title,
-#         description=description,
-#         notification_type=notification_type,
-#         link=link
-#     )
-    
-#     return notification_service.send_to_user(notification, employee_id)
-
-# def send_company_notification(company_id: int,
-#                             title: str,
-#                             description: str,
-#                             notification_type: str = 'announcement',
-#                             link: str = None,
-#                             created_by: Union[HRMUser, int] = None):
-#     """Quick function to send notification to entire company"""
-    
-#     notification = notification_service.create_notification(
-#         title=title,
-#         description=description,
-#         notification_type=notification_type,
-#         link=link,
-#         company=company_id,
-#         created_by=created_by
-#     )
-    
-#     return notification_service.send_to_company(notification, company_id)
-
-# def send_department_notification(department_id: int,
-#                                title: str,
-#                                description: str,
-#                                notification_type: str = 'info',
-#                                link: str = None,
-#                                created_by: Union[HRMUser, int] = None):
-#     """Quick function to send notification to a department"""
-    
-#     notification = notification_service.create_notification(
-#         title=title,
-#         description=description,
-#         notification_type=notification_type,
-#         link=link,
-#         created_by=created_by
-#     )
-    
-#     return notification_service.send_to_department(notification, department_id)

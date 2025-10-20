@@ -39,10 +39,6 @@ from attendance.models import AttendanceRecord
 from datetime import timedelta,time
 from manage_permissions.manage_permission_decorators import require_permission
 
-
-DEVELOPEMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
-PRODUCTION_BASE_LINK = os.environ.get('PRODUCTION_BASE_LINK')
-
 class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for HR/Admin to manage leave policies.
@@ -410,10 +406,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 leave_request = serializer.save()
 
                 # Send confirmation to employee
-                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = f'{DEVELOPEMENT_BASE_LINK}leave-management/employee-leave?id={leave_request.pk}'
-                else:
-                    link = f'{PRODUCTION_BASE_LINK}leave-management/employee-leave?id={leave_request.pk}'
+                link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')
                 
                 employee_title = "Leave Request Submitted"
                 employee_notification = notification_service.create_notification(
@@ -455,10 +448,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                         layer = approval.signatory
                         signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {first_layer_num}."
                         
-                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                            signatory_link = f'{DEVELOPEMENT_BASE_LINK}leave-management/leave-approval?id={approval.pk}'
-                        else:
-                            signatory_link = f'{PRODUCTION_BASE_LINK}leave-management/leave-approval?id={approval.pk}'
+                        signatory_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
                             
                         signatory_notification = notification_service.create_notification(
                             title=signatory_title,
@@ -755,10 +745,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 if all_approvals_complete:
                     # FINAL APPROVAL - Send success notification to employee
                     try:
-                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                            link = f'{DEVELOPEMENT_BASE_LINK}leave-management/employee-leave?id={approval.leave_request.pk}'
-                        else:
-                            link = f'{PRODUCTION_BASE_LINK}leave-management/employee-leave?id={approval.leave_request.pk}'
+                        link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
                         
                         title = "Your Leave Request has been Approved"
                         description = f"Congratulations! Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) has been fully approved by all required approvers and is now active."
@@ -783,10 +770,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     # 1. Send progress notification to employee
                     try:
-                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                            link = f'{DEVELOPEMENT_BASE_LINK}leave-management/employee-leave?id={approval.leave_request.pk}'
-                        else:
-                            link = f'{PRODUCTION_BASE_LINK}leave-management/employee-leave?id={approval.leave_request.pk}'
+                        link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
                         
                         title = "Leave Request Approved - More Approvals Pending"
                         description = f"Your leave request from {leave_dates} has been approved by {approver_name} ({approver_type}). Your request is progressing through the approval workflow and additional approvals are still required."
@@ -866,11 +850,8 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                 for next_approval in next_layer_approvals:
                                     layer = next_approval.signatory
                                     description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your approval at layer {next_layer_number}."
-                                
-                                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                        notification_link = f'{DEVELOPEMENT_BASE_LINK}leave-management/leave-approval?id={next_approval.pk}'
-                                    else:
-                                        notification_link = f'{PRODUCTION_BASE_LINK}leave-management/leave-approval?id={next_approval.pk}'
+
+                                    notification_link = notification_service.generate_link(f'leave-management/leave-approval?id={next_approval.pk}')
                                 
                                     notification = notification_service.create_notification(
                                         title=title,
@@ -916,10 +897,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                     override_title = "Leave Approval Available - Override Capability"
                                     override_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is progressing through approvals. As the highest-level approver, you can review and approve this request at any time to override the sequential workflow."
                                     
-                                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                        override_link = f'{DEVELOPEMENT_BASE_LINK}leave-management/leave-approval?id={approval.pk}'
-                                    else:
-                                        override_link = f'{PRODUCTION_BASE_LINK}leave-management/leave-approval?id={approval.pk}'
+                                    override_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
                                     
                                     override_notification = notification_service.create_notification(
                                         title=override_title,
@@ -1040,10 +1018,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     title = "Leave Request Rejected"
                     description = f"Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} has been rejected by {rejector_name} ({rejector_type}). Reason: {comments}"
                     
-                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                        link = f'{DEVELOPEMENT_BASE_LINK}leave-management/employee-leave?id={approval.leave_request.pk}'
-                    else:
-                        link = f'{PRODUCTION_BASE_LINK}leave-management/employee-leave?id={approval.leave_request.pk}'
+                    link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
                     
                     notification = notification_service.create_notification(
                         title=title,
@@ -1156,10 +1131,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     title = "Leave Request Cancelled"
                     description = f"Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} has been cancelled by {canceller_info}. Reason: {cancellation_reason}"
                     
-                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                        link = f'{DEVELOPEMENT_BASE_LINK}leave-management/employee-leave?id={approval.leave_request.pk}'
-                    else:
-                        link = f'{PRODUCTION_BASE_LINK}leave-management/employee-leave?id={approval.leave_request.pk}'
+                    link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
                     
                     notification = notification_service.create_notification(
                         title=title,
@@ -1990,10 +1962,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     leave_request = serializer.save()
                     
                     # Send confirmation to employee
-                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                        link = f'{DEVELOPEMENT_BASE_LINK}leave-management/employee-leave?id={leave_request.pk}'
-                    else:
-                        link = f'{PRODUCTION_BASE_LINK}leave-management/employee-leave?id={leave_request.pk}'
+                    link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')
                     
                     employee_title = "Leave Request Submitted"
                     employee_notification = notification_service.create_notification(
@@ -2020,11 +1989,8 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                             dept_head_title = "Department Leave Request for Approval"
                             for approval in dept_head_approvals:
                                 dept_head_description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_first_name} {leave_request.employee.employee_last_name}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval as department head."
-                            
-                                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                    dept_link = f'{DEVELOPEMENT_BASE_LINK}leave-management/leave-approval?id={approval.pk}'
-                                else:
-                                    dept_link = f'{PRODUCTION_BASE_LINK}leave-management/leave-approval?id={approval.pk}'
+
+                                dept_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
                                 
                                 dept_head_notification = notification_service.create_notification(
                                     title=dept_head_title,
@@ -2061,12 +2027,8 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                         for approval in created_approvals:
                             layer = approval.signatory
                             signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {first_layer_num}."
-                        
-                            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                signatory_link = f'{DEVELOPEMENT_BASE_LINK}leave-management/leave-approval?id={approval.pk}'
-                            else:
-                                signatory_link = f'{PRODUCTION_BASE_LINK}leave-management/leave-approval?id={approval.pk}'
-                            
+
+                            signatory_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')                   
                             signatory_notification = notification_service.create_notification(
                                 title=signatory_title,
                                 link=signatory_link,
