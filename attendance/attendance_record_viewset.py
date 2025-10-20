@@ -1235,7 +1235,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 )
             
             # Initialize BioTime service
-            print(company_id)
             biotime_service = BiotimeService(company_id)
             
             # Fetch and process attendance

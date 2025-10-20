@@ -138,17 +138,10 @@ class PayrollCalculationUtils:
     ) -> Decimal:
         
         if allowance.amount and allowance.amount > 0:
-            print("Allowance over-ridden in EmployeeAllowance for this Allowance Type. Using fixed amount specifed in EmployeeAllowance and" \
-            " finding annual allowance for this allowance type")
             return allowance.get_amount() * months_in_fiscal_year
         elif allowance.allowance_type.calculation_type == 'FIXED':
             return allowance.get_amount() * months_in_fiscal_year
         elif allowance.allowance_type.calculation_type == 'PERCENTAGE':
-            print()
-            print("for annual allowance of a particular allowance, if calculation type is percentage, then" \
-            " logic used is to find the allowance of that type for a month * percentage rate. Then multiplying the result" \
-            " with fiscal months in the year for the employee")
-            print()
             one_month_allowance = Decimal((monthly_salary * (allowance.get_amount())) / 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
             return one_month_allowance * months_in_fiscal_year
     
@@ -159,7 +152,6 @@ class PayrollCalculationUtils:
     ) -> Decimal:
         
         if deduction.amount and deduction.amount > 0:
-            print("Dedcution over-ridden in EmployeeDeduction for this Deduction Type. Using fixed amount specifed in EmployeeDedcution")
             return deduction.get_amount()
         elif deduction.deduction_type.calculation_type == "FIXED":
             return deduction.get_amount()
@@ -175,8 +167,6 @@ class PayrollCalculationUtils:
     ) -> Decimal:
         
         if deduction.amount and deduction.amount > 0:
-            print("Deduction over-ridden in EmployeeDeduction for this Deduction Type. Using fixed amount specifed in Employeededuction and" \
-            " finding annual deduction for this deduction type")
             return Decimal(deduction.get_amount() * months_in_fiscal_year)
         elif deduction.deduction_type.calculation_type == "FIXED":
             return deduction.get_amount() * months_in_fiscal_year
