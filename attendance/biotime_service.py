@@ -840,15 +840,8 @@ class BiotimeService:
             
             if not check_in_time:
                 return 'absent'
-            
             check_in_normalized = check_in_time.replace(second=0, microsecond=0)
             grace_time_normalized = grace_time.replace(second=0, microsecond=0)
-            print("CHECK IN NORMALIZED")
-            print("GRACE TIME NORMALIZED")
-
-            print(check_in_normalized)
-            print(grace_time_normalized)
-            
             if check_in_normalized <= grace_time_normalized:
                 return 'present'
             else:
