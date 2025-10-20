@@ -14,7 +14,7 @@ from manage_permissions.models import Permission
 from manage_permissions.utils import ManagePermission
 
 @shared_task(bind=True,max_retries=3)
-def apply_comapny_salary_increment_policy(self,company_id=None,policy=None):
+def apply_company_salary_increment_policy(self,company_id=None,policy=None):
     try:
         company = Company.objects.get(id=company_id)
         company_policy = CompanySalaryAppraisalSettings.objects.get(company=company)

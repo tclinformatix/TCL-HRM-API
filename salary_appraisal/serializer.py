@@ -5,6 +5,11 @@ from decimal import Decimal
 
 class CompanySalaryAppraisalSettingsSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)
+    skip_employees = serializers.PrimaryKeyRelatedField(
+        many=True,
+        queryset=EmployeeBasicInformation.objects.all(),
+        required=False  
+    )
     
     class Meta:
         model = CompanySalaryAppraisalSettings
