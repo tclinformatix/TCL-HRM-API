@@ -19,6 +19,7 @@ from manage_permissions.models import Permission
 from manage_permissions.utils import ManagePermission
 from business_company.models import Company,CompanyLocation
 from business_company.serializers import CompanyLocationSerializer
+from manage_permissions.manage_permission_decorators import require_permission
 import os
 
 DEVELOPEMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
@@ -65,6 +66,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             print(f"Error creating CRUD log: {str(e)}")
 
+    @require_permission(['attendance-regularization-request'],['create'])
     @action(detail=False, methods=['POST'], url_path='request-regularization', url_name='request-regularization')
     def request_regularization(self, request):
         """
@@ -392,6 +394,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
+    @require_permission(['attendance-regularization-request'],['update'])
     @action(detail=True, methods=['PUT'], url_path='update-request', url_name='update-request')
     def update_regularization_request(self, request, pk=None):
         """
@@ -670,6 +673,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
+    @require_permission(['attendance-regularization-request'],['approve','reject'])
     @action(detail=True, methods=['PUT'], url_path='approve-regularization',url_name='approve-regularization')
     def approve_regularization(self, request, pk=None):
         """
@@ -1148,6 +1152,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
             
+    @require_permission(['attendance-regularization-request'],['pending_request'])
     @action(detail=False, methods=['GET'], url_path='pending-requests',url_name='get_pending_requests')
     def get_pending_requests(self, request):
         """
@@ -1249,6 +1254,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
+    @require_permission(['attendance-regularization-request'],['view'])
     @action(detail=False, methods=['GET'], url_path='request-history',url_name='get_request_history')
     def get_request_history(self, request):
         """
@@ -1356,6 +1362,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+    @require_permission(['attendance-regularization-request'],['view'])
     @action(detail=False, methods=['GET'], url_path='list-by-date',url_name='list-by-date')
     def list_by_date(self, request):
         """List attendance records for a specific date with optional filters."""

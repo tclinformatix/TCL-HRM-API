@@ -12,6 +12,7 @@ from decimal import Decimal
 from business_company.models import Company
 from system_manager.utils import PrivateUserData
 from .celery_beat import disable_company_attendance_schedule
+from manage_permissions.manage_permission_decorators import require_permission
 
 class AttendanceSettingsViewSet(viewsets.ModelViewSet):
     """
@@ -68,7 +69,7 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
             return AttendanceSettings.objects.filter(company__in=companies)
         return AttendanceSettings.objects.none()
 
-    
+    @require_permission(['attendance-settings'],['view'])
     @action(detail=False, methods=['get'], url_path='get-attendance-settings')
     def get_attendance_settings(self, request):
         """List all work schedule settings."""
@@ -132,6 +133,7 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
     
+    @require_permission(['attendance-settings'],['create'])
     @action(detail=False, methods=['post'], url_path='create-attendance-settings')
     def create_attendance_settings(self, request):
         """Create new attendance settings for a company."""
@@ -192,6 +194,7 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
             traceback.print_exc()
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['attendance-settings'],['update'])
     @action(detail=False, methods=['patch'], url_path='update-by-company/(?P<company_id>[^/.]+)')
     def update_by_company(self, request, company_id=None):
         """Update settings by company ID."""
@@ -261,6 +264,7 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
     
+    @require_permission(['attendance-settings'],['delete'])
     @action(detail=False, methods=['delete'], url_path='delete-by-company/(?P<company_id>[^/.]+)')
     def delete_by_company(self, request, company_id=None):
         """Delete attendance settings by company ID."""

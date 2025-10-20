@@ -22,6 +22,7 @@ from .serializers import (
 )
 from .utils_audit import AuditLogMixin
 from system_manager.utils import PrivateUserData
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class IndustryViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -142,6 +143,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = Company.objects.all()
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['record-attendance','attendance-settings','holiday','attendance-regularization-request'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_companies(self, request):
         """
@@ -331,6 +333,7 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = CompanyLocation.objects.all()
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['record-attendance','holiday','attendance-regularization-request'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_locations(self, request):
         """
@@ -437,6 +440,7 @@ class CompanyDepartmentTypeViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = DepartmentType.objects.all()
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['record-attendance','attendance-regularization-request'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_department_types(self, request):
         """

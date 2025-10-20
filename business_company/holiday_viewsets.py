@@ -12,6 +12,7 @@ from audit.models import CRUDLog
 from . models import Company
 from system_manager.utils import PrivateUserData
 from business_company.models import CompanyLocation
+from manage_permissions.manage_permission_decorators import require_permission
 
 class HolidayViewset(viewsets.ModelViewSet):
     """
@@ -64,6 +65,7 @@ class HolidayViewset(viewsets.ModelViewSet):
             return Holiday.objects.filter(company__in=companies,location__in=locations)
         return Holiday.objects.none()
     
+    @require_permission(['holiday'],['view'])
     @action(detail=False,methods=['get'],url_path='get-holidays')
     def get_holidays(self, request):
         """
@@ -121,6 +123,7 @@ class HolidayViewset(viewsets.ModelViewSet):
         serializer = self.get_serializer(queryset, many=True)
         return Response(serializer.data)
     
+    @require_permission(['holiday'],['create'])
     @action(detail=False, methods=['post'], url_path='create-holidays')
     def create_holidays(self, request, *args, **kwargs):
         """
@@ -275,6 +278,7 @@ class HolidayViewset(viewsets.ModelViewSet):
         print(f"DEBUG: Returning response: {response_data}")  # Debug log
         return Response(response_data, status=status.HTTP_201_CREATED, headers=headers)
         
+    @require_permission(['holiday'],['update'])
     @action(detail=False, methods=['patch'], url_path='company/(?P<company_id>[^/.]+)/update-holiday/(?P<holiday_id>[^/.]+)')
     def update_holiday(self, request, company_id=None, holiday_id=None):
         """
@@ -454,6 +458,7 @@ class HolidayViewset(viewsets.ModelViewSet):
                 
         return Response(response_data)
         
+    @require_permission(['holiday'],['delete'])
     @action(detail=False, methods=['delete'], url_path='company/(?P<company_id>[^/.]+)/delete-holiday/(?P<holiday_id>[^/.]+)')
     def delete_holiday_by_company_id(self, request, company_id=None, holiday_id=None):
         """
@@ -495,7 +500,6 @@ class HolidayViewset(viewsets.ModelViewSet):
             },
             status=status.HTTP_200_OK
         )
-
 
     @action(detail=False, methods=['delete'], url_path='company/(?P<company_id>[^/.]+)/delete-all-holidays')
     def delete_all_holidays(self, request, company_id=None):
@@ -559,6 +563,7 @@ class HolidayViewset(viewsets.ModelViewSet):
             },
             status=status.HTTP_200_OK
     )      
+    
     @action(detail=False, methods=['get'], url_path='company/(?P<company_id>[^/.]+)/holidays')
     def get_company_holidays(self, request, company_id=None):
         """

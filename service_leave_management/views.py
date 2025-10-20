@@ -37,6 +37,8 @@ from datetime import datetime
 from business_company.models import Company,Holiday
 from attendance.models import AttendanceRecord
 from datetime import timedelta,time
+from manage_permissions.manage_permission_decorators import require_permission
+
 
 DEVELOPEMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
 PRODUCTION_BASE_LINK = os.environ.get('PRODUCTION_BASE_LINK')
@@ -51,6 +53,7 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return CompanyLeavePolicy.objects.filter(company__in=companies)
     
+    @require_permission(['attendance-regularization-request'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave policies"""
@@ -1305,6 +1308,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return EmployeeLeaveBalance.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations)
     
+    @require_permission(['attendance-regularization-request'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave balances (admin function)"""
