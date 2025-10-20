@@ -18,6 +18,9 @@ from django.http import HttpResponse
 import openpyxl
 from datetime import datetime
 
+DEVELOPEMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
+PRODUCTION_BASE_LINK = os.environ.get('PRODUCTION_BASE_LINK')
+
 
 class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -229,9 +232,9 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
 
                 if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = 'http://localhost:3000/employees/employee-loans'
+                    link = f'{DEVELOPEMENT_BASE_LINK}employees/employee-loans'
                 else:
-                    link = 'https://hrm.tclinformatix.com/employees/my-loan-requests'
+                    link = f'{PRODUCTION_BASE_LINK}employees/my-loan-requests'
 
                 title = f"Loan Approved"
                 description = f"Your requested loan amount - {loan.loan_amount} has been approved"
@@ -316,9 +319,9 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
 
                 if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = 'http://localhost:3000/employees/employee-loans'
+                    link = f'{DEVELOPEMENT_BASE_LINK}employees/employee-loans'
                 else:
-                    link = 'https://hrm.tclinformatix.com/employees/my-loan-requests'
+                    link = f'{PRODUCTION_BASE_LINK}employees/my-loan-requests'
 
                 title = f"Loan Rejected"
                 description = f"Your requested loan amount - {loan.loan_amount} has been rejected"
@@ -445,9 +448,9 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     # users = ManagePermission.get_users_with_permission(permissions)
                     
                     # if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    #     link = 'http://localhost:3000/employees/employee-loans'
+                    #     link = f'{DEVELOPMENT_BASE_LINK}employees/employee-loans'
                     # else:
-                    #     link = 'https://hrm.tclinformatix.com/employees/employee-loans'
+                    #     link = f'{PRODUCTION_BASE_LINK}employees/employee-loans'
                     
                     # title = f"Employee ({employee.employee_id}), requested for a loan"
                     # description = f"Loan amount requested - {loan_amount}."

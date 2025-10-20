@@ -21,6 +21,8 @@ from business_company.models import Company,CompanyLocation
 from business_company.serializers import CompanyLocationSerializer
 import os
 
+DEVELOPEMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
+PRODUCTION_BASE_LINK = os.environ.get('PRODUCTION_BASE_LINK')
 
 class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
     """
@@ -327,9 +329,9 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 users = ManagePermission.get_users_with_permission(permissions)
 
                 if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = 'http://localhost:3000/attendance/attendance-regularization-request'
+                    link = f'{DEVELOPEMENT_BASE_LINK}attendance/attendance-regularization-request'
                 else:
-                    link = 'https://hrm.tclinformatix.com/attendance/attendance-regularization-request'
+                    link = f'{PRODUCTION_BASE_LINK}attendance/attendance-regularization-request'
 
                 # NEW: Enhanced notification message for leave requests
                 notification_description = f"A New Attendance Regularization Request Has Been Made by {employee}"
@@ -1075,9 +1077,9 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 serializer = AttendanceRegularizationRequestSerializer(regularization_request)
 
                 if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = 'http://localhost:3000/attendance/attendance-regularization-request'
+                    link = f'{DEVELOPEMENT_BASE_LINK}attendance/attendance-regularization-request'
                 else:
-                    link = 'https://hrm.tclinformatix.com/attendance/attendance-regularization-request'
+                    link = f'{PRODUCTION_BASE_LINK}attendance/attendance-regularization-request'
                 
                 response_message = f"Regularization request {action_type} successfully."
                 if action_type == 'approved':

@@ -23,7 +23,7 @@ class CompanySalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
     def get_queryset(self, request):
 
         companies, locations = PrivateUserData._get_user_company_and_location(request)
-        return SalaryAppraisal.objects.filter(company__in=companies,auto_created=True).select_related('company').order_by('employee__employee_id','-created-at')
+        return SalaryAppraisal.objects.filter(company__in=companies,auto_created=True).select_related('company').order_by('employee__employee_id','-created_at')
     
     @action(detail=False,methods=['get'],url_path='fetch-auto-created-appraisal')
     def fetch_auto_created_appraisal(self,request):
