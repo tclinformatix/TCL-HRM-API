@@ -2143,63 +2143,6 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
         ).distinct()
         
         return list(permissions)
-    # def _get_all_user_permissions_with_hierarchy(self, user):
-    #     """Internal method to get all effective permissions for a user with hierarchy info."""
-    #     current_time = timezone.now()
-    #     permissions = []
-        
-    #     # Get direct permissions
-    #     direct_permissions = UserPermission.objects.filter(
-    #         user=user,
-    #         is_active=True,
-    #         effective_from__lte=current_time
-    #     ).filter(
-    #         Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
-    #     )
-        
-    #     for up in direct_permissions:
-    #         for permission in up.permission.all():
-    #             for action in permission.actions.all():
-    #                 for company in permission.company.all():
-    #                     permissions.append({
-    #                         'feature': permission.feature.name,
-    #                         'action': action.name,
-    #                         'company': company.name,
-    #                         'company_id': company.id,
-    #                         'permission_type': up.permission_type,
-    #                         'source': 'direct',
-    #                         'source_detail': f"Direct assignment - {up.reason}" if up.reason else "Direct assignment",
-    #                         'is_auto_generated': permission.permission_name and permission.permission_name.startswith('[Auto]')
-    #                     })
-        
-    #     # Get role-based permissions
-    #     # user_roles = UserRole.objects.filter(
-    #     #     user=user,
-    #     #     is_active=True,
-    #     #     effective_from__lte=current_time
-    #     # ).filter(
-    #     #     Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
-    #     # )
-        
-    #     # for user_role in user_roles:
-    #     #     for role in user_role.role.all():
-    #     #         role_permissions = RolePermission.objects.filter(role=role)
-    #     #         for rp in role_permissions:
-    #     #             for permission in rp.permission.all():
-    #     #                 for action in permission.actions.all():
-    #     #                     for company in permission.company.all():
-    #     #                         permissions.append({
-    #     #                             'feature': permission.feature.name,
-    #     #                             'action': action.name,
-    #     #                             'company': company.name,
-    #     #                             'company_id': company.id,
-    #     #                             'permission_type': 'GRANT',
-    #     #                             'source': 'role',
-    #     #                             'source_detail': f"Role: {role.name}",
-    #     #                             'is_auto_generated': permission.permission_name and permission.permission_name.startswith('[Auto]')
-    #     #                         })
-        
-    #     return permissions
 
     def _get_all_user_permissions_with_hierarchy(self, user):
         """Get all effective permissions for a user with hierarchy info - includes both direct and role-based."""
