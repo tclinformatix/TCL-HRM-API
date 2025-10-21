@@ -1320,7 +1320,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance','hr-dashboard'],['view','export'])
+    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-monthly-report')
     def employee_monthly_report(self, request):
         """Get detailed monthly attendance report for an employee."""
@@ -2214,7 +2214,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
     
-    @require_permission(['record-attendance','hr-dashboard'],['view','export'])
+    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-weekly-report')
     def employee_weekly_report(self, request):
         """Get weekly attendance report for an employee."""
@@ -3008,7 +3008,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
      
-    @require_permission(['record-attendance','hr-dashboard'],['view','export'])
+    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-daily-report')
     def employee_daily_report(self, request):
         """Get daily attendance report with all punch times for an employee."""
@@ -3361,7 +3361,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     
-    @require_permission(['record-attendance','hr-dashboard'],['view','export'])
+    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-daily-pdf')
     def employee_daily_pdf(self, request):
         """Generate PDF for daily attendance report."""
@@ -3620,7 +3620,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
+    @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='employee-weekly-excel')
     def employee_weekly_excel(self, request):
         """Generate Excel report for weekly attendance report."""
@@ -4042,7 +4042,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
+    @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='employee-daily-excel')
     def employee_daily_excel(self, request):
         """Generate Excel report for daily attendance report."""
@@ -4307,7 +4307,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['record-attendance','hr-dashboard'],['view','export'])
+    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-weekly-pdf')
     def employee_weekly_pdf(self, request):
         """Generate PDF for weekly attendance report."""
@@ -4671,7 +4671,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['record-attendance','hr-dashboard'],['view','export'])
+    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-monthly-pdf')
     def employee_monthly_pdf(self, request):
         """Generate PDF for monthly attendance report - Single Page Layout."""
@@ -6109,7 +6109,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
+    @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='employee-monthly-excel')
     def employee_monthly_excel_report(self, request):
         """Generate Excel report for a single employee's monthly attendance."""
@@ -9433,7 +9433,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['hr-dashboard'],['view'])
+    @require_permission(['hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-custom-range-pdf')
     def employee_custom_range_pdf(self, request):
         """Generate PDF report for custom date range attendance for a single employee."""
@@ -9803,7 +9803,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['hr-dashboard'],['excel_export'])
+    @require_permission(['hr-dashboard','employee-list'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='employee-custom-range-excel')
     def employee_custom_range_excel_report(self, request):
         """Generate Excel report for a single employee's custom date range attendance."""

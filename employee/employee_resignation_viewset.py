@@ -13,6 +13,7 @@ from django.utils import timezone
 from system_manager.utils import PrivateUserData
 from notification.service import notification_service
 from .celery_beat import setup_employee_termination_schedule, disable_employee_termination_schedule
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
@@ -40,6 +41,7 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
         except EmployeeBasicInformation.DoesNotExist:
             return None
     
+    @require_permission(['employee-resignation'],['create'])
     @action(detail=False, methods=['post'], url_path='create')
     def create_resignation_request(self, request):
         """Creates a new resignation request with notifications to signatory layers"""
@@ -156,6 +158,7 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['employee-resignation'],['update'])
     @action(detail=True, methods=['patch'], url_path='update')
     def update_resignation_request(self, request, pk=None):
         """Updates an existing resignation request"""
@@ -218,6 +221,7 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['employee-resignation'],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete')
     def delete_resignation_request(self, request, pk=None):
         """Deletes/Cancels an existing resignation request"""
@@ -290,6 +294,7 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['employee-resignation'],['view'])
     @action(detail=True, methods=['get'], url_path='detail')
     def fetch_individual_resignation_request(self, request, pk=None):
         """Fetches a single resignation request by ID"""
@@ -332,6 +337,7 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['employee-resignation'],['view'])
     @action(detail=False, methods=['get'], url_path='all-resignation-requests')
     def fetch_all_resignation_requests(self, request):
         """Fetches current user's resignation requests with filtering"""
@@ -397,6 +403,7 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
     def get_serializer(self, *args, **kwargs):
         return CompanyTerminationSerializer(*args, **kwargs)
     
+    @require_permission(['company-termination'],['create'])
     @action(detail=False, methods=['post'], url_path='create-company-resignation-request')
     def create_company_resignation_request(self, request):
         """Creates a new company termination request with notifications to signatory layers"""
@@ -529,6 +536,7 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['company-termination'],['update'])
     @action(detail=True, methods=['patch'], url_path='update-company-resignation-request')
     def update_company_resignation_request(self, request, pk=None):
         """Updates an existing company termination request"""
@@ -618,6 +626,7 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['company-termination'],['view'])
     @action(detail=False, methods=['get'], url_path='fetch-all-company-resignation-requests')
     def fetch_all_company_resignation_requests(self, request):
         """Fetches company termination requests with filtering"""
@@ -712,6 +721,7 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['company-termination'],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete-company-resignation-request')
     def delete_company_resignation_request(self, request, pk=None):
         """Deletes an existing company termination request"""

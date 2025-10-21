@@ -153,7 +153,9 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
                          'employee-id-settings','bonus-records','bonus-types','salary-advance-management','salary-allowance-deduction',
                          'salary-allowance-type','salary-deduction-type','salary-grades','employee-permissions','employee-role-assign',
                          'role-permissions','loan-analytics','loan-reports','loan-types','hr-dashboard','hr-leave-requests',
-                         'leave-balance','leave-policy','leave-reports','signatory-layers','investment-signatory'],['view'])
+                         'leave-balance','leave-policy','leave-reports','signatory-layers','investment-signatory','employee-list',
+                         'add-employee','employee-allowances','employee-deductions','employee-hierarchy','employee-loans',
+                         'employee-salary-management','employee-salary-structures'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_companies(self, request):
         """
@@ -350,7 +352,9 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
     @require_permission(['record-attendance','holiday','attendance-regularization-request',
                          'manual-attendance','workshifts','company-department','company-location',
                          'designation','employee-id-settings','salary-advance-management','employee-permissions',
-                         'employee-role-assign','role-permissions','hr-dashboard','leave-reports','signatory-layers'],['view'])
+                         'employee-role-assign','role-permissions','hr-dashboard','leave-reports','signatory-layers',
+                         'employee-list','add-employee','employee-hierarchy','employee-salary-management',
+                         'employee-salary-structures'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_locations(self, request):
         """
@@ -577,7 +581,8 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
     @require_permission(['record-attendance','attendance-regularization-request',
                          'manual-attendance','workshifts','company-department',
                          'designation','employee-id-settings','employee-permissions',
-                         'employee-role-assign','leave-reports','signatory-layers'],['view'])
+                         'employee-role-assign','leave-reports','signatory-layers','employee-list',
+                         'add-employee','employee-hierarchy','employee-salary-management','employee-salary-structures'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_departments(self, request):
         """
@@ -1701,7 +1706,7 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = Designation.objects.all()
     permission_classes = [IsAuthenticated]
     
-    @require_permission(['designation'],['view'])
+    @require_permission(['designation','employee-list','add-employee'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_designations(self, request):
         """
@@ -2255,7 +2260,7 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
     
     # Core Employee ID Generation Functions
     
-    @require_permission(['employee-id-settings'],['generate'])
+    @require_permission(['employee-id-settings','add-employee'],['view','generate'])
     @action(detail=False, methods=['POST'], url_path='generate-employee-id')
     def generate_employee_id(self, request):
         """

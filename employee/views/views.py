@@ -57,7 +57,10 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     @require_permission(['overtime-records','company-department','company-department','company-location',
                          'designation','bonus-records','salary-advance-management','employee-permissions',
                          'employee-role-assign','loan-analytics','loan-calculator','hr-leave-requests',
-                         'leave-balance','leave-reports','signatory-layers','investment-signatory'],['view'])
+                         'leave-balance','leave-reports','signatory-layers','investment-signatory',
+                         'employee-list','company-termination','employee-allowances','employee-deductions',
+                         'employee-hierarchy','employee-investment','employee-loans','employee-salary-management',
+                         'employee-salary-structures'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employees"""
@@ -84,6 +87,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['employee-list'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_employee(self, request, pk=None):
         """Fetch a single employee by ID"""
@@ -103,6 +107,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-list'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_employee_detail(self, request, pk=None):
         """Fetch detailed information for a single employee"""
@@ -165,6 +170,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-list'],['update'])
     @action(detail=True, methods=['put'])
     def update_employee(self, request, pk=None):
         """Update an employee"""
@@ -197,6 +203,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-list'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_employee(self, request, pk=None):
         """Delete an employee"""
@@ -341,6 +348,7 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-list','add-employee'],['create','update'])
     @action(detail=False, methods=['post'])
     def create_personal_info(self, request):
         """Create personal information for an employee"""
@@ -362,6 +370,7 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-list'],['update'])
     @action(detail=True, methods=['put'])
     def update_personal_info(self, request, pk=None):
         """Update personal information for an employee"""
@@ -419,6 +428,7 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-list'],['create'])
     @action(detail=False, methods=['get'])
     def download_template(self, request):
         """Download Excel template for bulk personal information upload"""
@@ -496,6 +506,7 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return response
 
+    @require_permission(['employee-list'],['create'])
     @action(detail=False, methods=['post'])
     def bulk_upload(self, request):
         """Bulk upload personal information from CSV/Excel file"""
@@ -730,6 +741,7 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-list','add-employee'],['create','update'])
     @action(detail=False, methods=['post'])
     def create_educational_info(self, request):
         """Create educational information for an employee"""
@@ -751,6 +763,7 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-list'],['update'])
     @action(detail=True, methods=['put'])
     def update_educational_info(self, request, pk=None):
         """Update educational information for an employee"""
@@ -883,6 +896,7 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-list','add-employee'],['create','update'])
     @action(detail=False, methods=['post'])
     def create_work_experience(self, request):
         """Create work experience for an employee"""
@@ -904,6 +918,7 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-list'],['update'])
     @action(detail=True, methods=['put'])
     def update_work_experience(self, request, pk=None):
         """Update work experience for an employee"""
@@ -1013,6 +1028,7 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-list','add-employee'],['create','update'])
     @action(detail=False, methods=['post'])
     def create_nationality_info(self, request):
         """Create nationality information for an employee"""
@@ -1034,6 +1050,7 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-list'],['update'])
     @action(detail=True, methods=['put'])
     def update_nationality_info(self, request, pk=None):
         """Update nationality information for an employee"""
@@ -1153,6 +1170,7 @@ class EmployeeContactInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-list','add-employee'],['create','update'])
     @action(detail=False, methods=['post'])
     def create_contact_info(self, request):
         """Create contact information for an employee"""
@@ -1174,6 +1192,7 @@ class EmployeeContactInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-list'],['update'])
     @action(detail=True, methods=['put'])
     def update_contact_info(self, request, pk=None):
         """Update contact information for an employee"""
@@ -1231,6 +1250,7 @@ class EmployeeContactInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         
+    @require_permission(['employee-list'],['create'])
     @action(detail=False, methods=['get'])
     def download_template(self, request):
         """Download Excel template for bulk contact information upload"""
@@ -1316,6 +1336,7 @@ class EmployeeContactInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return response
     
+    @require_permission(['employee-list'],['create'])
     @action(detail=False, methods=['post'])
     def bulk_upload(self, request):
         """Bulk upload contact information from CSV/Excel file"""
@@ -1516,6 +1537,7 @@ class EmployeeMedicalHistoryViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-list','add-employee'],['create','update'])
     @action(detail=False, methods=['post'])
     def create_medical_history(self, request):
         """Create medical history for an employee"""
@@ -1537,6 +1559,7 @@ class EmployeeMedicalHistoryViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-list'],['update'])
     @action(detail=True, methods=['put'])
     def update_medical_history(self, request, pk=None):
         """Update medical history for an employee"""
@@ -1640,6 +1663,7 @@ class EmployeePoliceCaseInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-list','add-employee'],['create','update'])
     @action(detail=False, methods=['post'])
     def create_police_case_info(self, request):
         """Create police case information for an employee"""
@@ -1661,6 +1685,7 @@ class EmployeePoliceCaseInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-list'],['update'])
     @action(detail=True, methods=['put'])
     def update_police_case_info(self, request, pk=None):
         """Update police case information for an employee"""
@@ -1764,6 +1789,7 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-list','add-employee'],['create','update'])
     @action(detail=False, methods=['post'])
     def create_bank_info(self, request):
         """Create bank information for an employee"""
@@ -1785,6 +1811,7 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-list'],['update'])
     @action(detail=True, methods=['put'])
     def update_bank_info(self, request, pk=None):
         """Update bank information for an employee"""
@@ -1842,7 +1869,7 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
-
+    @require_permission(['employee-list'],['create'])
     @action(detail=False, methods=['get'])
     def download_template(self, request):
         """Download Excel template for bulk bank information upload"""
@@ -1923,6 +1950,7 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return response
 
+    @require_permission(['employee-list'],['create'])
     @action(detail=False, methods=['post'])
     def bulk_upload(self, request):
         """Bulk upload bank information from CSV/Excel file"""
@@ -2042,6 +2070,7 @@ class EmployeeEmergencyContactInformationViewSet(AuditLogMixin, viewsets.ViewSet
     permission_classes = [IsAuthenticated]
     
 
+    @require_permission(['employee-list'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_all(self, request):
         """Fetch all emergency contact information for a employee"""
@@ -2068,6 +2097,7 @@ class EmployeeEmergencyContactInformationViewSet(AuditLogMixin, viewsets.ViewSet
         
         return Response(serializer.data)
     
+    @require_permission(['employee-list','add-employee'],['create','update'])
     @action(detail=False, methods=['post'])
     def create_emergency_contact(self, request):
         """Create emergency contact information for an employee"""
@@ -2100,6 +2130,7 @@ class EmployeeEmergencyContactInformationViewSet(AuditLogMixin, viewsets.ViewSet
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-list'],['update'])
     @action(detail=True, methods=['put'])
     def update_emergency_contact(self, request, pk=None):
         """Update emergency contact information"""
@@ -2134,6 +2165,7 @@ class EmployeeEmergencyContactInformationViewSet(AuditLogMixin, viewsets.ViewSet
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         
+    @require_permission(['employee-list'],['update'])
     @action(detail=True, methods=['delete'])
     def delete_emergency_contact(self, request, pk=None):
         """Delete emergency contact information"""

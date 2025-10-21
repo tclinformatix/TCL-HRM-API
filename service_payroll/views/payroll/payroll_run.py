@@ -143,7 +143,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             'payroll_records', 'location' 
         )
 
-    @require_permission(['analytics'],['view'])
+    @require_permission(['analytics','employee-list'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll runs"""
@@ -6323,6 +6323,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         return response
 
 
+    @require_permission(['employee-list'],['export','excel_export'])
     @action(detail=False, methods=['get'])
     def export_payroll_doc(self, request):
         """Export individual payroll statements as PDF or Excel files"""

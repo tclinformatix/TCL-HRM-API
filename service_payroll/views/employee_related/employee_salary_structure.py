@@ -10,6 +10,8 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
+from manage_permissions.manage_permission_decorators import require_permission
+
 
 class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -23,6 +25,7 @@ class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
             'employee', 'salary_structure', 'salary_structure__company', 'salary_structure__salary_grade'
         ).all().order_by('employee__employee_id')
 
+    @require_permission(['employee-salary-structures'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee salary structure assignments"""
@@ -82,6 +85,7 @@ class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['employee-list'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_current_assignment(self, request):
         """Fetch current active salary structure assignment for an employee"""
@@ -118,6 +122,7 @@ class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['employee-list','add-employee','employee-salary-structures'],['create','update'])
     @action(detail=False, methods=['post'])
     def create_assignment(self, request):
         """Create a new employee salary structure assignment"""
@@ -164,6 +169,7 @@ class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['employee-list','employee-salary-structures'],['update'])
     @action(detail=True, methods=['put'])
     def update_assignment(self, request, pk=None):
         """Update an employee salary structure assignment"""
@@ -216,6 +222,7 @@ class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['employee-list','employee-salary-structures'],['update','delete'])
     @action(detail=True, methods=['delete'])
     def delete_assignment(self, request, pk=None):
         """Delete an employee salary structure assignment"""
@@ -241,6 +248,7 @@ class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['employee-salary-structures'],['update'])
     @action(detail=True, methods=['post'])
     def deactivate_assignment(self, request, pk=None):
         """Deactivate an employee salary structure assignment"""
@@ -294,6 +302,7 @@ class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['employee-list','employee-salary-structures'],['view'])
     @action(detail=False, methods=['get'])
     def get_assignment_history(self, request):
         """Get salary structure assignment history for an employee"""
@@ -325,6 +334,7 @@ class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['employee-list','add-employee','employee-salary-structures'],['view'])
     @action(detail=False, methods=['get'])
     def get_related_data(self, request):
         """Get related data for salary structure assignment creation/editing"""

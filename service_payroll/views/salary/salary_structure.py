@@ -21,7 +21,7 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return SalaryStructure.objects.filter(company__in=companies).select_related('company', 'salary_grade').all()
 
-    @require_permission(['salary-allowance-deduction','salary-structures'],['view'])
+    @require_permission(['salary-allowance-deduction','salary-structures','employee-salary-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all salary structures"""

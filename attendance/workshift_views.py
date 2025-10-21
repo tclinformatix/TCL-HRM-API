@@ -71,7 +71,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
             return WorkShift.objects.filter(company__in=companies,location__in=locations)
         return WorkShift.objects.none()
     
-    @require_permission(['workshifts'],['view'])
+    @require_permission(['workshifts','employee-list','add-employee'],['view'])
     @action(detail=False, methods=['get'], url_path='get-workshifts')
     def list_workshifts(self, request):
         """List all work shifts with optional filtering."""

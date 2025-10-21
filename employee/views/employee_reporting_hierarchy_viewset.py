@@ -12,6 +12,7 @@ from employee.serializers import (
     EmployeeReportingHierarchySerializer, EmployeeReportingHierarchyListSerializer,
     BulkHierarchyUpdateSerializer
 )
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -26,6 +27,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
             'employee', 'manager'
         ).all()
     
+    @require_permission(['employee-hierarchy'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee reporting hierarchies"""
@@ -128,6 +130,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['employee-hierarchy'],['view'])
     @action(detail=False, methods=['get'])
     def hierarchy_tree(self, request):
         """Get hierarchical tree structure of employees with detailed information"""
@@ -227,6 +230,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return tree_node
     
+    @require_permission(['employee-hierarchy'],['create'])
     @action(detail=False, methods=['post'])
     def create_hierarchy(self, request):
         """Create a new employee reporting hierarchy"""
@@ -281,6 +285,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         else:
             return Response(data={"error":serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-hierarchy'],['update'])
     @action(detail=True, methods=['put'])
     def update_hierarchy(self, request, pk=None):
         """Update an employee reporting hierarchy"""
@@ -349,6 +354,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-hierarchy'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_hierarchy(self, request, pk=None):
         """Delete an employee reporting hierarchy"""
@@ -374,6 +380,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-hierarchy'],['update'])
     @action(detail=False, methods=['post'])
     def bulk_update_hierarchy(self, request):
         """Bulk update employee reporting hierarchies"""
@@ -466,6 +473,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-hierarchy'],['update'])
     @action(detail=False, methods=['post'])
     def deactivate_hierarchy(self, request):
         """Deactivate employee reporting hierarchy"""
@@ -512,6 +520,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-hierarchy'],['analysis'])
     @action(detail=False, methods=['get'])
     def hierarchy_analytics(self, request):
         """Get analytics data for reporting hierarchy"""
@@ -608,6 +617,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(employees_by_level)
     
+    @require_permission(['employee-hierarchy'],['view'])
     @action(detail=False, methods=['get'])
     def filtered_hierarchy_tree(self, request):
         """

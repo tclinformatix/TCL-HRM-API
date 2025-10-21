@@ -11,6 +11,7 @@ from system_manager.utils import PrivateUserData
 from openpyxl import Workbook,load_workbook
 import io
 from django.http import HttpResponse
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class EmployeeDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -25,6 +26,7 @@ class EmployeeDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
             'employee', 'deduction_type', 'deduction_type__company'
         ).all()
 
+    @require_permission(['employee-deductions'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee deductions"""
@@ -96,6 +98,7 @@ class EmployeeDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['employee-deductions'],['create'])
     @action(detail=False, methods=['post'])
     def create_deduction(self, request):
         """Create a new employee deduction"""
@@ -117,6 +120,7 @@ class EmployeeDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['employee-deductions'],['update'])
     @action(detail=True, methods=['put'])
     def update_deduction(self, request, pk=None):
         """Update an employee deduction"""
@@ -149,6 +153,7 @@ class EmployeeDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['employee-deductions'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_deduction(self, request, pk=None):
         """Delete an employee deduction"""
@@ -174,6 +179,7 @@ class EmployeeDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['employee-deductions'],['create'])
     @action(detail=False, methods=['post'])
     def bulk_create_deductions(self, request):
         """Bulk create deductions for multiple employees"""
@@ -226,6 +232,7 @@ class EmployeeDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
                 'deductions': created_deductions
             }, status=status.HTTP_201_CREATED)
 
+    @require_permission(['employee-deductions'],['view'])
     @action(detail=False, methods=['get'])
     def get_deduction_types(self, request):
         """Get available deduction types for a company"""
@@ -244,6 +251,7 @@ class EmployeeDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['employee-deductions'],['create'])
     @action(detail=False, methods=['get'])
     def download_template_file(self, request):
         try:
@@ -324,6 +332,7 @@ class EmployeeDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
+    @require_permission(['employee-deductions'],['create'])
     @action(detail=False, methods=['post'])
     def bulk_add_deductions(self, request):
         try:

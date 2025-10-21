@@ -24,6 +24,8 @@ import re
 from service_leave_management.models import EmployeeLeaveBalance,CompanyLeavePolicy
 from django.utils import timezone
 from service_payroll.models import SalaryStructure,EmployeeSalaryStructure
+from manage_permissions.manage_permission_decorators import require_permission
+
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -40,6 +42,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
             'employee_working_location', 'employee_designation', 'employee_department'
         )
     
+    @require_permission(['employee-list'],['create'])
     @action(detail=False, methods=['get'])
     def download_template_file(self, request):
         try:
@@ -372,6 +375,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
     
+    @require_permission(['employee-list'],['create'])
     @action(detail=False, methods=['post'])
     def bulk_add_employee(self, request):
         try:

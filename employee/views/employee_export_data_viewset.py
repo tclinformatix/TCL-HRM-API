@@ -42,6 +42,8 @@ from business_company.models import Company, CompanyLocation, CompanyDepartment
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.platypus import Image, Spacer
 import os
+from manage_permissions.manage_permission_decorators import require_permission
+
 
 logger = logging.getLogger(__name__)
 
@@ -694,6 +696,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     
+    @require_permission(['employee-list'],['excel_export'])
     @action(detail=False, methods=['get'], url_name='export-excel', url_path='export-excel')
     def export_excel(self, request):
         """Export employee data as Excel"""
@@ -798,6 +801,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     
+    @require_permission(['employee-list'],['export'])
     @action(detail=False, methods=['get'], url_name='export-pdf', url_path='export-pdf')
     def export_pdf(self, request):
         """Export employee data as PDF"""
@@ -1214,6 +1218,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return summary
     
+    @require_permission(['employee-list'],['view'])
     @action(detail=False, methods=['get'], url_name='export-formats', url_path='export-formats')
     def export_formats(self, request):
         """Get available export formats and their status"""
@@ -1244,6 +1249,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(formats)
     
+    @require_permission(['employee-list'],['export'])
     @action(detail=False, methods=['get'], url_name='export-preview', url_path='export-preview')
     def export_preview(self, request):
         """Preview export data without downloading"""
