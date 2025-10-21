@@ -153,7 +153,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
                          'employee-id-settings','bonus-records','bonus-types','salary-advance-management','salary-allowance-deduction',
                          'salary-allowance-type','salary-deduction-type','salary-grades','employee-permissions','employee-role-assign',
                          'role-permissions','loan-analytics','loan-reports','loan-types','hr-dashboard','hr-leave-requests',
-                         'leave-balance','leave-policy','leave-reports','signatory-layers'],['view'])
+                         'leave-balance','leave-policy','leave-reports','signatory-layers','investment-signatory'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_companies(self, request):
         """

@@ -57,7 +57,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     @require_permission(['overtime-records','company-department','company-department','company-location',
                          'designation','bonus-records','salary-advance-management','employee-permissions',
                          'employee-role-assign','loan-analytics','loan-calculator','hr-leave-requests',
-                         'leave-balance','leave-reports','signatory-layers'],['view'])
+                         'leave-balance','leave-reports','signatory-layers','investment-signatory'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employees"""

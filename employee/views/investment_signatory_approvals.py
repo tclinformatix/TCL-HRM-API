@@ -12,6 +12,8 @@ from employee.models import (InvestmentSignatoryLayer,InvestmentSignatoryApprova
                             EmployeeBasicInformation, EmployeeInvestments)
 from employee.serializers import InvestmentSignatoryApprovalSerializer
 from django.db import transaction
+from manage_permissions.manage_permission_decorators import require_permission
+
 
 class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -23,6 +25,7 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return InvestmentSignatoryApproval.objects.filter(signatory_layer__company__in = companies,approval_status__in = ['Pending','Approved','Rejected'])
     
+    @require_permission(['investment-approval'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all_investment_approval_status(self,request):
 
@@ -49,7 +52,7 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
-
+    @require_permission(['investment-approval'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all investment approvals"""
@@ -85,6 +88,7 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data,status=status.HTTP_200_OK)
     
+    @require_permission(['investment-approval'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_approval(self, request, pk=None):
         """Fetch a single approval record"""
@@ -104,6 +108,7 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['investment-approval'],['approve'])
     @action(detail=True, methods=['post'])
     def approve(self, request, pk=None):
         try:
@@ -193,6 +198,7 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['investment-approval'],['reject'])
     @action(detail=True, methods=['post'])
     def reject(self, request, pk=None):
 
