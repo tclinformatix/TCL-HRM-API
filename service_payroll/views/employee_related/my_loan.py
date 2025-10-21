@@ -287,10 +287,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     permissions = Permission.objects.filter(feature__name='employee-loans',actions__name__in=['approve', 'reject'])
                     users = ManagePermission.get_users_with_permission(permissions)
 
-                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                        link = 'http://localhost:3000/employees/employee-loans'
-                    else:
-                        link = 'https://hrm.tclinformatix.com/employees/employee-loans'
+                    link = notification_service.generate_link('employees/employee-loans')
 
                     title = f"Employee ({employee.employee_id}), requested for a loan"
                     description = f"Loan amount requested - {loan_amount}."

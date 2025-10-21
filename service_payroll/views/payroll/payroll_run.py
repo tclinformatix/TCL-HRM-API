@@ -39,7 +39,6 @@ from service_leave_management.models import LeaveRequest,CompanyLeavePolicy
 from django.conf import settings
 import os
 
-
 class NumberedCanvas(canvas.Canvas):
     """Custom Canvas class to add page numbers to PDF"""
     
@@ -663,10 +662,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         
                     #notify all people in lowest layer
                     if layer._get_lowest_layer() == layer:
-                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                            link = f'http://localhost:3000/payroll/payroll-approval?id={payroll.pk}'
-                        else:
-                            link = f'https://hrm.tclinformatix.com/payroll/payroll-approval?id={payroll.pk}'
+                        link = notification_service.generate_link(f'payroll/payroll-approval?id={payroll.pk}')
                         
                         people_in_current_signatory_layer = layer.signatory.all()
                         for people in people_in_current_signatory_layer:

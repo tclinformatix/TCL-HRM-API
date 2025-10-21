@@ -47,9 +47,6 @@ def setup_company_attendance_schedule(attendance_settings,workshift):
     # Calculate run time (start time + grace period from attendance settings)
     start_hour = earliest_shift.start_time.hour
     start_minute = earliest_shift.start_time.minute + earliest_shift.grace_period_minutes
-
-    print(start_hour)
-    print(start_minute)
     
     # Handle minute overflow
     if start_minute >= 60:
@@ -69,10 +66,6 @@ def setup_company_attendance_schedule(attendance_settings,workshift):
                 day_of_month='*',
                 month_of_year='*'
             )
-
-            print("Crontab Schedule:")
-            print(schedule.minute)
-            print(schedule.hour)
             
             # Create or update periodic task for attendance processing
             task_name = f"{workshift.pk}_attendance_{company.id}_{day_name}"

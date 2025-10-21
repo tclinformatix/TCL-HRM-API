@@ -19,8 +19,7 @@ from manage_permissions.models import Permission
 from manage_permissions.utils import ManagePermission
 from business_company.models import Company,CompanyLocation
 from business_company.serializers import CompanyLocationSerializer
-import os
-
+from manage_permissions.manage_permission_decorators import require_permission
 
 class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
     """
@@ -63,6 +62,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             print(f"Error creating CRUD log: {str(e)}")
 
+    @require_permission(['attendance-regularization-request'],['create'])
     @action(detail=False, methods=['POST'], url_path='request-regularization', url_name='request-regularization')
     def request_regularization(self, request):
         """
@@ -326,12 +326,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 )
                 users = ManagePermission.get_users_with_permission(permissions)
 
-                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = 'http://localhost:3000/attendance/attendance-regularization-request'
-                else:
-                    link = 'https://hrm.tclinformatix.com/attendance/attendance-regularization-request'
-
-                # NEW: Enhanced notification message for leave requests
+                link = notification_service.generate_link('attendance/attendance-regularization-request')
                 notification_description = f"A New Attendance Regularization Request Has Been Made by {employee}"
                 if requested_status == 'on leave' and leave_policy:
                     notification_description += f" for {leave_policy.leave_type} leave"
@@ -390,6 +385,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
+    @require_permission(['attendance-regularization-request'],['update'])
     @action(detail=True, methods=['PUT'], url_path='update-request', url_name='update-request')
     def update_regularization_request(self, request, pk=None):
         """
@@ -668,6 +664,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
+    @require_permission(['attendance-regularization-request'],['approve','reject'])
     @action(detail=True, methods=['PUT'], url_path='approve-regularization',url_name='approve-regularization')
     def approve_regularization(self, request, pk=None):
         """
@@ -1073,11 +1070,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 
                 # Serialize and return response
                 serializer = AttendanceRegularizationRequestSerializer(regularization_request)
-
-                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = 'http://localhost:3000/attendance/attendance-regularization-request'
-                else:
-                    link = 'https://hrm.tclinformatix.com/attendance/attendance-regularization-request'
+                link = notification_service.generate_link('attendance/attendance-regularization-request')
                 
                 response_message = f"Regularization request {action_type} successfully."
                 if action_type == 'approved':
@@ -1146,6 +1139,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
             
+    @require_permission(['attendance-regularization-request'],['pending_request'])
     @action(detail=False, methods=['GET'], url_path='pending-requests',url_name='get_pending_requests')
     def get_pending_requests(self, request):
         """
@@ -1247,6 +1241,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
+    @require_permission(['attendance-regularization-request'],['view'])
     @action(detail=False, methods=['GET'], url_path='request-history',url_name='get_request_history')
     def get_request_history(self, request):
         """
@@ -1354,6 +1349,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+    @require_permission(['attendance-regularization-request'],['view'])
     @action(detail=False, methods=['GET'], url_path='list-by-date',url_name='list-by-date')
     def list_by_date(self, request):
         """List attendance records for a specific date with optional filters."""

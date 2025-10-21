@@ -22,6 +22,7 @@ from .serializers import (
 )
 from .utils_audit import AuditLogMixin
 from system_manager.utils import PrivateUserData
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class IndustryViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -33,6 +34,7 @@ class IndustryViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = Industry.objects.all()
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['company','industry'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_industries(self, request):
         """
@@ -66,6 +68,7 @@ class IndustryViewSet(AuditLogMixin, viewsets.ViewSet):
         except Industry.DoesNotExist:
             return Response({'error': 'Industry not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['industry'],['create'])
     @action(detail=False, methods=['POST'], url_path='create', url_name='create')
     def create_industry(self, request):
         """
@@ -88,6 +91,7 @@ class IndustryViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({'error': 'Duplicate industry name'}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['industry'],['update'])
     @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
     def update_industry(self, request, pk=None):
         """
@@ -113,6 +117,7 @@ class IndustryViewSet(AuditLogMixin, viewsets.ViewSet):
         except Industry.DoesNotExist:
             return Response({'error': 'Industry not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['industry'],['delete'])
     @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
     def delete_industry(self, request, pk=None):
         """
@@ -142,6 +147,10 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = Company.objects.all()
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['record-attendance','attendance-settings','holiday','attendance-regularization-request',
+                         'manual-attendance','overtime-records','overtime-types','workshifts','company','company-department',
+                         'company-department-type','company-group','company-location','company-relationship','designation',
+                         'employee-id-settings'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_companies(self, request):
         """
@@ -179,6 +188,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         except Company.DoesNotExist:
             return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['company'],['create'])
     @action(detail=False, methods=['POST'], url_path='create', url_name='create')
     def create_company(self, request):
         """
@@ -228,6 +238,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     
+    @require_permission(['company'],['update'])
     @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
     def update_company(self, request, pk=None):
         """
@@ -258,6 +269,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         except Company.DoesNotExist:
             return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['company'],['delete'])
     @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
     def delete_company(self, request, pk=None):
         """
@@ -323,6 +335,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
                 },
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+
 class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for CompanyLocation model providing CRUD operations.
@@ -331,6 +344,9 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = CompanyLocation.objects.all()
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['record-attendance','holiday','attendance-regularization-request',
+                         'manual-attendance','workshifts','company-department','company-location',
+                         'designation','employee-id-settings'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_locations(self, request):
         """
@@ -363,6 +379,7 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
         except CompanyLocation.DoesNotExist:
             return Response({'error': 'Location not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['company-location'],['create'])
     @action(detail=False, methods=['POST'], url_path='create', url_name='create')
     def create_location(self, request):
         """
@@ -384,6 +401,7 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['company-location'],['update'])
     @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
     def update_location(self, request, pk=None):
         """
@@ -408,6 +426,7 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
         except CompanyLocation.DoesNotExist:
             return Response({'error': 'Location not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['company-location'],['delete'])
     @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
     def delete_location(self, request, pk=None):
         """
@@ -437,6 +456,7 @@ class CompanyDepartmentTypeViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = DepartmentType.objects.all()
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['company-department','company-department-type'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_department_types(self, request):
         """
@@ -472,6 +492,7 @@ class CompanyDepartmentTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         except CompanyDepartment.DoesNotExist:
             return Response({'error': 'Department Type not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['company-department-type'],['create'])
     @action(detail=False, methods=['POST'], url_path='create', url_name='create')
     def create_department_type(self, request):
         """
@@ -494,6 +515,7 @@ class CompanyDepartmentTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['company-department-type'],['update'])
     @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
     def update_department_type(self, request, pk=None):
         """
@@ -518,6 +540,7 @@ class CompanyDepartmentTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         except CompanyDepartment.DoesNotExist:
             return Response({'error': 'Department Type not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['company-department-type'],['delete'])
     @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
     def delete_department_type(self, request, pk=None):
         """
@@ -547,6 +570,9 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = CompanyDepartment.objects.all()
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['record-attendance','attendance-regularization-request',
+                         'manual-attendance','workshifts','company-department',
+                         'designation','employee-id-settings'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_departments(self, request):
         """
@@ -581,6 +607,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
         except CompanyDepartment.DoesNotExist:
             return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['company-department'],['create'])
     @action(detail=False, methods=['POST'], url_path='create', url_name='create')
     def create_department(self, request):
         """
@@ -602,6 +629,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['company-department'],['update'])
     @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
     def update_department(self, request, pk=None):
         """
@@ -626,6 +654,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
         except CompanyDepartment.DoesNotExist:
             return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['company-department'],['delete'])
     @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
     def delete_department(self, request, pk=None):
         """
@@ -647,6 +676,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
         except CompanyDepartment.DoesNotExist:
             return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['company-department'],['view'])
     @action(detail=True, methods=['GET'], url_path='get-department-employees', url_name='employees')
     def get_department_employees(self, request, pk=None):
         """Get all employees in a specific department with their designations."""
@@ -874,6 +904,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
         except CompanyDepartment.DoesNotExist:
             return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
         
+    @require_permission(['company-department'],['delete'])
     @action(detail=False, methods=['POST'], url_path='remove-employee-from-department', url_name='remove-employee')
     def remove_employee_from_department(self, request):
         """Assign or move employee to a department."""
@@ -983,6 +1014,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
         except CompanyDepartment.DoesNotExist:
             return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['company-department'],['assign'])
     @action(detail=False, methods=['POST'], url_path='bulk-assign-employees-department', url_name='bulk-assign-employees')
     def bulk_assign_employees(self, request):
         """Bulk assign multiple employees to department with optional designation."""
@@ -1178,6 +1210,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
         except CompanyDepartment.DoesNotExist:
             return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
         
+    @require_permission(['company-department'],['create'])
     @action(detail=False, methods=['POST'], url_path='bulk-create', url_name='bulk-create')
     def bulk_create_departments(self, request):
         """
@@ -1453,6 +1486,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                 'details': str(e)
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['company-department'],['view'])
     @action(detail=False, methods=['GET'], url_path='hierarchy-structure', url_name='hierarchy-structure')
     def get_hierarchy_structure(self, request):
         """
@@ -1653,6 +1687,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                 break
         
         return depth
+
 class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for Designation model providing CRUD operations.
@@ -1661,6 +1696,7 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = Designation.objects.all()
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['designation'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_designations(self, request):
         """
@@ -1696,6 +1732,7 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Designation.DoesNotExist:
             return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['company-department','designation'],['create'])
     @action(detail=False, methods=['POST'], url_path='create', url_name='create')
     def create_designation(self, request):
         """
@@ -1717,6 +1754,7 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['designation'],['update'])
     @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
     def update_designation(self, request, pk=None):
         """
@@ -1741,6 +1779,7 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Designation.DoesNotExist:
             return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['designation'],['delete'])
     @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
     def delete_designation(self, request, pk=None):
         """
@@ -1762,6 +1801,7 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Designation.DoesNotExist:
             return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['company-department'],['assign'])
     @action(detail=False, methods=['POST'], url_path='assign-employee-designation', url_name='assign-employee')
     def assign_employee_designation(self, request):
         """Assign or update employee designation."""
@@ -1815,6 +1855,7 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Designation.DoesNotExist:
             return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
         
+    @require_permission(['designation'],['assign'])
     @action(detail=False, methods=['POST'], url_path='remove-employee-designation', url_name='remove-employee')
     def remove_employee_designation(self, request):
         """Remove employee designation."""
@@ -1868,6 +1909,7 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Designation.DoesNotExist:
             return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['company-department','designation'],['view'])
     @action(detail=True, methods=['GET'], url_path='get-employees-desgignation', url_name='employees-designation')
     def get_designation_employees(self, request, pk=None):
         """Get all employees with a specific designation."""
@@ -1909,6 +1951,7 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Designation.DoesNotExist:
             return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['company-department'],['view'])
     @action(detail=False, methods=['GET'], url_path='by-department/(?P<department_id>[^/.]+)', url_name='by-department')
     def get_by_department(self, request, department_id=None):
         """Get all designations for a specific department."""
@@ -1940,6 +1983,7 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
         except CompanyDepartment.DoesNotExist:
             return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['designation'],['assign'])
     @action(detail=False, methods=['POST'], url_path='bulk-assign-employees', url_name='bulk-assign-employees')
     def bulk_assign_employee_designations(self, request):
         """Bulk assign designation to multiple employees."""
@@ -1995,6 +2039,7 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Designation.DoesNotExist:
             return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
         
+    @require_permission(['designation'],['create'])
     @action(detail=False, methods=['POST'], url_path='bulk-create', url_name='bulk-create')
     def bulk_create_designations(self, request):
         """
@@ -2146,6 +2191,7 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
     serializer_class = EmployeeIDCreationSettingsSerializer
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['employee-id-settings'],['view'])
     def get_queryset(self):
         queryset = super().get_queryset()
         if self.request.user.is_superuser:
@@ -2158,6 +2204,7 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
     
     # CRUD Operations with Audit Logging
     
+    @require_permission(['employee-id-settings'],['create'])
     def create(self, request, *args, **kwargs):
         """Create new employee ID settings"""
         serializer = self.get_serializer(data=request.data)
@@ -2176,6 +2223,7 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-id-settings'],['update','delete'])
     def update(self, request, *args, **kwargs):
         """Update employee ID settings"""
         instance = self.get_object()
@@ -2202,6 +2250,7 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
     
     # Core Employee ID Generation Functions
     
+    @require_permission(['employee-id-settings'],['generate'])
     @action(detail=False, methods=['POST'], url_path='generate-employee-id')
     def generate_employee_id(self, request):
         """
@@ -2278,6 +2327,7 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     
+    @require_permission(['employee-id-settings'],['preview'])
     @action(detail=False, methods=['POST'], url_path='preview')
     def get_preview(self, request):
         """
@@ -2327,6 +2377,7 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
     
     # Analysis Functions
     
+    @require_permission(['employee-id-settings'],['analysis'])
     @action(detail=True, methods=['GET'], url_path='analyze-existing-ids')
     def analyze_existing_ids(self, request, pk=None):
         """
@@ -2442,7 +2493,6 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
             }, status=status.HTTP_400_BAD_REQUEST)
     
     # Utility Functions
-    
     @action(detail=False, methods=['GET'], url_path='company-locations/(?P<company_id>[^/.]+)')
     def get_company_locations(self, request, company_id=None):
         """

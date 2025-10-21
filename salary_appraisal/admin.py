@@ -90,6 +90,9 @@ class SalaryAppraisalAdmin(admin.ModelAdmin):
         }),
         ('Status', {
             'fields': ('is_applied', 'applied_at')
+        }),
+        ('Auto Created',{
+            'fields': ['auto_created']
         })
     )
 

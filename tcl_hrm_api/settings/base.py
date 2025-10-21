@@ -76,7 +76,7 @@ MIDDLEWARE = [
     # CRUD Logging Middleware for employee app
     'employee.audit_utils.AuditLogMiddleware',
     # Permissions Middleware
-    # 'manage_permissions.check_permissions_middleware.CreteAndCheckPermissionsMiddleware',
+    # 'manage_permissions.check_permissions_middleware.CreateAndCheckPermissionsMiddleware',
     
 ]
 

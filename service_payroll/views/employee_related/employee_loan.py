@@ -228,10 +228,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     changes=changes
                 )
 
-                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = 'http://localhost:3000/employees/employee-loans'
-                else:
-                    link = 'https://hrm.tclinformatix.com/employees/my-loan-requests'
+                link = notification_service.generate_link('employees/my-loan-requests')
 
                 title = f"Loan Approved"
                 description = f"Your requested loan amount - {loan.loan_amount} has been approved"
@@ -315,10 +312,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     changes=changes
                 )
 
-                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = 'http://localhost:3000/employees/employee-loans'
-                else:
-                    link = 'https://hrm.tclinformatix.com/employees/my-loan-requests'
+                link = notification_service.generate_link('employees/my-loan-requests')
 
                 title = f"Loan Rejected"
                 description = f"Your requested loan amount - {loan.loan_amount} has been rejected"
@@ -445,9 +439,9 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     # users = ManagePermission.get_users_with_permission(permissions)
                     
                     # if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    #     link = 'http://localhost:3000/employees/employee-loans'
+                    #     link = f'{DEVELOPMENT_BASE_LINK}employees/employee-loans'
                     # else:
-                    #     link = 'https://hrm.tclinformatix.com/employees/employee-loans'
+                    #     link = f'{PRODUCTION_BASE_LINK}employees/employee-loans'
                     
                     # title = f"Employee ({employee.employee_id}), requested for a loan"
                     # description = f"Loan amount requested - {loan_amount}."

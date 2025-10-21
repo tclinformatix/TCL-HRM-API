@@ -51,6 +51,13 @@ def update_salary_increment_task(sender, instance, created, **kwargs):
                     task.enabled = False
                     task.save()
                     logger.info(f"Celery task '{task_name}' disabled (missing date/month).")
+        else:
+            try:
+                task_name = f"salary_appraisal_policy_{instance.company.id}"
+                PeriodicTask.objects.filter(name=task_name).delete()
+                logger.info(f"Celery task '{task_name}' deleted for company {instance.company.name}.")
+            except Exception as e:
+                logger.error(f"Error deleting Celery task for company {instance.company.name}: {e}")
     
     except Exception as e:
         logger.error(f"Error updating Celery task for company {instance.company.name}: {e}")

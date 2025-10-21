@@ -14,6 +14,7 @@ from employee.serializers import EmployeeBasicInformationSerializer,EmployeeWork
 import datetime
 from system_manager.utils import PrivateUserData
 from .signals import disable_company_attendance_schedule,disable_company_auto_lock_schedule
+from manage_permissions.manage_permission_decorators import require_permission
 
 class WorkShiftViewSet(viewsets.GenericViewSet):
     """
@@ -70,6 +71,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
             return WorkShift.objects.filter(company__in=companies,location__in=locations)
         return WorkShift.objects.none()
     
+    @require_permission(['workshifts'],['view'])
     @action(detail=False, methods=['get'], url_path='get-workshifts')
     def list_workshifts(self, request):
         """List all work shifts with optional filtering."""
@@ -129,6 +131,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['workshifts'],['create'])
     @action(detail=False, methods=['post'], url_path='create-workshift')
     def create_workshift(self, request):
         """Create a new work shift."""
@@ -158,6 +161,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
     
+    @require_permission(['workshifts'],['update'])
     @action(detail=True, methods=['patch'], url_path='update-workshift')
     def update_workshift(self, request, pk=None):
         """Partially update an existing work shift."""
@@ -196,6 +200,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['workshifts'],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete-workshift')
     def delete_workshift(self, request, pk=None):
         """Delete a work shift."""
@@ -225,6 +230,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['workshifts'],['update'])
     @action(detail=True, methods=['patch'], url_path='update-time-settings')
     def update_time_settings(self, request, pk=None):
         """Update time-related settings (start_time, end_time, break_duration_minutes, flexible_hours, grace_period_minutes, is_night_shift)."""
@@ -409,6 +415,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
+    @require_permission(['workshifts'],['view'])
     @action(detail=False,methods=['GET'],url_name='fetch-employees-workschedule',url_path='fetch-employees-workschedule')
     def fetch_employees_workschedule(self,request):
         try:
@@ -464,6 +471,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
+    @require_permission(['workshifts'],['update'])
     @action(detail=False,methods=['PUT'],url_name='bult-employee-workshift',url_path='bulk-employee-workshift')
     def bulk_employee_workshift(self,request):
         try:

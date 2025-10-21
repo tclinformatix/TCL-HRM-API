@@ -9,7 +9,6 @@ from system_manager.utils import PrivateUserData
 from employee.serializers import EmployeeInvestmentsSerializer
 from django.db import transaction
 from notification.service import notification_service
-import os
 
 class EmployeeInvestmentsViewSet(AuditLogMixin, viewsets.ViewSet):
 
@@ -153,10 +152,7 @@ class EmployeeInvestmentsViewSet(AuditLogMixin, viewsets.ViewSet):
                             
                         # Notify all people in lowest layer
                         if layer._get_lowest_layer() == layer:
-                            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                link = f'localhost:3000/investment/investment-approval?id={investment_approval_layer.pk}'
-                            else:
-                                link = f'https://hrm.tclinformatix.com/investment/investment-approval?id={investment_approval_layer.pk}'
+                            link = notification_service.generate_link(f'investment/investment-approval?id={investment_approval_layer.pk}')
                             
                             people_in_current_signatory_layer = layer.signatory_employee.all()
                             for people in people_in_current_signatory_layer:
