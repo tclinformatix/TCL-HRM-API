@@ -557,8 +557,6 @@ class BiotimeService:
                                 else:
                                     print(f"Invalid session: checkout time not greater than check-in time")
 
-                        print(f"Final total working minutes: {total_working_minutes}")
-                        print(f"Total sessions created: {len(work_sessions)}")
 
                         # Calculate working hours and overtime
                         working_hours, overtime_hours, break_minutes = self.calculate_work_hours_with_shift(

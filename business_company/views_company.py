@@ -143,7 +143,8 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = Company.objects.all()
     permission_classes = [IsAuthenticated]
     
-    @require_permission(['record-attendance','attendance-settings','holiday','attendance-regularization-request'],['view'])
+    @require_permission(['record-attendance','attendance-settings','holiday','attendance-regularization-request',
+                         'manual-attendance','overtime-records','overtime-types','workshifts'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_companies(self, request):
         """
@@ -333,7 +334,8 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = CompanyLocation.objects.all()
     permission_classes = [IsAuthenticated]
     
-    @require_permission(['record-attendance','holiday','attendance-regularization-request'],['view'])
+    @require_permission(['record-attendance','holiday','attendance-regularization-request',
+                         'manual-attendance','workshifts'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_locations(self, request):
         """
@@ -440,7 +442,6 @@ class CompanyDepartmentTypeViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = DepartmentType.objects.all()
     permission_classes = [IsAuthenticated]
     
-    @require_permission(['record-attendance','attendance-regularization-request'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_department_types(self, request):
         """
@@ -551,6 +552,8 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = CompanyDepartment.objects.all()
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['record-attendance','attendance-regularization-request',
+                         'manual-attendance','workshifts'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_departments(self, request):
         """

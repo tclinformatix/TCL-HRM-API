@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class OvertimeRecordViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -22,6 +23,7 @@ class OvertimeRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             'employee', 'overtime_type', 'pay_period', 'approved_by'
         ).all()
 
+    @require_permission(['overtime-records'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all overtime records with filtering options"""
@@ -77,6 +79,7 @@ class OvertimeRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data)
 
+    @require_permission(['overtime-records'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_overtime_record(self, request, pk=None):
         """Fetch a single overtime record"""
@@ -99,6 +102,7 @@ class OvertimeRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['overtime-records'],['create'])
     @action(detail=False, methods=['post'])
     def create_overtime_record(self, request):
         """Create a new overtime record"""
@@ -119,6 +123,7 @@ class OvertimeRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['overtime-records'],['update'])
     @action(detail=True, methods=['put'])
     def update_overtime_record(self, request, pk=None):
         """Update an overtime record"""
@@ -158,6 +163,7 @@ class OvertimeRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['overtime-records'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_overtime_record(self, request, pk=None):
         """Delete an overtime record"""
@@ -187,6 +193,7 @@ class OvertimeRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    @require_permission(['overtime-records'],['approve'])
     @action(detail=True, methods=['patch'])
     def approve_overtime(self, request, pk=None):
         """Approve or reject an overtime record"""

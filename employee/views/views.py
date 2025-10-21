@@ -41,6 +41,7 @@ import pandas as pd
 from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBalance
 from django.utils import timezone
 User=get_user_model()
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -52,6 +53,8 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
+    
+    @require_permission(['overtime-records'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employees"""

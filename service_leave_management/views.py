@@ -49,7 +49,7 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return CompanyLeavePolicy.objects.filter(company__in=companies)
     
-    @require_permission(['attendance-regularization-request'],['view'])
+    @require_permission(['attendance-regularization-request','manual-attendance'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave policies"""

@@ -8,6 +8,8 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
+from manage_permissions.manage_permission_decorators import require_permission
+
 
 
 class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -21,6 +23,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return PayPeriod.objects.filter(company__in=companies).select_related('company')
 
+    @require_permission(['overtime-records'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all pay periods"""
