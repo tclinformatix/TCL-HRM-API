@@ -60,7 +60,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                          'leave-balance','leave-reports','signatory-layers','investment-signatory',
                          'employee-list','company-termination','employee-allowances','employee-deductions',
                          'employee-hierarchy','employee-investment','employee-loans','employee-salary-management',
-                         'employee-salary-structures'],['view'])
+                         'employee-salary-structures','termination-signatory'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employees"""

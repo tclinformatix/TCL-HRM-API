@@ -786,6 +786,7 @@ class TerminationSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return TerminationSignatoryLayer.objects.filter(signatory__employee_company__in=companies,signatory__employee_working_location__in=locations).select_related('signatory', 'signatory_department').all()
     
+    @require_permission(['termination-signatory'],['view'])
     @action(detail=False, methods=['get'], url_path='fetch-all-signatory-layer')
     def fetch_all(self, request):
         """Fetch all termination signatory layers with filtering"""
@@ -877,6 +878,7 @@ class TerminationSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'Termination signatory layer not found: {str(e)}'
             }, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['termination-signatory'],['create'])
     @action(detail=False, methods=['post'], url_path='create-layer')
     def create_layer(self, request):
         """Create a new termination signatory layer"""
@@ -914,6 +916,7 @@ class TerminationSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['termination-signatory'],['update'])
     @action(detail=True, methods=['patch'], url_path='update-layer')
     def update_layer(self, request, pk=None):
         """Partially update an existing termination signatory layer"""
@@ -962,6 +965,7 @@ class TerminationSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'Termination signatory layer not found: {str(e)}'
             }, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['termination-signatory'],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete-layer')
     def delete_layer(self, request, pk=None):
         """Delete a termination signatory layer"""
@@ -1091,6 +1095,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             'approved_by'
         ).distinct()
         
+    @require_permission(['termination-approval'],['create'])
     @action(detail=False, methods=['post'], url_path='create-approval-workflow')
     def create_approval_workflow(self, request):
         """Create approval workflow for termination"""
@@ -1220,6 +1225,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['termination-approval'],['approve'])
     @action(detail=True, methods=['patch'], url_path='approve-termination-request')
     def approve_termination_request(self, request, pk=None):
         """Approve a termination approval"""
@@ -1382,6 +1388,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['termination-approval'],['reject'])
     @action(detail=True, methods=['patch'], url_path='reject-termination-request')
     def reject_termination_request(self, request, pk=None):
         """Reject a termination approval"""
@@ -1458,6 +1465,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['termination-approval'],['reverse'])
     @action(detail=True, methods=['patch'], url_path='reverse-termination-request')
     def reverse_termination_request(self, request, pk=None):
         """Reverse a termination approval (back to pending) - Only for highest layer"""
@@ -1550,6 +1558,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['termination-approval'],['view'])
     @action(detail=False, methods=['get'], url_path='fetch-all-approvals')
     def fetch_all_approvals(self, request):
         """Fetch all termination approvals with filtering"""
@@ -1710,6 +1719,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['termination-approval'],['view'])
     @action(detail=False, methods=['get'], url_path='pending-resignation-requests')
     def get_pending_resignation_requests(self, request):
         """Get all pending employee resignation requests"""
@@ -1760,6 +1770,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['termination-approval'],['view'])
     @action(detail=False, methods=['get'], url_path='pending-company-terminations')
     def get_pending_company_terminations(self, request):
         """Get all pending company termination requests"""
@@ -1810,6 +1821,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['termination-approval'],['view'])
     @action(detail=False, methods=['get'], url_path='approval-statistics')
     def get_approval_statistics(self, request):
         """Get statistics for termination approvals"""
