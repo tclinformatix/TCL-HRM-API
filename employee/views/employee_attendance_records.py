@@ -23,6 +23,7 @@ from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, 
 from reportlab.lib.units import inch
 import csv
 from attendance.models import AttendanceSettings
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
@@ -151,6 +152,7 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             'regularized_days': regularized_count
         }
 
+    @require_permission(['my-attendance-report'],['view'])
     @action(detail=False, methods=['get'])
     def my_attendance(self, request):
         """
@@ -237,6 +239,7 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'An error occurred: {str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['my-attendance-report'],['view'])
     @action(detail=False, methods=['get'])
     def attendance_report_download(self, request):
         """

@@ -564,6 +564,7 @@ class HolidayViewset(viewsets.ModelViewSet):
             status=status.HTTP_200_OK
     )      
     
+    @require_permission(['analytic'],['view'])
     @action(detail=False, methods=['get'], url_path='company/(?P<company_id>[^/.]+)/holidays')
     def get_company_holidays(self, request, company_id=None):
         """

@@ -38,6 +38,8 @@ from django.conf import settings
 from service_leave_management.models import LeaveRequest,CompanyLeavePolicy
 from django.conf import settings
 import os
+from manage_permissions.manage_permission_decorators import require_permission
+
 
 class NumberedCanvas(canvas.Canvas):
     """Custom Canvas class to add page numbers to PDF"""
@@ -141,6 +143,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             'payroll_records', 'location' 
         )
 
+    @require_permission(['analytics'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll runs"""
@@ -7223,6 +7226,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
+    @require_permission(['analytics'],['view'])
     @action(detail=False, methods=['get'])
     def export_my_payroll_doc(self, request):
         """Export individual payroll statements as PDF or Excel files"""

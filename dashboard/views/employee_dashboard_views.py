@@ -14,10 +14,13 @@ from employee.serializers import EmployeeDetailSerializer
 from business_company.models import Company,Designation,CompanyDepartment
 from service_leave_management.models import CompanyLeavePolicy
 from service_payroll.models import EmployeeSalaryStructure
+from manage_permissions.manage_permission_decorators import require_permission
+
 
 class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
 
+    @require_permission(['analytics'],['view'])
     @action(detail=False, methods=['GET'], url_name='employee-hierarchy-tree', url_path='employee-hierarchy-tree')
     def employee_hierarchy_tree(self, request):
         def build_employee_summary(employee_obj, hierarchy_level):
@@ -106,6 +109,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'An error occurred: {str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['analytic'],['view'])
     @action(detail=False, methods=['GET'], url_name='employee-calendar', url_path='employee-calendar')
     def employee_calendar(self, request):
         """
@@ -244,6 +248,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 'error': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['analytics'],['view'])
     @action(detail=False, methods=['GET'], url_name='employee-summary-stats', url_path='employee-summary-stats')
     def employee_summary_stats(self, request):
         """

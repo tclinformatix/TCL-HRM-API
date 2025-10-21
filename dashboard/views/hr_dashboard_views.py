@@ -17,11 +17,14 @@ import os
 from manage_permissions.models import Permission
 from manage_permissions.utils import ManagePermission
 from service_payroll.models import PayrollSignatoryApprovalLayer
+from manage_permissions.manage_permission_decorators import require_permission
+
 
 class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
 
+    @require_permission(['hr-dashboard'],['view'])
     @action(detail=False, methods=['GET'], url_name='employees-on-leave', url_path='employees-on-leave')
     def employees_on_leave(self, request):
         """
@@ -320,6 +323,7 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 'error': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['hr-dashboard'],['view'])
     @action(detail=False, methods=['GET'], url_name='holidays-list', url_path='holidays-list')
     def holidays_list(self, request):
         """
@@ -534,6 +538,7 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 'error': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['hr-dashboard'],['view'])
     @action(detail=False, methods=['GET'], url_name='attendance-analytics', url_path='attendace-analytics')
     def attendance_analytics(self, request):
         """
@@ -734,6 +739,7 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 'error': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['hr-dashboard'],['view'])
     @action(detail=False, methods=['GET'], url_name='pending-requests', url_path='pending-requests')
     def pending_requests(self, request):
         
