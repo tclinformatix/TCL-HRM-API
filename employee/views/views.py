@@ -421,13 +421,16 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     
     @action(detail=False, methods=['get'])
     def download_template(self, request):
-        """Download CSV template for bulk personal information upload"""
-        response = HttpResponse(content_type='text/csv')
-        response['Content-Disposition'] = 'attachment; filename="personal_information_template.csv"'
+        """Download Excel template for bulk personal information upload"""
+        import io
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, PatternFill
         
-        writer = csv.writer(response)
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Personal Information"
         
-        # Write headers
+        # Write headers with styling
         headers = [
             'employee_id',
             'employee_gender',
@@ -438,26 +441,50 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             'employee_blood_group',
             'employee_date_of_birth'
         ]
-        writer.writerow(headers)
+        
+        # Style headers
+        for col, header in enumerate(headers, 1):
+            cell = ws.cell(row=1, column=col, value=header)
+            cell.font = Font(bold=True)
+            cell.fill = PatternFill(start_color="D3D3D3", end_color="D3D3D3", fill_type="solid")
         
         # Write sample data row
-        writer.writerow([
-            'EMP001',
-            'male',
-            'John Doe Sr.',
-            'Jane Doe',
-            'Single',
-            '',  # spouse_name optional for single
-            'A+',
-            '1990-01-15'
-        ])
+        sample_data = ['EMP001', 'male', 'John Doe Sr.', 'Jane Doe', 'Single', '', 'A+', '1990-01-15']
+        for col, value in enumerate(sample_data, 1):
+            ws.cell(row=2, column=col, value=value)
         
-        # Write choice options as comments
-        writer.writerow(['# Gender Options: male, female, other, prefer_not_to_say'])
-        writer.writerow(['# Marital Status Options: Single, Married, Divorced, Widowed, Widower'])
-        writer.writerow(['# Blood Group Options: A+, A-, B+, B-, AB+, AB-, O+, O-'])
-        writer.writerow(['# Date Format: YYYY-MM-DD (e.g., 1990-01-15)'])
-        writer.writerow(['# Note: employee_spouse_name is optional and can be left empty for non-married status'])
+        # Write instructions starting from row 4
+        instructions = [
+            'Gender Options: male, female, other, prefer_not_to_say',
+            'Marital Status Options: Single, Married, Divorced, Widowed, Widower',
+            'Blood Group Options (Optional): A+, A-, B+, B-, AB+, AB-, O+, O-',
+            'Date Format: YYYY-MM-DD (e.g., 1990-01-15)',
+            'Note: employee_spouse_name is optional and can be left empty for non-married status'
+        ]
+        
+        for idx, instruction in enumerate(instructions, 4):
+            cell = ws.cell(row=idx, column=1, value=instruction)
+            cell.font = Font(italic=True, color="808080")
+        
+        # Auto-adjust column widths
+        for col in ws.columns:
+            max_length = 0
+            column = col[0].column_letter
+            for cell in col:
+                if cell.value:
+                    max_length = max(max_length, len(str(cell.value)))
+            ws.column_dimensions[column].width = max_length + 2
+        
+        # Save to BytesIO
+        output = io.BytesIO()
+        wb.save(output)
+        output.seek(0)
+        
+        response = HttpResponse(
+            output.read(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        response['Content-Disposition'] = 'attachment; filename="personal_information_template.xlsx"'
         
         # Log the template download
         self.log_action(
@@ -546,10 +573,8 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                         
                         # Validate blood group
                         blood_group = str(row.get('employee_blood_group', '')).strip()
-                        if blood_group and blood_group not in blood_group_choices:
-                            results['errors'].append(f"Row {index + 2}: Invalid blood group '{blood_group}' for employee {employee_id}")
-                            results['failed'] += 1
-                            continue
+                        if blood_group == '':
+                            blood_group = None
                         
                         # Validate and parse date of birth
                         date_of_birth = None
@@ -612,7 +637,7 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                             'employee_mothers_name': mothers_name,
                             'employee_marital_status': marital_status or 'Single',
                             'employee_spouse_name': spouse_name,
-                            'employee_blood_group': blood_group or 'A+',
+                            'employee_blood_group': blood_group or None,
                             'employee_date_of_birth': date_of_birth
                         }
                         
@@ -1208,13 +1233,16 @@ class EmployeeContactInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         
     @action(detail=False, methods=['get'])
     def download_template(self, request):
-        """Download CSV template for bulk contact information upload"""
-        response = HttpResponse(content_type='text/csv')
-        response['Content-Disposition'] = 'attachment; filename="contact_information_template.csv"'
+        """Download Excel template for bulk contact information upload"""
+        import io
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, PatternFill
         
-        writer = csv.writer(response)
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Contact Information"
         
-        # Write headers
+        # Write headers with styling
         headers = [
             'employee_id',
             'employee_personal_contact_no',
@@ -1225,10 +1253,15 @@ class EmployeeContactInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             'employee_present_address',
             'employee_permanent_address'
         ]
-        writer.writerow(headers)
+        
+        # Style headers
+        for col, header in enumerate(headers, 1):
+            cell = ws.cell(row=1, column=col, value=header)
+            cell.font = Font(bold=True)
+            cell.fill = PatternFill(start_color="D3D3D3", end_color="D3D3D3", fill_type="solid")
         
         # Write sample data row
-        writer.writerow([
+        sample_data = [
             'EMP001',
             '+1234567890',
             '+0987654321',
@@ -1237,13 +1270,41 @@ class EmployeeContactInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             'john.doe@company.com',
             '123 Main St, City, State, 12345',
             '456 Home St, Hometown, State, 67890'
-        ])
+        ]
+        for col, value in enumerate(sample_data, 1):
+            ws.cell(row=2, column=col, value=value)
         
-        # Write instructions as comments
-        writer.writerow(['# Required fields: employee_id, employee_personal_contact_no, employee_personal_email, employee_present_address, employee_permanent_address'])
-        writer.writerow(['# Optional fields: employee_alternative_contact_no, employee_office_contact_no, employee_office_email'])
-        writer.writerow(['# Email format: valid email address (e.g., user@domain.com)'])
-        writer.writerow(['# Phone format: include country code if international'])
+        # Write instructions starting from row 4
+        instructions = [
+            'Required fields: employee_id, employee_personal_contact_no, employee_personal_email, employee_present_address, employee_permanent_address',
+            'Optional fields: employee_alternative_contact_no, employee_office_contact_no, employee_office_email',
+            'Email format: valid email address (e.g., user@domain.com)',
+            'Phone format: include country code if international'
+        ]
+        
+        for idx, instruction in enumerate(instructions, 4):
+            cell = ws.cell(row=idx, column=1, value=instruction)
+            cell.font = Font(italic=True, color="808080")
+        
+        # Auto-adjust column widths
+        for col in ws.columns:
+            max_length = 0
+            column = col[0].column_letter
+            for cell in col:
+                if cell.value:
+                    max_length = max(max_length, len(str(cell.value)))
+            ws.column_dimensions[column].width = max_length + 2
+        
+        # Save to BytesIO
+        output = io.BytesIO()
+        wb.save(output)
+        output.seek(0)
+        
+        response = HttpResponse(
+            output.read(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        response['Content-Disposition'] = 'attachment; filename="contact_information_template.xlsx"'
         
         # Log the template download
         self.log_action(
@@ -1784,13 +1845,16 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
 
     @action(detail=False, methods=['get'])
     def download_template(self, request):
-        """Download CSV template for bulk bank information upload"""
-        response = HttpResponse(content_type='text/csv')
-        response['Content-Disposition'] = 'attachment; filename="bank_information_template.csv"'
+        """Download Excel template for bulk bank information upload"""
+        import io
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, PatternFill
         
-        writer = csv.writer(response)
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Bank Information"
         
-        # Write headers
+        # Write headers with styling
         headers = [
             'employee_id',
             'bank_name',
@@ -1800,10 +1864,15 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             'account_number',
             'account_type'
         ]
-        writer.writerow(headers)
         
-        # Write sample data row with account type options as comment
-        writer.writerow([
+        # Style headers
+        for col, header in enumerate(headers, 1):
+            cell = ws.cell(row=1, column=col, value=header)
+            cell.font = Font(bold=True)
+            cell.fill = PatternFill(start_color="D3D3D3", end_color="D3D3D3", fill_type="solid")
+        
+        # Write sample data row
+        sample_data = [
             'EMP001',
             'Sample Bank',
             'Main Branch',
@@ -1811,10 +1880,38 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             'John Doe',
             '1234567890',
             'Salary'
-        ])
+        ]
+        for col, value in enumerate(sample_data, 1):
+            ws.cell(row=2, column=col, value=value)
         
-        # Write account type options as comments
-        writer.writerow(['# Account Type Options: Savings, Salary, Joint, Business, Corporate, NRI, Student, Zero Balance, Recurring Deposit, Current, Fixed Deposit'])
+        # Write instructions starting from row 4
+        instructions = [
+            'Account Type Options: Savings, Salary, Joint, Business, Corporate, NRI, Student, Zero Balance, Recurring Deposit, Current, Fixed Deposit'
+        ]
+        
+        for idx, instruction in enumerate(instructions, 4):
+            cell = ws.cell(row=idx, column=1, value=instruction)
+            cell.font = Font(italic=True, color="808080")
+        
+        # Auto-adjust column widths
+        for col in ws.columns:
+            max_length = 0
+            column = col[0].column_letter
+            for cell in col:
+                if cell.value:
+                    max_length = max(max_length, len(str(cell.value)))
+            ws.column_dimensions[column].width = max_length + 2
+        
+        # Save to BytesIO
+        output = io.BytesIO()
+        wb.save(output)
+        output.seek(0)
+        
+        response = HttpResponse(
+            output.read(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        response['Content-Disposition'] = 'attachment; filename="bank_information_template.xlsx"'
         
         # Log the template download
         self.log_action(
