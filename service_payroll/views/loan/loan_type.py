@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class LoanTypeViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -20,6 +21,7 @@ class LoanTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return LoanType.objects.filter(company__in=companies)
 
+    @require_permission(['loan-calculator','loan-reports','loan-types'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all loan types"""
@@ -81,6 +83,7 @@ class LoanTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['loan-types'],['create'])
     @action(detail=False, methods=['post'])
     def create_loan_type(self, request):
         """Create a new loan type"""
@@ -102,6 +105,7 @@ class LoanTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['loan-types'],['update'])
     @action(detail=True, methods=['put'])
     def update_loan_type(self, request, pk=None):
         """Update a loan type"""
@@ -134,6 +138,7 @@ class LoanTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['loan-types'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_loan_type(self, request, pk=None):
         """Delete a loan type"""

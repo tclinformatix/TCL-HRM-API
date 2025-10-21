@@ -17,6 +17,8 @@ from openpyxl.utils import get_column_letter
 from django.http import HttpResponse
 import openpyxl
 from datetime import datetime
+from manage_permissions.manage_permission_decorators import require_permission
+
 
 
 class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -32,6 +34,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             employee__employee_working_location__in=locations
         ).select_related('employee', 'loan_type', 'approved_by')
 
+    @require_permission(['loan-calculator','loan-repayments'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee loans in reviewer's scope"""
