@@ -465,17 +465,13 @@ from service_payroll.views.payroll.payment_method import PaymentMethodViewSet
 payment_method_routes = [
     # Basic CRUD operations
     path('fetch-all/', PaymentMethodViewSet.as_view({'get': 'fetch_all'}), name='payment-method-fetch-all'),
-    path('<int:pk>/fetch-payment-method/', PaymentMethodViewSet.as_view({'get': 'fetch_payment_method'}),
-         name='payment-method-fetch'),
+    path('<int:pk>/fetch-payment-method/', PaymentMethodViewSet.as_view({'get': 'fetch_payment_method'}), name='payment-method-fetch'),
     path('create/', PaymentMethodViewSet.as_view({'post': 'create_payment_method'}), name='payment-method-create'),
-    path('<int:pk>/update/', PaymentMethodViewSet.as_view({'put': 'update_payment_method'}),
-         name='payment-method-update'),
-    path('<int:pk>/delete/', PaymentMethodViewSet.as_view({'delete': 'delete_payment_method'}),
-         name='payment-method-delete'),
+    path('<int:pk>/update/', PaymentMethodViewSet.as_view({'put': 'update_payment_method'}),name='payment-method-update'),
+    path('<int:pk>/delete/', PaymentMethodViewSet.as_view({'delete': 'delete_payment_method'}),name='payment-method-delete'),
 
     # Special operations
-    path('<int:pk>/set-primary/', PaymentMethodViewSet.as_view({'post': 'set_as_primary'}),
-         name='payment-method-set-primary'),
+    path('<int:pk>/set-primary/', PaymentMethodViewSet.as_view({'post': 'set_as_primary'}),name='payment-method-set-primary'),
 ]
 
 from service_payroll.views.payroll.payroll_signatory_layers import PayrollSignatoryLayerViewSet
@@ -537,22 +533,16 @@ urlpatterns = [
     path('calculator/', include(loan_calculator_routes)),
     path('reports/', include(loan_reporting_routes)),
     path('salary-advances/', include(salary_advance_routes)),
-
     # Payroll Run URLs
     path('payroll-runs/', include(payroll_run_routes)),
-
     # Payroll Record URLs
     path('payroll-records/', include(payroll_record_routes)),
-
     #payroll signatory layer
     path('payroll-signatory-layers/',include(payroll_signatory_layer)),
-
     #payroll Approval urls
     path('payroll-approval/',include(payroll_approval)),
-
     # Payment Method URLs
     path('payment-methods/', include(payment_method_routes)),
-
     #Tax Management
     path('tax/',include(tax_routes)),
     

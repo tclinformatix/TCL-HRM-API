@@ -18,6 +18,7 @@ from django.db import transaction
 from manage_permissions.models import Permission
 from manage_permissions.utils import ManagePermission
 from django.utils import timezone
+from manage_permissions.manage_permission_decorators import require_permission
 
 class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -29,6 +30,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return PayrollSignatoryApprovalLayer.objects.filter(signatory__company__in = companies,status__in = ['Pending','Approved','Rejected'])
     
+    @require_permission(['payroll-approval','payroll-run-management'],['view','finalize'])
     @action(detail=False, methods=['get'])
     def fetch_all_payroll_approval_status(self,request):
 
@@ -56,6 +58,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
 
+    @require_permission(['payroll-approval'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll approvals"""
@@ -97,6 +100,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data,status=status.HTTP_200_OK)
     
+    @require_permission(['payroll-approval'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_approval(self, request, pk=None):
         """Fetch a single approval record"""
@@ -116,6 +120,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['payroll-approval'],['approve'])
     @action(detail=True, methods=['post'])
     def approve(self, request, pk=None):
         try:
@@ -205,6 +210,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['payroll-approval'],['reject'])
     @action(detail=True, methods=['post'])
     def reject(self, request, pk=None):
 

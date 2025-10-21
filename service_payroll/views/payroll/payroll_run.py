@@ -143,7 +143,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             'payroll_records', 'location' 
         )
 
-    @require_permission(['analytics','employee-list'],['view'])
+    @require_permission(['analytics','employee-list','payroll-record-management',
+                         'payroll-run-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll runs"""
@@ -191,6 +192,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-approval','payroll-run-management'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_payroll_run(self, request, pk=None):
         """Fetch a single payroll run with details"""
@@ -213,6 +215,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
         
+    @require_permission(['payroll-run-management'],['create','update'])
     @action(detail=False, methods=['post'])
     def verify_payroll_run(self, request):
         """Verify a payroll run"""
@@ -305,6 +308,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'],['create'])
     @action(detail=False, methods=['post'])
     def create_payroll_run(self, request):
         """Create a new payroll run"""
@@ -339,6 +343,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'],['update'])
     @action(detail=True, methods=['put'])
     def update_payroll_run(self, request, pk=None):
         """Update a payroll run"""
@@ -391,6 +396,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_payroll_run(self, request, pk=None):
         """Delete a payroll run"""
@@ -425,6 +431,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management','payroll-run-management'],['generate','calculate'])
     @action(detail=True, methods=['post'])
     def calculate_payroll(self, request, pk=None):
         """Calculate payroll for all employees in the payroll run"""
@@ -633,6 +640,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'],['finalize'])
     @action(detail=True, methods=['post'])
     def finalize_payroll(self, request, pk=None):
         """Finalize an approved payroll run"""
@@ -702,6 +710,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'],['mark-as-pay'])
     @action(detail=True, methods=['post'])
     def mark_as_paid(self, request, pk=None):
         try:
@@ -982,6 +991,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-record-management','payroll-run-management'],['export','export-system-generated','excel_export'])
     @action(detail=False,methods=['get'])
     def export_payroll_run(self, request):
         """
@@ -1502,6 +1512,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             amount += Decimal(v)
         return amount
         
+    @require_permission(['payroll-run-management'],['export','export-system-generated','excel_export'])
     @action(detail=False, methods=['get'])
     def export_main_report(self, request):
         """
@@ -2182,6 +2193,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             )
         
     
+    @require_permission(['payroll-run-management'],['export','export-system-generated','excel_export'])
     @action(detail=False, methods=['get'])
     def export_location_reports(self, request):
         """
@@ -2754,6 +2766,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
+    @require_permission(['payroll-run-management'],['export','export-system-generated','excel_export'])
     @action(detail=False, methods=['get'])
     def get_tax_report_by_location(self, request):
         """
@@ -4800,6 +4813,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return response
 
+    @require_permission(['payroll-run-management'],['export','export-system-generated','excel_export'])
     @action(detail=False, methods=['get'])
     def compare_payroll_runs(self, request):
         """
@@ -5771,6 +5785,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         response['Access-Control-Expose-Headers'] = 'Content-Disposition'
         
         return response
+    
     def _export_comparison_excel(self, data, filename_base):
         """Export comprehensive comparison report to Excel with conditional columns"""
         response = HttpResponse(

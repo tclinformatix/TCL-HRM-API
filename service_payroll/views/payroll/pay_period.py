@@ -24,7 +24,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
         return PayPeriod.objects.filter(company__in=companies).select_related('company')
 
     @require_permission(['overtime-records','bonus-records','salary-advance-management',
-                         'loan-repayments'],['view'])
+                         'loan-repayments','pay-period','payroll-run-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all pay periods"""
@@ -41,6 +41,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    @require_permission(['pay-period'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_pay_period(self, request, pk=None):
         """Fetch pay period by ID"""
@@ -128,6 +129,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['pay-period'],['create'])
     @action(detail=False, methods=['post'])
     def create_pay_period(self, request):
         """Create new pay period"""
@@ -161,6 +163,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['pay-period'],['update'])
     @action(detail=True, methods=['put'])
     def update_pay_period(self, request, pk=None):
         """Update pay period"""
@@ -196,6 +199,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['pay-period'],['update'])
     @action(detail=True, methods=['patch'])
     def partial_update_pay_period(self, request, pk=None):
         """Partially update pay period"""
@@ -231,6 +235,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['pay-period'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_pay_period(self, request, pk=None):
         """Delete pay period"""
@@ -269,6 +274,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['pay-period'],['update'])
     @action(detail=True, methods=['post'])
     def update_status(self, request, pk=None):
         """Update pay period status with validation"""
@@ -307,6 +313,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['pay-period'],['view'])
     @action(detail=False, methods=['get'])
     def get_status_choices(self, request):
         """Get available status choices"""
@@ -324,6 +331,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
             "choices": [{"value": choice[0], "label": choice[1]} for choice in choices]
         }, status=status.HTTP_200_OK)
 
+    @require_permission(['pay-period'],['view'])
     @action(detail=False, methods=['get'])
     def get_active_periods(self, request):
         """Get active (OPEN) pay periods"""
@@ -344,6 +352,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    @require_permission(['pay-period'],['view'])
     @action(detail=False, methods=['get'])
     def get_current_period(self, request):
         """Get current pay period for a company"""
@@ -388,6 +397,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['pay-period'],['create'])
     @action(detail=False, methods=['post'])
     def generate_periods(self, request):
         """Generate pay periods for a company based on payroll settings"""
@@ -515,6 +525,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['pay-period'],['update'])
     @action(detail=False, methods=['post'])
     def bulk_status_update(self, request):
         """Bulk update status of multiple pay periods"""

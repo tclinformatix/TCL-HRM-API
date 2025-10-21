@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class PaymentMethodViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -19,6 +20,7 @@ class PaymentMethodViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return PaymentMethod.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related('employee')
 
+    @require_permission(['payment-method-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payment methods"""
@@ -69,6 +71,7 @@ class PaymentMethodViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['payment-method-management'],['create'])
     @action(detail=False, methods=['post'])
     def create_payment_method(self, request):
         """Create a new payment method"""
@@ -95,6 +98,7 @@ class PaymentMethodViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payment-method-management'],['update'])
     @action(detail=True, methods=['put'])
     def update_payment_method(self, request, pk=None):
         """Update a payment method"""
@@ -128,6 +132,7 @@ class PaymentMethodViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payment-method-management'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_payment_method(self, request, pk=None):
         """Delete a payment method"""
@@ -154,6 +159,7 @@ class PaymentMethodViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payment-method-management'],['assign'])
     @action(detail=True, methods=['post'])
     def set_as_primary(self, request, pk=None):
         """Set a payment method as primary"""
