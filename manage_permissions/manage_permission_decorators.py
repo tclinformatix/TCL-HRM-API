@@ -11,11 +11,18 @@ from django.db.models import Q, Exists, OuterRef
 def require_permission(feature_name, action_name=None):
     def decorator(func):
         @wraps(func)
-        def wrapper(self, request, *args, **kwargs):
+        def wrapper(self, *args, **kwargs):
+            if args and hasattr(args[0], 'user'):
+                request = args[0]
+            elif hasattr(self, 'request'):
+                request = self.request
+            else:
+                raise AttributeError("Could not find request object")
+            
             user = request.user
             
             if user.is_superuser:
-                return func(self, request, *args, **kwargs)
+                return func(self, *args, **kwargs)
             
             # Convert feature_name to list
             feature_names = []
@@ -61,7 +68,7 @@ def require_permission(feature_name, action_name=None):
                 return Response(
                     {
                         'error': 'Permission denied',
-                        'detail': f'You do not have permission to perform [{actions_str}] on any of [{features_str}]'
+                        'detail': f'You do not have permission to do this' #perform [{actions_str}] on any of [{features_str}]
                     },
                     status=status.HTTP_403_FORBIDDEN
                 )
@@ -77,12 +84,12 @@ def require_permission(feature_name, action_name=None):
                     return Response(
                         {
                             'error': 'Access denied',
-                            'detail': 'You do not have access to the requested company or location'
+                            'detail': 'You do not have access to do this'
                         },
                         status=status.HTTP_403_FORBIDDEN
                     )
             
-            return func(self, request, *args, **kwargs)
+            return func(self, *args, **kwargs)
         
         return wrapper
     return decorator

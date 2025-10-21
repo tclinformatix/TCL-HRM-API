@@ -15,11 +15,14 @@ from .serializers import (
 )
 from .utils_audit import AuditLogMixin
 from system_manager.utils import PrivateUserData
+from manage_permissions.manage_permission_decorators import require_permission
+
 
 class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
     queryset = CompanyGroup.objects.all()
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['company','company-group'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_company_groups(self, request):
         """
@@ -53,6 +56,7 @@ class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
         except CompanyGroup.DoesNotExist:
             return Response({'error': 'Company Group not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['company-group'],['create'])
     @action(detail=False, methods=['POST'], url_path='create', url_name='create')
     def create_company_group(self, request):
         """
@@ -75,6 +79,7 @@ class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
                 return Response({'error': 'Duplicate Company Group name exists'}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['company-group'],['update'])
     @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
     def update_company_group(self, request, pk=None):
         """
@@ -100,6 +105,7 @@ class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
         except CompanyGroup.DoesNotExist:
             return Response({'error': 'Company Group not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['company-group'],['delete'])
     @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
     def delete_company_group(self, request, pk=None):
         """
@@ -147,6 +153,7 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
     queryset = CompanyRelationship.objects.all()
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['company-relationship'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_relationships(self, request):
         """
@@ -185,6 +192,7 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
         except CompanyRelationship.DoesNotExist:
             return Response({'error': 'Relationship not found'}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['company-relationship'],['create'])
     @action(detail=False, methods=['POST'], url_path='create', url_name='create')
     def create_relationship(self, request):
         """
@@ -210,6 +218,7 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
                 }, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['company-relationship'],['update'])
     @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
     def update_relationship(self, request, pk=None):
         """
@@ -234,6 +243,7 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
         except CompanyRelationship.DoesNotExist:
             return Response({'error': 'Relationship not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['company-relationship'],['delete'])
     @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
     def delete_relationship(self, request, pk=None):
         """
