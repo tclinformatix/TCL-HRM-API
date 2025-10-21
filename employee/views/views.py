@@ -55,7 +55,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         return EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
     
     @require_permission(['overtime-records','company-department','company-department','company-location',
-                         'designation'],['view'])
+                         'designation','bonus-records','salary-advance-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employees"""

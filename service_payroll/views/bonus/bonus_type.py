@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
+from manage_permissions.manage_permission_decorators import require_permission
 
 class BonusTypeViewSet(AuditLogMixin, viewsets.ViewSet):
 
@@ -17,6 +18,7 @@ class BonusTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         companies, locations = PrivateUserData._get_user_company_and_location(request)
         return BonusType.objects.filter(company__in=companies)
 
+    @require_permission(['bonus-records','bonus-types'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all bonus types"""
@@ -75,6 +77,7 @@ class BonusTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['bonus-types'],['create'])
     @action(detail=False, methods=['post'])
     def create_bonus_type(self, request):
 
@@ -111,6 +114,7 @@ class BonusTypeViewSet(AuditLogMixin, viewsets.ViewSet):
             
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['bonus-types'],['update'])
     @action(detail=True, methods=['put'])
     def update_bonus_type(self, request, pk=None):
         """Update a bonus type with enhanced validation"""
@@ -154,6 +158,7 @@ class BonusTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": "Bonus type not found"}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['bonus-types'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_bonus_type(self, request, pk=None):
         """Delete a bonus type"""
@@ -186,6 +191,7 @@ class BonusTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": "Bonus type not found"}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['bonus-types'],['update'])
     @action(detail=True, methods=['patch'])
     def toggle_active_status(self, request, pk=None):
         """Toggle active status of a bonus type"""

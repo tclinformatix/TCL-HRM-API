@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -22,6 +23,7 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return SalaryGrade.objects.filter(company__in=companies).select_related('company')
 
+    @require_permission(['salary-grades'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all salary grades"""
@@ -174,6 +176,7 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    @require_permission(['salary-grades'],['create'])
     @action(detail=False, methods=['post'])
     def create_salary_grade(self, request):
         """Create new salary grade"""
@@ -207,6 +210,7 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['salary-grades'],['update'])
     @action(detail=True, methods=['put'])
     def update_salary_grade(self, request, pk=None):
         """Update salary grade"""
@@ -277,6 +281,7 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['salary-grades'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_salary_grade(self, request, pk=None):
         """Delete salary grade"""
@@ -308,6 +313,7 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['salary-grades'],['update'])
     @action(detail=True, methods=['post'])
     def toggle_status(self, request, pk=None):
         """Toggle active/inactive status of salary grade"""
@@ -344,6 +350,7 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['salary-grades'],['update'])
     @action(detail=False, methods=['post'])
     def bulk_status_update(self, request):
         """Bulk update status of multiple salary grades"""
@@ -411,6 +418,7 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['salary-grades'],['view'])
     @action(detail=False, methods=['get'])
     def get_grade_statistics(self, request):
         """Get salary grade statistics for a company"""
@@ -450,6 +458,7 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['salary-grades'],['create'])
     @action(detail=False, methods=['post'])
     def clone_grade(self, request):
         """Clone salary grade to another company or within same company"""

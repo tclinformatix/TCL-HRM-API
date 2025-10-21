@@ -150,7 +150,8 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
     @require_permission(['record-attendance','attendance-settings','holiday','attendance-regularization-request',
                          'manual-attendance','overtime-records','overtime-types','workshifts','company','company-department',
                          'company-department-type','company-group','company-location','company-relationship','designation',
-                         'employee-id-settings'],['view'])
+                         'employee-id-settings','bonus-records','bonus-types','salary-advance-management','salary-allowance-deduction',
+                         'salary-allowance-type','salary-deduction-type','salary-grades'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_companies(self, request):
         """
@@ -346,7 +347,7 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
     
     @require_permission(['record-attendance','holiday','attendance-regularization-request',
                          'manual-attendance','workshifts','company-department','company-location',
-                         'designation','employee-id-settings'],['view'])
+                         'designation','employee-id-settings','salary-advance-management'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_locations(self, request):
         """

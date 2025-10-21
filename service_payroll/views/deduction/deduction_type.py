@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -21,6 +22,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return DeductionType.objects.filter(company__in=companies).select_related('company')
 
+    @require_permission(['salary-deduction-type','salary-structures'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all deduction types"""
@@ -65,6 +67,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['salary-deduction-type'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_by_company(self, request):
         """Fetch deduction types by company"""
@@ -94,6 +97,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['salary-deduction-type'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_active(self, request):
         """Fetch only active deduction types"""
@@ -116,6 +120,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['salary-deduction-type'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_by_category(self, request):
         """Fetch deduction types by category"""
@@ -145,6 +150,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['salary-deduction-type'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_mandatory(self, request):
         """Fetch only mandatory deduction types"""
@@ -167,6 +173,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['salary-deduction-type'],['create'])
     @action(detail=False, methods=['post'])
     def create_deduction_type(self, request):
         """Create a new deduction type"""
@@ -213,6 +220,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['salary-deduction-type'],['update'])
     @action(detail=True, methods=['put'])
     def update_deduction_type(self, request, pk=None):
         """Update a deduction type"""
@@ -268,6 +276,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['salary-deduction-type'],['update'])
     @action(detail=True, methods=['patch'])
     def partial_update_deduction_type(self, request, pk=None):
         """Partially update a deduction type"""
@@ -323,6 +332,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['salary-deduction-type'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_deduction_type(self, request, pk=None):
         """Delete a deduction type"""
@@ -355,6 +365,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['salary-deduction-type'],['update'])
     @action(detail=True, methods=['patch'])
     def toggle_active_status(self, request, pk=None):
         """Toggle active status of a deduction type"""
@@ -395,6 +406,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['salary-deduction-type'],['update'])
     @action(detail=True, methods=['patch'])
     def toggle_mandatory_status(self, request, pk=None):
         """Toggle mandatory status of a deduction type"""
@@ -435,6 +447,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['salary-deduction-type'],['create'])
     @action(detail=False, methods=['post'])
     def bulk_create(self, request):
         """Bulk create deduction types"""
@@ -506,6 +519,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['salary-deduction-type'],['update'])
     @action(detail=False, methods=['patch'])
     def bulk_update_status(self, request):
         """Bulk update active status of deduction types"""
@@ -574,6 +588,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['salary-deduction-type'],['update'])
     @action(detail=False, methods=['patch'])
     def bulk_update_mandatory_status(self, request):
         """Bulk update mandatory status of deduction types"""

@@ -48,7 +48,6 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
 
             return data
 
-        # MODIFIED: Recursive function to build NESTED structure
         def get_nested_subordinates(manager_employee, current_level=1):
             """Recursively build nested structure of subordinates"""
             nested_subordinates = []
@@ -72,7 +71,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             return nested_subordinates
 
         try:
-            employee_id = request.query_params.get('employee_id')
+            employee_id = request.user.employee_profile.employee_id
             if not employee_id:
                 return Response({'error': 'Employee ID is required'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -129,7 +128,8 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             start_date_param = request.GET.get('start_date')
             end_date_param = request.GET.get('end_date')
             event_types_param = request.GET.get('event_types', '')
-            employee_id = request.GET.get('employee_id')
+            
+            employee_id = request.user.employee_profile.employee_id
             
             # Get target employee (logged-in user's employee record or specified employee)
             if employee_id:
@@ -261,7 +261,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
         
         try:
             # Get query parameters
-            employee_id = request.query_params.get('employee_id')
+            employee_id = request.user.employee_profile.employee_id
             
             # Determine target employee
             if employee_id:

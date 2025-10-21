@@ -444,6 +444,7 @@ payroll_run_routes = [
 
     # export payroll doc 
     path('export-payroll-doc/',PayrollRunViewSet.as_view({'get':'export_payroll_doc'}),name='export-payroll-doc'),
+    path('export-my-payroll-doc/',PayrollRunViewSet.as_view({'get':'export_my_payroll_doc'}),name='export-my-payroll-doc'),
     path('export-payroll-batch-doc/',PayrollRunViewSet.as_view({'get':'export_payroll_batch_doc'}),name='export-payroll-batch-doc'),
 ]
 

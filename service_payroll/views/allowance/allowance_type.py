@@ -8,6 +8,8 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
+from manage_permissions.manage_permission_decorators import require_permission
+
 
 class AllowanceTypeViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -20,6 +22,7 @@ class AllowanceTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return AllowanceType.objects.filter(company__in=companies).select_related('company')
 
+    @require_permission(['salary-allowance-type','salary-structures'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all allowance types"""
@@ -42,6 +45,7 @@ class AllowanceTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['salary-allowance-type'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_allowance_type(self, request, pk=None):
         """Fetch a single allowance type"""
@@ -64,6 +68,7 @@ class AllowanceTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['salary-allowance-type'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_by_company(self, request):
         """Fetch allowance types by company"""
@@ -93,6 +98,7 @@ class AllowanceTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['salary-allowance-type'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_active(self, request):
         """Fetch only active allowance types"""
@@ -115,6 +121,7 @@ class AllowanceTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['salary-allowance-type'],['create'])
     @action(detail=False, methods=['post'])
     def create_allowance_type(self, request):
         """Create a new allowance type"""
@@ -161,6 +168,7 @@ class AllowanceTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['salary-allowance-type'],['update'])
     @action(detail=True, methods=['put'])
     def update_allowance_type(self, request, pk=None):
         """Update an allowance type"""
@@ -216,6 +224,7 @@ class AllowanceTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['salary-allowance-type'],['update'])
     @action(detail=True, methods=['patch'])
     def partial_update_allowance_type(self, request, pk=None):
         """Partially update an allowance type"""
@@ -271,6 +280,7 @@ class AllowanceTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['salary-allowance-type'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_allowance_type(self, request, pk=None):
         """Delete an allowance type"""
@@ -303,6 +313,7 @@ class AllowanceTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['salary-allowance-type'],['update'])
     @action(detail=True, methods=['patch'])
     def toggle_active_status(self, request, pk=None):
         """Toggle active status of an allowance type"""
@@ -343,6 +354,7 @@ class AllowanceTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['salary-allowance-type'],['create'])
     @action(detail=False, methods=['post'])
     def bulk_create(self, request):
         """Bulk create allowance types"""
@@ -414,6 +426,7 @@ class AllowanceTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['salary-allowance-type'],['update'])
     @action(detail=False, methods=['patch'])
     def bulk_update_status(self, request):
         """Bulk update active status of allowance types"""

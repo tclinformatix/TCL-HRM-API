@@ -13,6 +13,7 @@ from openpyxl import Workbook,load_workbook
 import io
 from utils.date_conversion import DateConversion
 from decimal import Decimal, InvalidOperation
+from manage_permissions.manage_permission_decorators import require_permission
 
 class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -24,6 +25,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return BonusRecord.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations)
 
+    @require_permission(['bonus-records'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all bonus records"""
@@ -60,6 +62,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": "Bonus record not found"}, status=status.HTTP_404_NOT_FOUND)
 
 
+    @require_permission(['bonus-records'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_bonus_amount(self, request):
         """Fetch calculated bonus amount for employee and bonus type"""
@@ -194,6 +197,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data)
 
+    @require_permission(['bonus-records'],['create'])
     @action(detail=False, methods=['post'])
     def create_bonus_record(self, request):
         """Create a new bonus record"""
@@ -219,6 +223,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['bonus-records'],['update'])
     @action(detail=True, methods=['put'])
     def update_bonus_record(self, request, pk=None):
         """Update a bonus record"""
@@ -258,6 +263,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": "Bonus record not found"}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['bonus-records'],['approve'])
     @action(detail=True, methods=['patch'])
     def approve_bonus(self, request, pk=None):
         """Approve a bonus record"""
@@ -370,6 +376,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": "Bonus record not found"}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['bonus-records'],['update'])
     @action(detail=True, methods=['patch'])
     def mark_as_paid(self, request, pk=None):
         """Mark bonus record as paid"""
@@ -408,6 +415,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": "Bonus record not found"}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['bonus-records'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_bonus_record(self, request, pk=None):
         """Delete a bonus record"""
@@ -440,7 +448,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": "Bonus record not found"}, status=status.HTTP_404_NOT_FOUND)
         
-
+    @require_permission(['bonus-records'],['create'])
     @action(detail=False, methods=['get'])
     def download_template_file(self, request):
         """Download template file for bulk bonus record creation"""
@@ -521,6 +529,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['bonus-records'],['create'])
     @action(detail=False, methods=['post'])
     def bulk_add_bonus_records(self, request):
         """Bulk add bonus records from Excel file"""

@@ -23,7 +23,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return PayPeriod.objects.filter(company__in=companies).select_related('company')
 
-    @require_permission(['overtime-records'],['view'])
+    @require_permission(['overtime-records','bonus-records','salary-advance-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all pay periods"""
