@@ -545,6 +545,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                         )
                         employees_to_create.append(employee)
                     else:
+                        continue
                         # Update existing employee
                         existing_employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
                         existing_employee.employee_first_name = employee_first_name

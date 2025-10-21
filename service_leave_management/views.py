@@ -49,7 +49,8 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return CompanyLeavePolicy.objects.filter(company__in=companies)
     
-    @require_permission(['attendance-regularization-request','manual-attendance'],['view'])
+    @require_permission(['attendance-regularization-request','manual-attendance',
+                         'hr-leave-requests','leave-balance','leave-policy','signatory-layers'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave policies"""
@@ -91,6 +92,7 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['leave-policy'],['create'])
     @action(detail=False, methods=['post'])
     def create_policy(self, request):
         """Create a new leave policy"""
@@ -112,6 +114,7 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['leave-policy'],['update'])
     @action(detail=True, methods=['put'])
     def update_policy(self, request, pk=None):
         """Update an existing leave policy"""
@@ -144,6 +147,7 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['leave-policy'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_policy(self, request, pk=None):
         """Delete a leave policy"""
@@ -179,6 +183,7 @@ class CompanyLeaveSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return CompanyLeaveSignatoryLayer.objects.filter(company_leave_policy__company__in=companies)
     
+    @require_permission(['signatory-layers'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all signatory layers"""
@@ -220,6 +225,7 @@ class CompanyLeaveSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['signatory-layers'],['create'])
     @action(detail=False, methods=['post'])
     def create_layer(self, request):
         """Create a new signatory layer"""
@@ -244,6 +250,7 @@ class CompanyLeaveSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['signatory-layers'],['update'])
     @action(detail=True, methods=['put'])
     def update_layer(self, request, pk=None):
         """Update an existing signatory layer"""
@@ -279,6 +286,7 @@ class CompanyLeaveSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['signatory-layers'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_layer(self, request, pk=None):
         """Delete a signatory layer"""
@@ -314,6 +322,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return LeaveRequest.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations)
     
+    @require_permission(['hr-leave-requests'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave requests"""
@@ -355,6 +364,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['hr-leave-requests','leave-approval'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_request(self, request, pk=None):
         """Fetch a single leave request with detailed information"""
@@ -374,6 +384,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['hr-leave-requests'],['create'])
     @action(detail=False, methods=['post'])
     def create_request(self, request):
         """Create a new leave request (HR on behalf of employee)"""
@@ -477,6 +488,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['hr-leave-requests'],['update'])
     @action(detail=True, methods=['put'])
     def update_request(self, request, pk=None):
         """Update an existing leave request"""
@@ -521,6 +533,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['hr-leave-requests'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_request(self, request, pk=None):
         """Delete a leave request (admin function)"""
@@ -570,6 +583,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         return LeaveRequestApproval.objects.filter(leave_request__employee__employee_company__in=companies,leave_request__employee__employee_working_location__in=locations,
                                                    leave_request__status__in = ['Pending','Approved','Rejected']).order_by()
     
+    @require_permission(['leave-approval'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave approvals"""
@@ -628,6 +642,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['leave-approval'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_approval(self, request, pk=None):
         """Fetch a single approval record"""
@@ -669,6 +684,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['leave-approval'],['approve'])
     @action(detail=True, methods=['post'])
     def approve(self, request, pk=None):
         """Approve a leave request at the current approval level"""
@@ -947,6 +963,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
                 
+    @require_permission(['leave-approval'],['reject'])
     @action(detail=True, methods=['post'])
     def reject(self, request, pk=None):
         """Reject a leave request at the current approval level"""
@@ -1057,6 +1074,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
+    @require_permission(['leave-approval'],['approve','reject'])
     @action(detail=True, methods=['post'])
     def cancel_leave_request(self, request, pk=None):
 
@@ -1171,6 +1189,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['leave-approval'],['view'])
     @action(detail=False, methods=['get'])
     def pending_approvals(self, request):
         """Get pending approvals for the current user"""
@@ -1280,7 +1299,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return EmployeeLeaveBalance.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations)
     
-    @require_permission(['attendance-regularization-request'],['view'])
+    @require_permission(['attendance-regularization-request','leave-balance'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave balances (admin function)"""
@@ -1333,6 +1352,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['leave-balance'],['create'])
     @action(detail=False, methods=['post'])
     def create_balance(self, request):
         """Create a new leave balance record (admin function)"""
@@ -1354,6 +1374,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['leave-balance'],['update'])
     @action(detail=True, methods=['put'])
     def update_balance(self, request, pk=None):
         """Update an existing leave balance record (admin function)"""
@@ -1386,6 +1407,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['leave-balance'],['update'])
     @action(detail=True, methods=['post'])
     def carry_forward(self, request, pk=None):
         """Carry forward leave balance to next year (admin function)"""
@@ -1409,6 +1431,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['leave-balance'],['update'])
     @action(detail=False, methods=['post'])
     def bulk_carry_forward(self, request):
         """Bulk carry forward all leave balances for a company to next year"""
@@ -1448,6 +1471,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
+    @require_permission(['leave-balance'],['bulk_upload'])
     @action(detail=False, methods=['get'])
     def download_leave_request_template(self, request):
 
@@ -1624,6 +1648,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
+    @require_permission(['leave-balance'],['bulk_upload'])
     @action(detail=False, methods=['post'])
     def bulk_create_leave_requests(self, request):
         """Bulk create approved leave requests from Excel file"""
@@ -1880,6 +1905,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         employee = self.request.user.employee_profile
         return LeaveRequest.objects.filter(employee=employee)
     
+    @require_permission(['employee-leave'],['view'])
     @action(detail=False, methods=['get'])
     def my_leave_requests(self, request):
         """Fetch all leave requests for the current employee"""
@@ -1909,6 +1935,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['employee-leave'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_request(self, request, pk=None):
         """Fetch a single leave request with detailed information for the employee"""
@@ -1931,6 +1958,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-leave'],['create'])
     @action(detail=False, methods=['post'])
     def create_request(self, request):
         """Create a new leave request for the employee"""
@@ -2057,6 +2085,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-leave'],['update'])
     @action(detail=True, methods=['put'])
     def update_request(self, request, pk=None):
         """Update an existing leave request (allowed only if pending)"""
@@ -2108,6 +2137,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-leave'],['update'])
     @action(detail=True, methods=['post'])
     def cancel_request(self, request, pk=None):
         """Cancel a leave request (only allowed if still pending)"""
@@ -2162,6 +2192,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-leave'],['view'])
     @action(detail=False, methods=['get'])
     def my_leave_balance(self, request):
         """Get leave balances for the current employee"""
@@ -2217,6 +2248,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-leave'],['view'])
     @action(detail=False, methods=['get'])
     def available_leave_types(self, request):
         """Get available leave types for the current employee"""
@@ -2246,6 +2278,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['hr-leave-requests'],['export'])
     @action(detail=False, methods=['post'])
     def download_leave_request_pdf(self,request,pk=None):
         try:
@@ -2263,6 +2296,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['hr-leave-requests'],['export'])
     @action(detail=False, methods=['post'])
     def download_leave_request_summary(self, request, pk=None):
         try:
@@ -2319,6 +2353,7 @@ class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['leave-reports'],['generate'])
     @action(detail=False, methods=['get'])
     def employee_leave_summary(self, request):
         """Generate leave summary for a specific employee"""
@@ -2368,6 +2403,7 @@ class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['leave-reports'],['generate'])
     @action(detail=False, methods=['get'])
     def department_leave_summary(self, request):
         """Generate leave summary for a department"""
@@ -2429,6 +2465,7 @@ class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['leave-reports'],['generate'])
     @action(detail=False, methods=['get'])
     def company_leave_summary(self, request):
         """Generate company-wide leave summary"""
