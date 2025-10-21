@@ -21,6 +21,8 @@ from .serializers import (
 from business_company.models import Company, CompanyLocation
 from audit.models import CRUDLog
 from system_manager.utils import PrivateUserData
+from manage_permissions.manage_permission_decorators import require_permission
+
 
 class AuditLogMixin:
     """Mixin to add audit logging functionality to viewsets"""
@@ -298,6 +300,7 @@ class FeatureViewSet(AuditLogMixin, viewsets.ViewSet):
                 if children:
                     FeatureViewSet.recurse_features(children, parent=feature)
     
+    @require_permission(['employee-permissions','role-permissions'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_features(self, request):
         """Retrieves all features."""
@@ -396,6 +399,7 @@ class ActionViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = Action.objects.all()
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['employee-permissions','role-permissions'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_actions(self, request):
         """Retrieves all actions."""
@@ -468,6 +472,7 @@ class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = Permission.objects.all()
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['employee-permissions','role-permissions'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_permissions(self, request):
         """Retrieves all permissions with optimized queries."""
@@ -597,6 +602,8 @@ class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = Role.objects.all()
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['employee-role-assign','role-management',
+                         'role-permissions'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_roles(self, request):
         """Retrieves all roles."""
@@ -616,6 +623,7 @@ class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
         except Role.DoesNotExist:
             return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['role-management'],['create'])
     @action(detail=False, methods=['POST'], url_path='create', url_name='create')
     def create_role(self, request):
         """Creates a new role."""
@@ -630,6 +638,7 @@ class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({'error': 'Role name must be unique'}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['role-management'],['update'])
     @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
     def update_role(self, request, pk=None):
         """Updates an existing role."""
@@ -649,6 +658,7 @@ class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
         except Role.DoesNotExist:
             return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['role-management'],['delete'])
     @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
     def delete_role(self, request, pk=None):
         """Deletes a role."""
@@ -665,7 +675,7 @@ class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
         except Role.DoesNotExist:
             return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
     
-   
+    @require_permission(['role-permissions'],['view'])
     @action(detail=True, methods=['GET'], url_path='permissions', url_name='permissions')
     def get_role_permissions(self, request, pk=None):
         try:
@@ -819,6 +829,7 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
         self.log_action('read', changes={'count': role_permissions.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
     
+    @require_permission(['role-permissions'],['create'])
     @action(detail=False, methods=['POST'], url_path='assign', url_name='assign')
     def assign_permissions_to_role(self, request):
 
@@ -968,6 +979,7 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                 'message': 'Role permission assignment failed. Please try again.'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['role-permissions'],['delete'])
     @action(detail=False, methods=['POST'], url_path='remove', url_name='remove')
     def remove_permissions_from_role(self, request):
         """Optimized version: Removes permissions from a role with efficient child feature handling."""
@@ -1168,6 +1180,7 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
     queryset = UserRole.objects.all()
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['employee-role-assign'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_user_roles(self, request):
         """Retrieves all user roles."""
@@ -1176,73 +1189,7 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
         self.log_action('read', changes={'count': user_roles.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
     
-    # @action(detail=False, methods=['POST'], url_path='assign', url_name='assign')
-    # def assign_roles_to_user(self, request):
-    #     """Assigns roles to a user with hierarchical permission logic."""
-    #     user_id = request.data.get('user_id')
-    #     role_ids = request.data.get('role_ids', [])
-    #     effective_from = request.data.get('effective_from')
-    #     effective_to = request.data.get('effective_to')
-        
-    #     if not user_id or not role_ids:
-    #         return Response({
-    #             'error': 'user_id and role_ids are required'
-    #         }, status=status.HTTP_400_BAD_REQUEST)
-        
-    #     try:
-    #         from authentication.models import HRMUser
-    #         user = HRMUser.objects.get(employee_profile__employee_id=user_id)
-    #         roles = Role.objects.filter(pk__in=role_ids)
-            
-    #         with transaction.atomic():
-    #             # Create user role assignment
-    #             user_role,created = UserRole.objects.get_or_create(
-    #                 user=user
-    #             )
-    #             user_role.assigned_by = request.user
-    #             user_role.effective_from = effective_from or timezone.now()
-    #             user_role.effective_to = effective_to
-                
-    #             # Add roles
-    #             user_role.role.clear()
-    #             user_role.role.add(*roles)
-    #             user_role.save()
-                
-    #             # Handle hierarchical permissions from roles
-    #             auto_assigned_permissions = []
-    #             for role in roles:
-    #                 # Get all permissions for this role
-    #                 role_permissions = RolePermission.objects.filter(role=role)
-    #                 for rp in role_permissions:
-    #                     for permission in rp.permission.all():
-    #                         # Get companies from the permission
-    #                         companies = list(permission.company.all())
-    #                         if companies:
-    #                             # Assign parent view permissions directly to user
-    #                             parent_perms = self.assign_parent_permissions_to_user(
-    #                                 user, permission.feature, companies, 
-    #                                 request.user, effective_from, effective_to
-    #                             )
-    #                             auto_assigned_permissions.extend(parent_perms)
-                
-    #             self.log_action('CREATE', user_role, {
-    #                 'user_id': user_id,
-    #                 'role_ids': role_ids,
-    #                 'auto_assigned_permissions': len(auto_assigned_permissions),
-    #                 'operation': 'assign_roles_with_hierarchy'
-    #             })
-            
-    #         return Response({
-    #             'message': 'Roles assigned successfully',
-    #             'user_role': UserRoleSerializer(user_role).data,
-    #             'auto_assigned_parent_permissions': len(auto_assigned_permissions)
-    #         }, status=status.HTTP_201_CREATED)
-            
-    #     except HRMUser.DoesNotExist:
-    #         return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
-    #     except Exception as e:
-    #         return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-    
+    @require_permission(['employee-role-assign'],['view'])
     @action(detail=False, methods=['GET'], url_path='by-user/(?P<user_id>[^/.]+)', url_name='by-user')
     def fetch_user_roles(self, request, user_id=None):
         """Retrieves all roles for a specific user."""
@@ -1263,6 +1210,7 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
         })
         return Response(serializer.data, status=status.HTTP_200_OK)
     
+    @require_permission(['employee-role-assign'],['update'])
     @action(detail=True, methods=['POST'], url_path='activate', url_name='activate')
     def activate_user_role(self, request, pk=None):
         """Activates a user role assignment."""
@@ -1287,6 +1235,7 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
         except UserRole.DoesNotExist:
             return Response({'error': 'User role not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-role-assign'],['update'])
     @action(detail=True, methods=['POST'], url_path='deactivate', url_name='deactivate')
     def deactivate_user_role(self, request, pk=None):
         """Deactivates a user role assignment."""
@@ -1310,26 +1259,8 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
         except UserRole.DoesNotExist:
             return Response({'error': 'User role not found'}, status=status.HTTP_404_NOT_FOUND)
         
-    # @action(detail=True, methods=['POST'], url_path='delete-user-role', url_name='delete-user-role')
-    # def delete_user_role(self, request, pk=None):
-    #     """Delete a user role assignment."""
-    #     try:
-    #         user_role = UserRole.objects.get(pk=pk)
-            
-    #         with transaction.atomic():
-    #             self.log_action('DELETE',user_role,{
-    #                 'operation': 'delete',
-    #                 'deleted_at': timezone.now().isoformat()
-    #             })
-    #             user_role.delete()
-            
-    #         return Response({
-    #             'message': 'User role deleted successfully'
-    #         }, status=status.HTTP_204_NO_CONTENT)
-            
-    #     except UserRole.DoesNotExist:
-    #         return Response({'error': 'User role not found'}, status=status.HTTP_404_NOT_FOUND)
-        
+  
+    @require_permission(['employee-role-assign'],['create'])
     @action(detail=False, methods=['POST'], url_path='add-roles', url_name='add-roles')
     def add_roles_to_user(self, request):
         """Add roles to a user without removing existing ones."""
@@ -1369,6 +1300,7 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
         except HRMUser.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['employee-role-assign'],['delete'])
     @action(detail=False, methods=['POST'], url_path='remove-roles', url_name='remove-roles')
     def remove_roles_from_user(self, request):
         """Remove specific roles from a user."""
@@ -1428,6 +1360,7 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
         self.log_action('read', changes={'count': user_permissions.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
     
+    @require_permission(['employee-permissions'],['create'])
     @action(detail=False, methods=['POST'], url_path='assign', url_name='assign')
     def assign_direct_permission(self, request):
         """Optimized version: Assigns direct permission to a user with hierarchical logic."""
@@ -1594,6 +1527,7 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                 'message': 'Permission assignment failed. Please try again.'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['employee-permissions'],['delete'])
     @action(detail=False, methods=['POST'], url_path='remove', url_name='remove')
     def remove_permissions_from_user(self, request):
         """Optimized version: Removes permissions from a user with efficient child feature handling."""
@@ -1863,6 +1797,7 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-permissions'],['view'])
     @action(detail=False, methods=['GET'], url_path='user-permissions/(?P<user_id>[^/.]+)', url_name='user-permissions')
     def get_all_user_permissions(self, request, user_id=None):
         """Gets all effective permissions for a user (from roles and direct assignments)."""
@@ -2445,6 +2380,7 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         except RoleExtentededPermission.DoesNotExist:
             return Response({'error': 'Role Extended Permission not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['role-permissions'],['view'])
     @action(detail=False, methods=['GET'], url_path='by-role/(?P<role_id>[^/.]+)', url_name='by-role')
     def fetch_by_role(self, request, role_id=None):
         """Retrieves extended permissions for a specific role."""
@@ -2464,6 +2400,7 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         except Role.DoesNotExist:
             return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['role-permissions'],['create'])
     @action(detail=False, methods=['POST'], url_path='assign', url_name='assign')
     def assign_companies_locations_to_role(self, request):
         """Assigns companies and locations to a role with optimized handling."""
@@ -2598,6 +2535,7 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': 'Role extended permission assignment failed. Please try again.'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['role-permissions'],['delete'])
     @action(detail=False, methods=['POST'], url_path='remove', url_name='remove')
     def remove_companies_locations_from_role(self, request):
         """Removes companies and locations from a role with optimized handling."""
@@ -2846,6 +2784,7 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         except UserExtentededPermission.DoesNotExist:
             return Response({'error': 'User Extended Permission not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-permissions'],['view'])
     @action(detail=False, methods=['GET'], url_path='by-user/(?P<user_id>[^/.]+)', url_name='by-user')
     def fetch_by_user(self, request, user_id=None):
         """Retrieves extended permissions for a specific user."""

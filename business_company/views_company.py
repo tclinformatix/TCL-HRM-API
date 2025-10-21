@@ -151,7 +151,8 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
                          'manual-attendance','overtime-records','overtime-types','workshifts','company','company-department',
                          'company-department-type','company-group','company-location','company-relationship','designation',
                          'employee-id-settings','bonus-records','bonus-types','salary-advance-management','salary-allowance-deduction',
-                         'salary-allowance-type','salary-deduction-type','salary-grades'],['view'])
+                         'salary-allowance-type','salary-deduction-type','salary-grades','employee-permissions','employee-role-assign',
+                         'role-permissions',],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_companies(self, request):
         """
@@ -347,7 +348,8 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
     
     @require_permission(['record-attendance','holiday','attendance-regularization-request',
                          'manual-attendance','workshifts','company-department','company-location',
-                         'designation','employee-id-settings','salary-advance-management'],['view'])
+                         'designation','employee-id-settings','salary-advance-management','employee-permissions',
+                         'employee-role-assign','role-permissions'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_locations(self, request):
         """
@@ -573,7 +575,8 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
     
     @require_permission(['record-attendance','attendance-regularization-request',
                          'manual-attendance','workshifts','company-department',
-                         'designation','employee-id-settings'],['view'])
+                         'designation','employee-id-settings','employee-permissions',
+                         'employee-role-assign'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_departments(self, request):
         """
