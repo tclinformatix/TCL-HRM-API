@@ -1472,7 +1472,6 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
     
     permission_classes = [IsAuthenticated]
     
-    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['POST'], url_path='check-permission', url_name='check-permission')
     def check_user_permission(self, request):
         """
@@ -1630,7 +1629,6 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
         except HRMUser.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
     
-    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='feature-permissions', url_name='feature-permissions')
     def get_feature_permissions(self, request):
 

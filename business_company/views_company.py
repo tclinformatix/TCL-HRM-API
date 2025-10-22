@@ -176,7 +176,6 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         )
         return Response(serializer.data, status=status.HTTP_200_OK)
     
-    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='fetch-company', url_name='fetch-company')
     def fetch_company(self, request, pk=None):
         """
@@ -605,7 +604,6 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
         )
         return Response(serializer.data, status=status.HTTP_200_OK)
     
-    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='fetch-department', url_name='fetch-department')
     def fetch_department(self, request, pk=None):
         """
@@ -1734,7 +1732,6 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
         )
         return Response(serializer.data, status=status.HTTP_200_OK)
     
-    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='fetch-designation', url_name='fetch-designation')
     def fetch_designation(self, request, pk=None):
         """
