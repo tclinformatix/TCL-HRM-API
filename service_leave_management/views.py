@@ -31,7 +31,7 @@ from .report_generators.generate_leave_summary import LeaveSummaryPDFGenerator,L
 
 from .audit_utils import AuditLogMixin
 from system_manager.utils import PrivateUserData
-from notification.service import notification_service
+from notification.utils.service import notification_service
 import os,io
 from datetime import datetime
 from business_company.models import Company,Holiday

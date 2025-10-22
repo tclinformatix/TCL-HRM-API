@@ -54,13 +54,11 @@ def require_permission(feature_name, action_name=None):
                     },
                     status=status.HTTP_403_FORBIDDEN
                 )
-
-            # --- All good ---
+            
             return func(self, *args, **kwargs)
 
         return wrapper
     return decorator
-
 
 def check_user_permission(user, feature_name, action_name, company_id=None):
     current_time = timezone.now()
@@ -114,7 +112,6 @@ def check_user_permission(user, feature_name, action_name, company_id=None):
     ).exists()
     
     return role_permission_exists
-
 
 def check_extended_permission(user, company_id=None, location_id=None):
     if not company_id and not location_id:

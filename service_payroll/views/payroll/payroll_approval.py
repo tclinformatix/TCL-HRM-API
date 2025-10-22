@@ -5,7 +5,7 @@ from service_leave_management.audit_utils import AuditLogMixin
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from system_manager.utils import PrivateUserData
-from notification.service import notification_service
+from notification.utils.service import notification_service
 import os
 from django.db.models import Q,Max
 from service_payroll.models import (PayrollSignatoryApprovalLayer,PayrollSignatoryLayer,

@@ -158,7 +158,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
                          'add-employee','employee-allowances','employee-deductions','employee-hierarchy','employee-loans',
                          'employee-salary-management','employee-salary-structures','pay-period','payment-method-management',
                          'payroll-record-management','payroll-run-management','payroll-settings','tax-brackets','payroll-signatory',
-                         'tax-management'],['view'])
+                         'tax-management','generate-documents'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_companies(self, request):
         """
@@ -357,7 +357,8 @@ class CompanyLocationViewSet(AuditLogMixin, viewsets.ViewSet):
                          'designation','employee-id-settings','salary-advance-management','employee-permissions',
                          'employee-role-assign','role-permissions','hr-dashboard','leave-reports','signatory-layers',
                          'employee-list','add-employee','employee-hierarchy','employee-salary-management',
-                         'employee-salary-structures','payroll-record-management','payroll-run-management'],['view'])
+                         'employee-salary-structures','payroll-record-management','payroll-run-management',
+                         'generate-documents'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_locations(self, request):
         """
@@ -587,7 +588,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                          'designation','employee-id-settings','employee-permissions',
                          'employee-role-assign','leave-reports','signatory-layers','employee-list',
                          'add-employee','employee-hierarchy','employee-salary-management','employee-salary-structures',
-                         'termination-signatory','payroll-run-management'],['view'])
+                         'termination-signatory','payroll-run-management','generate-documents'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_departments(self, request):
         """
@@ -1714,7 +1715,7 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = Designation.objects.all()
     permission_classes = [IsAuthenticated]
     
-    @require_permission(['designation','employee-list','add-employee'],['view'])
+    @require_permission(['designation','employee-list','add-employee','generate-documents'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_designations(self, request):
         """

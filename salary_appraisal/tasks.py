@@ -9,7 +9,7 @@ import os
 from employee.models import EmployeeBasicInformation
 from service_payroll.models import EmployeeSalaryStructure, SalaryStructure
 from business_company.models import Designation,Company
-from notification.service import notification_service
+from notification.utils.service import notification_service
 from manage_permissions.models import Permission
 from manage_permissions.utils.util_manage_permission import ManagePermission
 

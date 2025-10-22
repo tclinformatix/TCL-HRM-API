@@ -34,6 +34,13 @@ class SalaryAppraisal(models.Model):
         ('increment', 'INCREMENT'),
         ('decrement', 'DECREMENT')
     ]
+
+    STATUS_CHOICES = [
+        ('Pending', 'Pending'),
+        ('Approved', 'Approved'),
+        ('Rejected', 'Rejected'),
+    ]
+
     company = models.ForeignKey(Company, on_delete=models.CASCADE,null=True,blank=True)
     employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE,related_name='employee_salary_appraisal',null=True,blank=True)
     appraisal_type = models.CharField(max_length=50,default='increment',choices=CATEGORY)
@@ -59,6 +66,7 @@ class SalaryAppraisal(models.Model):
     applied_at = models.DateTimeField(null=True, blank=True, help_text="When the appraisal was applied, when hr approved it")
 
     auto_created = models.BooleanField(default=False,help_text="For system generated appraisal, which is auto")
+    auto_created_approval_status = models.CharField(max_length=100,default='Pending',choices=STATUS_CHOICES)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

@@ -9,7 +9,7 @@ from datetime import timedelta
 from django.db import transaction
 from audit.utils import AuditLogMixin
 from rest_framework.permissions import AllowAny
-from notification.service import NotificationService
+from notification.utils.service import NotificationService
 from notification.models import Notification
 from employee.models import EmployeeBasicInformation
 from authentication.models import HRMUser

@@ -18,6 +18,7 @@ from core_hr.serializers import (
 )
 from django.db import models
 from business_company.models import Company,Designation,CompanyDepartment
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class EmployeeDocumentTypeViewSet(viewsets.ModelViewSet):
@@ -45,6 +46,7 @@ class DocumentTemplateViewSet(viewsets.ModelViewSet):
     ordering_fields = ['name', 'created_at']
     ordering = ['-created_at']
 
+    @require_permission(['generate-documents'],['view'])
     @action(detail=False, methods=['get'])
     def by_document_type(self, request):
         """Get templates by document type"""
@@ -86,6 +88,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
     ordering_fields = ['created_at', 'generated_at']
     ordering = ['-created_at']
 
+    @require_permission(['generate-documents'],['export'])
     @action(detail=False, methods=['post'])
     def create_for_new_employee(self, request):
         """Create document generation for new employee"""
@@ -96,6 +99,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
             return Response(response_serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['generate-documents'],['export'])
     @action(detail=False, methods=['post'])
     def create_for_existing_employee(self, request):
         """
@@ -167,6 +171,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['post'])
     def generate_document(self, request, pk=None):
         """Generate the actual document content"""
@@ -208,6 +213,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
                 )
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def preview(self, request, pk=None):
         """Preview the document without saving"""
@@ -235,7 +241,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-
+    @require_permission(['generate-documents'],['export'])
     @action(detail=False, methods=['post'], url_path='download-appointment-docx')
     def download_docx(self, request):
         """
@@ -857,6 +863,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         
         return tag_exists
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'], url_path='get_all_generated_documents')
     def get_all_generated_documents(self, request):
         """
@@ -913,7 +920,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
             'results': serializer.data
         }, status=status.HTTP_200_OK)
     
-
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['delete'], url_path='delete_generated_document')
     def delete_generated_document(self, request, pk=None):
         """
@@ -942,6 +949,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'], url_path='download-appointment-letter-template')
     def download_appointment_letter_template(self, request):
         """
@@ -1036,7 +1044,7 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
-    
+    @require_permission(['restricted'],['view'])  
     @action(detail=True,methods=['post'],url_path='download-agreement-letter')
     def download_agreement_letter(self,request,pk=None):
         """

@@ -11,7 +11,7 @@ from .serializers import (
     NotificationSerializer, UserNotificationSerializer, 
     FCMDeviceSerializer
 )
-from .service import notification_service
+from .utils.service import notification_service
 import logging
 from manage_permissions.manage_permission_decorators import require_permission
 

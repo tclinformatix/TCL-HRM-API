@@ -336,7 +336,8 @@ class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    @require_permission(['employee-list','add-employee','employee-salary-structures'],['view'])
+    @require_permission(['employee-list','add-employee','employee-salary-structures',
+                         'generate-documents'],['view'])
     @action(detail=False, methods=['get'])
     def get_related_data(self, request):
         """Get related data for salary structure assignment creation/editing"""

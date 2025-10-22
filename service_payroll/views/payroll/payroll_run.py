@@ -25,7 +25,7 @@ from business_company.models import CompanyDepartment
 import calendar
 from openpyxl.utils import get_column_letter
 from django.http import HttpResponse
-from notification.service import notification_service
+from notification.utils.service import notification_service
 from business_company.models import Designation
 from employee.models import EmployeeBankInformation
 from openpyxl.styles import PatternFill, Font, Alignment, Border, Side

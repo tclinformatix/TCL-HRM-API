@@ -1,7 +1,7 @@
 import logging
 from django.utils import timezone
 from typing import List, Union
-from .models import Notification, UserNotification, FCMDevice
+from ..models import Notification, UserNotification, FCMDevice
 from business_company.models import Company,CompanyDepartment,CompanyLocation
 from employee.models import EmployeeBasicInformation
 from authentication.models import HRMUser

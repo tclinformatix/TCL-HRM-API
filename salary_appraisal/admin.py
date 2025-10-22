@@ -51,6 +51,7 @@ class SalaryAppraisalAdmin(admin.ModelAdmin):
         'change_by',
         'final_salary',
         'is_applied',
+        'auto_created_approval_status',
         'effective_from'
     )
     
@@ -58,7 +59,8 @@ class SalaryAppraisalAdmin(admin.ModelAdmin):
         'appraisal_type',
         'is_applied',
         'company',
-        'effective_from'
+        'effective_from',
+        'auto_created_approval_status'
     )
     
     fieldsets = (

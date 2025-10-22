@@ -19,6 +19,9 @@ from manage_permissions.utils.util_manage_permission import ManagePermission
 from service_payroll.models import PayrollSignatoryApprovalLayer
 from manage_permissions.manage_permission_decorators import require_permission
 
+DEVELOPMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
+PRODUCTION_BASE_LINK = os.environ.get('PRODUCTION_BASE_LINK')
+
 
 class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
 
@@ -758,11 +761,11 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             leave_requests = LeaveRequestApproval.objects.select_related('signatory','leave_request','leave_request__leave_policy','leave_request__employee').filter(signatory__signatory=current_employee,status='Pending').order_by('-leave_request__pk')
             for _ in leave_requests:
                 if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    url = 'http://localhost:3000/leave-management/leave-approval'
-                    detailed_url = f'http://localhost:3000/leave-management/leave-approval/{_.pk}'
+                    url = f'{DEVELOPMENT_BASE_LINK}leave-management/leave-approval'
+                    detailed_url = f'{DEVELOPMENT_BASE_LINK}leave-management/leave-approval/{_.pk}'
                 else:
-                    url = 'https://hrm.tclinformatix.com/leave-management/leave-approval'
-                    detailed_url = f'https://hrm.tclinformatix.com/leave-management/leave-approval/{_.pk}'
+                    url = f'{PRODUCTION_BASE_LINK}leave-management/leave-approval'
+                    detailed_url = f'{PRODUCTION_BASE_LINK}leave-management/leave-approval/{_.pk}'
                 leave_request_dic.append({
                     'pk':_.pk,
                     'leave_type':_.leave_request.leave_policy.leave_type,
@@ -785,11 +788,11 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 regularization_requests = AttendanceRegularizationRequest.objects.select_related('employee').filter(status='pending').order_by('-pk')
                 for _ in regularization_requests:
                     if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                        url = 'http://localhost:3000/attendance/attendance-regularization-request'
-                        detailed_url = f'http://localhost:3000/attendance/attendance-regularization-request/{_.pk}'
+                        url = f'{DEVELOPMENT_BASE_LINK}attendance/attendance-regularization-request'
+                        detailed_url = f'{DEVELOPMENT_BASE_LINK}attendance/attendance-regularization-request/{_.pk}'
                     else:
-                        url = 'https://hrm.tclinformatix.com/attendance/attendance-regularization-request'
-                        detailed_url = f'https://hrm.tclinformatix.com/attendance/attendance-regularization-request/{_.pk}'
+                        url = f'{PRODUCTION_BASE_LINK}attendance/attendance-regularization-request'
+                        detailed_url = f'{PRODUCTION_BASE_LINK}attendance/attendance-regularization-request/{_.pk}'
                     attendance_regularization_request_dic.append({
                     'pk':_.pk,
                     'requested_by':_.employee.employee_full_name(),
@@ -804,10 +807,10 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             pending_payroll_approvals = PayrollSignatoryApprovalLayer.objects.filter(status='Pending',signatory__signatory=current_employee).select_related('payroll_run', 'signatory').order_by('-payroll_run__pk')
             for approval in pending_payroll_approvals:
                 if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    url = 'http://localhost:3000/payroll/payroll-approval/'
+                    url = f'http://localhost:3000/payroll/payroll-approval/'
                     detailed_url = f'http://localhost:3000/payroll/payroll-approval/{_.pk}'
                 else:
-                    url = 'https://hrm.tclinformatix.com/payroll/payroll-approval/'
+                    url = f'https://hrm.tclinformatix.com/payroll/payroll-approval/'
                     detailed_url = f'https://hrm.tclinformatix.com/payroll/payroll-approval/{_.pk}'
                 
                 payroll_requests_dic.append({
