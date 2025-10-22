@@ -109,7 +109,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'An error occurred: {str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
-    @require_permission(['analytic'],['view'])
+    @require_permission(['analytics'],['view'])
     @action(detail=False, methods=['GET'], url_name='employee-calendar', url_path='employee-calendar')
     def employee_calendar(self, request):
         """
