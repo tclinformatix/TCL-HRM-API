@@ -21,7 +21,7 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from django.http import HttpResponse
 import io,os
-from notification.service import notification_service
+from notification.utils.service import notification_service
 from datetime import timedelta
 from system_manager.utils import PrivateUserData
 from service_leave_management.models import LeaveRequest

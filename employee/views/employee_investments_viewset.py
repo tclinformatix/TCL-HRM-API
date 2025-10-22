@@ -8,7 +8,7 @@ from employee.models import EmployeeBasicInformation, EmployeeInvestments, Inves
 from system_manager.utils import PrivateUserData
 from employee.serializers import EmployeeInvestmentsSerializer
 from django.db import transaction
-from notification.service import notification_service
+from notification.utils.service import notification_service
 from manage_permissions.manage_permission_decorators import require_permission
 
 

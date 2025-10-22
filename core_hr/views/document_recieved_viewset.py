@@ -9,7 +9,7 @@ from django.utils import timezone
 from django.core.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated,AllowAny
 from utils.services.email.automated_email_service import AutomatedEmailService
-from notification.service import NotificationService
+from notification.utils.service import NotificationService
 from notification.models import Notification
 from authentication.models import HRMUser
 from django.db import transaction

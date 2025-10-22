@@ -11,7 +11,7 @@ from django.shortcuts import get_object_or_404
 from django.db import transaction
 from django.utils import timezone
 from system_manager.utils import PrivateUserData
-from notification.service import notification_service
+from notification.utils.service import notification_service
 from .celery_beat import setup_employee_termination_schedule, disable_employee_termination_schedule
 from manage_permissions.manage_permission_decorators import require_permission
 

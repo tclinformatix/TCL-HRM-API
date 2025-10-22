@@ -1,4 +1,4 @@
-from notification.service import notification_service
+from notification.utils.service import notification_service
 from service_payroll.models import (PayrollSignatoryApprovalLayer,
                                     LoanRepayment,EmployeeLoan,SalaryAdvance,
                                     PayrollLineItem,OvertimeRecord,BonusRecord)

@@ -6,7 +6,7 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from service_leave_management.audit_utils import AuditLogMixin
 from system_manager.utils import PrivateUserData
-from notification.service import notification_service
+from notification.utils.service import notification_service
 import os
 from employee.models import EmployeeBasicInformation
 from ..models import (SalaryIncrementRequest,SalaryIncrementSignatoryLayer,SalaryIncrementSignatoryApprovalLayer,
@@ -14,7 +14,7 @@ from ..models import (SalaryIncrementRequest,SalaryIncrementSignatoryLayer,Salar
 from ..serializer import (SalaryIncrementRequestSerializer)
 from service_payroll.models import EmployeeSalaryStructure
 from decimal import Decimal
-from notification.service import notification_service
+from notification.utils.service import notification_service
 
 class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
 
