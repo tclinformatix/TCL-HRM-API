@@ -42,11 +42,11 @@ def require_permission(feature_name, action_name=None):
                 for action in action_names
             )
 
-            has_extended_permission = check_extended_permission(
-                user, company_id, location_id
-            ) if (company_id or location_id) else False
-
-            if not (has_permission or has_extended_permission):
+            # has_extended_permission = check_extended_permission(
+            #     user, company_id, location_id
+            # ) if (company_id or location_id) else False
+            
+            if not has_permission:
                 return Response(
                     {
                         'error': 'Permission denied',
@@ -113,57 +113,57 @@ def check_user_permission(user, feature_name, action_name, company_id=None):
     
     return role_permission_exists
 
-def check_extended_permission(user, company_id=None, location_id=None):
-    if not company_id and not location_id:
-        return True
+# def check_extended_permission(user, company_id=None, location_id=None):
+#     if not company_id and not location_id:
+#         return True
     
-    current_time = timezone.now()
+#     current_time = timezone.now()
     
-    user_extended_query = UserExtentededPermission.objects.filter(
-        user=user,
-        is_active=True
-    )
+#     user_extended_query = UserExtentededPermission.objects.filter(
+#         user=user,
+#         is_active=True
+#     )
     
-    if company_id:
-        user_has_company = user_extended_query.filter(companies__id=company_id).exists()
-        if user_has_company:
-            if location_id:
-                if user_extended_query.filter(locations__id=location_id).exists():
-                    return True
-            else:
-                return True
+#     if company_id:
+#         user_has_company = user_extended_query.filter(companies__id=company_id).exists()
+#         if user_has_company:
+#             if location_id:
+#                 if user_extended_query.filter(locations__id=location_id).exists():
+#                     return True
+#             else:
+#                 return True
     
-    if location_id and not company_id:
-        if user_extended_query.filter(locations__id=location_id).exists():
-            return True
+#     if location_id and not company_id:
+#         if user_extended_query.filter(locations__id=location_id).exists():
+#             return True
     
-    user_roles = UserRole.objects.filter(
-        user=user,
-        is_active=True,
-        effective_from__lte=current_time
-    ).filter(
-        Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
-    ).values_list('role', flat=True)
+#     user_roles = UserRole.objects.filter(
+#         user=user,
+#         is_active=True,
+#         effective_from__lte=current_time
+#     ).filter(
+#         Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+#     ).values_list('role', flat=True)
     
-    if not user_roles:
-        return False
+#     if not user_roles:
+#         return False
     
-    role_extended_query = RoleExtentededPermission.objects.filter(
-        role__in=user_roles,
-        is_active=True
-    )
+#     role_extended_query = RoleExtentededPermission.objects.filter(
+#         role__in=user_roles,
+#         is_active=True
+#     )
     
-    if company_id:
-        role_has_company = role_extended_query.filter(companies__id=company_id).exists()
-        if role_has_company:
-            if location_id:
-                if role_extended_query.filter(locations__id=location_id).exists():
-                    return True
-            else:
-                return True
+#     if company_id:
+#         role_has_company = role_extended_query.filter(companies__id=company_id).exists()
+#         if role_has_company:
+#             if location_id:
+#                 if role_extended_query.filter(locations__id=location_id).exists():
+#                     return True
+#             else:
+#                 return True
     
-    if location_id and not company_id:
-        if role_extended_query.filter(locations__id=location_id).exists():
-            return True
+#     if location_id and not company_id:
+#         if role_extended_query.filter(locations__id=location_id).exists():
+#             return True
     
-    return False
+#     return False
