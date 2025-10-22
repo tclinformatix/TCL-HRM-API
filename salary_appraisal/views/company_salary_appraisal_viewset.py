@@ -128,7 +128,6 @@ class CompanySalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                     current_working_location = salary_appraisal.current_working_location,
                     current_department = salary_appraisal.current_department,
                     current_salary_structure =  salary_appraisal.current_salary_structure,
-                    change_by = salary_appraisal.change_by,
                     final_salary = salary_appraisal.get_final_salary(),
                     final_designation = salary_appraisal.final_designation,
                     final_salary_structure = salary_appraisal.final_salary_structure,
