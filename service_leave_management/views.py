@@ -704,10 +704,12 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             if approval.department_lead:
                 # This is a department head approval
                 if approval.department_lead != current_employee:
+
                     return Response(
                         {"error": "You are not authorized to approve this request"},
                         status=status.HTTP_403_FORBIDDEN
                     )
+                
                 approver_type = "Department Head"
                 approver_name = approval.department_lead.employee_id
                 current_layer_info = "Department Head"
