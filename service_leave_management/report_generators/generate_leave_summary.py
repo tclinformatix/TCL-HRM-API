@@ -65,7 +65,6 @@ class LeaveSummaryCanvas(canvas.Canvas):
 
         self.drawString(x_position, y_position, page_text)
 
-
     def draw_footer(self):
         """Draw footer at the bottom of every page"""
         from reportlab.lib import colors

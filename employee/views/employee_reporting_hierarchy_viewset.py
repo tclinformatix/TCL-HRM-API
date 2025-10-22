@@ -55,6 +55,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_hierarchy(self, request, pk=None):
         """Fetch a single employee reporting hierarchy"""
@@ -74,6 +75,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_by_employee(self, request):
         """Fetch reporting hierarchy for a specific employee"""
@@ -103,6 +105,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_subordinates(self, request):
         """Fetch all subordinates for a specific manager"""
@@ -580,6 +583,7 @@ class EmployeeReportingHierarchyViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(analytics_data)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def employees_by_level(self, request):
         """Get employees grouped by hierarchy level"""

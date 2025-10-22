@@ -38,6 +38,7 @@ class LoanRepaymentViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_repayment(self, request, pk=None):
         """Fetch a single loan repayment"""
@@ -57,6 +58,7 @@ class LoanRepaymentViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_by_loan(self, request):
         """Fetch repayments by loan"""
@@ -117,6 +119,7 @@ class LoanRepaymentViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['put'])
     def update_repayment(self, request, pk=None):
         """Update a loan repayment"""
@@ -169,6 +172,7 @@ class LoanRepaymentViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['delete'])
     def delete_repayment(self, request, pk=None):
         """Delete a loan repayment"""

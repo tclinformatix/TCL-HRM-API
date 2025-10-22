@@ -94,6 +94,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_by_employee(self, request):
         """Fetch salary advances for a specific employee"""
@@ -359,6 +360,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['post'])
     def record_recovery(self, request, pk=None):
         """Record recovery of salary advance"""
@@ -468,6 +470,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def pending_recoveries(self, request):
         """Get advances that have pending recoveries"""
@@ -497,7 +500,6 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
-
     @require_permission(['salary-advance-management'],['view'])
     @action(detail=False, methods=['get'])
     def advance_salary_table(self, request):

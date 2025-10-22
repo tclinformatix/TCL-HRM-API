@@ -45,6 +45,7 @@ class DeductionTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_deduction_type(self, request, pk=None):
         """Fetch a single deduction type"""

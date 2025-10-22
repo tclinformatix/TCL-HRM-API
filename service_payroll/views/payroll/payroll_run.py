@@ -873,6 +873,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def get_payroll_summary(self, request, pk=None):
         """Get summary of a payroll run"""
@@ -913,6 +914,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['post'])
     def bulk_action(self, request):
         """Perform bulk actions on multiple payroll runs"""
@@ -8148,7 +8150,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             )
 
     
-    
+    @require_permission(['payroll-record-management'],['export'])
     @action(detail=False, methods=['get'])
     def export_payroll_batch_doc(self, request):
         """Export all employee payroll statements for a payroll run into a single PDF"""

@@ -42,6 +42,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_bonus_record(self, request, pk=None):
         """Fetch a single bonus record"""
@@ -60,7 +61,6 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(serializer.data)
         except Exception as e:
             return Response({"error": "Bonus record not found"}, status=status.HTTP_404_NOT_FOUND)
-
 
     @require_permission(['bonus-records'],['view'])
     @action(detail=False, methods=['get'])
@@ -128,7 +128,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'error': str(e)
             }, status=status.HTTP_400_BAD_REQUEST)
         
-
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_by_employee(self, request):
         """Fetch bonus records by employee"""
@@ -154,6 +154,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_by_status(self, request):
         """Fetch bonus records by status"""
@@ -179,6 +180,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_pending_approvals(self, request):
         """Fetch bonus records pending approval"""
@@ -197,6 +199,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data)
 
+    @require_permission(['restricted'],['view'])
     @require_permission(['bonus-records'],['create'])
     @action(detail=False, methods=['post'])
     def create_bonus_record(self, request):
@@ -320,6 +323,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": "Bonus record not found"}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['patch'])
     def reject_bonus(self, request, pk=None):
         """Reject a bonus record"""

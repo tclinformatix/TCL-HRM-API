@@ -631,6 +631,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return processed_data
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'], url_name='export-csv', url_path='export-csv')
     def export_csv(self, request):
         """Export employee data as CSV"""

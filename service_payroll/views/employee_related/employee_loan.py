@@ -66,6 +66,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def pending_for_review(self, request):
         """Fetch all pending loan requests for review"""
@@ -82,6 +83,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_loan(self, request, pk=None):
         """Fetch a single employee loan"""
@@ -439,32 +441,6 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                         record_id=str(loan.id),
                         changes=serializer.data
                     )
-                    
-                    # permissions = Permission.objects.filter(
-                    #     feature__name='employee-loans',
-                    #     actions__name__in=['approve', 'reject']
-                    # )
-                    # users = ManagePermission.get_users_with_permission(permissions)
-                    
-                    # if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    #     link = f'{DEVELOPMENT_BASE_LINK}employees/employee-loans'
-                    # else:
-                    #     link = f'{PRODUCTION_BASE_LINK}employees/employee-loans'
-                    
-                    # title = f"Employee ({employee.employee_id}), requested for a loan"
-                    # description = f"Loan amount requested - {loan_amount}."
-                    
-                    # notification = notification_service.create_notification(
-                    #     title=title,
-                    #     description=description,
-                    #     link=link,
-                    #     company=employee.employee_company
-                    # )
-                    
-                    # notification_service.send_to_multiple_users(
-                    #     notification=notification,
-                    #     users=users
-                    # )
                     
                     return Response(serializer.data, status=status.HTTP_201_CREATED)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)

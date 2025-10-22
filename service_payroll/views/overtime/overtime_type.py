@@ -59,6 +59,7 @@ class OvertimeTypeViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_overtime_type(self, request, pk=None):
         """Fetch a single overtime type"""

@@ -128,6 +128,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['post'])
     def create_employee(self, request):
         """Create a new employee"""
@@ -314,6 +315,7 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return EmployeePersonalInformation.objects.select_related('employee_id').filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee personal information"""
@@ -330,6 +332,7 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_personal_info(self, request, pk=None):
         """Fetch personal information for a single employee"""
@@ -404,6 +407,7 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['delete'])
     def delete_personal_info(self, request, pk=None):
         """Delete personal information for an employee"""
@@ -707,6 +711,7 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return EmployeeEducationalInformation.objects.select_related('employee_id').filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee educational information"""
@@ -723,6 +728,7 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_educational_info(self, request, pk=None):
         """Fetch educational information for a single employee"""
@@ -797,6 +803,7 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['delete'])
     def delete_educational_info(self, request, pk=None):
         """Delete educational information for an employee"""
@@ -862,6 +869,7 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return EmployeeWorkExperience.objects.select_related('employee_id').filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee work experience information"""
@@ -878,6 +886,7 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_work_experience(self, request, pk=None):
         """Fetch work experience for a single employee"""
@@ -952,6 +961,7 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['delete'])
     def delete_work_experience(self, request, pk=None):
         """Delete work experience for an employee"""
@@ -994,6 +1004,7 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         companies, locations = PrivateUserData._get_user_company_and_location(request)
         return EmployeeNationalityInformation.objects.select_related('employee_id').filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee nationality information"""
@@ -1010,6 +1021,7 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_nationality_info(self, request, pk=None):
         """Fetch nationality information for a single employee"""
@@ -1084,6 +1096,7 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['delete'])
     def delete_nationality_info(self, request, pk=None):
         """Delete nationality information for an employee"""
@@ -1136,6 +1149,7 @@ class EmployeeContactInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         companies, locations = PrivateUserData._get_user_company_and_location(request)
         return EmployeeContactInformation.objects.select_related('employee_id').filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee contact information"""
@@ -1152,6 +1166,7 @@ class EmployeeContactInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_contact_info(self, request, pk=None):
         """Fetch contact information for a single employee"""
@@ -1226,6 +1241,7 @@ class EmployeeContactInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['delete'])
     def delete_contact_info(self, request, pk=None):
         """Delete contact information for an employee"""
@@ -1503,6 +1519,7 @@ class EmployeeMedicalHistoryViewSet(AuditLogMixin, viewsets.ViewSet):
         companies, locations = PrivateUserData._get_user_company_and_location(request)
         return EmployeeMedicalHistory.objects.select_related('employee_id').filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee medical history"""
@@ -1519,6 +1536,7 @@ class EmployeeMedicalHistoryViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_medical_history(self, request, pk=None):
         """Fetch medical history for a single employee"""
@@ -1593,6 +1611,7 @@ class EmployeeMedicalHistoryViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['delete'])
     def delete_medical_history(self, request, pk=None):
         """Delete medical history for an employee"""
@@ -1629,6 +1648,7 @@ class EmployeePoliceCaseInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         companies, locations = PrivateUserData._get_user_company_and_location(request)
         return EmployeePoliceCaseInformation.objects.select_related('employee_id').filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee police case information"""
@@ -1645,6 +1665,7 @@ class EmployeePoliceCaseInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_police_case_info(self, request, pk=None):
         """Fetch police case information for a single employee"""
@@ -1719,6 +1740,7 @@ class EmployeePoliceCaseInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['delete'])
     def delete_police_case_info(self, request, pk=None):
         """Delete police case information for an employee"""
@@ -1755,6 +1777,7 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         companies, locations = PrivateUserData._get_user_company_and_location(request)
         return EmployeeBankInformation.objects.select_related('employee_id').filter(employee_id__employee_company__in=companies, employee_id__employee_working_location__in=locations)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee bank information"""
@@ -1771,6 +1794,7 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_bank_info(self, request, pk=None):
         """Fetch bank information for a single employee"""
@@ -1845,6 +1869,7 @@ class EmployeeBankInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['delete'])
     def delete_bank_info(self, request, pk=None):
         """Delete bank information for an employee"""

@@ -49,6 +49,7 @@ class PaymentMethodViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_payment_method(self, request, pk=None):
         """Fetch a single payment method"""

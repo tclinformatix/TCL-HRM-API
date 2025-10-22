@@ -16,7 +16,7 @@ from business_company.models import Holiday
 from system_manager.utils import PrivateUserData
 from notification.service import notification_service
 from manage_permissions.models import Permission
-from manage_permissions.utils import ManagePermission
+from manage_permissions.utils.util_manage_permission import ManagePermission
 from business_company.models import Company,CompanyLocation
 from business_company.serializers import CompanyLocationSerializer
 from manage_permissions.manage_permission_decorators import require_permission

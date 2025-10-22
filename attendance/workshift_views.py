@@ -111,6 +111,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'], url_path='detail')
     def get_workshift(self, request, pk=None):
         """Get a specific work shift by ID."""
@@ -358,6 +359,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['patch'], url_path='grace-period')
     def update_grace_period(self, request, pk=None):
         """Update grace period minutes."""

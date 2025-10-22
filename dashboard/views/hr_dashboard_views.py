@@ -15,7 +15,7 @@ from system_manager.utils import PrivateUserData
 from service_leave_management.models import LeaveRequestApproval
 import os
 from manage_permissions.models import Permission
-from manage_permissions.utils import ManagePermission
+from manage_permissions.utils.util_manage_permission import ManagePermission
 from service_payroll.models import PayrollSignatoryApprovalLayer
 from manage_permissions.manage_permission_decorators import require_permission
 

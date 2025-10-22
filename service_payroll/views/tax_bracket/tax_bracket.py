@@ -84,6 +84,7 @@ class TaxBracketViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_tax_bracket(self, request, pk=None):
         """Fetch a single tax bracket by ID"""
@@ -107,6 +108,7 @@ class TaxBracketViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_company_tax_brackets(self, request):
         """

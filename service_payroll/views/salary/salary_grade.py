@@ -58,6 +58,7 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(data, status=status.HTTP_200_OK)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_salary_grade(self, request, pk=None):
         """Fetch salary grade by ID"""
@@ -80,6 +81,7 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_by_company(self, request):
         """Fetch salary grades by company ID"""
@@ -110,6 +112,7 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_active_grades(self, request):
         """Fetch active salary grades"""
@@ -132,6 +135,7 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_by_salary_range(self, request):
         """Fetch salary grades by salary range"""
@@ -246,6 +250,7 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['patch'])
     def partial_update_salary_grade(self, request, pk=None):
         """Partially update salary grade"""
@@ -533,6 +538,7 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def search_grades(self, request):
         """Search salary grades by name or code"""

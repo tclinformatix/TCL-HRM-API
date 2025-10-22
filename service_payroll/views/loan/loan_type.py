@@ -39,6 +39,7 @@ class LoanTypeViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_loan_type(self, request, pk=None):
         """Fetch a single loan type"""
@@ -58,6 +59,7 @@ class LoanTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_by_company(self, request):
         """Fetch loan types by company"""

@@ -39,6 +39,7 @@ class PayrollSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data,status=status.HTTP_200_OK)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True,methods=['get'])
     def fetch_signatory_layer(self,request,pk=None):
 

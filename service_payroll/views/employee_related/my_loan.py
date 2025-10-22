@@ -14,7 +14,7 @@ from system_manager.utils import PrivateUserData
 import os
 from notification.service import notification_service
 from manage_permissions.models import Permission
-from manage_permissions.utils import ManagePermission
+from manage_permissions.utils.util_manage_permission import ManagePermission
 from datetime import timedelta
 from manage_permissions.manage_permission_decorators import require_permission
 
@@ -501,6 +501,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'])
     def loan_summary(self, request):
         """Get loan summary for current employee or all employees if admin"""

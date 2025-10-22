@@ -501,6 +501,7 @@ class HolidayViewset(viewsets.ModelViewSet):
             status=status.HTTP_200_OK
         )
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['delete'], url_path='company/(?P<company_id>[^/.]+)/delete-all-holidays')
     def delete_all_holidays(self, request, company_id=None):
         """

@@ -40,6 +40,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_payroll_settings(self, request, pk=None):
         """Fetch payroll settings by ID"""

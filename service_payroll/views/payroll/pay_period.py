@@ -64,6 +64,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_by_company(self, request):
         """Fetch pay periods by company ID"""
@@ -94,6 +95,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_by_status(self, request):
         """Fetch pay periods by status"""

@@ -237,6 +237,7 @@ class OvertimeRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(OvertimeRecordSerializer(overtime_record).data)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def pending_approvals(self, request):
         """Get overtime records pending approval"""
@@ -259,6 +260,7 @@ class OvertimeRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def employee_overtime_summary(self, request):
         """Get overtime summary for an employee"""

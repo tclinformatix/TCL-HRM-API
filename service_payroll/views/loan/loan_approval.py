@@ -11,6 +11,7 @@ from decimal import Decimal
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class LoanApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -30,6 +31,7 @@ class LoanApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         """Get only pending loan requests"""
         return self.get_queryset(request).filter(status='PENDING')
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def pending_requests(self, request):
         """Get all pending loan requests for approval"""
@@ -60,6 +62,7 @@ class LoanApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['post'])
     def approve_loan(self, request, pk=None):
         """Approve a pending loan request"""
@@ -133,6 +136,7 @@ class LoanApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['post'])
     def reject_loan(self, request, pk=None):
         """Reject a pending loan request"""
@@ -190,6 +194,7 @@ class LoanApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['post'])
     def request_more_info(self, request, pk=None):
         """Request more information from employee for a loan"""
@@ -250,6 +255,7 @@ class LoanApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['post'])
     def bulk_approve(self, request):
         """Bulk approve multiple loan requests"""
@@ -312,6 +318,7 @@ class LoanApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['post'])
     def bulk_reject(self, request):
         """Bulk reject multiple loan requests"""
@@ -374,6 +381,7 @@ class LoanApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def approval_dashboard(self, request):
         """Get dashboard data for loan approvals"""
@@ -425,6 +433,7 @@ class LoanApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def my_approvals(self, request):
         """Get loans approved/rejected by the current user"""
@@ -463,6 +472,7 @@ class LoanApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['post'])
     def delegate_approval(self, request, pk=None):
         """Delegate loan approval to another user"""

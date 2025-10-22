@@ -38,6 +38,7 @@ from business_company.models import Company,Holiday
 from attendance.models import AttendanceRecord
 from datetime import timedelta,time
 from manage_permissions.manage_permission_decorators import require_permission
+from .utils.utils_service_leavel_management import ServiceLeaveManagementUtils
 
 class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -73,6 +74,7 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_policy(self, request, pk=None):
         """Fetch a single leave policy"""
@@ -206,6 +208,7 @@ class CompanyLeaveSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_layer(self, request, pk=None):
         """Fetch a single signatory layer"""
@@ -1229,7 +1232,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     if is_highest_layer:
                         # Highest layer can see all and can override
                         approval_data = LeaveRequestApprovalSerializer(approval).data
-                        approval_data['all_layer_statuses'] = self._get_all_layer_statuses(approval.leave_request)
+                        approval_data['all_layer_statuses'] = ServiceLeaveManagementUtils._get_all_layer_statuses(approval.leave_request)
                         print("herer2")
                         approval_data['can_override'] = True
                         approval_data['approver_type'] = f'Highest Layer ({approval.signatory.signatory_layer})'
@@ -1246,48 +1249,6 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def _get_all_layer_statuses(self, leave_request):
-        """Get status of all layers for highest layer view"""
-        all_approvals = LeaveRequestApproval.objects.filter(
-            leave_request=leave_request
-        ).order_by('signatory__signatory_layer')
-        
-        return [
-            {
-                'layer': approval.signatory.signatory_layer if approval.signatory else approval.department_lead.employee_id if approval.department_lead else None,
-                'signatory_name': approval.signatory.signatory.employee_full_name() if approval.signatory and approval.signatory.signatory else approval.department_lead.employee_full_name() if approval.department_lead else None,
-                'department': approval.signatory.signatory_department.name if approval.signatory and approval.signatory.signatory_department else approval.department_lead.employee_department.name if approval.department_lead else None,
-                'status': approval.status,
-                'comments': approval.comments
-            }
-            for approval in all_approvals
-        ]
-
-    def _is_employees_turn_in_sequence(self, approval, employee):
-        """Check if it's this employee's turn to approve in the sequence"""
-        all_layers = CompanyLeaveSignatoryLayer.objects.filter(
-            company_leave_policy=approval.leave_request.leave_policy
-        ).order_by('signatory_layer')
-        
-        employee_layer_num = approval.signatory.signatory_layer
-        
-        # Check if all previous layers have been approved
-        previous_layers = all_layers.filter(
-            signatory_layer__lt=employee_layer_num
-        )
-        
-        for prev_layer in previous_layers:
-            try:
-                prev_approval = LeaveRequestApproval.objects.get(
-                    leave_request=approval.leave_request,
-                    signatory=prev_layer
-                )
-                if prev_approval.status != 'Approved':
-                    return False
-            except LeaveRequestApproval.DoesNotExist:
-                return False
-        
-        return True
 
 class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -1333,6 +1294,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_balance(self, request, pk=None):
         """Fetch a single leave balance record"""

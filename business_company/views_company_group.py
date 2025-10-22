@@ -38,6 +38,7 @@ class CompanyGroupViewSet(AuditLogMixin, viewsets.ModelViewSet):
         )
         return Response(serializer.data, status=status.HTTP_200_OK)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='fetch-company-group', url_name='fetch-company-group')
     def fetch_company_group(self, request, pk=None):
         """
@@ -174,6 +175,7 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
         )
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='fetch-relationship', url_name='fetch-relationship')
     def fetch_relationship(self, request, pk=None):
         """
@@ -265,6 +267,7 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
         except CompanyRelationship.DoesNotExist:
             return Response({'error': 'Relationship not found'}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='by-company/(?P<company_id>[^/.]+)', url_name='by-company')
     def fetch_by_company(self, request, company_id=None):
         """
@@ -287,6 +290,7 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
         })
         return Response(serializer.data, status=status.HTTP_200_OK)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='from-company/(?P<company_id>[^/.]+)', url_name='from-company')
     def fetch_from_company(self, request, company_id=None):
         """
@@ -309,6 +313,7 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
         })
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='to-company/(?P<company_id>[^/.]+)', url_name='to-company')
     def fetch_to_company(self, request, company_id=None):
         """
@@ -332,6 +337,7 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
         )
         return Response(serializer.data, status=status.HTTP_200_OK)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='by-type/(?P<relationship_type>[^/.]+)', url_name='by-type')
     def fetch_by_type(self, request, relationship_type=None):
         """
@@ -354,6 +360,7 @@ class CompanyRelationshipViewSet(AuditLogMixin, viewsets.ModelViewSet):
         })
         return Response(serializer.data, status=status.HTTP_200_OK)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['POST'], url_path='check-exists', url_name='check-exists')
     def check_relationship_exists(self, request):
         """

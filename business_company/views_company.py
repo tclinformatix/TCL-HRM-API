@@ -50,6 +50,7 @@ class IndustryViewSet(AuditLogMixin, viewsets.ViewSet):
         )
         return Response(serializer.data, status=status.HTTP_200_OK)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='fetch-industry', url_name='fetch-industry')
     def fetch_industry(self, request, pk=None):
         """
@@ -175,6 +176,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
         )
         return Response(serializer.data, status=status.HTTP_200_OK)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='fetch-company', url_name='fetch-company')
     def fetch_company(self, request, pk=None):
         """
@@ -484,6 +486,7 @@ class CompanyDepartmentTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         )
         return Response(serializer.data, status=status.HTTP_200_OK)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='fetch-department-type', url_name='fetch-department-type')
     def fetch_department_type(self, request, pk=None):
         """
@@ -602,6 +605,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
         )
         return Response(serializer.data, status=status.HTTP_200_OK)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='fetch-department', url_name='fetch-department')
     def fetch_department(self, request, pk=None):
         """
@@ -769,6 +773,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
         except CompanyDepartment.DoesNotExist:
             return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='all-designations', url_name='all-designations')
     def get_all_designations(self, request, pk=None):
         """Get all designations for a department."""
@@ -807,6 +812,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({'error': 'Department not found'}, status=status.HTTP_404_NOT_FOUND)
 
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['POST'], url_path='assign-employee-department', url_name='assign-employee')
     def assign_employee_to_department(self, request):
         """Assign or move employee to a department."""
@@ -1581,6 +1587,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                 'details': str(e)
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='hierarchy-position', url_name='hierarchy-position')
     def get_department_hierarchy_position(self, request, pk=None):
         """
@@ -1727,6 +1734,7 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
         )
         return Response(serializer.data, status=status.HTTP_200_OK)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='fetch-designation', url_name='fetch-designation')
     def fetch_designation(self, request, pk=None):
         """
@@ -2424,6 +2432,7 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['POST'], url_path='analyze-specific-combination')
     def analyze_specific_combination(self, request):
         """
@@ -2460,6 +2469,7 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['POST'], url_path='validate-settings')
     def validate_settings(self, request, pk=None):
         """
@@ -2506,6 +2516,7 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
             }, status=status.HTTP_400_BAD_REQUEST)
     
     # Utility Functions
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='company-locations/(?P<company_id>[^/.]+)')
     def get_company_locations(self, request, company_id=None):
         """
@@ -2539,6 +2550,7 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='company-departments/(?P<company_id>[^/.]+)')
     def get_company_departments(self, request, company_id=None):
         """
@@ -2571,6 +2583,7 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['POST'], url_path='sync-with-existing-data')
     def sync_with_existing_data(self, request, pk=None):
         """
@@ -2606,6 +2619,7 @@ class EmployeeIDAnalyticsViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='usage-statistics')
     def get_usage_statistics(self, request):
         """
@@ -2642,6 +2656,7 @@ class EmployeeIDAnalyticsViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['POST'], url_path='validate-employee-id')
     def validate_employee_id(self, request):
         """

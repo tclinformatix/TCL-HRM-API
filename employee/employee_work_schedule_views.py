@@ -176,6 +176,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['delete'], url_path='(?P<employee_code>[^/.]+)/delete')
     def delete_employee_schedule(self, request, employee_code=None):
         """Delete an employee work schedule using employee code."""
@@ -256,6 +257,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'], url_path='all-employees-schedules')
     def get_all_employees_schedules(self, request):
         """Get all work schedules for all employees across all companies."""

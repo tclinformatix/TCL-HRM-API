@@ -35,6 +35,7 @@ class BonusTypeViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_bonus_type(self, request, pk=None):
         """Fetch a single bonus type"""
@@ -54,6 +55,7 @@ class BonusTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": "Bonus type not found"}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_by_company(self, request):
         """Fetch bonus types by company"""

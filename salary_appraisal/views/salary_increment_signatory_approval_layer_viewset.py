@@ -15,7 +15,7 @@ from ..serializer import (SalaryIncrementSignatoryApprovalLayerSerializer)
 from decimal import Decimal
 from django.db import transaction
 from manage_permissions.models import Permission
-from manage_permissions.utils import ManagePermission
+from manage_permissions.utils.util_manage_permission import ManagePermission
 from django.utils import timezone
 from business_company.models import Designation,CompanyDepartment,CompanyLocation
 from service_payroll.models import SalaryStructure
