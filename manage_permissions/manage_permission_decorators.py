@@ -18,79 +18,46 @@ def require_permission(feature_name, action_name=None):
                 request = self.request
             else:
                 raise AttributeError("Could not find request object")
-            
+
             user = request.user
-            
             if user.is_superuser:
                 return func(self, *args, **kwargs)
-            
-            # Convert feature_name to list
-            feature_names = []
-            if feature_name:
-                if isinstance(feature_name, list):
-                    feature_names = feature_name
-                else:
-                    feature_names = [feature_name]
-            
-            # Convert action_name to list
-            action_names = []
-            if action_name:
-                if isinstance(action_name, list):
-                    action_names = action_name
-                else:
-                    action_names = [action_name]
-            else:
-                action_names = ['view']
-            
-            company_id = None
-            location_id = None
-            
-            if hasattr(user, 'employee_profile') and user.employee_profile:
-                if hasattr(user.employee_profile, 'employee_company') and user.employee_profile.employee_company:
-                    company_id = user.employee_profile.employee_company.id
-                
-                if hasattr(user.employee_profile, 'employee_working_location') and user.employee_profile.employee_working_location:
-                    location_id = user.employee_profile.employee_working_location.id
-            
-            # Check if user has ANY combination of (feature, action)
-            has_permission = False
-            for feature in feature_names:
-                for action in action_names:
-                    if check_user_permission(user, feature, action, company_id):
-                        has_permission = True
-                        break
-                if has_permission:
-                    break
-            
-            if not has_permission:
-                features_str = ', '.join(feature_names)
-                actions_str = ', '.join(action_names)
+
+            feature_names = feature_name if isinstance(feature_name, list) else [feature_name]
+            if not feature_names or feature_names == [None]:
+                feature_names = []
+            action_names = action_name if isinstance(action_name, list) else [action_name or 'view']
+
+            company_id = getattr(
+                getattr(user.employee_profile, 'employee_company', None), 'id', None
+            ) if hasattr(user, 'employee_profile') else None
+
+            location_id = getattr(
+                getattr(user.employee_profile, 'employee_working_location', None), 'id', None
+            ) if hasattr(user, 'employee_profile') else None
+
+            has_permission = any(
+                check_user_permission(user, feature, action, company_id)
+                for feature in feature_names
+                for action in action_names
+            )
+
+            has_extended_permission = check_extended_permission(
+                user, company_id, location_id
+            ) if (company_id or location_id) else False
+
+            if not (has_permission or has_extended_permission):
                 return Response(
                     {
                         'error': 'Permission denied',
-                        'detail': f'You do not have permission to do this' #perform [{actions_str}] on any of [{features_str}]
+                        'detail': 'You do not have permission or access to perform this action.'
                     },
                     status=status.HTTP_403_FORBIDDEN
                 )
-            
-            if company_id or location_id:
-                has_extended_permission = check_extended_permission(
-                    user,
-                    company_id,
-                    location_id
-                )
-                
-                if not has_extended_permission:
-                    return Response(
-                        {
-                            'error': 'Access denied',
-                            'detail': 'You do not have access to do this'
-                        },
-                        status=status.HTTP_403_FORBIDDEN
-                    )
-            
+
+            # --- All good ---
             return func(self, *args, **kwargs)
-        
+
         return wrapper
     return decorator
 
