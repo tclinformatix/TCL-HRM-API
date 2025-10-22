@@ -7472,8 +7472,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    
-    
+      
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='company-custom-range-report')
     def company_custom_range_report(self, request):
         """Get custom date range attendance report for all employees in a company."""
@@ -7978,6 +7978,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='employee-custom-range-report')
     def employee_custom_range_report(self, request):
         """Get custom date range attendance report for a single employee."""

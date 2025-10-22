@@ -592,6 +592,7 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'], url_path='fetch-individual-resignation-request')
     def fetch_individual_company_resignation_request(self, request, pk=None):
         """Fetches a single company termination request by ID"""
@@ -851,6 +852,7 @@ class TerminationSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'], url_path='fetch-individual-layer')
     def fetch_layer(self, request, pk=None):
         """Fetch a single termination signatory layer"""
@@ -998,6 +1000,7 @@ class TerminationSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'Termination signatory layer not found: {str(e)}'
             }, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'], url_path='layers-by-department')
     def get_layers_by_department(self, request):
         """Get signatory layers filtered by department"""
@@ -1657,6 +1660,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'], url_path='fetch-individual-approval')
     def fetch_individual_approval(self, request, pk=None):
         """Fetch a single termination approval"""
@@ -1676,6 +1680,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'Termination approval not found: {str(e)}'
             }, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'], url_path='pending-approvals')
     def get_pending_approvals(self, request):
         """Get pending approvals"""

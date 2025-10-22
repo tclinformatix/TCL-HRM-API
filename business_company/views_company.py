@@ -1403,6 +1403,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(status=status.HTTP_501_NOT_IMPLEMENTED)
         
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='department-analysis', url_name='department-analysis')
     def get_department_analysis(self, request):
         """
