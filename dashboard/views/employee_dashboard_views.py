@@ -401,8 +401,8 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 worked_days = employee_dashboard._calculate_working_days_in_month(
                     employee, current_month_start, today
                 )
-                # Calculate attendance rate (present + late days / total working days * 100)
-                effective_present_days = present_days + late_days + half_days
+                # Calculate attendance rate (present + late days + half days + leave days/ total working days * 100)
+                effective_present_days = present_days + late_days + half_days + leave_days
                 attendance_rate = (
                     (effective_present_days / worked_days * 100) 
                     if worked_days > 0 else 0.0
