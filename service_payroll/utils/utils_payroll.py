@@ -1819,8 +1819,6 @@ class PayrollUtils:
             rounded = (amount_decimal / 500).quantize(Decimal('1'), rounding=ROUND_HALF_UP) * 500
             return rounded
 
-
-
 class AdvancedPayrollCalculationUtils:
     """Advanced utility class for complex payroll calculations"""
 
@@ -2229,7 +2227,6 @@ class AdvancedPayrollCalculationUtils:
         except Exception as e:
             print(f"Error generating payroll report: {str(e)}")
             return {}
-
 
 class PayrollIntegrationUtils:
     """Utility class for integrating payroll with other systems"""
