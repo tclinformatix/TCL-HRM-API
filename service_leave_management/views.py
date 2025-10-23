@@ -769,7 +769,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                         link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
                         
                         title = "Your Leave Request has been Approved"
-                        description = f"Congratulations! Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) has been fully approved by all required approvers and is now active."
+                        description = f"Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) has been approved."
                         
                         notification = notification_service.create_notification(
                             title=title,
@@ -867,7 +867,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                     signatory__in=next_layer_signatories,
                                     status='Pending'
                                 )
-                                title = "Leave Approval Required - Final Approval" if is_final_layer else "Leave Approval Required - Your Turn"
+                                title = "Leave Approval Required"
                                 for next_approval in next_layer_approvals:
                                     layer = next_approval.signatory
                                     description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your approval at layer {next_layer_number}."
@@ -915,7 +915,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                             signatory_layer=highest_layer_num
                                         )
                                     
-                                    override_title = "Leave Approval Available - Override Capability"
+                                    override_title = "Leave Approval Available"
                                     override_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is progressing through approvals. As the highest-level approver, you can review and approve this request at any time to override the sequential workflow."
                                     
                                     override_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
@@ -1969,9 +1969,12 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     # Send notifications to relevant approvers
                     employee_location = leave_request.employee.employee_working_location
                     
+                    skip_deparment_head = False
                     department_heads = leave_request.get_department_head()
+                    if not department_heads:
+                        skip_deparment_head = True
                     # Notify department head if required
-                    if leave_request.leave_policy.is_department_lead_first_signatory and leave_request.employee not in department_heads:
+                    if leave_request.leave_policy.is_department_lead_first_signatory and not skip_deparment_head:
                         if department_heads and  leave_request.employee not in department_heads:
 
                             dept_head_approvals = LeaveRequestApproval.objects.filter(
@@ -1979,9 +1982,9 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                                 department_lead__isnull=False,
                                 status='Pending'
                             )
-                            dept_head_title = "Department Leave Request for Approval"
+                            dept_head_title = "Leave Request Required for Approval"
                             for approval in dept_head_approvals:
-                                dept_head_description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_first_name} {leave_request.employee.employee_last_name}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval as department head."
+                                dept_head_description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_first_name} {leave_request.employee.employee_last_name}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval."
 
                                 dept_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
                                 
@@ -2016,10 +2019,10 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                                 status='Pending'
                             )
                             
-                            signatory_title = "New Leave Request for Approval"
+                            signatory_title = "Leave Request for Approval"
                             for approval in created_approvals:
                                 layer = approval.signatory
-                                signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {first_layer_num}."
+                                signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval."
 
                                 signatory_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')                   
                                 signatory_notification = notification_service.create_notification(
