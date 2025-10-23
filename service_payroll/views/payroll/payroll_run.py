@@ -3818,22 +3818,25 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     # Payment method totals calculated from net salary
                     payment_method_totals = {}
-                    for row in location_data:
-                        payment_method = row.get('Payment Method', '')
-                        bank_name = row.get('Bank Name', 'Unknown Bank')
-                        
-                        # Determine payment method key
-                        if payment_method == 'CASH' or bank_name in ['Not Available', '-', '', 'Cash']:
-                            key = 'Cash'
-                        else:
-                            key = bank_name
-                        
-                        # Calculate net for this employee
-                        gross = row.get('Gross Salary', 0)
-                        deductions = row.get('Total Deductions', 0)
-                        net = max(0,gross - deductions)
-                        
-                        payment_method_totals[key] = payment_method_totals.get(key, 0) + net
+                    if location_name in location_payment_breakdown:
+                        payment_method_totals = {k: float(v) for k, v in location_payment_breakdown[location_name].items()}
+                    else:
+                        for row in location_data:
+                            payment_method = row.get('Payment Method', '')
+                            bank_name = row.get('Bank Name', 'Unknown Bank')
+                            
+                            # Determine payment method key
+                            if payment_method == 'CASH' or bank_name in ['Not Available', '-', '', 'Cash']:
+                                key = 'Cash'
+                            else:
+                                key = bank_name
+                            
+                            # Calculate net for this employee
+                            gross = row.get('Gross Salary', 0)
+                            deductions = row.get('Total Deductions', 0)
+                            net = max(0,gross - deductions)
+                            
+                            payment_method_totals[key] = payment_method_totals.get(key, 0) + net
                     
                     # Add location summary at bottom
                     start_row = len(location_data) + 3
@@ -3846,25 +3849,27 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         ('Gross Salary', location_totals['total_gross_salary']),
                     ]
                     
-                    # Add deductions
+                    total_deductions_amount = Decimal('0')
                     location_deductions = totals_data.get('location_wise_deductions', {}).get(location_name, {})
                     if location_deductions:
                         for deduction_type, amount in location_deductions.items():
-                            amount_float = float(amount) if hasattr(amount, '__float__') else amount
+                            amount_decimal = Decimal(str(amount))
+                            total_deductions_amount += amount_decimal
+                            amount_float = float(amount_decimal)
                             summary_data.append((f'Less: {deduction_type}', amount_float))
                     
+                    total_salary_payable = location_totals['total_gross_salary'] - total_deductions_amount
+
                     summary_data.extend([
-                        ('Total Salary Payable', calculated_net_total),  # Use calculated net
+                        ('Total Salary Payable', float(total_salary_payable)),
                         ('', ''),
                         ('Salary Payment Breakdown:', ''),
                     ])
-                    
                     # Add payment methods
                     for payment_method, amount in payment_method_totals.items():
                         summary_data.append((payment_method, amount))
-                    
-                    # Grand total should match the payable amount
-                    summary_data.append(('Grand Total', sum(payment_method_totals.values())))
+
+                    summary_data.append(('Grand Total', float(total_salary_payable)))
                     
                     for label, value in summary_data:
                         if label == '':

@@ -231,7 +231,7 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
                     'reference_date': reference_date or timezone.now().date()
                 },
                 'summary': summary,
-                'records': serializer.data
+                'records': serializer.data[::-1]
             }, status=status.HTTP_200_OK)
             
         except ValidationError as e:

@@ -560,7 +560,7 @@ class BiotimeService:
 
                         # Calculate working hours and overtime
                         working_hours, overtime_hours, break_minutes = self.calculate_work_hours_with_shift(
-                            employee,total_working_minutes, work_sessions, shift_start_datetime, 
+                            employee,check_out_time,total_working_minutes, work_sessions, shift_start_datetime, 
                             shift_end_datetime, break_duration_minutes, attendance_date, current_date,
                             is_holiday
                         )
@@ -653,7 +653,7 @@ class BiotimeService:
                             # Calculate working hours and overtime
                             if total_working_minutes > 0:
                                 working_hours, overtime_hours, _ = self.calculate_work_hours_with_shift(
-                                    employee,total_working_minutes, [], shift_start_datetime, 
+                                    employee,check_out_time,total_working_minutes, [], shift_start_datetime, 
                                     shift_end_datetime, break_duration_minutes, attendance_date, current_date,
                                     is_holiday
                                 )
@@ -870,7 +870,7 @@ class BiotimeService:
             self.logger.error(f"Error determining missing checkout time: {str(e)}")
             return shift_end_datetime,True
 
-    def calculate_work_hours_with_shift(self,employee,total_working_minutes, work_sessions, shift_start_datetime, shift_end_datetime, break_duration_minutes, attendance_date, current_date,is_holiday = False):
+    def calculate_work_hours_with_shift(self,employee,check_out_time,total_working_minutes, work_sessions, shift_start_datetime, shift_end_datetime, break_duration_minutes, attendance_date, current_date,is_holiday = False):
         """Calculate working hours and overtime based on work shift."""
         try:
             # Calculate standard shift duration in hours
@@ -906,7 +906,10 @@ class BiotimeService:
                 overtime_hours = 0
                 if attendance_settings.overtime_enabled:
                     if attendance_date != current_date or any(session.get('out') for session in work_sessions if session.get('out') != timezone.now()):
-                        overtime_hours = max(0, working_hours - standard_work_hours)
+                        if check_out_time and check_out_time > shift_end_datetime:
+                            overtime_hours = (check_out_time - shift_end_datetime).total_seconds() / 3600
+                        else:
+                            overtime_hours = 0
                     if overtime_hours > 0:
                         self.create_overtime_record(employee,overtime_hours,attendance_date,pay_period)
             else:
