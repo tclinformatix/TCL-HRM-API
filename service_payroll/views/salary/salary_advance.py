@@ -20,6 +20,7 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 import io,os
 from openpyxl import Workbook
 from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -34,6 +35,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             'employee', 'recovery_start_period', 'approved_by'
         ).all()
 
+    @require_permission(['salary-advance-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all salary advances with optional filtering"""
@@ -72,6 +74,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data)
 
+    @require_permission(['salary-advance-management'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_advance(self, request, pk=None):
         """Fetch a single salary advance by ID"""
@@ -91,6 +94,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_by_employee(self, request):
         """Fetch salary advances for a specific employee"""
@@ -118,6 +122,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['salary-advance-management'],['create'])
     @action(detail=False, methods=['post'])
     def create_advance(self, request):
         """Create a new salary advance"""
@@ -160,6 +165,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['salary-advance-management'],['update'])
     @action(detail=True, methods=['put'])
     def update_advance(self, request, pk=None):
         """Update a salary advance"""
@@ -199,6 +205,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['salary-advance-management'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_advance(self, request, pk=None):
         """Delete a salary advance (only if pending)"""
@@ -232,6 +239,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['salary-advance-management'],['approve'])
     @action(detail=True, methods=['post'])
     def approve_advance(self, request, pk=None):
         """Approve a salary advance"""
@@ -273,6 +281,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['salary-advance-management'],['reject'])
     @action(detail=True, methods=['post'])
     def reject_advance(self, request, pk=None):
         """Reject a salary advance"""
@@ -314,6 +323,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['salary-advance-management'],['update'])
     @action(detail=True, methods=['post'])
     def mark_paid(self, request, pk=None):
         """Mark a salary advance as paid"""
@@ -350,6 +360,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['post'])
     def record_recovery(self, request, pk=None):
         """Record recovery of salary advance"""
@@ -388,6 +399,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['salary-advance-management'],['view'])
     @action(detail=False, methods=['get'])
     def get_statistics(self, request):
         """Get salary advance statistics"""
@@ -458,6 +470,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def pending_recoveries(self, request):
         """Get advances that have pending recoveries"""
@@ -487,7 +500,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
-
+    @require_permission(['salary-advance-management'],['view'])
     @action(detail=False, methods=['get'])
     def advance_salary_table(self, request):
 
@@ -615,6 +628,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
+    @require_permission(['salary-advance-management'],['export'])
     @action(detail=False, methods=['get'], url_path='export-pdf')
     def export_advances_pdf(self, request):
         """Export salary advances as PDF report"""
@@ -899,6 +913,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
+    @require_permission(['salary-advance-management'],['excel_export'])
     @action(detail=False, methods=['get'], url_path='export-excel')
     def export_advances_excel(self, request):
         """Export salary advances as Excel spreadsheet"""

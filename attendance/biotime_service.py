@@ -19,12 +19,9 @@ import warnings
 warnings.filterwarnings('ignore', message='.*naive datetime.*')
 from collections import defaultdict
 from django.db.models import F
-from notification.service import notification_service
+from notification.utils.service import notification_service
 from manage_permissions.models import Permission
-from manage_permissions.utils import ManagePermission
-
-DEVELOPEMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
-PRODUCTION_BASE_LINK = os.environ.get('PRODUCTION_BASE_LINK')
+from manage_permissions.utils.util_manage_permission import ManagePermission
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -560,12 +557,10 @@ class BiotimeService:
                                 else:
                                     print(f"Invalid session: checkout time not greater than check-in time")
 
-                        print(f"Final total working minutes: {total_working_minutes}")
-                        print(f"Total sessions created: {len(work_sessions)}")
 
                         # Calculate working hours and overtime
                         working_hours, overtime_hours, break_minutes = self.calculate_work_hours_with_shift(
-                            employee,total_working_minutes, work_sessions, shift_start_datetime, 
+                            employee,check_out_time,total_working_minutes, work_sessions, shift_start_datetime, 
                             shift_end_datetime, break_duration_minutes, attendance_date, current_date,
                             is_holiday
                         )
@@ -658,7 +653,7 @@ class BiotimeService:
                             # Calculate working hours and overtime
                             if total_working_minutes > 0:
                                 working_hours, overtime_hours, _ = self.calculate_work_hours_with_shift(
-                                    employee,total_working_minutes, [], shift_start_datetime, 
+                                    employee,check_out_time,total_working_minutes, [], shift_start_datetime, 
                                     shift_end_datetime, break_duration_minutes, attendance_date, current_date,
                                     is_holiday
                                 )
@@ -843,15 +838,8 @@ class BiotimeService:
             
             if not check_in_time:
                 return 'absent'
-            
             check_in_normalized = check_in_time.replace(second=0, microsecond=0)
             grace_time_normalized = grace_time.replace(second=0, microsecond=0)
-            print("CHECK IN NORMALIZED")
-            print("GRACE TIME NORMALIZED")
-
-            print(check_in_normalized)
-            print(grace_time_normalized)
-            
             if check_in_normalized <= grace_time_normalized:
                 return 'present'
             else:
@@ -882,7 +870,7 @@ class BiotimeService:
             self.logger.error(f"Error determining missing checkout time: {str(e)}")
             return shift_end_datetime,True
 
-    def calculate_work_hours_with_shift(self,employee,total_working_minutes, work_sessions, shift_start_datetime, shift_end_datetime, break_duration_minutes, attendance_date, current_date,is_holiday = False):
+    def calculate_work_hours_with_shift(self,employee,check_out_time,total_working_minutes, work_sessions, shift_start_datetime, shift_end_datetime, break_duration_minutes, attendance_date, current_date,is_holiday = False):
         """Calculate working hours and overtime based on work shift."""
         try:
             # Calculate standard shift duration in hours
@@ -918,115 +906,19 @@ class BiotimeService:
                 overtime_hours = 0
                 if attendance_settings.overtime_enabled:
                     if attendance_date != current_date or any(session.get('out') for session in work_sessions if session.get('out') != timezone.now()):
-                        overtime_hours = max(0, working_hours - standard_work_hours)
-
+                        if check_out_time and check_out_time > shift_end_datetime:
+                            overtime_hours = (check_out_time - shift_end_datetime).total_seconds() / 3600
+                        else:
+                            overtime_hours = 0
                     if overtime_hours > 0:
-                        overtime_type,created = OvertimeType.objects.get_or_create(
-                            company = employee_company,
-                            overtime_name = "Non-Paid Overtime",
-                            overtime_code = "NP-OT"
-                        )
-                        try:
-    
-                            permissions = Permission.objects.filter(
-                                feature__name='overtime-records',
-                                actions__name__in=['approve']
-                            )
-                            users = ManagePermission.get_users_with_permission(permissions)
-
-                            with transaction.atomic():
-                                try:
-                                    overtime_record = OvertimeRecord.objects.select_for_update().get(
-                                        employee = employee,
-                                        overtime_type = overtime_type,
-                                        pay_period = pay_period,
-                                        overtime_date = attendance_date,
-                                    )
-                                    overtime_record.hours_worked = overtime_hours
-                                    overtime_record.hourly_rate = 0
-                                    overtime_record.approved_at = None
-                                    overtime_record.approved_by = None
-                                    overtime_record.save()
-                                    created=False
-
-                                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                        link = f'{DEVELOPEMENT_BASE_LINK}attendance/attendance/overtime-records?id={overtime_record.pk}'
-                                    else:
-                                        link = f'{PRODUCTION_BASE_LINK}attendance/overtime-records?id={overtime_record.pk}'
-
-                                    notification_description = f"Overtime Record for employee {employee.employee_full_name()} was updated and requires approval for the date: {attendance_date}"
-                                    notification = notification_service.create_notification(
-                                        title=f"Approve overtime record",
-                                        description=notification_description,
-                                        link=link,
-                                        company=employee.employee_company
-                                    )
-                                    #notification_service.send_to_multiple_users(notification=notification, users=users)
-                                except OvertimeRecord.DoesNotExist:
-                                    overtime_record = OvertimeRecord.objects.create(
-                                        employee = employee,
-                                        overtime_type = overtime_type,
-                                        pay_period = pay_period,
-                                        overtime_date = attendance_date,
-                                        hours_worked = overtime_hours,
-                                        hourly_rate = 0
-                                    )
-                                    created=True
-                                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                        link = f'{DEVELOPEMENT_BASE_LINK}attendance/attendance/overtime-records?id={overtime_record.pk}'
-                                    else:
-                                        link = f'{PRODUCTION_BASE_LINK}attendance/overtime-records?id={overtime_record.pk}'
-
-                                    notification_description = f"Overtime Record for employee {employee.employee_full_name()} requires approval for the date: {attendance_date}"
-                                    notification = notification_service.create_notification(
-                                        title=f"Approve overtime record",
-                                        description=notification_description,
-                                        link=link,
-                                        company=employee.employee_company
-                                    )
-                                    #notification_service.send_to_multiple_users(notification=notification, users=users)
-                                    
-                        except IntegrityError:
-                            self.logger.error(f"Race condition could not be resolved")
-                            raise
+                        self.create_overtime_record(employee,overtime_hours,attendance_date,pay_period)
             else:
                 break_minutes = 0
                 working_hours = total_working_minutes / 60
                 overtime_hours = 0
                 if attendance_settings.overtime_enabled:
                     overtime_hours = total_working_minutes / 60
-                    overtime_type,created = OvertimeType.objects.get_or_create(
-                            company = employee_company,
-                            overtime_name = "Non-Paid Overtime",
-                            overtime_code = "NP-OT"
-                    )
-                    try:
-                        with transaction.atomic():
-                            try:
-                                overtime_record = OvertimeRecord.objects.select_for_update().get(
-                                    employee = employee,
-                                    overtime_type = overtime_type,
-                                    pay_period = pay_period,
-                                    overtime_date = attendance_date,
-                                )
-                                overtime_record.hours_worked = overtime_hours
-                                overtime_record.hourly_rate = 0
-                                overtime_record.save()
-                                created=False
-                            except OvertimeRecord.DoesNotExist:
-                                overtime_record = OvertimeRecord.objects.create(
-                                    employee = employee,
-                                    overtime_type = overtime_type,
-                                    pay_period = pay_period,
-                                    overtime_date = attendance_date,
-                                    hours_worked = overtime_hours,
-                                    hourly_rate = 0
-                                )
-                                created=True
-                    except IntegrityError:
-                        # You can log it here or raise to be caught by Celery for retry
-                        self.logger.error(f"Race condition could not be resolved")
-                        raise
+                    self.create_overtime_record(employee,overtime_hours,attendance_date,pay_period)
             
             return round(working_hours, 2), round(overtime_hours, 2), break_minutes
             
@@ -1076,7 +968,48 @@ class BiotimeService:
                 'error': str(e)
             }
 
-        
+    def create_overtime_record(self, employee, overtime_hours,attendance_date,pay_period,overtime_name=None,overtime_code=None):
+
+        overtime_type,created = OvertimeType.objects.get_or_create(
+            company = employee.employee_company,
+            overtime_name = overtime_name if  overtime_name else "Non-Paid Overtime",
+            overtime_code = overtime_code if overtime_code else "NP-OT"
+        )
+        try:
+            permissions = Permission.objects.filter(
+                feature__name='overtime-records',
+                actions__name__in=['approve']
+            )
+            users = ManagePermission.get_users_with_permission(permissions)
+
+            with transaction.atomic():
+                try:
+                    overtime_record = OvertimeRecord.objects.select_for_update().get(
+                        employee = employee,
+                        overtime_type = overtime_type,
+                        pay_period = pay_period,
+                        overtime_date = attendance_date,
+                    )
+                    overtime_record.hours_worked = overtime_hours
+                    overtime_record.hourly_rate = 0
+                    overtime_record.approved_at = None
+                    overtime_record.approved_by = None
+                    overtime_record.save()
+                except OvertimeRecord.DoesNotExist:
+                    overtime_record = OvertimeRecord.objects.create(
+                        employee = employee,
+                        overtime_type = overtime_type,
+                        pay_period = pay_period,
+                        overtime_date = attendance_date,
+                        hours_worked = overtime_hours,
+                        hourly_rate = 0
+                    )
+                    
+        except IntegrityError:
+            self.logger.error(f"Race condition could not be resolved")
+            raise 
+    
+    
     def _find_employee_by_numeric_id(self, emp_code: str):
         
         try:

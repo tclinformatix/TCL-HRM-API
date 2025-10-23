@@ -18,6 +18,7 @@ from service_payroll.utils.utils_tax import TaxCalculationService
 from service_payroll.utils.utils_payroll import PayrollUtils
 import copy
 from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
+from manage_permissions.manage_permission_decorators import require_permission
 
 class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -31,6 +32,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             'payroll_run', 'employee'
         ).prefetch_related('line_items')
 
+    @require_permission(['payroll-record-management','payroll-run-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll records"""
@@ -64,6 +66,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-record-management'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_payroll_record(self, request, pk=None):
         """Fetch a single payroll record with full details"""
@@ -86,6 +89,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['payroll-run-management'],['update'])
     @action(detail=False, methods=['put'])
     def update_payroll_record(self, request):
         try:
@@ -165,6 +169,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
+    @require_permission(['payroll-run-management'],['update'])
     @action(detail=False, methods=['post'])
     def bulk_update_from_excel(self, request):
 
@@ -684,6 +689,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             f"Gross: {payroll_run.total_gross_pay}, Net: {payroll_run.total_net_pay}")
 
 
+    @require_permission(['payroll-run-management'],['update'])
     @action(detail=False, methods=['get'])
     def export_template(self, request):
         """

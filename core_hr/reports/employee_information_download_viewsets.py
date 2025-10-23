@@ -11,6 +11,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django.http import HttpResponse
 from audit.utils import AuditLogMixin
+from manage_permissions.manage_permission_decorators import require_permission
 
 class EmployeeAllInformationDownloadViewSet(AuditLogMixin, viewsets.ViewSet):
     
@@ -24,6 +25,8 @@ class EmployeeAllInformationDownloadViewSet(AuditLogMixin, viewsets.ViewSet):
         return EmployeeBasicInformation.objects.select_related(
             'employee_company','employee_appointment_location','employee_working_location','employee_designation','employee_department'
         )
+    
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def download_employee_all_information(self, request):
         """

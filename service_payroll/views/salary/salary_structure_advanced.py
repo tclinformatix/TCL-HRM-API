@@ -9,6 +9,8 @@ from decimal import Decimal
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from business_company.models import Company
+from manage_permissions.manage_permission_decorators import require_permission
+
 
 
 class SalaryStructureAdvancedViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -171,6 +173,7 @@ class SalaryStructureAdvancedViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return validation_result
 
+    @require_permission(['salary-structures'],['create'])
     @action(detail=True, methods=['post'])
     def copy_structure(self, request, pk=None):
         """Copy an existing salary structure with all its components"""
@@ -244,6 +247,7 @@ class SalaryStructureAdvancedViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['salary-allowance-deduction','salary-structures'],['view','analysis'])
     @action(detail=True, methods=['get'])
     def calculate_salary_breakdown(self, request, pk=None):
         """Calculate detailed salary breakdown for a structure"""
@@ -294,6 +298,7 @@ class SalaryStructureAdvancedViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['salary-structures'],['analysis'])
     @action(detail=True, methods=['get'])
     def validate_structure(self, request, pk=None):
         """Validate if a salary structure is complete and ready for use"""
@@ -321,6 +326,7 @@ class SalaryStructureAdvancedViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['salary-structures'],['update'])
     @action(detail=True, methods=['put'])
     def bulk_update_allowances(self, request, pk=None):
         """Bulk update allowances for a salary structure"""
@@ -378,6 +384,7 @@ class SalaryStructureAdvancedViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['salary-structures'],['update'])
     @action(detail=True, methods=['put'])
     def bulk_update_deductions(self, request, pk=None):
         """Bulk update deductions for a salary structure"""
@@ -435,6 +442,7 @@ class SalaryStructureAdvancedViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['salary-structures'],['analysis'])
     @action(detail=False, methods=['post'])
     def compare_structures(self, request):
         """Compare multiple salary structures"""
@@ -515,6 +523,7 @@ class SalaryStructureAdvancedViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['salary-structures'],['analysis'])
     @action(detail=False, methods=['get'])
     def get_company_structures_summary(self, request):
         """Get summary of all salary structures for a company"""
@@ -589,6 +598,7 @@ class SalaryStructureAdvancedViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['salary-structures'],['preview'])
     @action(detail=True, methods=['post'])
     def generate_payslip_preview(self, request, pk=None):
         """Generate a preview payslip for the salary structure"""

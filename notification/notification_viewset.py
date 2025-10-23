@@ -11,8 +11,9 @@ from .serializers import (
     NotificationSerializer, UserNotificationSerializer, 
     FCMDeviceSerializer
 )
-from .service import notification_service
+from .utils.service import notification_service
 import logging
+from manage_permissions.manage_permission_decorators import require_permission
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +21,7 @@ class NotificationViewSet(viewsets.ViewSet):
 
     permission_classes = [permissions.IsAuthenticated]
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False,methods=['GET'],url_name='fetch-fcm',url_path='fetch-fcm')
     def fetch_fcm(self,request):
 
@@ -30,6 +32,7 @@ class NotificationViewSet(viewsets.ViewSet):
         serailizer = FCMDeviceSerializer(fcm,many=True)
         return Response(serailizer.data,status=status.HTTP_200_OK)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True,methods=['GET'],url_name='fetch-fcm-detail',url_path='fetch-fcm-detail')
     def fetch_fcm_detail(self,request,pk=None):
         if not request.user.is_staff:
@@ -42,6 +45,7 @@ class NotificationViewSet(viewsets.ViewSet):
         except:
             return Response({'error':'No FCM detail found'},status=status.HTTP_200_OK)
         
+    @require_permission(['restricted'],['view'])
     @action(detail=False,methods=['GET'],url_name='fetch-all-notifications',url_path='fetch-all-notifications')
     def fetch_all_notifications(self,request):
         
@@ -63,6 +67,7 @@ class NotificationViewSet(viewsets.ViewSet):
         serializer = NotificationSerializer(notifications,many=True)
         return Response(serializer.data,status=status.HTTP_200_OK)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True,methods=['GET'],url_name='fetch-notification',url_path='fetch-notification')
     def fetch_notification(self,request,pk=None):
         

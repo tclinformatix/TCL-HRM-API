@@ -11,11 +11,9 @@ from django.shortcuts import get_object_or_404
 from django.db import transaction
 from django.utils import timezone
 from system_manager.utils import PrivateUserData
-from notification.service import notification_service
+from notification.utils.service import notification_service
 from .celery_beat import setup_employee_termination_schedule, disable_employee_termination_schedule
-
-DEVELOPEMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
-PRODUCTION_BASE_LINK = os.environ.get('PRODUCTION_BASE_LINK')
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
@@ -43,6 +41,7 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
         except EmployeeBasicInformation.DoesNotExist:
             return None
     
+    @require_permission(['employee-resignation'],['create'])
     @action(detail=False, methods=['post'], url_path='create')
     def create_resignation_request(self, request):
         """Creates a new resignation request with notifications to signatory layers"""
@@ -82,10 +81,7 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                             )
                         
                         # Send confirmation notification to employee
-                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                            link = f'{DEVELOPEMENT_BASE_LINK}employees/employee-resignation'
-                        else:
-                            link = f'{PRODUCTION_BASE_LINK}employees/employee-resignation'
+                        link = notification_service.generate_link('employees/employee-resignation')
                         
                         employee_title = "Resignation Request Submitted"
                         employee_notification = notification_service.create_notification(
@@ -111,10 +107,7 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                                 signatory_title = "Employee Resignation Request for Approval"
                                 signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at signatory layer {first_layer.signatory_layer}."
                             
-                            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                link = f'{DEVELOPEMENT_BASE_LINK}employees/termination-approval'
-                            else:
-                                link = f'{PRODUCTION_BASE_LINK}employees/termination-approval'
+                            link = notification_service.generate_link('employees/termination-approval')
                             
                             signatory_notification = notification_service.create_notification(
                                 title=signatory_title,
@@ -165,6 +158,7 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['employee-resignation'],['update'])
     @action(detail=True, methods=['patch'], url_path='update')
     def update_resignation_request(self, request, pk=None):
         """Updates an existing resignation request"""
@@ -227,6 +221,7 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['employee-resignation'],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete')
     def delete_resignation_request(self, request, pk=None):
         """Deletes/Cancels an existing resignation request"""
@@ -299,6 +294,7 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['employee-resignation'],['view'])
     @action(detail=True, methods=['get'], url_path='detail')
     def fetch_individual_resignation_request(self, request, pk=None):
         """Fetches a single resignation request by ID"""
@@ -341,6 +337,7 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['employee-resignation'],['view'])
     @action(detail=False, methods=['get'], url_path='all-resignation-requests')
     def fetch_all_resignation_requests(self, request):
         """Fetches current user's resignation requests with filtering"""
@@ -406,6 +403,7 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
     def get_serializer(self, *args, **kwargs):
         return CompanyTerminationSerializer(*args, **kwargs)
     
+    @require_permission(['company-termination'],['create'])
     @action(detail=False, methods=['post'], url_path='create-company-resignation-request')
     def create_company_resignation_request(self, request):
         """Creates a new company termination request with notifications to signatory layers"""
@@ -487,10 +485,7 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
                                 signatory_title = "Company Termination Request - Approval Required"
                                 signatory_description = f"Company termination request for {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at signatory layer {first_layer.signatory_layer}."
                             
-                            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                link = f'{DEVELOPEMENT_BASE_LINK}employees/termination-approval'
-                            else:
-                                link = f'{PRODUCTION_BASE_LINK}employees/termination-approval'
+                            link = notification_service.generate_link('employees/termination-approval')
                             
                             signatory_notification = notification_service.create_notification(
                                 title=signatory_title,
@@ -541,6 +536,7 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['company-termination'],['update'])
     @action(detail=True, methods=['patch'], url_path='update-company-resignation-request')
     def update_company_resignation_request(self, request, pk=None):
         """Updates an existing company termination request"""
@@ -596,6 +592,7 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'], url_path='fetch-individual-resignation-request')
     def fetch_individual_company_resignation_request(self, request, pk=None):
         """Fetches a single company termination request by ID"""
@@ -630,6 +627,7 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['company-termination'],['view'])
     @action(detail=False, methods=['get'], url_path='fetch-all-company-resignation-requests')
     def fetch_all_company_resignation_requests(self, request):
         """Fetches company termination requests with filtering"""
@@ -724,6 +722,7 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['company-termination'],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete-company-resignation-request')
     def delete_company_resignation_request(self, request, pk=None):
         """Deletes an existing company termination request"""
@@ -788,6 +787,7 @@ class TerminationSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return TerminationSignatoryLayer.objects.filter(signatory__employee_company__in=companies,signatory__employee_working_location__in=locations).select_related('signatory', 'signatory_department').all()
     
+    @require_permission(['termination-signatory'],['view'])
     @action(detail=False, methods=['get'], url_path='fetch-all-signatory-layer')
     def fetch_all(self, request):
         """Fetch all termination signatory layers with filtering"""
@@ -852,6 +852,7 @@ class TerminationSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'], url_path='fetch-individual-layer')
     def fetch_layer(self, request, pk=None):
         """Fetch a single termination signatory layer"""
@@ -879,6 +880,7 @@ class TerminationSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'Termination signatory layer not found: {str(e)}'
             }, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['termination-signatory'],['create'])
     @action(detail=False, methods=['post'], url_path='create-layer')
     def create_layer(self, request):
         """Create a new termination signatory layer"""
@@ -916,6 +918,7 @@ class TerminationSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['termination-signatory'],['update'])
     @action(detail=True, methods=['patch'], url_path='update-layer')
     def update_layer(self, request, pk=None):
         """Partially update an existing termination signatory layer"""
@@ -964,6 +967,7 @@ class TerminationSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'Termination signatory layer not found: {str(e)}'
             }, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['termination-signatory'],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete-layer')
     def delete_layer(self, request, pk=None):
         """Delete a termination signatory layer"""
@@ -996,6 +1000,7 @@ class TerminationSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'Termination signatory layer not found: {str(e)}'
             }, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'], url_path='layers-by-department')
     def get_layers_by_department(self, request):
         """Get signatory layers filtered by department"""
@@ -1093,6 +1098,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             'approved_by'
         ).distinct()
         
+    @require_permission(['termination-approval'],['create'])
     @action(detail=False, methods=['post'], url_path='create-approval-workflow')
     def create_approval_workflow(self, request):
         """Create approval workflow for termination"""
@@ -1222,6 +1228,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['termination-approval'],['approve'])
     @action(detail=True, methods=['patch'], url_path='approve-termination-request')
     def approve_termination_request(self, request, pk=None):
         """Approve a termination approval"""
@@ -1297,10 +1304,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                         termination_instance.status = 'approved'
                         termination_instance.save()
                         
-                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                            link = f'{DEVELOPEMENT_BASE_LINK}employees/employee-resignation'
-                        else:
-                            link = f'{PRODUCTION_BASE_LINK}employees/employee-resignation'
+                        link = notification_service.generate_link('employees/employee-resignation')
                         
                         final_approval_title = "Resignation Request Approved"
                         final_approval_notification = notification_service.create_notification(
@@ -1348,10 +1352,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                 next_signatory_title = "Employee Resignation Request - Approval Required"
                                 next_signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at layer {next_layer.signatory_layer}."
                             
-                            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                link = f'{DEVELOPEMENT_BASE_LINK}employees/termination-approval'
-                            else:
-                                link = f'{PRODUCTION_BASE_LINK}employees/termination-approval'
+                            link = notification_service.generate_link('employees/termination-approval')
                             
                             next_signatory_notification = notification_service.create_notification(
                                 title=next_signatory_title,
@@ -1390,6 +1391,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['termination-approval'],['reject'])
     @action(detail=True, methods=['patch'], url_path='reject-termination-request')
     def reject_termination_request(self, request, pk=None):
         """Reject a termination approval"""
@@ -1434,10 +1436,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 rejection_title = "Resignation Request Rejected"
                 rejection_description = f"Your resignation request has been rejected. Reason: {comments if comments else 'No specific reason provided'}."
 
-                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = f'{DEVELOPEMENT_BASE_LINK}employees/employee-resignation'
-                else:
-                    link = f'{PRODUCTION_BASE_LINK}employees/employee-resignation'
+                link = notification_service.generate_link('employees/employee-resignation')
                 
                 rejection_notification = notification_service.create_notification(
                     title=rejection_title,
@@ -1469,6 +1468,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['termination-approval'],['reverse'])
     @action(detail=True, methods=['patch'], url_path='reverse-termination-request')
     def reverse_termination_request(self, request, pk=None):
         """Reverse a termination approval (back to pending) - Only for highest layer"""
@@ -1529,10 +1529,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 reversal_title = "Resignation Request Status Reversed"
                 reversal_description = f"The status of your resignation request has been reversed and is now pending review again. Reason: {comments if comments else 'Decision under review'}."
 
-                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = f'{DEVELOPEMENT_BASE_LINK}employees/employee-resignation'
-                else:
-                    link = f'{PRODUCTION_BASE_LINK}employees/employee-resignation'
+                link = notification_service.generate_link('employees/employee-resignation')
                 
                 reversal_notification = notification_service.create_notification(
                     title=reversal_title,
@@ -1564,6 +1561,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['termination-approval'],['view'])
     @action(detail=False, methods=['get'], url_path='fetch-all-approvals')
     def fetch_all_approvals(self, request):
         """Fetch all termination approvals with filtering"""
@@ -1662,6 +1660,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'], url_path='fetch-individual-approval')
     def fetch_individual_approval(self, request, pk=None):
         """Fetch a single termination approval"""
@@ -1681,6 +1680,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'Termination approval not found: {str(e)}'
             }, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'], url_path='pending-approvals')
     def get_pending_approvals(self, request):
         """Get pending approvals"""
@@ -1724,6 +1724,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['termination-approval'],['view'])
     @action(detail=False, methods=['get'], url_path='pending-resignation-requests')
     def get_pending_resignation_requests(self, request):
         """Get all pending employee resignation requests"""
@@ -1774,6 +1775,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['termination-approval'],['view'])
     @action(detail=False, methods=['get'], url_path='pending-company-terminations')
     def get_pending_company_terminations(self, request):
         """Get all pending company termination requests"""
@@ -1824,6 +1826,7 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'message': f'An error occurred: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['termination-approval'],['view'])
     @action(detail=False, methods=['get'], url_path='approval-statistics')
     def get_approval_statistics(self, request):
         """Get statistics for termination approvals"""

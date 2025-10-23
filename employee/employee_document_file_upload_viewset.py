@@ -12,6 +12,8 @@ from .serializers import (
 )
 from core_hr.serializers import DocumentRecievedSerializer,DocumentFileSerializer
 from audit.utils import AuditLogMixin
+from manage_permissions.manage_permission_decorators import require_permission
+
 
 
 class EmployeeDocumentFileViewset(viewsets.ModelViewSet):
@@ -26,6 +28,7 @@ class EmployeeDocumentFileViewset(viewsets.ModelViewSet):
         """Filter documents for current user"""
         return DocumentRecieved.objects.filter(uploaded_by=self.request.user)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['post'], url_path='upload')
     def upload_documents(self, request):
         """
@@ -113,6 +116,7 @@ class EmployeeDocumentFileViewset(viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'], url_path='my-documents')
     def my_documents(self, request):
         """Get current user's uploaded documents"""
@@ -126,6 +130,7 @@ class EmployeeDocumentFileViewset(viewsets.ModelViewSet):
             'count': documents.count()
         })
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'], url_path='files')
     def get_document_files(self, request, pk=None):
         """Get files for a specific document received"""

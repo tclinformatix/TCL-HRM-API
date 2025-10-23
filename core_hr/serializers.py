@@ -895,7 +895,7 @@ class NewEmployeeDocumentGenerationSerializer(serializers.Serializer):
 
     employee_email = serializers.EmailField(required=False, allow_blank=True)
     employee_present_address = serializers.CharField(required=False, allow_blank=True)
-    mobile_bill = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, allow_null=True)
+    mobile_bill = serializers.IntegerField(required=False, allow_null=True)
     overtime = serializers.CharField(max_length=255, required=False, allow_blank=True, default="No overtime is considered")
     
     # Company and location info
@@ -911,7 +911,7 @@ class NewEmployeeDocumentGenerationSerializer(serializers.Serializer):
 
     # Salary fields 
     salary_structure = serializers.PrimaryKeyRelatedField(queryset=SalaryStructure.objects.all())
-    custom_base_salary = serializers.DecimalField(max_digits=15, decimal_places=2, required=False, allow_null=True)
+    custom_base_salary = serializers.IntegerField(required=False, allow_null=True)
 
     # Dates
     employee_joining_date = serializers.DateField()

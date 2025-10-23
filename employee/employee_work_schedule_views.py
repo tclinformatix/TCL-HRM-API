@@ -2,14 +2,14 @@ from audit.models import CRUDLog
 from rest_framework import viewsets, serializers, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny,IsAuthenticated
 from django.db import transaction
 from django.utils import timezone
 import uuid
 from .serializers import EmployeeWorkScheduleSerializer
 from . models import EmployeeWorkSchedule,EmployeeBasicInformation
-from attendance.models import WorkShift
-from business_company.models import Company
+from manage_permissions.manage_permission_decorators import require_permission
+
 
 class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
     """
@@ -18,7 +18,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
     """
     queryset = EmployeeWorkSchedule.objects.all()
     serializer_class = EmployeeWorkScheduleSerializer
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
     
     def get_client_info(self, request):
         """Get client IP and user agent for logging."""
@@ -56,8 +56,8 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
             # Don't fail if logging fails - just print to console
             print(f"Error creating CRUD log: {str(e)}")
 
+    @require_permission(['employee-list','add-employee'],['create','update'])
     @action(detail=False, methods=['post'], url_path='(?P<employee_code>[^/.]+)/create')
-
     def create_employee_schedule(self, request, employee_code=None):
         """Create a new employee work schedule for a specific employee."""
         try:
@@ -117,7 +117,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
         except Exception as e:
                 return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    
+    @require_permission(['employee-list'],['update'])
     @action(detail=False, methods=['put'], url_path='(?P<employee_code>[^/.]+)/update')
     def update_employee_schedule(self, request, employee_code=None):
         """Update an existing employee work schedule using employee code."""
@@ -176,6 +176,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['delete'], url_path='(?P<employee_code>[^/.]+)/delete')
     def delete_employee_schedule(self, request, employee_code=None):
         """Delete an employee work schedule using employee code."""
@@ -222,6 +223,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['analytics','employee-list'],['view'])
     @action(detail=False, methods=['get'], url_path='(?P<employee_code>[^/.]+)/current')
     def get_current_schedule(self, request, employee_code=None):
         """Get the current work schedule for a specific employee."""
@@ -255,6 +257,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'], url_path='all-employees-schedules')
     def get_all_employees_schedules(self, request):
         """Get all work schedules for all employees across all companies."""

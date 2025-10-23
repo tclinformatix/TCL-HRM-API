@@ -7,6 +7,7 @@ from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class LoanReportingViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -15,6 +16,7 @@ class LoanReportingViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
 
+    @require_permission(['loan-reports'],['view'])
     @action(detail=False, methods=['get'])
     def detailed_loan_report(self, request):
         """Generate detailed loan report"""
@@ -111,6 +113,7 @@ class LoanReportingViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['loan-reports'],['view'])
     @action(detail=False, methods=['get'])
     def repayment_schedule_report(self, request):
         """Generate repayment schedule report for all active loans"""

@@ -12,6 +12,7 @@ from system_manager.utils import PrivateUserData
 from service_payroll.models import (PayrollSignatoryLayer)
 from service_payroll.serializers import PayrollSignatoryLayerSerializer
 from business_company.models import Company
+from manage_permissions.manage_permission_decorators import require_permission
 
 class PayrollSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
 
@@ -21,6 +22,7 @@ class PayrollSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return PayrollSignatoryLayer.objects.filter(company__in=companies).order_by('-signatory_layer')
     
+    @require_permission(['payroll-signatory'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll signatory layers"""
@@ -37,6 +39,7 @@ class PayrollSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data,status=status.HTTP_200_OK)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True,methods=['get'])
     def fetch_signatory_layer(self,request,pk=None):
 
@@ -54,6 +57,7 @@ class PayrollSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['payroll-signatory'],['create'])
     @action(detail=False,methods=['post'])
     def create_payroll_signatory_layer(self,request):
 
@@ -95,6 +99,7 @@ class PayrollSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
 
+    @require_permission(['payroll-signatory'],['update'])
     @action(detail=True,methods=['put'])
     def update_payroll_signatory_layer(self,request,pk=None):
         try:
@@ -128,6 +133,7 @@ class PayrollSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['payroll-signatory'],['delete'])
     @action(detail=True,methods=['delete'])
     def delete_payroll_signatory_layer(self,request,pk=None):
 

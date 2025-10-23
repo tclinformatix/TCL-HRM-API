@@ -85,9 +85,9 @@ class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
         """Get the name of the person who needs to approve"""
         if obj.signatory and obj.signatory.signatory:
             signatory = obj.signatory.signatory
-            return f"{signatory.employee_first_name} {signatory.employee_last_name}".strip()
+            return signatory.employee_full_name()
         elif obj.department_lead:
-            return f"{obj.department_lead.employee_first_name} {obj.department_lead.employee_last_name}".strip()
+            return obj.department_lead.employee_full_name()
         elif obj.signatory and obj.signatory.signatory_department:
             return f"Department: {obj.signatory.signatory_department.name}"
         return None
@@ -98,7 +98,7 @@ class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
         return {
             "id": leave_request.id,
             "employee_id": leave_request.employee.employee_id,
-            "employee_name": f"{leave_request.employee.employee_first_name} {leave_request.employee.employee_last_name}".strip(),
+            "employee_name": leave_request.employee.employee_full_name(),
             "leave_type": leave_request.leave_policy.leave_type,
             "start_date": leave_request.leave_start_date,
             "end_date": leave_request.leave_end_date,

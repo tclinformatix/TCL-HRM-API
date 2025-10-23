@@ -5,16 +5,15 @@ from service_leave_management.audit_utils import AuditLogMixin
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from system_manager.utils import PrivateUserData
-from notification.service import notification_service
+from notification.utils.service import notification_service
 import os
 from django.db.models import Q,Max
 from employee.models import (InvestmentSignatoryLayer,InvestmentSignatoryApproval,
                             EmployeeBasicInformation, EmployeeInvestments)
 from employee.serializers import InvestmentSignatoryApprovalSerializer
 from django.db import transaction
+from manage_permissions.manage_permission_decorators import require_permission
 
-DEVELOPEMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
-PRODUCTION_BASE_LINK = os.environ.get('PRODUCTION_BASE_LINK')
 
 class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -26,6 +25,7 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return InvestmentSignatoryApproval.objects.filter(signatory_layer__company__in = companies,approval_status__in = ['Pending','Approved','Rejected'])
     
+    @require_permission(['investment-approval'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all_investment_approval_status(self,request):
 
@@ -52,7 +52,7 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
-
+    @require_permission(['investment-approval'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all investment approvals"""
@@ -88,6 +88,7 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data,status=status.HTTP_200_OK)
     
+    @require_permission(['investment-approval'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_approval(self, request, pk=None):
         """Fetch a single approval record"""
@@ -107,6 +108,7 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['investment-approval'],['approve'])
     @action(detail=True, methods=['post'])
     def approve(self, request, pk=None):
         try:
@@ -163,10 +165,7 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     for lay in layers:
                         lay.approval_status= 'Approved'
                         lay.save()
-                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                        link = f'{DEVELOPEMENT_BASE_LINK}employees/employee-investment?id={approval.investment.pk}'
-                    else:
-                        link = f'{PRODUCTION_BASE_LINK}employees/employee-investment?id={approval.investment.pk}'
+                    link = notification_service.generate_link(f'employees/employee-investment?id={approval.investment.pk}')
                     title = f"Investments Approved"
                     notification = notification_service.create_notification(
                         title=title,
@@ -199,6 +198,7 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['investment-approval'],['reject'])
     @action(detail=True, methods=['post'])
     def reject(self, request, pk=None):
 
@@ -246,10 +246,7 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 #notify employee
                 employee = reject_layer.investment.employee
-                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = f'{DEVELOPEMENT_BASE_LINK}employees/employee-investment?id={reject_layer.investment.pk}'
-                else:
-                    link = f'{PRODUCTION_BASE_LINK}employees/employee-investment?id={reject_layer.investment.pk}'
+                link = notification_service.generate_link(f'employees/employee-investment?id={reject_layer.investment.pk}')
 
                 notification = notification_service.create_notification(title=f"Your request for the investment has been rejected",description=f"Signatory layer - {current_employee.employee_full_name()} has rejected your investment request - {reject_layer.investment.investment_type}.",
                                                                     link=link,company=current_employee.employee_company)
@@ -279,10 +276,7 @@ class InvestmentSignatoryApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         current_approval_layer = InvestmentSignatoryApproval.get_current_approval_layer_people(investment)
         current_layer = InvestmentSignatoryApproval.get_current_approval_layer(investment)
         
-        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-            link = f'{DEVELOPEMENT_BASE_LINK}investment/investment-approval?id={current_layer.pk}'
-        else:
-            link = f'{PRODUCTION_BASE_LINK}investment/investment-approvalid={current_layer.pk}'
+        link = notification_service.generate_link(f'investment/investment-approval?id={current_layer.pk}')
         
         for person in current_approval_layer:
             title = f"Investment Approval Required - Employee: {investment.employee.employee_full_name()}"

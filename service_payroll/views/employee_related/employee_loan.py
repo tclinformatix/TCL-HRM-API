@@ -10,16 +10,15 @@ import os
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
-from notification.service import notification_service
+from notification.utils.service import notification_service
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 from django.http import HttpResponse
 import openpyxl
 from datetime import datetime
+from manage_permissions.manage_permission_decorators import require_permission
 
-DEVELOPEMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
-PRODUCTION_BASE_LINK = os.environ.get('PRODUCTION_BASE_LINK')
 
 
 class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -35,6 +34,8 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             employee__employee_working_location__in=locations
         ).select_related('employee', 'loan_type', 'approved_by')
 
+    @require_permission(['loan-calculator','loan-repayments',
+                         'employee-loans'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee loans in reviewer's scope"""
@@ -65,6 +66,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def pending_for_review(self, request):
         """Fetch all pending loan requests for review"""
@@ -81,6 +83,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_loan(self, request, pk=None):
         """Fetch a single employee loan"""
@@ -100,6 +103,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['employee-loans'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_loan_detail(self, request, pk=None):
         """Fetch detailed employee loan with repayment history"""
@@ -122,6 +126,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['employee-loans'],['approve'])
     @action(detail=True, methods=['post'])
     def approve_loan(self, request, pk=None):
         """Approve a pending loan request"""
@@ -231,10 +236,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     changes=changes
                 )
 
-                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = f'{DEVELOPEMENT_BASE_LINK}employees/employee-loans'
-                else:
-                    link = f'{PRODUCTION_BASE_LINK}employees/my-loan-requests'
+                link = notification_service.generate_link('employees/my-loan-requests')
 
                 title = f"Loan Approved"
                 description = f"Your requested loan amount - {loan.loan_amount} has been approved"
@@ -260,6 +262,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['employee-loans'],['reject'])
     @action(detail=True, methods=['post'])
     def reject_loan(self, request, pk=None):
         """Reject a pending loan request"""
@@ -318,10 +321,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     changes=changes
                 )
 
-                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = f'{DEVELOPEMENT_BASE_LINK}employees/employee-loans'
-                else:
-                    link = f'{PRODUCTION_BASE_LINK}employees/my-loan-requests'
+                link = notification_service.generate_link('employees/my-loan-requests')
 
                 title = f"Loan Rejected"
                 description = f"Your requested loan amount - {loan.loan_amount} has been rejected"
@@ -347,6 +347,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['employee-loans'],['create'])
     @action(detail=False, methods=['post'])
     def create_loan(self, request):
         """Create a new employee loan request"""
@@ -441,39 +442,13 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                         changes=serializer.data
                     )
                     
-                    # permissions = Permission.objects.filter(
-                    #     feature__name='employee-loans',
-                    #     actions__name__in=['approve', 'reject']
-                    # )
-                    # users = ManagePermission.get_users_with_permission(permissions)
-                    
-                    # if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    #     link = f'{DEVELOPMENT_BASE_LINK}employees/employee-loans'
-                    # else:
-                    #     link = f'{PRODUCTION_BASE_LINK}employees/employee-loans'
-                    
-                    # title = f"Employee ({employee.employee_id}), requested for a loan"
-                    # description = f"Loan amount requested - {loan_amount}."
-                    
-                    # notification = notification_service.create_notification(
-                    #     title=title,
-                    #     description=description,
-                    #     link=link,
-                    #     company=employee.employee_company
-                    # )
-                    
-                    # notification_service.send_to_multiple_users(
-                    #     notification=notification,
-                    #     users=users
-                    # )
-                    
                     return Response(serializer.data, status=status.HTTP_201_CREATED)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
             
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-
+    @require_permission(['employee-loans'],['update'])
     @action(detail=True, methods=['put', 'patch'])
     def update_loan(self, request, pk=None):
         """Update a pending loan request"""
@@ -573,7 +548,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-
+    @require_permission(['employee-loans'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_loan(self, request, pk=None):
         """Delete a pending loan request"""
@@ -619,6 +594,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
+    @require_permission(['employee-loans'],['views'])
     @action(detail=False, methods=['get'])
     def loan_summary(self, request):
         """Get loan summary statistics for reviewer scope"""
@@ -654,6 +630,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['employee-loans'],['bulk_upload'])
     @action(detail=False, methods=['get'])
     def download_loan_template(self, request):
         """Download Excel template for bulk loan creation (FIXED loan types only)"""
@@ -778,7 +755,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-
+    @require_permission(['employee-loans'],['bulk_upload'])
     @action(detail=False, methods=['post'])
     def upload_bulk_loans(self, request):
         """Upload and create employee loans in bulk with auto-approval"""

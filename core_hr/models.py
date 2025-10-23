@@ -930,7 +930,7 @@ class DocumentGeneration(models.Model):
         if employee_contactinformation:
             employee_address = employee_contactinformation.employee_present_address
             employee_phone = employee_contactinformation.employee_personal_contact_no
-            employee_email = employee_contactinformation.employee_office_contact_no
+            employee_email = employee_contactinformation.employee_personal_email
         else:
             employee_address = ''
             employee_phone = ''
@@ -982,6 +982,7 @@ class DocumentGeneration(models.Model):
             'custom_base_salary': current_salary_assignment.custom_base_salary if current_salary_assignment else None,
             'md_name': EmployeeBasicInformation.objects.filter(employee_designation=md,employee_company=self.employee.employee_company).first().employee_full_name() if md else ''
         }
+
         
         return context_data
     

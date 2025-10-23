@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class TaxBracketViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -24,6 +25,7 @@ class TaxBracketViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return TaxBracket.objects.filter(company__in=companies).select_related('company').all()
 
+    @require_permission(['tax-brackets'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """
@@ -82,6 +84,7 @@ class TaxBracketViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_tax_bracket(self, request, pk=None):
         """Fetch a single tax bracket by ID"""
@@ -105,6 +108,7 @@ class TaxBracketViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_company_tax_brackets(self, request):
         """
@@ -161,6 +165,7 @@ class TaxBracketViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['tax-brackets'],['create'])
     @action(detail=False, methods=['post'])
     def create_tax_bracket(self, request):
         """Create a new tax bracket"""
@@ -192,6 +197,7 @@ class TaxBracketViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['tax-brackets'],['update'])
     @action(detail=True, methods=['put'])
     def update_tax_bracket(self, request, pk=None):
         """Update an existing tax bracket"""
@@ -234,6 +240,7 @@ class TaxBracketViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['tax-brackets'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_tax_bracket(self, request, pk=None):
         """Delete a tax bracket"""
@@ -270,6 +277,7 @@ class TaxBracketViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['tax-brackets'],['update'])
     @action(detail=True, methods=['patch'])
     def toggle_active_status(self, request, pk=None):
         """Toggle the active status of a tax bracket"""
@@ -308,6 +316,7 @@ class TaxBracketViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['tax-brackets'],['create'])
     @action(detail=False, methods=['post'])
     def bulk_create_tax_brackets(self, request):
         """

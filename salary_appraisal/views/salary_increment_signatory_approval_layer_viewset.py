@@ -5,7 +5,7 @@ from service_leave_management.audit_utils import AuditLogMixin
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from system_manager.utils import PrivateUserData
-from notification.service import notification_service
+from notification.utils.service import notification_service
 import os
 from django.db.models import Q,Max
 from ..models import (SalaryIncrementSignatoryApprovalLayer,SalaryIncrementRequest,SalaryIncrementSignatoryLayer,
@@ -15,7 +15,7 @@ from ..serializer import (SalaryIncrementSignatoryApprovalLayerSerializer)
 from decimal import Decimal
 from django.db import transaction
 from manage_permissions.models import Permission
-from manage_permissions.utils import ManagePermission
+from manage_permissions.utils.util_manage_permission import ManagePermission
 from django.utils import timezone
 from business_company.models import Designation,CompanyDepartment,CompanyLocation
 from service_payroll.models import SalaryStructure

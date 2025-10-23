@@ -31,15 +31,14 @@ from .report_generators.generate_leave_summary import LeaveSummaryPDFGenerator,L
 
 from .audit_utils import AuditLogMixin
 from system_manager.utils import PrivateUserData
-from notification.service import notification_service
+from notification.utils.service import notification_service
 import os,io
 from datetime import datetime
 from business_company.models import Company,Holiday
 from attendance.models import AttendanceRecord
 from datetime import timedelta,time
-
-DEVELOPEMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
-PRODUCTION_BASE_LINK = os.environ.get('PRODUCTION_BASE_LINK')
+from manage_permissions.manage_permission_decorators import require_permission
+from .utils.utils_service_leavel_management import ServiceLeaveManagementUtils
 
 class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -51,6 +50,8 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return CompanyLeavePolicy.objects.filter(company__in=companies)
     
+    @require_permission(['attendance-regularization-request','manual-attendance',
+                         'hr-leave-requests','leave-balance','leave-policy','signatory-layers'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave policies"""
@@ -73,6 +74,7 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_policy(self, request, pk=None):
         """Fetch a single leave policy"""
@@ -92,6 +94,7 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['leave-policy'],['create'])
     @action(detail=False, methods=['post'])
     def create_policy(self, request):
         """Create a new leave policy"""
@@ -113,6 +116,7 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['leave-policy'],['update'])
     @action(detail=True, methods=['put'])
     def update_policy(self, request, pk=None):
         """Update an existing leave policy"""
@@ -145,6 +149,7 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['leave-policy'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_policy(self, request, pk=None):
         """Delete a leave policy"""
@@ -180,6 +185,7 @@ class CompanyLeaveSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return CompanyLeaveSignatoryLayer.objects.filter(company_leave_policy__company__in=companies)
     
+    @require_permission(['signatory-layers'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all signatory layers"""
@@ -202,6 +208,7 @@ class CompanyLeaveSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_layer(self, request, pk=None):
         """Fetch a single signatory layer"""
@@ -221,6 +228,7 @@ class CompanyLeaveSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['signatory-layers'],['create'])
     @action(detail=False, methods=['post'])
     def create_layer(self, request):
         """Create a new signatory layer"""
@@ -245,6 +253,7 @@ class CompanyLeaveSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['signatory-layers'],['update'])
     @action(detail=True, methods=['put'])
     def update_layer(self, request, pk=None):
         """Update an existing signatory layer"""
@@ -280,6 +289,7 @@ class CompanyLeaveSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['signatory-layers'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_layer(self, request, pk=None):
         """Delete a signatory layer"""
@@ -315,6 +325,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return LeaveRequest.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations)
     
+    @require_permission(['hr-leave-requests'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave requests"""
@@ -356,6 +367,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['hr-leave-requests','leave-approval'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_request(self, request, pk=None):
         """Fetch a single leave request with detailed information"""
@@ -375,6 +387,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['hr-leave-requests'],['create'])
     @action(detail=False, methods=['post'])
     def create_request(self, request):
         """Create a new leave request (HR on behalf of employee)"""
@@ -392,14 +405,14 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
 
         employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
         company_leave_policy = CompanyLeavePolicy.objects.get(id=company_leave_policy_id)
-        if not EmployeeLeaveBalance.objects.filter(employee=employee).exists():
+        if not EmployeeLeaveBalance.objects.filter(employee=employee,leave_policy=company_leave_policy,year=timezone.now().year).exists():
             current_year = timezone.now().year
             EmployeeLeaveBalance.objects.create(
                 employee=employee,
                 leave_policy=company_leave_policy,
                 year=current_year,
                 total_used_days=0,
-                leave_balance=0
+                leave_balance=company_leave_policy.leave_days_per_year
             )
         
         if serializer.is_valid():
@@ -407,10 +420,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 leave_request = serializer.save()
 
                 # Send confirmation to employee
-                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    link = f'{DEVELOPEMENT_BASE_LINK}leave-management/employee-leave?id={leave_request.pk}'
-                else:
-                    link = f'{PRODUCTION_BASE_LINK}leave-management/employee-leave?id={leave_request.pk}'
+                link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')
                 
                 employee_title = "Leave Request Submitted"
                 employee_notification = notification_service.create_notification(
@@ -452,10 +462,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                         layer = approval.signatory
                         signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {first_layer_num}."
                         
-                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                            signatory_link = f'{DEVELOPEMENT_BASE_LINK}leave-management/leave-approval?id={approval.pk}'
-                        else:
-                            signatory_link = f'{PRODUCTION_BASE_LINK}leave-management/leave-approval?id={approval.pk}'
+                        signatory_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
                             
                         signatory_notification = notification_service.create_notification(
                             title=signatory_title,
@@ -484,6 +491,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['hr-leave-requests'],['update'])
     @action(detail=True, methods=['put'])
     def update_request(self, request, pk=None):
         """Update an existing leave request"""
@@ -528,6 +536,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['hr-leave-requests'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_request(self, request, pk=None):
         """Delete a leave request (admin function)"""
@@ -577,6 +586,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         return LeaveRequestApproval.objects.filter(leave_request__employee__employee_company__in=companies,leave_request__employee__employee_working_location__in=locations,
                                                    leave_request__status__in = ['Pending','Approved','Rejected']).order_by()
     
+    @require_permission(['leave-approval'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave approvals"""
@@ -635,6 +645,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['leave-approval'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_approval(self, request, pk=None):
         """Fetch a single approval record"""
@@ -676,6 +687,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['leave-approval'],['approve'])
     @action(detail=True, methods=['post'])
     def approve(self, request, pk=None):
         """Approve a leave request at the current approval level"""
@@ -692,10 +704,12 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             if approval.department_lead:
                 # This is a department head approval
                 if approval.department_lead != current_employee:
+
                     return Response(
                         {"error": "You are not authorized to approve this request"},
                         status=status.HTTP_403_FORBIDDEN
                     )
+                
                 approver_type = "Department Head"
                 approver_name = approval.department_lead.employee_id
                 current_layer_info = "Department Head"
@@ -752,13 +766,10 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 if all_approvals_complete:
                     # FINAL APPROVAL - Send success notification to employee
                     try:
-                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                            link = f'{DEVELOPEMENT_BASE_LINK}leave-management/employee-leave?id={approval.leave_request.pk}'
-                        else:
-                            link = f'{PRODUCTION_BASE_LINK}leave-management/employee-leave?id={approval.leave_request.pk}'
+                        link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
                         
                         title = "Your Leave Request has been Approved"
-                        description = f"Congratulations! Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) has been fully approved by all required approvers and is now active."
+                        description = f"Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) has been approved."
                         
                         notification = notification_service.create_notification(
                             title=title,
@@ -780,10 +791,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     # 1. Send progress notification to employee
                     try:
-                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                            link = f'{DEVELOPEMENT_BASE_LINK}leave-management/employee-leave?id={approval.leave_request.pk}'
-                        else:
-                            link = f'{PRODUCTION_BASE_LINK}leave-management/employee-leave?id={approval.leave_request.pk}'
+                        link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
                         
                         title = "Leave Request Approved - More Approvals Pending"
                         description = f"Your leave request from {leave_dates} has been approved by {approver_name} ({approver_type}). Your request is progressing through the approval workflow and additional approvals are still required."
@@ -859,15 +867,12 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                     signatory__in=next_layer_signatories,
                                     status='Pending'
                                 )
-                                title = "Leave Approval Required - Final Approval" if is_final_layer else "Leave Approval Required - Your Turn"
+                                title = "Leave Approval Required"
                                 for next_approval in next_layer_approvals:
                                     layer = next_approval.signatory
                                     description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your approval at layer {next_layer_number}."
-                                
-                                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                        notification_link = f'{DEVELOPEMENT_BASE_LINK}leave-management/leave-approval?id={next_approval.pk}'
-                                    else:
-                                        notification_link = f'{PRODUCTION_BASE_LINK}leave-management/leave-approval?id={next_approval.pk}'
+
+                                    notification_link = notification_service.generate_link(f'leave-management/leave-approval?id={next_approval.pk}')
                                 
                                     notification = notification_service.create_notification(
                                         title=title,
@@ -910,13 +915,10 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                             signatory_layer=highest_layer_num
                                         )
                                     
-                                    override_title = "Leave Approval Available - Override Capability"
+                                    override_title = "Leave Approval Available"
                                     override_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is progressing through approvals. As the highest-level approver, you can review and approve this request at any time to override the sequential workflow."
                                     
-                                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                        override_link = f'{DEVELOPEMENT_BASE_LINK}leave-management/leave-approval?id={approval.pk}'
-                                    else:
-                                        override_link = f'{PRODUCTION_BASE_LINK}leave-management/leave-approval?id={approval.pk}'
+                                    override_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
                                     
                                     override_notification = notification_service.create_notification(
                                         title=override_title,
@@ -966,6 +968,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
                 
+    @require_permission(['leave-approval'],['reject'])
     @action(detail=True, methods=['post'])
     def reject(self, request, pk=None):
         """Reject a leave request at the current approval level"""
@@ -1037,10 +1040,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     title = "Leave Request Rejected"
                     description = f"Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} has been rejected by {rejector_name} ({rejector_type}). Reason: {comments}"
                     
-                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                        link = f'{DEVELOPEMENT_BASE_LINK}leave-management/employee-leave?id={approval.leave_request.pk}'
-                    else:
-                        link = f'{PRODUCTION_BASE_LINK}leave-management/employee-leave?id={approval.leave_request.pk}'
+                    link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
                     
                     notification = notification_service.create_notification(
                         title=title,
@@ -1079,6 +1079,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
+    @require_permission(['leave-approval'],['approve','reject'])
     @action(detail=True, methods=['post'])
     def cancel_leave_request(self, request, pk=None):
 
@@ -1153,10 +1154,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     title = "Leave Request Cancelled"
                     description = f"Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} has been cancelled by {canceller_info}. Reason: {cancellation_reason}"
                     
-                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                        link = f'{DEVELOPEMENT_BASE_LINK}leave-management/employee-leave?id={approval.leave_request.pk}'
-                    else:
-                        link = f'{PRODUCTION_BASE_LINK}leave-management/employee-leave?id={approval.leave_request.pk}'
+                    link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
                     
                     notification = notification_service.create_notification(
                         title=title,
@@ -1196,6 +1194,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['leave-approval'],['view'])
     @action(detail=False, methods=['get'])
     def pending_approvals(self, request):
         """Get pending approvals for the current user"""
@@ -1235,7 +1234,8 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     if is_highest_layer:
                         # Highest layer can see all and can override
                         approval_data = LeaveRequestApprovalSerializer(approval).data
-                        approval_data['all_layer_statuses'] = self._get_all_layer_statuses(approval.leave_request)
+                        service_leave_management = ServiceLeaveManagementUtils()
+                        approval_data['all_layer_statuses'] = service_leave_management._get_all_layer_statuses(approval.leave_request)
                         print("herer2")
                         approval_data['can_override'] = True
                         approval_data['approver_type'] = f'Highest Layer ({approval.signatory.signatory_layer})'
@@ -1252,48 +1252,6 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def _get_all_layer_statuses(self, leave_request):
-        """Get status of all layers for highest layer view"""
-        all_approvals = LeaveRequestApproval.objects.filter(
-            leave_request=leave_request
-        ).order_by('signatory__signatory_layer')
-        
-        return [
-            {
-                'layer': approval.signatory.signatory_layer if approval.signatory else approval.department_lead.employee_id if approval.department_lead else None,
-                'signatory_name': approval.signatory.signatory.employee_full_name() if approval.signatory and approval.signatory.signatory else approval.department_lead.employee_full_name() if approval.department_lead else None,
-                'department': approval.signatory.signatory_department.name if approval.signatory and approval.signatory.signatory_department else approval.department_lead.employee_department.name if approval.department_lead else None,
-                'status': approval.status,
-                'comments': approval.comments
-            }
-            for approval in all_approvals
-        ]
-
-    def _is_employees_turn_in_sequence(self, approval, employee):
-        """Check if it's this employee's turn to approve in the sequence"""
-        all_layers = CompanyLeaveSignatoryLayer.objects.filter(
-            company_leave_policy=approval.leave_request.leave_policy
-        ).order_by('signatory_layer')
-        
-        employee_layer_num = approval.signatory.signatory_layer
-        
-        # Check if all previous layers have been approved
-        previous_layers = all_layers.filter(
-            signatory_layer__lt=employee_layer_num
-        )
-        
-        for prev_layer in previous_layers:
-            try:
-                prev_approval = LeaveRequestApproval.objects.get(
-                    leave_request=approval.leave_request,
-                    signatory=prev_layer
-                )
-                if prev_approval.status != 'Approved':
-                    return False
-            except LeaveRequestApproval.DoesNotExist:
-                return False
-        
-        return True
 
 class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -1305,6 +1263,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return EmployeeLeaveBalance.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations)
     
+    @require_permission(['attendance-regularization-request','leave-balance'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave balances (admin function)"""
@@ -1338,6 +1297,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_balance(self, request, pk=None):
         """Fetch a single leave balance record"""
@@ -1357,6 +1317,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['leave-balance'],['create'])
     @action(detail=False, methods=['post'])
     def create_balance(self, request):
         """Create a new leave balance record (admin function)"""
@@ -1378,6 +1339,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['leave-balance'],['update'])
     @action(detail=True, methods=['put'])
     def update_balance(self, request, pk=None):
         """Update an existing leave balance record (admin function)"""
@@ -1410,6 +1372,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['leave-balance'],['update'])
     @action(detail=True, methods=['post'])
     def carry_forward(self, request, pk=None):
         """Carry forward leave balance to next year (admin function)"""
@@ -1433,6 +1396,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['leave-balance'],['update'])
     @action(detail=False, methods=['post'])
     def bulk_carry_forward(self, request):
         """Bulk carry forward all leave balances for a company to next year"""
@@ -1472,6 +1436,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
+    @require_permission(['leave-balance'],['bulk_upload'])
     @action(detail=False, methods=['get'])
     def download_leave_request_template(self, request):
 
@@ -1648,6 +1613,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
+    @require_permission(['leave-balance'],['bulk_upload'])
     @action(detail=False, methods=['post'])
     def bulk_create_leave_requests(self, request):
         """Bulk create approved leave requests from Excel file"""
@@ -1904,6 +1870,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         employee = self.request.user.employee_profile
         return LeaveRequest.objects.filter(employee=employee)
     
+    @require_permission(['employee-leave'],['view'])
     @action(detail=False, methods=['get'])
     def my_leave_requests(self, request):
         """Fetch all leave requests for the current employee"""
@@ -1933,6 +1900,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['employee-leave'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_request(self, request, pk=None):
         """Fetch a single leave request with detailed information for the employee"""
@@ -1955,6 +1923,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-leave'],['create'])
     @action(detail=False, methods=['post'])
     def create_request(self, request):
         """Create a new leave request for the employee"""
@@ -1986,10 +1955,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     leave_request = serializer.save()
                     
                     # Send confirmation to employee
-                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                        link = f'{DEVELOPEMENT_BASE_LINK}leave-management/employee-leave?id={leave_request.pk}'
-                    else:
-                        link = f'{PRODUCTION_BASE_LINK}leave-management/employee-leave?id={leave_request.pk}'
+                    link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')
                     
                     employee_title = "Leave Request Submitted"
                     employee_notification = notification_service.create_notification(
@@ -2003,9 +1969,12 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     # Send notifications to relevant approvers
                     employee_location = leave_request.employee.employee_working_location
                     
+                    skip_deparment_head = False
+                    department_heads = leave_request.get_department_head()
+                    if not department_heads:
+                        skip_deparment_head = True
                     # Notify department head if required
-                    if leave_request.leave_policy.is_department_lead_first_signatory:
-                        department_heads = leave_request.get_department_head()
+                    if leave_request.leave_policy.is_department_lead_first_signatory and not skip_deparment_head:
                         if department_heads and  leave_request.employee not in department_heads:
 
                             dept_head_approvals = LeaveRequestApproval.objects.filter(
@@ -2013,14 +1982,11 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                                 department_lead__isnull=False,
                                 status='Pending'
                             )
-                            dept_head_title = "Department Leave Request for Approval"
+                            dept_head_title = "Leave Request Required for Approval"
                             for approval in dept_head_approvals:
-                                dept_head_description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_first_name} {leave_request.employee.employee_last_name}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval as department head."
-                            
-                                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                    dept_link = f'{DEVELOPEMENT_BASE_LINK}leave-management/leave-approval?id={approval.pk}'
-                                else:
-                                    dept_link = f'{PRODUCTION_BASE_LINK}leave-management/leave-approval?id={approval.pk}'
+                                dept_head_description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_first_name} {leave_request.employee.employee_last_name}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval."
+
+                                dept_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
                                 
                                 dept_head_notification = notification_service.create_notification(
                                     title=dept_head_title,
@@ -2029,53 +1995,49 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                                     company=employee.employee_company
                                 )
                                 notification_service.send_to_user(dept_head_notification, approval.department_lead.employee_id)
-                    
-                    # Get ALL signatories in first layer and notify them
-                    first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
-                        company_leave_policy=leave_request.leave_policy,
-                        signatory_location=employee_location
-                    ).order_by('signatory_layer')
-
-                    if not first_layer_signatories.exists():
+                    else:
+                        # Get ALL signatories in first layer and notify them
                         first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
                             company_leave_policy=leave_request.leave_policy,
-                            signatory_location__isnull=True
+                            signatory_location=employee_location
                         ).order_by('signatory_layer')
 
-                    # Get first layer number and notify ALL signatories in that layer
-                    if first_layer_signatories.exists():
-                        first_layer_num = first_layer_signatories.first().signatory_layer
-                        first_layer_all = first_layer_signatories.filter(signatory_layer=first_layer_num)
+                        if not first_layer_signatories.exists():
+                            first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+                                company_leave_policy=leave_request.leave_policy,
+                                signatory_location__isnull=True
+                            ).order_by('signatory_layer')
 
-                        created_approvals = LeaveRequestApproval.objects.filter(
-                            leave_request=leave_request,
-                            signatory__in=first_layer_all,
-                            status='Pending'
-                        )
-                        
-                        signatory_title = "New Leave Request for Approval"
-                        for approval in created_approvals:
-                            layer = approval.signatory
-                            signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {first_layer_num}."
-                        
-                            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                signatory_link = f'{DEVELOPEMENT_BASE_LINK}leave-management/leave-approval?id={approval.pk}'
-                            else:
-                                signatory_link = f'{PRODUCTION_BASE_LINK}leave-management/leave-approval?id={approval.pk}'
-                            
-                            signatory_notification = notification_service.create_notification(
-                                title=signatory_title,
-                                link=signatory_link,
-                                description=signatory_description,
-                                company=employee.employee_company
+                        # Get first layer number and notify ALL signatories in that layer
+                        if first_layer_signatories.exists():
+                            first_layer_num = first_layer_signatories.first().signatory_layer
+                            first_layer_all = first_layer_signatories.filter(signatory_layer=first_layer_num)
+
+                            created_approvals = LeaveRequestApproval.objects.filter(
+                                leave_request=leave_request,
+                                signatory__in=first_layer_all,
+                                status='Pending'
                             )
                             
-                            if layer.signatory and layer.signatory != leave_request.employee:
-                                notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
-                            elif layer.signatory_department:
-                                department_employees = layer.signatory_department.employees.all()
-                                for dept_employee in department_employees:
-                                    notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
+                            signatory_title = "Leave Request for Approval"
+                            for approval in created_approvals:
+                                layer = approval.signatory
+                                signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval."
+
+                                signatory_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')                   
+                                signatory_notification = notification_service.create_notification(
+                                    title=signatory_title,
+                                    link=signatory_link,
+                                    description=signatory_description,
+                                    company=employee.employee_company
+                                )
+                                
+                                if layer.signatory and layer.signatory != leave_request.employee:
+                                    notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
+                                elif layer.signatory_department:
+                                    department_employees = layer.signatory_department.employees.all()
+                                    for dept_employee in department_employees:
+                                        notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
                 
                     # Log the create action
                     self.log_action(
@@ -2091,6 +2053,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-leave'],['update'])
     @action(detail=True, methods=['put'])
     def update_request(self, request, pk=None):
         """Update an existing leave request (allowed only if pending)"""
@@ -2142,6 +2105,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
+    @require_permission(['employee-leave'],['update'])
     @action(detail=True, methods=['post'])
     def cancel_request(self, request, pk=None):
         """Cancel a leave request (only allowed if still pending)"""
@@ -2196,6 +2160,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-leave'],['view'])
     @action(detail=False, methods=['get'])
     def my_leave_balance(self, request):
         """Get leave balances for the current employee"""
@@ -2251,6 +2216,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-leave'],['view'])
     @action(detail=False, methods=['get'])
     def available_leave_types(self, request):
         """Get available leave types for the current employee"""
@@ -2280,6 +2246,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['hr-leave-requests'],['export'])
     @action(detail=False, methods=['post'])
     def download_leave_request_pdf(self,request,pk=None):
         try:
@@ -2297,6 +2264,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['hr-leave-requests'],['export'])
     @action(detail=False, methods=['post'])
     def download_leave_request_summary(self, request, pk=None):
         try:
@@ -2353,6 +2321,7 @@ class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
+    @require_permission(['leave-reports'],['generate'])
     @action(detail=False, methods=['get'])
     def employee_leave_summary(self, request):
         """Generate leave summary for a specific employee"""
@@ -2402,6 +2371,7 @@ class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['leave-reports'],['generate'])
     @action(detail=False, methods=['get'])
     def department_leave_summary(self, request):
         """Generate leave summary for a department"""
@@ -2463,6 +2433,7 @@ class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['leave-reports'],['generate'])
     @action(detail=False, methods=['get'])
     def company_leave_summary(self, request):
         """Generate company-wide leave summary"""

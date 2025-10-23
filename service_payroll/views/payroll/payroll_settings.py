@@ -8,7 +8,8 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
-from django_celery_beat.models import PeriodicTask, CrontabSchedule
+from django_celery_beat.models import PeriodicTask
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -22,6 +23,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return PayrollSettings.objects.filter(company__in=companies).select_related('company')
 
+    @require_permission(['payroll-run-management','payroll-settings'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll settings"""
@@ -38,6 +40,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_payroll_settings(self, request, pk=None):
         """Fetch payroll settings by ID"""
@@ -60,6 +63,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['tax-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_by_company(self, request):
         """Fetch payroll settings by company ID"""
@@ -90,6 +94,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['payroll-settings'],['create'])
     @action(detail=False, methods=['post'])
     def create_payroll_settings(self, request):
         """Create new payroll settings"""
@@ -123,6 +128,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['payroll-settings'],['update'])
     @action(detail=True, methods=['put'])
     def update_payroll_settings(self, request, pk=None):
         """Update payroll settings"""
@@ -158,6 +164,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['payroll-settings'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_payroll_settings(self, request, pk=None):
         """Delete payroll settings"""
@@ -195,6 +202,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['payroll-settings'],['view'])
     @action(detail=False, methods=['get'])
     def get_frequency_choices(self, request):
         """Get available payroll frequency choices"""
@@ -212,6 +220,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
             "choices": [{"value": choice[0], "label": choice[1]} for choice in choices]
         }, status=status.HTTP_200_OK)
 
+    @require_permission(['payroll-settings'],['view'])
     @action(detail=False, methods=['get'])
     def get_currency_choices(self, request):
         """Get available currency choices"""
@@ -229,6 +238,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
             "choices": [{"value": choice[0], "label": choice[1]} for choice in choices]
         }, status=status.HTTP_200_OK)
 
+    @require_permission(['payroll-settings'],['view'])
     @action(detail=False, methods=['get'])
     def get_companies_without_settings(self, request):
         """Get companies that don't have payroll settings configured"""
@@ -252,6 +262,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(list(companies_without_settings), status=status.HTTP_200_OK)
 
+    @require_permission(['payroll-settings'],['create'])
     @action(detail=False, methods=['post'])
     def clone_settings(self, request, pk=None):
         """Clone payroll settings to another company"""

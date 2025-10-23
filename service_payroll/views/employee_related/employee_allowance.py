@@ -11,6 +11,7 @@ from system_manager.utils import PrivateUserData
 from openpyxl import Workbook,load_workbook
 import io
 from django.http import HttpResponse
+from manage_permissions.manage_permission_decorators import require_permission
 
 class EmployeeAllowanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -24,6 +25,7 @@ class EmployeeAllowanceViewSet(AuditLogMixin, viewsets.ViewSet):
             'employee', 'allowance_type', 'allowance_type__company'
         ).all()
 
+    @require_permission(['employee-allowances'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee allowances"""
@@ -40,6 +42,7 @@ class EmployeeAllowanceViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_allowance(self, request, pk=None):
         """Fetch a single employee allowance"""
@@ -59,6 +62,7 @@ class EmployeeAllowanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_by_employee(self, request):
         """Fetch allowances for a specific employee"""
@@ -95,6 +99,7 @@ class EmployeeAllowanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['employee-allowances'],['create'])
     @action(detail=False, methods=['post'])
     def create_allowance(self, request):
         """Create a new employee allowance"""
@@ -116,6 +121,7 @@ class EmployeeAllowanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['employee-allowances'],['update'])
     @action(detail=True, methods=['put'])
     def update_allowance(self, request, pk=None):
         """Update an employee allowance"""
@@ -148,6 +154,7 @@ class EmployeeAllowanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['employee-allowances'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_allowance(self, request, pk=None):
         """Delete an employee allowance"""
@@ -173,6 +180,7 @@ class EmployeeAllowanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['employee-allowances'],['create'])
     @action(detail=False, methods=['post'])
     def bulk_create_allowances(self, request):
         """Bulk create allowances for multiple employees"""
@@ -225,6 +233,7 @@ class EmployeeAllowanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 'allowances': created_allowances
             }, status=status.HTTP_201_CREATED)
 
+    @require_permission(['employee-allowances'],['view'])
     @action(detail=False, methods=['get'])
     def get_allowance_types(self, request):
         """Get available allowance types for a company"""
@@ -243,6 +252,7 @@ class EmployeeAllowanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['employee-allowances'],['create'])
     @action(detail=False, methods=['get'])
     def download_template_file(self, request):
         try:
@@ -321,6 +331,7 @@ class EmployeeAllowanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
+    @require_permission(['employee-allowances'],['create'])
     @action(detail=False, methods=['post'])
     def bulk_add_allowances(self, request):
         try:

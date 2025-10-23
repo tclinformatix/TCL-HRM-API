@@ -114,6 +114,7 @@ class CompanySalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                         return Response({'error':'No final working location found with this id'},status=status.HTTP_400_BAD_REQUEST)
                     
                 salary_appraisal.employee.save()
+                salary_appraisal.auto_created_approval_status = 'Approved'
                 salary_appraisal.save()
                 employee_salary_structure.save()
                 
@@ -128,7 +129,6 @@ class CompanySalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                     current_working_location = salary_appraisal.current_working_location,
                     current_department = salary_appraisal.current_department,
                     current_salary_structure =  salary_appraisal.current_salary_structure,
-                    change_by = salary_appraisal.change_by,
                     final_salary = salary_appraisal.get_final_salary(),
                     final_designation = salary_appraisal.final_designation,
                     final_salary_structure = salary_appraisal.final_salary_structure,
@@ -152,6 +152,22 @@ class CompanySalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                 model_name=COMPANY_SALARY_APPRAISAL,
                 record_id=pk
             )
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    @action(detail=True,methods=['put'],url_path='reject-salary-appraisal')
+    def reject_salary_appraisal(self,request,pk):
+
+        try:
+            try:
+                salary_appraisal = SalaryAppraisal.objects.get(pk=pk)
+            except:
+                return Response({'error':'No salary appraisal found with this id'},status=status.HTTP_400_BAD_REQUEST)
+            
+            salary_appraisal.auto_created_approval_status = 'Rejected'
+            salary_appraisal.save()
+            return Response({'success':'rejected'},status=status.HTTP_200_OK)
+
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         

@@ -5,7 +5,7 @@ from rest_framework.response import Response
 from django.db.models import Q
 from datetime import datetime, date
 from employee.models import EmployeeBasicInformation, EmployeeResignation, CompanyTermination
-
+from manage_permissions.manage_permission_decorators import require_permission
 
     
 class EmployeeNewComerTerminationCountViewset(viewsets.ModelViewSet):
@@ -13,6 +13,7 @@ class EmployeeNewComerTerminationCountViewset(viewsets.ModelViewSet):
     
     queryset = EmployeeBasicInformation.objects.all()
     
+    @require_permission(['employee-list'],['analysis'])
     @action(detail=False, methods=['get'])
     def get_newcomer_termination_count(self, request):
         """

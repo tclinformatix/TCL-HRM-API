@@ -4,7 +4,7 @@ from celery import shared_task
 from datetime import date, timedelta
 from .models import DocumentRequest
 from employee.models import EmployeeContactInformation
-from notification.service import NotificationService
+from notification.utils.service import NotificationService
 from notification.models import Notification
 from utils.services.email.automated_email_service import AutomatedEmailService
 import logging

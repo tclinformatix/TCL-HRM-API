@@ -8,8 +8,8 @@ from django.utils import timezone
 from datetime import timedelta
 from django.db import transaction
 from audit.utils import AuditLogMixin
-from rest_framework.permissions import AllowAny
-from notification.service import NotificationService
+from rest_framework.permissions import AllowAny,IsAuthenticated
+from notification.utils.service import NotificationService
 from notification.models import Notification
 from employee.models import EmployeeBasicInformation
 from authentication.models import HRMUser
@@ -19,7 +19,7 @@ from employee.models import EmployeeContactInformation
 
 class DocumentRequestViewset(AuditLogMixin, viewsets.ModelViewSet):
     """Viewsets for HR to create, read, update, delete document requests"""
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
         return DocumentRequest.objects.select_related(

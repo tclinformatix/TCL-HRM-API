@@ -1,0 +1,338 @@
+from django.utils import timezone
+from authentication.models import HRMUser
+from django.db.models import Q,Exists,OuterRef
+from django.utils import timezone
+from ..models import (
+    Feature,Permission,RolePermission, 
+    UserRole, UserPermission
+)
+
+
+class ManagePermission:
+
+    @staticmethod
+    def get_users_with_permission(permissions):
+
+        current_time = timezone.now()
+        
+        # Get all users with permissions through roles
+        role_users = HRMUser.objects.filter(
+            user_roles__role__role_permissions__permission__in=permissions,
+            user_roles__is_active=True,
+            user_roles__effective_from__lte=current_time,
+        ).filter(
+            Q(user_roles__effective_to__isnull=True) | 
+            Q(user_roles__effective_to__gte=current_time)
+        ).distinct()
+        
+        # Get all users with direct GRANT permissions
+        grant_users = HRMUser.objects.filter(
+            userpermission__permission__in=permissions,
+            userpermission__permission_type='GRANT',
+            userpermission__is_active=True,
+            userpermission__effective_from__lte=current_time,
+        ).filter(
+            Q(userpermission__effective_to__isnull=True) | 
+            Q(userpermission__effective_to__gte=current_time)
+        ).distinct()
+        
+        # Get all users with DENY permissions to exclude
+        deny_users = HRMUser.objects.filter(
+            userpermission__permission__in=permissions,
+            userpermission__permission_type='DENY',
+            userpermission__is_active=True,
+            userpermission__effective_from__lte=current_time,
+        ).filter(
+            Q(userpermission__effective_to__isnull=True) | 
+            Q(userpermission__effective_to__gte=current_time)
+        ).distinct()
+        
+        # Combine role_users and grant_users, then exclude deny_users
+        all_users = set(role_users) | set(grant_users)
+        final_users = all_users - set(deny_users)
+        
+        return final_users
+    
+class FeatureUtils:
+
+    @staticmethod
+    def create_feature_bulk(name, label, parent=None):
+        feature, created = Feature.objects.get_or_create(
+            name=name,
+            defaults={'description': label, 'parent_feature': parent}
+        )
+        if not created:
+            # Update description or parent if needed
+            if feature.description != label or feature.parent_feature != parent:
+                feature.description = label
+                feature.parent_feature = parent
+                feature.save()
+        return feature
+
+    @staticmethod
+    def recurse_features(feature_data, parent=None):
+        """
+        feature_data can be either:
+        - dict where keys are feature names and value is dict with label & children
+        - or a list of dicts with 'key' and 'label' and optional children
+        """
+        if isinstance(feature_data, dict):
+            # Top-level or nested dict
+            for name, val in feature_data.items():
+                label = val.get('label')
+                feature = FeatureUtils.create_feature_bulk(name, label, parent)
+                children = val.get('children', [])
+                if children:
+                    FeatureUtils.recurse_features(children, parent=feature)
+
+        elif isinstance(feature_data, list):
+            # List of dicts with key and label
+            for item in feature_data:
+                name = item.get('key')
+                label = item.get('label')
+                feature = FeatureUtils.create_feature_bulk(name, label, parent)
+                children = item.get('children', [])
+                if children:
+                    FeatureUtils.recurse_features(children, parent=feature)
+
+class PermissionCheckUtils:
+
+    def _check_user_permission_with_hierarchy(self, user, feature_name, action_name, company_id=None):
+
+        current_time = timezone.now()
+        
+        # Build company filter
+        company_filter = Q()
+        if company_id:
+            company_filter = Q(permission__company__id=company_id)
+        
+        # Single optimized query for direct permissions with proper ordering
+        direct_permissions = UserPermission.objects.filter(
+            user=user,
+            is_active=True,
+            effective_from__lte=current_time,
+            permission__feature__name=feature_name,
+            permission__actions__name=action_name
+        ).filter(
+            Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+        ).filter(company_filter).select_related('assigned_by').order_by('permission_type')
+        
+        # Process direct permissions (DENY first due to ordering, then GRANT)
+        for up in direct_permissions:
+            if up.permission_type == 'DENY':
+                return False, {
+                    'source': 'direct_deny',
+                    'reason': up.reason,
+                    'assigned_by': up.assigned_by.username if up.assigned_by else None
+                }
+            elif up.permission_type == 'GRANT':
+                return True, {
+                    'source': 'direct_grant',
+                    'reason': up.reason,
+                    'assigned_by': up.assigned_by.username if up.assigned_by else None
+                }
+        
+        # Optimized role permissions check using EXISTS subquery
+        role_permission_exists = UserRole.objects.filter(
+            user=user,
+            is_active=True,
+            effective_from__lte=current_time
+        ).filter(
+            Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+        ).filter(
+            Exists(
+                RolePermission.objects.filter(
+                    role__in=OuterRef('role'),
+                    permission__feature__name=feature_name,
+                    permission__actions__name=action_name
+                ).filter(company_filter)
+            )
+        ).exists()
+        
+        if role_permission_exists:
+            # Get role details efficiently only when needed
+            role_info = UserRole.objects.filter(
+                user=user,
+                is_active=True,
+                effective_from__lte=current_time
+            ).filter(
+                Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+            ).filter(
+                Exists(
+                    RolePermission.objects.filter(
+                        role__in=OuterRef('role'),
+                        permission__feature__name=feature_name,
+                        permission__actions__name=action_name
+                    ).filter(company_filter)
+                )
+            ).values(
+                'role__name',
+                'role__role_permissions__permission__permission_name'
+            ).first()
+            
+            return True, {
+                'source': 'role',
+                'role_name': role_info['role__name'] if role_info else 'Unknown',
+                'permission_name': role_info['role__role_permissions__permission__permission_name'] if role_info else None
+            }
+        
+        # Optimized hierarchical permissions check (only for 'view' action)
+        if action_name == 'view':
+            # Single query to check feature hierarchy and permissions
+            hierarchical_exists = Feature.objects.filter(
+                name=feature_name,
+                parent_feature__isnull=False
+            ).filter(
+                Exists(
+                    UserPermission.objects.filter(
+                        user=user,
+                        is_active=True,
+                        effective_from__lte=current_time,
+                        permission__feature__name=feature_name,
+                        permission_type='GRANT'
+                    ).filter(
+                        Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+                    ).filter(company_filter)
+                )
+            ).exists()
+            
+            if hierarchical_exists:
+                return True, {
+                    'source': 'hierarchical',
+                    'reason': f'User has permissions on child feature {feature_name}, auto-granted view on parent'
+                }
+        
+        return False, {
+            'source': 'none',
+            'reason': 'No matching permissions found'
+        }
+
+    def _get_user_feature_permissions(self, user, feature_name, company_id=None):
+
+        current_time = timezone.now()
+        
+        # Build company filter
+        company_filter = Q()
+        if company_id:
+            company_filter = Q(company__id=company_id)
+        
+        # Get direct permission IDs efficiently
+        direct_perm_ids = UserPermission.objects.filter(
+            user=user,
+            is_active=True,
+            effective_from__lte=current_time,
+            permission__feature__name=feature_name,
+            permission_type='GRANT'
+        ).filter(
+            Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+        ).values_list('permission__id', flat=True)
+        
+        # Get role permission IDs efficiently
+        role_perm_ids = UserRole.objects.filter(
+            user=user,
+            is_active=True,
+            effective_from__lte=current_time
+        ).filter(
+            Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+        ).values_list(
+            'role__role_permissions__permission__id',
+            flat=True
+        ).filter(
+            role__role_permissions__permission__feature__name=feature_name
+        )
+        
+        # Combine permission IDs and remove duplicates/None values
+        all_perm_ids = set(list(direct_perm_ids) + list(role_perm_ids)) - {None}
+        
+        if not all_perm_ids:
+            return []
+        
+        # Get Permission objects with company filtering and prefetching
+        permissions = Permission.objects.filter(
+            id__in=all_perm_ids,
+            feature__name=feature_name
+        ).filter(company_filter).select_related('feature').prefetch_related(
+            'actions', 'company'
+        ).distinct()
+        
+        return list(permissions)
+
+    def _get_all_user_permissions_with_hierarchy(self, user):
+
+        current_time = timezone.now()
+        permissions = []
+        
+        # Get direct permissions
+        direct_permission_data = UserPermission.objects.filter(
+            user=user,
+            is_active=True,
+            effective_from__lte=current_time
+        ).filter(
+            Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+        ).values(
+            'permission_type',
+            'reason',
+            'permission__feature__name',
+            'permission__permission_name',
+            'permission__actions__name',
+            'permission__company__name',
+            'permission__company__id'
+        ).distinct()
+        
+        # Process direct permissions
+        for data in direct_permission_data:
+            if not data['permission__actions__name']:
+                continue
+                
+            source_detail = f"Direct assignment - {data['reason']}" if data['reason'] else "Direct assignment"
+            is_auto_generated = (data['permission__permission_name'] and 
+                            data['permission__permission_name'].startswith('[Auto]'))
+            
+            permissions.append({
+                'feature': data['permission__feature__name'],
+                'action': data['permission__actions__name'],
+                'company': data['permission__company__name'],
+                'company_id': data['permission__company__id'],
+                'permission_type': data['permission_type'],
+                'source': 'direct',
+                'source_detail': source_detail,
+                'is_auto_generated': is_auto_generated
+            })
+        
+        # Get role-based permissions
+        # role_permission_data = UserRole.objects.filter(
+        #     user=user,
+        #     is_active=True,
+        #     effective_from__lte=current_time
+        # ).filter(
+        #     Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+        # ).values(
+        #     'role__name',
+        #     'role__role_permissions__permission__feature__name',
+        #     'role__role_permissions__permission__permission_name',
+        #     'role__role_permissions__permission__actions__name',
+        #     'role__role_permissions__permission__company__name',
+        #     'role__role_permissions__permission__company__id'
+        # ).distinct()
+        
+        # # Process role-based permissions
+        # for data in role_permission_data:
+        #     if not data['role__role_permissions__permission__actions__name']:
+        #         continue
+                
+        #     is_auto_generated = (data['role__role_permissions__permission__permission_name'] and 
+        #                     data['role__role_permissions__permission__permission_name'].startswith('[Auto]'))
+            
+        #     permissions.append({
+        #         'feature': data['role__role_permissions__permission__feature__name'],
+        #         'action': data['role__role_permissions__permission__actions__name'],
+        #         'company': data['role__role_permissions__permission__company__name'],
+        #         'company_id': data['role__role_permissions__permission__company__id'],
+        #         'permission_type': 'GRANT',  # Role permissions are always grants
+        #         'source': 'role',
+        #         'source_detail': f"Role: {data['role__name']}",
+        #         'is_auto_generated': is_auto_generated
+        #     })
+        
+        return permissions
+        
