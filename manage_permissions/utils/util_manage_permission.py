@@ -300,39 +300,39 @@ class PermissionCheckUtils:
             })
         
         # Get role-based permissions
-        role_permission_data = UserRole.objects.filter(
-            user=user,
-            is_active=True,
-            effective_from__lte=current_time
-        ).filter(
-            Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
-        ).values(
-            'role__name',
-            'role__role_permissions__permission__feature__name',
-            'role__role_permissions__permission__permission_name',
-            'role__role_permissions__permission__actions__name',
-            'role__role_permissions__permission__company__name',
-            'role__role_permissions__permission__company__id'
-        ).distinct()
+        # role_permission_data = UserRole.objects.filter(
+        #     user=user,
+        #     is_active=True,
+        #     effective_from__lte=current_time
+        # ).filter(
+        #     Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+        # ).values(
+        #     'role__name',
+        #     'role__role_permissions__permission__feature__name',
+        #     'role__role_permissions__permission__permission_name',
+        #     'role__role_permissions__permission__actions__name',
+        #     'role__role_permissions__permission__company__name',
+        #     'role__role_permissions__permission__company__id'
+        # ).distinct()
         
         # Process role-based permissions
-        for data in role_permission_data:
-            if not data['role__role_permissions__permission__actions__name']:
-                continue
+        # for data in role_permission_data:
+        #     if not data['role__role_permissions__permission__actions__name']:
+        #         continue
                 
-            is_auto_generated = (data['role__role_permissions__permission__permission_name'] and 
-                            data['role__role_permissions__permission__permission_name'].startswith('[Auto]'))
+        #     is_auto_generated = (data['role__role_permissions__permission__permission_name'] and 
+        #                     data['role__role_permissions__permission__permission_name'].startswith('[Auto]'))
             
-            permissions.append({
-                'feature': data['role__role_permissions__permission__feature__name'],
-                'action': data['role__role_permissions__permission__actions__name'],
-                'company': data['role__role_permissions__permission__company__name'],
-                'company_id': data['role__role_permissions__permission__company__id'],
-                'permission_type': 'GRANT',  # Role permissions are always grants
-                'source': 'role',
-                'source_detail': f"Role: {data['role__name']}",
-                'is_auto_generated': is_auto_generated
-            })
+        #     permissions.append({
+        #         'feature': data['role__role_permissions__permission__feature__name'],
+        #         'action': data['role__role_permissions__permission__actions__name'],
+        #         'company': data['role__role_permissions__permission__company__name'],
+        #         'company_id': data['role__role_permissions__permission__company__id'],
+        #         'permission_type': 'GRANT',  # Role permissions are always grants
+        #         'source': 'role',
+        #         'source_detail': f"Role: {data['role__name']}",
+        #         'is_auto_generated': is_auto_generated
+        #     })
         
         return permissions
         
