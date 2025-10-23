@@ -189,28 +189,10 @@ class EmployeeInvestmentsViewSet(AuditLogMixin, viewsets.ViewSet):
     def update_employee_investment(self, request, pk=None):
         """Update employee investment"""
         try:
-            companies, locations = PrivateUserData._get_user_company_and_location(request)
             investment = get_object_or_404(EmployeeInvestments,pk=pk)
 
             if InvestmentSignatoryApproval.objects.filter(investment=investment,approval_status__in=['Approved','Rejected']).exists():
                 return Response({'error':'Cannot edit as already approved/rejected by signatory layers'},status=status.HTTP_400_BAD_REQUEST)
-            
-            # If employee_id is being changed, validate the new employee
-            employee_id = request.data.get('employee_id')
-            if employee_id and employee_id != investment.employee.employee_id:
-                try:
-                    new_employee = EmployeeBasicInformation.objects.get(
-                        employee_id=employee_id,
-                        employee_company__in=companies
-                    )
-                    request.data['employee'] = new_employee.id
-                except EmployeeBasicInformation.DoesNotExist:
-                    return Response(
-                        {'error': 'New employee not found or not authorized'}, 
-                        status=status.HTTP_404_NOT_FOUND
-                    )
-            else:
-                request.data['employee'] = investment.employee.employee_id
             
             serializer = EmployeeInvestmentsSerializer(investment,data=request.data,partial=True,context={'request': request})
             

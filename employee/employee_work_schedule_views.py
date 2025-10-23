@@ -223,7 +223,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['employee-list'],['view'])
+    @require_permission(['analytics','employee-list'],['view'])
     @action(detail=False, methods=['get'], url_path='(?P<employee_code>[^/.]+)/current')
     def get_current_schedule(self, request, employee_code=None):
         """Get the current work schedule for a specific employee."""
