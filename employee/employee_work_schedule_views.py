@@ -2,7 +2,7 @@ from audit.models import CRUDLog
 from rest_framework import viewsets, serializers, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny,IsAuthenticated
 from django.db import transaction
 from django.utils import timezone
 import uuid
@@ -18,7 +18,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
     """
     queryset = EmployeeWorkSchedule.objects.all()
     serializer_class = EmployeeWorkScheduleSerializer
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
     
     def get_client_info(self, request):
         """Get client IP and user agent for logging."""
@@ -223,7 +223,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['employee-list'],['view'])
+    @require_permission(['analytics','employee-list'],['view'])
     @action(detail=False, methods=['get'], url_path='(?P<employee_code>[^/.]+)/current')
     def get_current_schedule(self, request, employee_code=None):
         """Get the current work schedule for a specific employee."""

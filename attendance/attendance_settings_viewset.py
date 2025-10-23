@@ -92,6 +92,7 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'], url_path='company/(?P<company_id>[^/.]+)/get-attendance-settings-id')
     def get_attendance_settings_by_company(self, request, company_id=None):
         """Retrieve attendance settings for a specific company."""

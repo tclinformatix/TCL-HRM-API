@@ -15,7 +15,7 @@ class EmployeeSalaryManagementViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     Advanced operations for employee salary management including salary calculations and reports.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
 
     @require_permission(['employee-salary-management'],['view'])
     @action(detail=False, methods=['get'])

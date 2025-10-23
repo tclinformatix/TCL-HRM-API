@@ -281,7 +281,7 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
         # Get query parameters
         period = request.query_params.get('period')
         reference_date = request.query_params.get('date')
-        file_type = request.query_params.get('format', '').lower()
+        file_type = request.query_params.get('file_format', '').lower()
         
         if not period:
             return Response(
@@ -310,7 +310,7 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             summary = self.get_attendance_summary(attendance_records)
             
             # Generate filename
-            filename = f"attendance_report_{employee.employee_id}_{period}_{start_date}_to_{end_date}"
+            filename = f"Attendance_Report_{employee.employee_id}_{period}_{start_date}_to_{end_date}"
             
             if file_type == 'excel':
                 return self._generate_excel_report(attendance_records, summary, employee, period, start_date, end_date, filename)
