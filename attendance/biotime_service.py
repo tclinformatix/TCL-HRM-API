@@ -961,7 +961,7 @@ class BiotimeService:
                                         link=link,
                                         company=employee.employee_company
                                     )
-                                    notification_service.send_to_multiple_users(notification=notification, users=users)
+                                    #notification_service.send_to_multiple_users(notification=notification, users=users)
                                 except OvertimeRecord.DoesNotExist:
                                     overtime_record = OvertimeRecord.objects.create(
                                         employee = employee,
@@ -984,7 +984,7 @@ class BiotimeService:
                                         link=link,
                                         company=employee.employee_company
                                     )
-                                    notification_service.send_to_multiple_users(notification=notification, users=users)
+                                    #notification_service.send_to_multiple_users(notification=notification, users=users)
                                     
                         except IntegrityError:
                             self.logger.error(f"Race condition could not be resolved")
