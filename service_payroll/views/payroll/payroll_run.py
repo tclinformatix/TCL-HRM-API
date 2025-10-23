@@ -3620,6 +3620,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 df.to_excel(writer, sheet_name='Summary', index=False, startrow=1)
                 worksheet = writer.sheets['Summary']
 
+                for col_idx, col_name in enumerate(df.columns, start=1):
+                    if df[col_name].dtype in ['int64', 'float64']:
+                        column_letter = get_column_letter(col_idx)
+                        for row_idx in range(3, len(df) + 3):
+                            cell = worksheet[f'{column_letter}{row_idx}']
+                            cell.number_format = '#,##0.00'
+
                 PayrollRunViewSet.add_section_headers(worksheet, df.columns.tolist())
                 
                 header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
@@ -3902,6 +3909,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     for cell in location_worksheet[2]:
                         cell.fill = header_fill
                         cell.font = header_font
+
+                    for col_idx, col_name in enumerate(location_df.columns, start=1):
+                        if location_df[col_name].dtype in ['int64', 'float64']:
+                            column_letter = get_column_letter(col_idx)
+                            for row_idx in range(3, len(location_df) + 3):
+                                cell = location_worksheet[f'{column_letter}{row_idx}']
+                                cell.number_format = '#,##0.00'
                     
                     tax_dict = row.get('Tax Deductions Dictionary', {})
                     tax_sum = Decimal('0.00')
@@ -4018,6 +4032,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 df.to_excel(writer, sheet_name='Payroll Data', index=False)
                 workbook = writer.book
                 worksheet = writer.sheets['Payroll Data']
+
+                for col_idx, col_name in enumerate(df.columns, start=1):
+                    if df[col_name].dtype in ['int64', 'float64']:
+                        column_letter = get_column_letter(col_idx)
+                        for row_idx in range(2, len(df) + 2):
+                            cell = worksheet[f'{column_letter}{row_idx}']
+                            cell.number_format = '#,##0.00'
                 
                 header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
                 header_font = Font(color='FFFFFF', bold=True)
