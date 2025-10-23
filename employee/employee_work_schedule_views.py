@@ -2,7 +2,7 @@ from audit.models import CRUDLog
 from rest_framework import viewsets, serializers, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny,IsAuthenticated
 from django.db import transaction
 from django.utils import timezone
 import uuid
@@ -18,7 +18,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
     """
     queryset = EmployeeWorkSchedule.objects.all()
     serializer_class = EmployeeWorkScheduleSerializer
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
     
     def get_client_info(self, request):
         """Get client IP and user agent for logging."""

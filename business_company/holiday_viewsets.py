@@ -21,7 +21,7 @@ class HolidayViewset(viewsets.ModelViewSet):
     """
     queryset = Holiday.objects.all()
     serializer_class = HolidaySerializer
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
     
     def get_client_info(self, request):
         """Get client ip and user agent for logging"""

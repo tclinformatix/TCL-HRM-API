@@ -18,7 +18,7 @@ class DocumentFileViewSet(viewsets.ModelViewSet):
     
     queryset = DocumentFile.objects.all()
     serializer_class = DocumentFileSerializer
-    permission_classes=[AllowAny]
+    permission_classes=[IsAuthenticated]
     def perform_create(self, serializer):
         """Set uploaded_by to current user"""
         serializer.save(uploaded_by=self.request.user)

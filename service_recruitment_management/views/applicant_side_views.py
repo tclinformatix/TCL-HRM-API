@@ -27,7 +27,7 @@ class ApplicantJobViewSets(AuditLogMixin,viewsets.ViewSet):
     """
 
     
-    permission_classes=[AllowAny]
+    permission_classes=[IsAuthenticated]
     
     @action(detail=False,methods=['get'])
     def fetch_all_published_jobs(self,request):
