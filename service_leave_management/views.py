@@ -1969,9 +1969,9 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     # Send notifications to relevant approvers
                     employee_location = leave_request.employee.employee_working_location
                     
+                    department_heads = leave_request.get_department_head()
                     # Notify department head if required
-                    if leave_request.leave_policy.is_department_lead_first_signatory:
-                        department_heads = leave_request.get_department_head()
+                    if leave_request.leave_policy.is_department_lead_first_signatory and leave_request.employee not in department_heads:
                         if department_heads and  leave_request.employee not in department_heads:
 
                             dept_head_approvals = LeaveRequestApproval.objects.filter(
