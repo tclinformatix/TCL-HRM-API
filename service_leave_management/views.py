@@ -405,14 +405,14 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
 
         employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
         company_leave_policy = CompanyLeavePolicy.objects.get(id=company_leave_policy_id)
-        if not EmployeeLeaveBalance.objects.filter(employee=employee).exists():
+        if not EmployeeLeaveBalance.objects.filter(employee=employee,leave_policy=company_leave_policy,year=timezone.now().year).exists():
             current_year = timezone.now().year
             EmployeeLeaveBalance.objects.create(
                 employee=employee,
                 leave_policy=company_leave_policy,
                 year=current_year,
                 total_used_days=0,
-                leave_balance=0
+                leave_balance=company_leave_policy.leave_days_per_year
             )
         
         if serializer.is_valid():
