@@ -402,9 +402,10 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                     employee, current_month_start, today
                 )
                 # Calculate attendance rate (present + late days + half days + leave days/ total working days * 100)
-                effective_present_days = present_days + late_days + half_days + leave_days
+                effective_present_days = present_days + late_days + half_days 
+                total_present_days = present_days + late_days + half_days + leave_days
                 attendance_rate = (
-                    (effective_present_days / worked_days * 100) 
+                    (total_present_days / worked_days * 100) 
                     if worked_days > 0 else 0.0
                 )
                 
