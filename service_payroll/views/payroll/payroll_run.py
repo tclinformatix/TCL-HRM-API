@@ -39,6 +39,8 @@ from service_leave_management.models import LeaveRequest,CompanyLeavePolicy
 from django.conf import settings
 import os
 from manage_permissions.manage_permission_decorators import require_permission
+from openpyxl.cell.cell import MergedCell
+
 
 
 class NumberedCanvas(canvas.Canvas):
@@ -3471,6 +3473,79 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return response
 
+    
+    @staticmethod
+    def add_section_headers(worksheet, df_columns, start_col=1):
+        from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
+        from openpyxl.utils import get_column_letter
+        
+        general_info = ['S/N', 'EMP.ID', 'Location', 'Name', 'Designation', 'J.Date']
+        gross_salary_section = ['Gross Salary']
+        attendance = ['Work Days', 'Absent Days', 'Holidays', 'Late Days']
+        leave_cols = [c for c in df_columns if 'Leave' in c and c not in ['Leave Types']]
+        
+        benefit_cols = [c for c in df_columns if c not in general_info + gross_salary_section + attendance + leave_cols + 
+                        ['Location', 'Benefits', 'Gross Pay', 'Absent', 'Late', 'Total Income', 'Adv', 'Loan', 'AIT', 
+                        'Adjust', 'Total', 'Net Wages', 'Remarks'] 
+                        and not c.startswith('Outstanding')]
+        
+        benefits_gross_pay = ['Benefits', 'Gross Pay']
+        deductions_standard = ['Absent', 'Late']
+        total_income_section = ['Total Income']
+        
+        other_deductions = [c for c in df_columns if c not in general_info + gross_salary_section + attendance + 
+                            leave_cols + benefit_cols + benefits_gross_pay + deductions_standard + total_income_section +
+                            ['Adv', 'Loan', 'AIT', 'Adjust', 'Total', 'Net Wages', 'Remarks', 'Location']]
+        
+        other_deductions_full = ['Adv', 'Loan', 'AIT'] + other_deductions + ['Adjust', 'Total']
+        net_wages_section = ['Net Wages']
+        remarks_section = ['Remarks']
+        
+        sections = [
+            ('General Information', general_info),
+            ('', gross_salary_section),
+            ('Attendance', attendance),
+            ('Leave', leave_cols),
+            ('', benefit_cols),
+            ('', benefits_gross_pay),
+            ('Deductions', deductions_standard),
+            ('', total_income_section),
+            ('Other Deductions', other_deductions_full),
+            ('', net_wages_section),
+            ('', remarks_section)
+        ]
+        
+        worksheet.row_dimensions[1].height = 20
+        
+        section_fill = PatternFill(start_color='2E8B57', end_color='2E8B57', fill_type='solid')
+        section_font = Font(bold=True, size=10)
+        section_alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+        border = Border(left=Side(style='thin'), right=Side(style='thin'), top=Side(style='thin'), bottom=Side(style='thin'))
+        
+        col_idx = start_col
+        for section_name, section_cols in sections:
+            section_cols_in_df = [c for c in section_cols if c in df_columns]
+            if not section_cols_in_df:
+                continue
+            
+            start_col_letter = get_column_letter(col_idx)
+            end_col_letter = get_column_letter(col_idx + len(section_cols_in_df) - 1)
+            
+            if len(section_cols_in_df) > 1 and section_name:
+                worksheet.merge_cells(f'{start_col_letter}1:{end_col_letter}1')
+            
+            for c in range(col_idx, col_idx + len(section_cols_in_df)):
+                cell = worksheet[f'{get_column_letter(c)}1']
+                if c == col_idx and section_name:
+                    cell.value = section_name
+                cell.fill = section_fill
+                cell.font = section_font
+                cell.alignment = section_alignment
+                cell.border = border
+            
+            col_idx += len(section_cols_in_df)
+    
+    
     @staticmethod
     def _export_excel(excel_data,data, filename_base, totals_data=None, location_wise_summary=False):
 
@@ -3488,28 +3563,49 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             exclude_fields.append('Tax Deduction Dictionary')
         
         df = pd.json_normalize(excel_data)
-        df=df.drop(columns=['Location'])
         df.rename(columns=lambda x: x.replace("Leave Types.", ""), inplace=True)
-        df = df.drop(columns=[c for c in df.columns if c.startswith("Outstanding.")])
 
         base_order = [
-            'S/N','EMP.ID', 'Location', 'Name', 'Designation', 'J.Date',
-            'Gross Salary', 'Work Days', 'Absent Days', 'Holidays',
-            'Late Days', 'Leave Types', 'Benefits', 'Gross Pay',
-            'Absent', 'Late', 'Total Income', 'Adv', 'Loan',
-            'AIT', 'Adjust', 'Total', 'Net Wages', 'Remarks',
-            'Payment Method', 'Bank Name', 'Account Number'
+            'S/N', 'EMP.ID', 'Location', 'Name', 'Designation', 'J.Date',
+            'Gross Salary', 'Work Days', 'Absent Days', 'Holidays', 'Late Days'
         ]
-        base_order = [
-            'Total Deductions' if col == 'Total' else col
-            for col in base_order
-            ]
+
         all_columns = df.columns.tolist()
-        dynamic_keys = [c for c in all_columns if c not in base_order]
-        desired_order = base_order[:10] + dynamic_keys + base_order[10:]
+
+        leave_cols = [c for c in all_columns if c in ['Annual Leave', 'Casual Leave', 'Sick Leave'] or 
+              ('Leave' in c and c not in base_order and c not in ['Leave Types'])]
+        
+        exclude_from_benefits = base_order + leave_cols + [
+            'Benefits', 'Gross Pay', 'Absent', 'Late', 'Total Income', 
+            'Adv', 'Loan', 'AIT', 'Adjust', 'Total', 'Net Wages', 'Remarks',
+            'Payment Method', 'Bank Name', 'Account Number', 'Leave Types'
+        ]
+        benefit_cols = [c for c in all_columns if c not in exclude_from_benefits and 
+                        not c.startswith('Outstanding')]
+        
+        standard_fields = base_order + leave_cols + benefit_cols + [
+            'Benefits', 'Gross Pay', 'Absent', 'Late', 'Total Income', 
+            'Adv', 'Loan', 'AIT', 'Adjust', 'Total', 'Net Wages', 'Remarks',
+            'Payment Method', 'Bank Name', 'Account Number', 'Leave Types'
+        ]
+        deduction_cols = [c for c in all_columns if c not in standard_fields]
+
+        desired_order = (
+            base_order[:11] +
+            leave_cols +
+            benefit_cols +
+            ['Benefits', 'Gross Pay', 'Absent', 'Late', 'Total Income', 'Adv', 'Loan', 'AIT'] +
+            deduction_cols +
+            ['Adjust', 'Total', 'Net Wages']
+        )
+
+        if 'Remarks' in all_columns:
+            desired_order.append('Remarks')
+
         df = df.reindex(columns=[c for c in desired_order if c in df.columns])
-        #df = pd.DataFrame(df)
-        #df = df.drop(columns=[c for c in exclude_fields if c in df.columns])
+
+        for col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors='ignore')
         
         response = HttpResponse(
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -3521,18 +3617,27 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             if location_wise_summary:
                 # ===== SUMMARY SHEET =====
-                df.to_excel(writer, sheet_name='Summary', index=False)
+                df.to_excel(writer, sheet_name='Summary', index=False, startrow=1)
                 worksheet = writer.sheets['Summary']
+
+                for col_idx, col_name in enumerate(df.columns, start=1):
+                    if df[col_name].dtype in ['int64', 'float64']:
+                        column_letter = get_column_letter(col_idx)
+                        for row_idx in range(3, len(df) + 3):
+                            cell = worksheet[f'{column_letter}{row_idx}']
+                            cell.number_format = '#,##0.00'
+
+                PayrollRunViewSet.add_section_headers(worksheet, df.columns.tolist())
                 
                 header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
                 header_font = Font(color='FFFFFF', bold=True)
                 
-                for cell in worksheet[1]:
+                for cell in worksheet[2]:
                     cell.fill = header_fill
                     cell.font = header_font
-                
+                                
                 if totals_data:
-                    start_row = len(df) + 3
+                    start_row = len(df) + 4
                     
                     worksheet[f'A{start_row}'] = 'SUMMARY TOTALS'
                     worksheet[f'A{start_row}'].font = Font(bold=True, size=12)
@@ -3758,15 +3863,17 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         worksheet[f'{col_letter}{start_row}'].font = Font(bold=True)
                 
                 # Auto-adjust column widths
-                for column in worksheet.columns:
+                for col_idx in range(1, worksheet.max_column + 1):
                     max_length = 0
-                    column_letter = column[0].column_letter
-                    for cell in column:
-                        try:
-                            if len(str(cell.value)) > max_length:
-                                max_length = len(str(cell.value))
-                        except:
-                            pass
+                    column_letter = get_column_letter(col_idx)
+                    for row in worksheet.iter_rows(min_col=col_idx, max_col=col_idx):
+                        for cell in row:
+                            if not isinstance(cell, MergedCell) and cell.value is not None:
+                                try:
+                                    if len(str(cell.value)) > max_length:
+                                        max_length = len(str(cell.value))
+                                except:
+                                    pass
                     adjusted_width = min(max_length + 2, 50)
                     worksheet.column_dimensions[column_letter].width = adjusted_width
                 
@@ -3784,14 +3891,31 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         
                     safe_sheet_name = location_name.replace('/', '_').replace('\\', '_')[:31]
                     location_df = pd.json_normalize(location_data)
-                    location_df = location_df.drop(columns=[c for c in exclude_fields if c in df.columns])
-                    location_df.to_excel(writer, sheet_name=safe_sheet_name, index=False)
-                    
+                    location_df = location_df.drop(columns=['Location'], errors='ignore')
+                    location_df.rename(columns=lambda x: x.replace("Leave Types.", ""), inplace=True)
+
+                    location_desired_order = [c for c in desired_order if c != 'Location']
+                    location_df = location_df.reindex(columns=[c for c in location_desired_order if c in location_df.columns])
+
+                    for col in location_df.columns:
+                        location_df[col] = pd.to_numeric(location_df[col], errors='ignore')
+
+                    location_df.to_excel(writer, sheet_name=safe_sheet_name, index=False, startrow=1)
+
                     location_worksheet = writer.sheets[safe_sheet_name]
+
+                    PayrollRunViewSet.add_section_headers(location_worksheet, location_df.columns.tolist())
                     
-                    for cell in location_worksheet[1]:
+                    for cell in location_worksheet[2]:
                         cell.fill = header_fill
                         cell.font = header_font
+
+                    for col_idx, col_name in enumerate(location_df.columns, start=1):
+                        if location_df[col_name].dtype in ['int64', 'float64']:
+                            column_letter = get_column_letter(col_idx)
+                            for row_idx in range(3, len(location_df) + 3):
+                                cell = location_worksheet[f'{column_letter}{row_idx}']
+                                cell.number_format = '#,##0.00'
                     
                     tax_dict = row.get('Tax Deductions Dictionary', {})
                     tax_sum = Decimal('0.00')
@@ -3818,25 +3942,28 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     # Payment method totals calculated from net salary
                     payment_method_totals = {}
-                    for row in location_data:
-                        payment_method = row.get('Payment Method', '')
-                        bank_name = row.get('Bank Name', 'Unknown Bank')
-                        
-                        # Determine payment method key
-                        if payment_method == 'CASH' or bank_name in ['Not Available', '-', '', 'Cash']:
-                            key = 'Cash'
-                        else:
-                            key = bank_name
-                        
-                        # Calculate net for this employee
-                        gross = row.get('Gross Salary', 0)
-                        deductions = row.get('Total Deductions', 0)
-                        net = max(0,gross - deductions)
-                        
-                        payment_method_totals[key] = payment_method_totals.get(key, 0) + net
+                    if location_name in location_payment_breakdown:
+                        payment_method_totals = {k: float(v) for k, v in location_payment_breakdown[location_name].items()}
+                    else:
+                        for row in location_data:
+                            payment_method = row.get('Payment Method', '')
+                            bank_name = row.get('Bank Name', 'Unknown Bank')
+                            
+                            # Determine payment method key
+                            if payment_method == 'CASH' or bank_name in ['Not Available', '-', '', 'Cash']:
+                                key = 'Cash'
+                            else:
+                                key = bank_name
+                            
+                            # Calculate net for this employee
+                            gross = row.get('Gross Salary', 0)
+                            deductions = row.get('Total Deductions', 0)
+                            net = max(0,gross - deductions)
+                            
+                            payment_method_totals[key] = payment_method_totals.get(key, 0) + net
                     
                     # Add location summary at bottom
-                    start_row = len(location_data) + 3
+                    start_row = len(location_data) + 4
                     
                     location_worksheet[f'A{start_row}'] = f'{location_name.upper()} SUMMARY'
                     location_worksheet[f'A{start_row}'].font = Font(bold=True, size=14)
@@ -3846,25 +3973,27 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         ('Gross Salary', location_totals['total_gross_salary']),
                     ]
                     
-                    # Add deductions
+                    total_deductions_amount = Decimal('0')
                     location_deductions = totals_data.get('location_wise_deductions', {}).get(location_name, {})
                     if location_deductions:
                         for deduction_type, amount in location_deductions.items():
-                            amount_float = float(amount) if hasattr(amount, '__float__') else amount
+                            amount_decimal = Decimal(str(amount))
+                            total_deductions_amount += amount_decimal
+                            amount_float = float(amount_decimal)
                             summary_data.append((f'Less: {deduction_type}', amount_float))
                     
+                    total_salary_payable = location_totals['total_gross_salary'] - total_deductions_amount
+
                     summary_data.extend([
-                        ('Total Salary Payable', calculated_net_total),  # Use calculated net
+                        ('Total Salary Payable', float(total_salary_payable)),
                         ('', ''),
                         ('Salary Payment Breakdown:', ''),
                     ])
-                    
                     # Add payment methods
                     for payment_method, amount in payment_method_totals.items():
                         summary_data.append((payment_method, amount))
-                    
-                    # Grand total should match the payable amount
-                    summary_data.append(('Grand Total', sum(payment_method_totals.values())))
+
+                    summary_data.append(('Grand Total', float(total_salary_payable)))
                     
                     for label, value in summary_data:
                         if label == '':
@@ -3884,15 +4013,17 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         start_row += 1
                     
                     # Auto-adjust column widths
-                    for column in location_worksheet.columns:
+                    for col_idx in range(1, location_worksheet.max_column + 1):
                         max_length = 0
-                        column_letter = column[0].column_letter
-                        for cell in column:
-                            try:
-                                if len(str(cell.value)) > max_length:
-                                    max_length = len(str(cell.value))
-                            except:
-                                pass
+                        column_letter = get_column_letter(col_idx)
+                        for row in location_worksheet.iter_rows(min_col=col_idx, max_col=col_idx):
+                            for cell in row:
+                                if not isinstance(cell, MergedCell) and cell.value is not None:
+                                    try:
+                                        if len(str(cell.value)) > max_length:
+                                            max_length = len(str(cell.value))
+                                    except:
+                                        pass
                         adjusted_width = min(max_length + 2, 50)
                         location_worksheet.column_dimensions[column_letter].width = adjusted_width
             
@@ -3901,6 +4032,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 df.to_excel(writer, sheet_name='Payroll Data', index=False)
                 workbook = writer.book
                 worksheet = writer.sheets['Payroll Data']
+
+                for col_idx, col_name in enumerate(df.columns, start=1):
+                    if df[col_name].dtype in ['int64', 'float64']:
+                        column_letter = get_column_letter(col_idx)
+                        for row_idx in range(2, len(df) + 2):
+                            cell = worksheet[f'{column_letter}{row_idx}']
+                            cell.number_format = '#,##0.00'
                 
                 header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
                 header_font = Font(color='FFFFFF', bold=True)
@@ -3952,15 +4090,17 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             start_row += 1
                 
                 # Auto-adjust column widths
-                for column in worksheet.columns:
+                for col_idx in range(1, worksheet.max_column + 1):
                     max_length = 0
-                    column_letter = column[0].column_letter
-                    for cell in column:
-                        try:
-                            if len(str(cell.value)) > max_length:
-                                max_length = len(str(cell.value))
-                        except:
-                            pass
+                    column_letter = get_column_letter(col_idx)
+                    for row in worksheet.iter_rows(min_col=col_idx, max_col=col_idx):
+                        for cell in row:
+                            if not isinstance(cell, MergedCell) and cell.value is not None:
+                                try:
+                                    if len(str(cell.value)) > max_length:
+                                        max_length = len(str(cell.value))
+                                except:
+                                    pass
                     adjusted_width = min(max_length + 2, 50)
                     worksheet.column_dimensions[column_letter].width = adjusted_width
         

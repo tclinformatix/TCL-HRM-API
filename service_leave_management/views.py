@@ -405,14 +405,14 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
 
         employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
         company_leave_policy = CompanyLeavePolicy.objects.get(id=company_leave_policy_id)
-        if not EmployeeLeaveBalance.objects.filter(employee=employee).exists():
+        if not EmployeeLeaveBalance.objects.filter(employee=employee,leave_policy=company_leave_policy,year=timezone.now().year).exists():
             current_year = timezone.now().year
             EmployeeLeaveBalance.objects.create(
                 employee=employee,
                 leave_policy=company_leave_policy,
                 year=current_year,
                 total_used_days=0,
-                leave_balance=0
+                leave_balance=company_leave_policy.leave_days_per_year
             )
         
         if serializer.is_valid():
@@ -1234,7 +1234,8 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     if is_highest_layer:
                         # Highest layer can see all and can override
                         approval_data = LeaveRequestApprovalSerializer(approval).data
-                        approval_data['all_layer_statuses'] = ServiceLeaveManagementUtils._get_all_layer_statuses(approval.leave_request)
+                        service_leave_management = ServiceLeaveManagementUtils()
+                        approval_data['all_layer_statuses'] = service_leave_management._get_all_layer_statuses(approval.leave_request)
                         print("herer2")
                         approval_data['can_override'] = True
                         approval_data['approver_type'] = f'Highest Layer ({approval.signatory.signatory_layer})'

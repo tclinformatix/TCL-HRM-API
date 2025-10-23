@@ -499,6 +499,15 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 story.append(location_table)
                 story.append(Spacer(1, 15))
+
+            header_style = ParagraphStyle(
+                'HeaderStyle',
+                fontSize=9,
+                leading=11,
+                alignment=1,  # Center align
+                textColor=colors.whitesmoke,
+                wordWrap='CJK',
+            )
             
             # Employee data table headers
             headers = [
@@ -506,6 +515,8 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                 'Hire Date', 'Join Date', 'Appointment Location', 'Work Location', 
                 'Bank Name', 'Account Number','Status'
             ]
+            header_paragraphs = [Paragraph(h, header_style) for h in headers]
+            
             
             # Define column widths (relative sizing)
             col_widths = [
@@ -552,7 +563,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
                 wordWrap='CJK'
             )
             
-            table_data = [headers]            
+            table_data = [header_paragraphs]           
             for employee in processed_data:
                 row = [
                     employee.get('Employee ID', ''),
