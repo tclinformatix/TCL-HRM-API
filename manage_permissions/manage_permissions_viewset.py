@@ -1099,7 +1099,7 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
     """
     
     queryset = UserPermission.objects.all()
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [IsAuthenticated]
     
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
