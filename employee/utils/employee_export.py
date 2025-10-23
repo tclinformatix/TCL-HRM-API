@@ -521,7 +521,7 @@ class EmployeeExport:
         """Apply formatting to Excel worksheet"""
         # Header formatting
         header_font = Font(bold=True, color='FFFFFF')
-        header_fill = PatternFill(start_color='366092', end_color='366092', fill_type='solid')
+        header_fill = PatternFill(start_color='00b050', end_color='00b050', fill_type='solid')
         
         for cell in worksheet[1]:
             cell.font = header_font

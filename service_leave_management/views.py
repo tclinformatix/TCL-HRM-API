@@ -1232,7 +1232,8 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     if is_highest_layer:
                         # Highest layer can see all and can override
                         approval_data = LeaveRequestApprovalSerializer(approval).data
-                        approval_data['all_layer_statuses'] = ServiceLeaveManagementUtils._get_all_layer_statuses(approval.leave_request)
+                        service_leave_management = ServiceLeaveManagementUtils()
+                        approval_data['all_layer_statuses'] = service_leave_management._get_all_layer_statuses(approval.leave_request)
                         print("herer2")
                         approval_data['can_override'] = True
                         approval_data['approver_type'] = f'Highest Layer ({approval.signatory.signatory_layer})'

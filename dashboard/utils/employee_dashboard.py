@@ -3,6 +3,7 @@ from django.utils.dateparse import parse_date
 from datetime import timedelta
 from collections import defaultdict
 from django.db.models import Q
+from django.utils import timezone
 
 
 class EmployeeDashboard:
@@ -79,8 +80,8 @@ class EmployeeDashboard:
                 event = {
                     'type': 'attendance',
                     'status': record.status,
-                    'check_in_time': record.check_in_time.strftime('%H:%M') if record.check_in_time else None,
-                    'check_out_time': record.check_out_time.strftime('%H:%M') if record.check_out_time else None,
+                    'check_in_time': timezone.localtime(record.check_in_time).strftime('%I:%M %p') if record.check_in_time else None,
+                    'check_out_time': timezone.localtime(record.check_out_time).strftime('%I:%M %p') if record.check_out_time else None,
                     'work_hours': float(record.workhours) if record.workhours else 0,
                     'overtime_hours': float(record.overtime_hours) if record.overtime_hours else 0,
                     'is_regularized': record.is_regularized,
