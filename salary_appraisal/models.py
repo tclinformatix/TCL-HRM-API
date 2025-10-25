@@ -412,32 +412,27 @@ class SalaryIncrementSignatoryApprovalLayer(models.Model):
         
         department = employee.employee_department
         
-        # Get the highest designation weight in this department for management positions
-        from django.db.models import Max
+        department_employees = EmployeeBasicInformation.objects.filter(
+            employee_department=department,
+            employee_designation__isnull=False
+        ).select_related('employee_designation')
         
-        highest_weight = Designation.objects.filter(
-            department=department,
-            is_management=True
-        ).aggregate(Max('designation_weight'))['designation_weight__max']
+        if not department_employees.exists():
+            return None
+        
+        highest_weight = department_employees.filter(
+            employee_designation__is_management=True
+        ).aggregate(models.Max('employee_designation__designation_weight'))['employee_designation__designation_weight__max']
         
         if highest_weight is None:
-            return EmployeeBasicInformation.objects.none()
+            return None
         
-        # Get all designations with this highest weight and is_management=True
-        eligible_designations = Designation.objects.filter(
-            department=department,
-            designation_weight=highest_weight,
-            is_management=True
+        department_heads = department_employees.filter(
+            employee_designation__is_management=True,
+            employee_designation__designation_weight=highest_weight
         )
         
-        # Get all employees with these designations in this department
-        department_leads = EmployeeBasicInformation.objects.filter(
-            employee_department=department,
-            employee_designation__in=eligible_designations,
-            employee_status='Active'
-        )
-        
-        return department_leads
+        return department_heads
     
     @staticmethod
     def get_final_effective_recommendations(salary_increment_request):
