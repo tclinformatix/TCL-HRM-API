@@ -52,6 +52,7 @@ class SalaryAppraisalSerializer(serializers.ModelSerializer):
 class SalaryIncrementRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     current_salary = serializers.SerializerMethodField()
+    approved_layers = serializers.SerializerMethodField()
     
     class Meta:
         model = SalaryIncrementRequest
@@ -69,6 +70,21 @@ class SalaryIncrementRequestSerializer(serializers.ModelSerializer):
             return EmployeeSalaryStructure.objects.get(employee=obj.employee).salary_amount
         else:
             return Decimal('0.00')
+        
+    def get_approved_layers(self, obj):
+        approved = obj.salaryincrementsignatoryapprovallayer_set.filter(
+            status='Approved',
+            signatory__isnull=False
+        ).select_related('signatory').order_by('-signatory__signatory_layer')
+        
+        result = []
+        for layer in approved:
+            result.append({
+                'layer': layer.signatory.signatory_layer,
+                'approved_percentage': layer.recommended_salary_increment_percentage
+            })
+        
+        return result
         
 class SalaryIncrementSignatoryLayerSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)
