@@ -14,7 +14,7 @@ from decimal import Decimal
 class CompanySalaryAppraisalSettings(models.Model):
 
     company = models.OneToOneField(Company,on_delete=models.CASCADE,related_name='salary_appraisal_settings')
-    policy = models.IntegerField(default=0)
+    policy = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
     date = models.IntegerField(default=1)
     month = models.IntegerField(default=1)
     is_department_lead_first_signatory = models.BooleanField(default=True)
