@@ -74,7 +74,7 @@ class SalaryIncrementRequestSerializer(serializers.ModelSerializer):
     def get_approved_layers(self, obj):
         approved_layers = SalaryIncrementSignatoryApprovalLayer.objects.filter(
             salary_increment_request=obj
-        ).select_related('signatory').prefetch_related('department_lead')
+        ).select_related('signatory', 'action_by').prefetch_related('department_lead')
         
         result = []
         
@@ -82,14 +82,30 @@ class SalaryIncrementRequestSerializer(serializers.ModelSerializer):
             if layer_obj.department_lead.exists() and not layer_obj.signatory:
                 result.append({
                     'layer': 'Department Lead',
+                    'name': layer_obj.action_by.employee_full_name() if layer_obj.action_by else None,
+                    'status': layer_obj.status,
+                    'action_by': {
+                        'id': layer_obj.action_by.employee_id if layer_obj.action_by else None,
+                        'employee_id': layer_obj.action_by.employee_id if layer_obj.action_by else None,
+                        'name': layer_obj.action_by.employee_full_name() if layer_obj.action_by else None
+                    } if layer_obj.action_by else None,
                     'approved_percentage': layer_obj.recommended_salary_increment_percentage
                 })
+            # Handle Signatory layers
             elif layer_obj.signatory:
                 result.append({
                     'layer': layer_obj.signatory.signatory_layer,
+                    'name': layer_obj.action_by.employee_full_name() if layer_obj.action_by else None,
+                    'status': layer_obj.status,
+                    'action_by': {
+                        'id': layer_obj.action_by.employee_id if layer_obj.action_by else None,
+                        'employee_id': layer_obj.action_by.employee_id if layer_obj.action_by else None,
+                        'name': layer_obj.action_by.employee_full_name() if layer_obj.action_by else None
+                    } if layer_obj.action_by else None,
                     'approved_percentage': layer_obj.recommended_salary_increment_percentage
                 })
         
+        # Sort: Department Lead first, then signatory layers in descending order
         result.sort(key=lambda x: (
             0 if x['layer'] == 'Department Lead' else 1,  
             -x['layer'] if isinstance(x['layer'], int) else 0 

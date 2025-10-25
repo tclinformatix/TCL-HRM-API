@@ -51,7 +51,7 @@ class SalaryAppraisal(models.Model):
     current_working_location = models.ForeignKey(CompanyLocation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_appraisal_current_working_location')
     current_department = models.ForeignKey(CompanyDepartment,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_appraisal_current_department')
     
-    change_by = models.IntegerField(default=0)
+    change_by = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
 
     final_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)],null=True,blank=True)
     final_designation = models.ForeignKey(Designation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_appraisal_final_designation')
@@ -103,7 +103,7 @@ class SalaryIncrementRequest(models.Model):
     status = models.CharField(max_length=50,default='Pending',choices=STATUS_CHOICES,)
 
     current_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)],null=True,blank=True)
-    increment_percentage = models.IntegerField(default=0)
+    increment_percentage = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
 
     final_salary_structure = models.ForeignKey(SalaryStructure,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_request_final_salary_structure')
     final_designation = models.ForeignKey(Designation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_request_final_designation')
@@ -310,7 +310,7 @@ class SalaryIncrementSignatoryApprovalLayer(models.Model):
 
     action_by = models.ForeignKey(EmployeeBasicInformation,null=True,blank=True,on_delete=models.DO_NOTHING)
     recommended_salary_structure = models.ForeignKey(SalaryStructure,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_approval_recommended_salary_structure')
-    recommended_salary_increment_percentage = models.IntegerField(default=0,blank=True,null=True)
+    recommended_salary_increment_percentage = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)],null=True,blank=True)
     recommended_designation = models.ForeignKey(Designation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_approval_recommended_designation')
     recommended_working_location = models.ForeignKey(CompanyLocation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_approval_recommended_working_location')
     recommended_department = models.ForeignKey(CompanyDepartment,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_approval_recommended_department')
