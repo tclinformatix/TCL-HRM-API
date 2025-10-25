@@ -72,17 +72,29 @@ class SalaryIncrementRequestSerializer(serializers.ModelSerializer):
             return Decimal('0.00')
         
     def get_approved_layers(self, obj):
-        approved = obj.salaryincrementsignatoryapprovallayer_set.filter(
-            status='Approved',
-            signatory__isnull=False
-        ).select_related('signatory').order_by('-signatory__signatory_layer')
+        approved_layers = SalaryIncrementSignatoryApprovalLayer.objects.filter(
+            salary_increment_request=obj,
+            status='Approved'
+        ).select_related('signatory').prefetch_related('department_lead')
         
         result = []
-        for layer in approved:
-            result.append({
-                'layer': layer.signatory.signatory_layer,
-                'approved_percentage': layer.recommended_salary_increment_percentage
-            })
+        
+        for layer_obj in approved_layers:
+            if layer_obj.department_lead.exists() and not layer_obj.signatory:
+                result.append({
+                    'layer': 'Department Lead',
+                    'approved_percentage': layer_obj.recommended_salary_increment_percentage
+                })
+            elif layer_obj.signatory:
+                result.append({
+                    'layer': layer_obj.signatory.signatory_layer,
+                    'approved_percentage': layer_obj.recommended_salary_increment_percentage
+                })
+        
+        result.sort(key=lambda x: (
+            0 if x['layer'] == 'Department Lead' else 1,  
+            -x['layer'] if isinstance(x['layer'], int) else 0 
+        ))
         
         return result
         
