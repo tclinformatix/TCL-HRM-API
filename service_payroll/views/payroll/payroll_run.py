@@ -141,6 +141,28 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             'payroll_records', 'location' 
         )
 
+    
+    @require_permission(['payroll-run-management'],['view',',mark-as-pay'])
+    @action(detail=False,methods=['get'])
+    def fetch_payroll_employees(self,request):
+        try:
+            
+            payroll_run_id = request.query_params.get('id')
+            if not payroll_run_id:
+                return Response({'error':'Payroll run ID required'},status=status.HTTP_400_BAD_REQUEST)
+            payroll_run = PayrollRun.objects.select_related('company','location').get(pk=payroll_run_id)
+            employees = EmployeeBasicInformation.objects.filter(employee_company=payroll_run.company,employee_working_location=payroll_run.location,
+                                                                employee_status='Active')
+
+            serializer = EmployeeBasicInfoSerializer(employees,many=True)
+            return Response(serializer.data,status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch payroll runs employees: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+     
     @require_permission(['analytics','employee-list','payroll-record-management',
                          'payroll-run-management'],['view'])
     @action(detail=False, methods=['get'])
@@ -712,14 +734,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=True, methods=['post'])
     def mark_as_paid(self, request, pk=None):
         try:
-            payroll_run = get_object_or_404(PayrollRun, pk=pk)
-
+            payroll_run = PayrollRun.objects.select_related('company','location').get(pk=pk)
             if payroll_run.status != 'APPROVED':
                 return Response(
                     {"error": "Payroll run must be approved before marking as paid"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
-
+            employee_ids = request.data.get('employee_ids',[])
             payment_date = request.data.get('payment_date', timezone.now().date())
             send_emails = request.data.get('send_emails', True)
 
@@ -727,115 +748,121 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 payroll_run.status = 'PAID'
                 payroll_run.save()
 
-                # Mark all payroll records as paid
-                payroll_run.payroll_records.update(
-                    is_paid=True,
-                    payment_date=payment_date
-                )
+                payroll_employees = EmployeeBasicInformation.objects.filter(employee_company=payroll_run.company,employee_working_company=payroll_run.location,
+                                                                            employee_status='Active')
+                payroll_records = PayrollRecord.objects.filter(payroll_run=payroll_run,is_paid=False)
+                payroll_employee_counts = payroll_employees.count()
 
-                # Update overtime records status to PAID
-                overtime_line_items = PayrollLineItem.objects.filter(
-                    payroll_record__payroll_run=payroll_run,
-                    line_item_type=f'MONTHLY-OVERTIME-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-                    overtime_record__isnull=False
-                ).select_related('overtime_record')
-                
-                overtime_records = []
-                for item in overtime_line_items:
-                    if item.overtime_record and item.overtime_record.status != 'PAID':
-                        item.overtime_record.status = 'PAID'
-                        overtime_records.append(item.overtime_record)
-                
-                if overtime_records:
-                    OvertimeRecord.objects.bulk_update(overtime_records, ['status'])
+                for employee in payroll_employees:
+                    # Mark all payroll records as paid
+                    payroll_run.payroll_records.update(
+                        is_paid=True,
+                        payment_date=payment_date
+                    )
 
-                # Update bonus records status to PAID
-                bonus_line_items = PayrollLineItem.objects.filter(
-                    payroll_record__payroll_run=payroll_run,
-                    line_item_type=f'MONTHLY-BONUS-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-                    bonus_record__isnull=False
-                ).select_related('bonus_record')
-                
-                bonus_records = []
-                for item in bonus_line_items:
-                    if item.bonus_record and item.bonus_record.status != 'PAID':
-                        item.bonus_record.status = 'PAID'
-                        bonus_records.append(item.bonus_record)
-                
-                if bonus_records:
-                    BonusRecord.objects.bulk_update(bonus_records, ['status'])
-
-                # Send email notifications
-                email_results = {'sent': 0, 'failed': 0, 'errors': []}
-                
-                if send_emails:
-                    payroll_records = payroll_run.payroll_records.select_related('employee').all()
+                    # Update overtime records status to PAID
+                    overtime_line_items = PayrollLineItem.objects.filter(
+                        payroll_record__payroll_run=payroll_run,
+                        line_item_type=f'MONTHLY-OVERTIME-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                        overtime_record__isnull=False
+                    ).select_related('overtime_record')
                     
+                    overtime_records = []
+                    for item in overtime_line_items:
+                        if item.overtime_record and item.overtime_record.status != 'PAID':
+                            item.overtime_record.status = 'PAID'
+                            overtime_records.append(item.overtime_record)
+                    
+                    if overtime_records:
+                        OvertimeRecord.objects.bulk_update(overtime_records, ['status'])
+
+                    # Update bonus records status to PAID
+                    bonus_line_items = PayrollLineItem.objects.filter(
+                        payroll_record__payroll_run=payroll_run,
+                        line_item_type=f'MONTHLY-BONUS-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                        bonus_record__isnull=False
+                    ).select_related('bonus_record')
+                    
+                    bonus_records = []
+                    for item in bonus_line_items:
+                        if item.bonus_record and item.bonus_record.status != 'PAID':
+                            item.bonus_record.status = 'PAID'
+                            bonus_records.append(item.bonus_record)
+                    
+                    if bonus_records:
+                        BonusRecord.objects.bulk_update(bonus_records, ['status'])
+
+                    # Send email notifications
+                    email_results = {'sent': 0, 'failed': 0, 'errors': []}
+                    
+                    if send_emails:
+                        payroll_records = payroll_run.payroll_records.select_related('employee').all()
+                        
+                        for record in payroll_records:
+                            try:
+                                # Get employee calculation data (you'll need to reconstruct this or store it)
+                                employee_calc_data = {
+                                    'working_data': {
+                                        'total_working_days': record.total_working_days,
+                                        'days_worked': record.days_worked,
+                                        'days_absent': record.days_absent,
+                                        'days_on_leave': record.days_on_leave,
+                                        'total_workhours': record.overtime_hours  # Approximate
+                                    }
+                                }
+
+                                
+                                success, message = PayrollUtils.send_payroll_email(
+                                    request, record.employee, record, employee_calc_data
+                                )
+                                
+                                if success:
+                                    email_results['sent'] += 1
+                                else:
+                                    email_results['failed'] += 1
+                                    email_results['errors'].append(f"{record.employee.employee_id}: {message}")
+                                    
+                            except Exception as e:
+                                email_results['failed'] += 1
+                                email_results['errors'].append(f"{record.employee.employee_id}: {str(e)}")
+
+                    payroll_records = payroll_run.payroll_records.select_related('employee').all()
+
+                    payment_method_results = {'created': 0, 'failed':0,'errors': []}
                     for record in payroll_records:
                         try:
-                            # Get employee calculation data (you'll need to reconstruct this or store it)
-                            employee_calc_data = {
-                                'working_data': {
-                                    'total_working_days': record.total_working_days,
-                                    'days_worked': record.days_worked,
-                                    'days_absent': record.days_absent,
-                                    'days_on_leave': record.days_on_leave,
-                                    'total_workhours': record.overtime_hours  # Approximate
-                                }
-                            }
+                            employee = record.employee
+                            if not PaymentMethod.objects.filter(employee=employee).exists():
 
-                            
-                            success, message = PayrollUtils.send_payroll_email(
-                                request, record.employee, record, employee_calc_data
-                            )
-                            
-                            if success:
-                                email_results['sent'] += 1
-                            else:
-                                email_results['failed'] += 1
-                                email_results['errors'].append(f"{record.employee.employee_id}: {message}")
-                                
+                                if EmployeeBankInformation.objects.filter(employee_id=employee).exists():
+                                    bank_info = EmployeeBankInformation.objects.get(employee_id=employee)
+                                    payment_method,created = PaymentMethod.objects.update_or_create(
+                                        employee=employee,
+                                        method_type = PaymentMethod.MethodType.BANK,
+                                        is_primary = True
+                                    )
+                                    payment_method.credentials = {
+                                        'bank_name':bank_info.bank_name,
+                                        'branch_name':bank_info.branch_name,
+                                        'bank_address':bank_info.bank_address,
+                                        'account_holder_name':bank_info.account_holder_name,
+                                        'account_number':bank_info.account_number,
+                                        'account_type':bank_info.account_type
+                                    }
+                                    payment_method.save()
+                                else:
+                                    payment_method,created = PaymentMethod.objects.update_or_create(
+                                        employee=employee,
+                                        method_type = PaymentMethod.MethodType.CASH,
+                                        is_primary = False
+                                    )
+
+                                if created:
+                                    payment_method_results['created'] += 1
+
                         except Exception as e:
-                            email_results['failed'] += 1
-                            email_results['errors'].append(f"{record.employee.employee_id}: {str(e)}")
-
-                payroll_records = payroll_run.payroll_records.select_related('employee').all()
-
-                payment_method_results = {'created': 0, 'failed':0,'errors': []}
-                for record in payroll_records:
-                    try:
-                        employee = record.employee
-                        if not PaymentMethod.objects.filter(employee=employee).exists():
-
-                            if EmployeeBankInformation.objects.filter(employee_id=employee).exists():
-                                bank_info = EmployeeBankInformation.objects.get(employee_id=employee)
-                                payment_method,created = PaymentMethod.objects.update_or_create(
-                                    employee=employee,
-                                    method_type = PaymentMethod.MethodType.BANK,
-                                    is_primary = True
-                                )
-                                payment_method.credentials = {
-                                    'bank_name':bank_info.bank_name,
-                                    'branch_name':bank_info.branch_name,
-                                    'bank_address':bank_info.bank_address,
-                                    'account_holder_name':bank_info.account_holder_name,
-                                    'account_number':bank_info.account_number,
-                                    'account_type':bank_info.account_type
-                                }
-                                payment_method.save()
-                            else:
-                                payment_method,created = PaymentMethod.objects.update_or_create(
-                                    employee=employee,
-                                    method_type = PaymentMethod.MethodType.CASH,
-                                    is_primary = False
-                                )
-
-                            if created:
-                                payment_method_results['created'] += 1
-
-                    except Exception as e:
-                        payment_method_results['failed'] += 1
-                        payment_method_results['errors'].append(f"{record.employee.employee_id}: {str(e)}")                    
+                            payment_method_results['failed'] += 1
+                            payment_method_results['errors'].append(f"{record.employee.employee_id}: {str(e)}")                    
                 
 
                 # Log the action
@@ -871,6 +898,18 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    
+    @require_permission(['payroll-run-management'],['mark-as-pay'])
+    @action(detail=False, methods=['post'])
+    def mark_individual_as_paid(self,request):
+        try:
+            pass
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to mark payroll as paid: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def get_payroll_summary(self, request, pk=None):

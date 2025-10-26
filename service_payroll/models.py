@@ -1687,7 +1687,6 @@ class OutstandingDeductionsSystemGenerated(models.Model):
     class Meta:
         verbose_name = 'Outstanding Deduction System Generated'
 
-
 class OutstandingDeductions(models.Model):
 
     employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
