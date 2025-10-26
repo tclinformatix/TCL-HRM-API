@@ -7307,7 +7307,7 @@ class PayrollRunExportUtils:
                 
                 # Total row formatting
                 ('SPAN', (0, -1), (5, -1)),   # Span TOTAL across first 6 columns
-                ('SPAN', (6, -1), (10, -1)),  # Span amount across remaining columns
+                ('SPAN', (7, -1), (10, -1)),  # Span amount across remaining columns
                 ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
                 ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, -1), (-1, -1), 9),
@@ -7406,7 +7406,7 @@ class PayrollRunExportUtils:
                 
                 # Total row formatting
                 ('SPAN', (0, -1), (5, -1)),  # Span TOTAL across first 6 columns
-                ('SPAN', (6, -1), (8, -1)),  # Span amount across remaining columns
+                ('SPAN', (7, -1), (8, -1)),  # Span amount across remaining columns
                 ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
                 ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, -1), (-1, -1), 9),
