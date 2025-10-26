@@ -51,7 +51,7 @@ from service_payroll.utils.utils_workhours import get_employee_salary_for_the_mo
 class PayrollUtils:
 
     
-    def mark_as_paid(self,payroll_run,employee_ids,):
+    def mark_as_paid(self,payroll_run,employee_ids,payment_date,send_emails):
         pass
     
     def _recalculate_payroll_run_totals(self, payroll_run):

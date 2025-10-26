@@ -898,18 +898,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Failed to mark payroll as paid: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-
-    
-    @require_permission(['payroll-run-management'],['mark-as-pay'])
-    @action(detail=False, methods=['post'])
-    def mark_individual_as_paid(self,request):
-        try:
-            pass
-        except Exception as e:
-            return Response(
-                {"error": f"Failed to mark payroll as paid: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
     
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])

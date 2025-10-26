@@ -368,3 +368,55 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
                 'department': employee.employee_department.pk if employee.employee_department else None
             }
         return None
+    
+    def get_approved_layers(self, obj):
+        approved_layers = SalaryIncrementSignatoryApprovalLayer.objects.filter(
+            salary_increment_request=obj
+        ).select_related('signatory', 'action_by').prefetch_related(
+            'department_lead',
+            'signatory__signatory'
+        )
+        result = []
+        for layer_obj in approved_layers:
+            if layer_obj.department_lead.exists() and not layer_obj.signatory:
+                for lead in layer_obj.department_lead.all():
+                    result.append({
+                        'layer': 'Department Lead',
+                        'name': lead.employee_full_name(),
+                        'department': (
+                            lead.department.department_name
+                            if hasattr(lead, 'department') and lead.department
+                            else None
+                        ),
+                        'status': layer_obj.status,
+                        'action_by': {
+                            'id': layer_obj.action_by.employee_id if layer_obj.action_by else None,
+                            'employee_id': layer_obj.action_by.employee_id if layer_obj.action_by else None,
+                            'name': layer_obj.action_by.employee_full_name() if layer_obj.action_by else None
+                        } if layer_obj.action_by else None,
+                        'approved_percentage': layer_obj.recommended_salary_increment_percentage
+                    })
+            elif layer_obj.signatory:
+                for signatory in layer_obj.signatory.signatory.all():
+                    result.append({
+                        'layer': layer_obj.signatory.signatory_layer,
+                        'name': signatory.employee_full_name(),
+                        'department': (
+                            signatory.department.department_name
+                            if hasattr(signatory, 'department') and signatory.department
+                            else None
+                        ),
+                        'status': layer_obj.status,
+                        'action_by': {
+                            'id': layer_obj.action_by.employee_id if layer_obj.action_by else None,
+                            'employee_id': layer_obj.action_by.employee_id if layer_obj.action_by else None,
+                            'name': layer_obj.action_by.employee_full_name() if layer_obj.action_by else None
+                        } if layer_obj.action_by else None,
+                        'approved_percentage': layer_obj.recommended_salary_increment_percentage
+                    })
+        result.sort(key=lambda x: (
+            0 if x['layer'] == 'Department Lead' else 1,
+            -x['layer'] if isinstance(x['layer'], int) else 0
+        ))
+
+        return result
