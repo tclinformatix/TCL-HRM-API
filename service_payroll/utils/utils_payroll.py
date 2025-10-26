@@ -58,6 +58,7 @@ class PayrollUtils:
             payroll_records_paid = PayrollRecord.objects.filter(payroll_run=payroll_run,is_paid=True)
             payroll_employee_counts = payroll_employees.count()
             payroll_records_paid_counts = payroll_records_paid.count()
+            
         except Exception as e:
             raise Exception(f"Error marking payroll as paid: {str(e)}")
     

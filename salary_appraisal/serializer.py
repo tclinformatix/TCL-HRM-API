@@ -373,7 +373,7 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
     
     def get_approved_layers(self, obj):
         approved_layers = SalaryIncrementSignatoryApprovalLayer.objects.filter(
-            salary_increment_request=obj
+            salary_increment_request=obj.salary_increment_request
         ).select_related('signatory', 'action_by').prefetch_related(
             'department_lead',
             'signatory__signatory'
