@@ -5,7 +5,7 @@ from django.db.models import Sum, Q, Count
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
-from employee.models import EmployeeBasicInformation,EmployeeInvestments
+from employee.models import EmployeeBasicInformation,EmployeeInvestments,EmployeeBankInformation
 from service_payroll.models import (
     PayrollRun, PayrollRecord, PayrollLineItem, PaymentMethod,
     PayPeriod, EmployeeLoan, SalaryAdvance, TaxBracket,EmployeeSalaryStructure,EmployeeAllowance,
@@ -46,23 +46,145 @@ from django.shortcuts import get_object_or_404
 from openpyxl.styles import Font, PatternFill, Border, Side, Alignment
 from rest_framework import serializers
 from service_payroll.utils.utils_workhours import get_employee_salary_for_the_month
+from service_payroll.audit_utils import AuditLogMixin
 
 
 class PayrollUtils:
 
     
-    def mark_as_paid(self,payroll_run,employee_ids,payment_date,send_emails):
+    def mark_as_paid(self,request,payroll_run,employee_ids,payment_date,send_emails):
         try:
-            payroll_employees = EmployeeBasicInformation.objects.filter(employee_company=payroll_run.company,employee_working_company=payroll_run.location,
-                                                                        employee_status='Active')
+            employee_email_sent = []
+            payroll_employees = EmployeeBasicInformation.objects.filter(
+                employee_id__in=PayrollRecord.objects.filter(payroll_run=payroll_run).values_list('employee_id', flat=True)
+            )
             
-            
-            
-            
-            
-            
-            
-            
+            if employee_ids:
+                requested_employees = EmployeeBasicInformation.objects.filter(employee_id__in=employee_ids)
+            else:
+                requested_employees = payroll_employees
+
+            for employee in requested_employees:
+                payroll_record = PayrollRecord.objects.filter(payroll_run=payroll_run,employee=employee).first()
+                payroll_record_system_generated = PayrollRecordSystemGenerated.objects.filter(payroll_run=payroll_run,employee=employee).first()
+                if payroll_record.is_paid:
+                    continue
+                overtime_line_items = PayrollLineItem.objects.filter(
+                    payroll_record=payroll_record,
+                    line_item_type=f'MONTHLY-OVERTIME-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                    overtime_record__isnull=False
+                ).select_related('overtime_record')
+                overtime_records = []
+                for item in overtime_line_items:
+                    if item.overtime_record and item.overtime_record.status != 'PAID':
+                        item.overtime_record.status = 'PAID'
+                        overtime_records.append(item.overtime_record)
+                if overtime_records:
+                    OvertimeRecord.objects.bulk_update(overtime_records, ['status'])
+                
+                bonus_line_items = PayrollLineItem.objects.filter(
+                    payroll_record=payroll_record,
+                    line_item_type=f'MONTHLY-BONUS-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                    bonus_record__isnull=False
+                ).select_related('bonus_record')
+                
+                bonus_records = []
+                for item in bonus_line_items:
+                    if item.bonus_record and item.bonus_record.status != 'PAID':
+                        item.bonus_record.status = 'PAID'
+                        bonus_records.append(item.bonus_record)
+                
+                if bonus_records:
+                    BonusRecord.objects.bulk_update(bonus_records, ['status'])
+                payroll_record.is_paid = True
+                payroll_record_system_generated.is_paid = True
+                payroll_record.payment_date = payment_date
+                payroll_record_system_generated.payment_date = payment_date
+                payroll_record.save()
+                payroll_record_system_generated.save()
+
+                email_results = {'sent': 0, 'failed': 0, 'errors': []}
+                if send_emails:
+                    try:
+                        employee_calc_data = {
+                            'working_data': {
+                                'total_working_days': payroll_record.total_working_days,
+                                'days_worked': payroll_record.days_worked,
+                                'days_absent': payroll_record.days_absent,
+                                'days_on_leave': payroll_record.days_on_leave,
+                                'total_workhours': payroll_record.overtime_hours  # Approximate
+                            }
+                        }
+
+                        print("sending email")
+                        success, message = PayrollUtils.send_payroll_email(
+                            request, payroll_record.employee, payroll_record, employee_calc_data
+                        )
+                        
+                        if success:
+                            email_results['sent'] += 1
+                            employee_email_sent.append(employee.employee_full_name())
+                        else:
+                            email_results['failed'] += 1
+                            email_results['errors'].append(f"{payroll_record.employee.employee_id}: {message}")
+                            
+                    except Exception as e:
+                        email_results['failed'] += 1
+                        email_results['errors'].append(f"{payroll_record.employee.employee_id}: {str(e)}")
+
+                payment_method_results = {'created': 0, 'failed':0,'errors': []}
+                try:
+                    employee = payroll_record.employee
+                    if not PaymentMethod.objects.filter(employee=employee).exists():
+
+                        if EmployeeBankInformation.objects.filter(employee_id=employee).exists():
+                            bank_info = EmployeeBankInformation.objects.get(employee_id=employee)
+                            payment_method,created = PaymentMethod.objects.update_or_create(
+                                employee=employee,
+                                method_type = PaymentMethod.MethodType.BANK,
+                                is_primary = True
+                            )
+                            payment_method.credentials = {
+                                'bank_name':bank_info.bank_name,
+                                'branch_name':bank_info.branch_name,
+                                'bank_address':bank_info.bank_address,
+                                'account_holder_name':bank_info.account_holder_name,
+                                'account_number':bank_info.account_number,
+                                'account_type':bank_info.account_type
+                            }
+                            payment_method.save()
+                        else:
+                            payment_method,created = PaymentMethod.objects.update_or_create(
+                                employee=employee,
+                                method_type = PaymentMethod.MethodType.CASH,
+                                is_primary = False
+                            )
+
+                        if created:
+                            payment_method_results['created'] += 1
+
+                except Exception as e:
+                    payment_method_results['failed'] += 1
+                    payment_method_results['errors'].append(f"{payroll_record.employee.employee_id}: {str(e)}")   
+                audit_logs = AuditLogMixin()
+                audit_logs.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='PayrollRun',
+                    record_id=str(payroll_record.pk),
+                    changes={
+                        'action': 'MARK_AS_PAID',
+                        'payment_date': str(payment_date),
+                        'employee_id':payroll_record.employee.employee_id,
+                        'employee_full_name':payroll_record.employee.employee_full_name(),
+                        'overtime_records_updated': len(overtime_records),
+                        'bonus_records_updated': len(bonus_records),
+                        'emails_sent': email_results['sent'],
+                        'emails_failed': email_results['failed'],
+                        'payment_method_created': payment_method_results['created'],
+                        'payment_method_failed':payment_method_results['failed']
+                    }
+                )
             payroll_records_paid = PayrollRecord.objects.filter(payroll_run=payroll_run,is_paid=True)
             payroll_employee_counts = payroll_employees.count()
             payroll_records_paid_counts = payroll_records_paid.count()
@@ -70,6 +192,8 @@ class PayrollUtils:
             if payroll_employee_counts == payroll_records_paid_counts:
                 payroll_run.status = 'PAID'
                 payroll_run.save()
+            
+            return employee_email_sent
 
         except Exception as e:
             raise Exception(f"Error marking payroll as paid: {str(e)}")
@@ -2649,7 +2773,7 @@ class PayrollUtils:
             except:
                 return False, "No email address found"
 
-            
+            print("sending email")
             # Get company info
             company = employee.employee_company
             # Get bank details
@@ -2701,6 +2825,7 @@ class PayrollUtils:
                 'loan_deductions': extract_json_items(payroll_record.loan_deductions),
                 'advance_deductions': extract_json_items(payroll_record.advance_deductions),
                 'tax_deductions': sum(payroll_record.tax_deductions.values()) if payroll_record.tax_deductions else 0,
+                'attendance_deductions':extract_json_items(payroll_record.attendance_deductions),
                 'total_deductions': payroll_record.total_deductions,
                 
                 # Net payment
@@ -3332,7 +3457,6 @@ class PayrollIntegrationUtils:
             return {}
         
 class PayrollRunExportUtils:
-
 
     def _export_tax_report(self, data, export_format, company_name,name_of_locations,system_generated=False,include_zero_tax=False):
         try:
@@ -6730,7 +6854,7 @@ class PayrollRunExportUtils:
             # ===== BANK DISBURSEMENT SHEET =====
             if bank_employees:
                 bank_headers = ['S/N', 'Employee ID', 'Employee Name', 'Location', 'Designation', 'Department', 
-                            'Net Salary', 'Bank Name', 'Account Number', 'Remarks']
+                            'Net Salary', 'Bank Name', 'Account Number', 'Disbursement','Remarks']
                 
                 bank_data = []
                 row_id = 1
@@ -6745,6 +6869,7 @@ class PayrollRunExportUtils:
                         record['salary_breakdown']['net_salary'],
                         record['bank_name'],
                         str(record['account_number']),
+                        'Yes' if record['payment_info']['is_paid'] else '',
                         ''
                     ])
                     row_id += 1
@@ -6793,7 +6918,7 @@ class PayrollRunExportUtils:
                 ws_bank[f'G{total_row}'].alignment = Alignment(horizontal='right', vertical='center')
                 
                 # Merge remaining columns in total row
-                ws_bank.merge_cells(f'H{total_row}:J{total_row}')
+                ws_bank.merge_cells(f'H{total_row}:K{total_row}')
                 ws_bank[f'H{total_row}'].fill = light_blue_fill
                 
                 # Column widths
@@ -6806,12 +6931,13 @@ class PayrollRunExportUtils:
                 ws_bank.column_dimensions['G'].width = 15  # Net Salary
                 ws_bank.column_dimensions['H'].width = 20  # Bank Name
                 ws_bank.column_dimensions['I'].width = 20  # Account Number
-                ws_bank.column_dimensions['J'].width = 15  # Remarks
+                ws_bank.column_dimensions['J'].width = 12 
+                ws_bank.column_dimensions['K'].width = 15  # Remarks
             
             # ===== CASH DISBURSEMENT SHEET =====
             if cash_employees:
                 cash_headers = ['S/N', 'Employee ID', 'Employee Name', 'Location', 'Designation', 'Department', 
-                            'Net Salary', 'Remarks']
+                            'Net Salary','Disbursement','Remarks']
                 
                 cash_data = []
                 row_id = 1
@@ -6824,6 +6950,7 @@ class PayrollRunExportUtils:
                         record['designation']['title'],
                         record['department']['name'],
                         record['salary_breakdown']['net_salary'],
+                        'Yes' if record['payment_info']['is_paid'] else '',
                         ''
                     ])
                     row_id += 1
@@ -6872,7 +6999,7 @@ class PayrollRunExportUtils:
                 ws_cash[f'G{total_row}'].alignment = Alignment(horizontal='right', vertical='center')
                 
                 # Merge remaining columns in total row
-                ws_cash.merge_cells(f'H{total_row}:H{total_row}')
+                ws_cash.merge_cells(f'H{total_row}:I{total_row}')
                 ws_cash[f'H{total_row}'].fill = light_blue_fill
                 
                 # Column widths
@@ -6883,7 +7010,8 @@ class PayrollRunExportUtils:
                 ws_cash.column_dimensions['E'].width = 20  # Designation
                 ws_cash.column_dimensions['F'].width = 20  # Department
                 ws_cash.column_dimensions['G'].width = 15  # Net Salary
-                ws_cash.column_dimensions['H'].width = 15  # Remarks
+                ws_cash.column_dimensions['H'].width = 12  # Disbursement
+                ws_cash.column_dimensions['I'].width = 15  # Remarks
         
         return response
     
@@ -7093,7 +7221,28 @@ class PayrollRunExportUtils:
             
             available_width = landscape(A4)[0] - 30
             
-            bank_headers = ['S/N','Employee ID', 'Employee Name', 'Location','Designation','Department','Net Salary','Bank Name', 'Account Number','Remarks']
+            header_style = ParagraphStyle(
+                'HeaderStyle',
+                fontSize=9,
+                leading=11,
+                alignment=TA_CENTER,
+                fontName='Helvetica-Bold',
+                textColor=colors.white
+            )
+
+            bank_headers = [
+                Paragraph('S/N', header_style),
+                Paragraph('Employee ID', header_style),
+                Paragraph('Employee Name', header_style),
+                Paragraph('Location', header_style),
+                Paragraph('Designation', header_style),
+                Paragraph('Department', header_style),
+                Paragraph('Net Salary', header_style),
+                Paragraph('Disbursement', header_style),
+                Paragraph('Bank Name', header_style),
+                Paragraph('Account Number', header_style),
+                Paragraph('Remarks', header_style)
+            ]
             
             bank_data = [bank_headers]
             
@@ -7107,6 +7256,7 @@ class PayrollRunExportUtils:
                     Paragraph(record['designation']['title'], ParagraphStyle('Normal', fontSize=8, leading=10)),
                     Paragraph(record['department']['name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
                     f"{record['salary_breakdown']['net_salary']:,.0f}",
+                    '✓' if record['payment_info']['is_paid'] else '',  # ✅ Position 7 - CORRECT! After Net Salary
                     Paragraph(record['bank_name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
                     Paragraph(str(record['account_number']), ParagraphStyle('Normal', fontSize=8, leading=10)),
                     f""
@@ -7118,18 +7268,19 @@ class PayrollRunExportUtils:
                 'TOTAL','', 
                 '', '', '', '', 
                 f"{sum(bank_totals.values()):,.0f}",
-                '', '', ''
+                '', '', '', ''
             ])
-            
+
             bank_col_widths = [
                 available_width * 0.05,  # S/N
                 available_width * 0.08,  # Employee ID
-                available_width * 0.14,  # Employee Name
-                available_width * 0.12,  # Location
-                available_width * 0.12,  # Designation
-                available_width * 0.12,  # Department
-                available_width * 0.10,  # Net Salary
-                available_width * 0.10,  # Bank Name
+                available_width * 0.13,  # Employee Name
+                available_width * 0.11,  # Location
+                available_width * 0.11,  # Designation
+                available_width * 0.11,  # Department
+                available_width * 0.09,  # Net Salary
+                available_width * 0.06,  # Disbursement (position 7)
+                available_width * 0.09,  # Bank Name
                 available_width * 0.10,  # Account Number
                 available_width * 0.07   # Remarks
             ]
@@ -7137,29 +7288,31 @@ class PayrollRunExportUtils:
             bank_table = Table(bank_data, colWidths=bank_col_widths, repeatRows=1)
             bank_table.setStyle(TableStyle([
                 ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
-                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, 0), 9),
-                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                 ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),
                 ('FONTSIZE', (0, 1), (-1, -2), 8),
-                ('ALIGN', (0, 1), (4, -2), 'LEFT'),
-                ('ALIGN', (5, 1), (5, -2), 'RIGHT'),  # Net Salary column
-                ('ALIGN', (6, 1), (-1, -2), 'LEFT'),  # Bank, Account, Remarks columns
+                
+                # Column alignments for data rows
+                ('ALIGN', (0, 1), (0, -2), 'CENTER'),  # S/N - center
+                ('ALIGN', (1, 1), (5, -2), 'LEFT'),    # Employee ID to Department - left
+                ('ALIGN', (6, 1), (6, -2), 'RIGHT'),   # Net Salary - right
+                ('ALIGN', (7, 1), (7, -2), 'CENTER'),  # Disbursement ✓ - CENTER
+                ('ALIGN', (8, 1), (-1, -2), 'LEFT'),   # Bank Name, Account, Remarks - left
+                
                 ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
                 ('TOPPADDING', (0, 0), (-1, -1), 6),
                 ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
                 ('LEFTPADDING', (0, 0), (-1, -1), 4),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+                
                 # Total row formatting
-                ('SPAN', (0, -1), (5, -1)),  # Span TOTAL across first 5 columns
-                ('SPAN', (6, -1), (9, -1)),
+                ('SPAN', (0, -1), (5, -1)),   # Span TOTAL across first 6 columns
+                ('SPAN', (6, -1), (10, -1)),  # Span amount across remaining columns
                 ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
                 ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, -1), (-1, -1), 9),
-                ('ALIGN', (0, -1), (4, -1), 'LEFT'),  # Left align the TOTAL text
-                ('ALIGN', (5, -1), (5, -1), 'RIGHT'),  # Right align the total amount
+                ('ALIGN', (0, -1), (0, -1), 'LEFT'),   # Left align TOTAL text
+                ('ALIGN', (6, -1), (6, -1), 'RIGHT'),  # Right align total amount
             ]))
             
             elements.append(bank_table)
@@ -7174,7 +7327,26 @@ class PayrollRunExportUtils:
             
             available_width = landscape(A4)[0] - 30
             
-            cash_headers = ['S/N','Employee ID', 'Employee Name', 'Location','Designation','Department','Net Salary','Remarks']
+            header_style = ParagraphStyle(
+                'HeaderStyle',
+                fontSize=9,
+                leading=11,
+                alignment=TA_CENTER,
+                fontName='Helvetica-Bold',
+                textColor=colors.white
+            )
+
+            cash_headers = [
+                Paragraph('S/N', header_style),
+                Paragraph('Employee ID', header_style),
+                Paragraph('Employee Name', header_style),
+                Paragraph('Location', header_style),
+                Paragraph('Designation', header_style),
+                Paragraph('Department', header_style),
+                Paragraph('Net Salary', header_style),
+                Paragraph('Disbursement', header_style),
+                Paragraph('Remarks', header_style)
+            ]
             
             cash_data = [cash_headers]
             row_id = 1
@@ -7187,6 +7359,7 @@ class PayrollRunExportUtils:
                     Paragraph(record['designation']['title'], ParagraphStyle('Normal', fontSize=8, leading=10)),
                     Paragraph(record['department']['name'], ParagraphStyle('Normal', fontSize=8, leading=10)),
                     f"{record['salary_breakdown']['net_salary']:,.0f}",
+                    '✓' if record['payment_info']['is_paid'] else '',
                     f""
                 ])
                 row_id += 1
@@ -7196,7 +7369,7 @@ class PayrollRunExportUtils:
                 'TOTAL','', 
                 '', '', '', '', 
                 f"{cash_total:,.0f}",
-                ''
+                '',''
             ])
                         
             cash_col_widths = [
@@ -7207,35 +7380,38 @@ class PayrollRunExportUtils:
                 available_width * 0.12,  # Designation
                 available_width * 0.12,  # Department
                 available_width * 0.15,  # Net Salary
+                available_width * 0.06,
                 available_width * 0.11   # Remarks
             ]
 
             cash_table = Table(cash_data, colWidths=cash_col_widths, repeatRows=1)
             cash_table.setStyle(TableStyle([
                 ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
-                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, 0), 9),
-                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                 ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),
                 ('FONTSIZE', (0, 1), (-1, -2), 8),
-                ('ALIGN', (0, 1), (4, -2), 'LEFT'),
-                ('ALIGN', (5, 1), (5, -2), 'RIGHT'),  # Net Salary column
-                ('ALIGN', (6, 1), (-1, -2), 'LEFT'),  # Bank, Account, Remarks columns
+                
+                # Column alignments for data rows
+                ('ALIGN', (0, 1), (0, -2), 'CENTER'),  # S/N - center
+                ('ALIGN', (1, 1), (5, -2), 'LEFT'),    # Employee ID to Department - left
+                ('ALIGN', (6, 1), (6, -2), 'RIGHT'),   # Net Salary - right
+                ('ALIGN', (7, 1), (7, -2), 'CENTER'),  # Disbursement ✓ - CENTER
+                ('ALIGN', (8, 1), (8, -2), 'LEFT'),    # Remarks - left
+                
                 ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
                 ('TOPPADDING', (0, 0), (-1, -1), 6),
                 ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
                 ('LEFTPADDING', (0, 0), (-1, -1), 4),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+                
                 # Total row formatting
-                ('SPAN', (0, -1), (5, -1)),  # Span TOTAL across first 5 columns
-                ('SPAN', (6, -1), (7, -1)),
+                ('SPAN', (0, -1), (5, -1)),  # Span TOTAL across first 6 columns
+                ('SPAN', (6, -1), (8, -1)),  # Span amount across remaining columns
                 ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
                 ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, -1), (-1, -1), 9),
-                ('ALIGN', (0, -1), (4, -1), 'LEFT'),  # Left align the TOTAL text
-                ('ALIGN', (5, -1), (5, -1), 'RIGHT'),  # Right align the total amount
+                ('ALIGN', (0, -1), (0, -1), 'LEFT'),   # Left align TOTAL text
+                ('ALIGN', (6, -1), (6, -1), 'RIGHT'),  # Right align total amount
             ]))
             
             elements.append(cash_table)

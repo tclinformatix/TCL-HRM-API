@@ -186,7 +186,8 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                         lay.save()
                     
                     # Process financial updates
-                    PayrollApprovalUtil._process_financial_updates(approval.payroll_run)
+                    payroll_util = PayrollApprovalUtil()
+                    payroll_util._process_financial_updates(approval.payroll_run)
                 else:
                     # Not final - notify next layer
                     PayrollApprovalUtil._notify_next_approval_layer(approval.payroll_run)
