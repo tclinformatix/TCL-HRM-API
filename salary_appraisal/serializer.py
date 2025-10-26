@@ -198,6 +198,8 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
     )
     requested_increment_percentage = serializers.DecimalField(
         source='salary_increment_request.increment_percentage',
+        max_digits=15,
+        decimal_places=2,
         read_only=True
     )
     request_status = serializers.CharField(
