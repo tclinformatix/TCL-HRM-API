@@ -8409,7 +8409,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['hr-dashboard'],['excel_report'])
+    @require_permission(['record-attendance','hr-dashboard'],['excel_report'])
     @action(detail=False, methods=['GET'], url_path='company-custom-range-excel')
     def company_custom_range_excel_report(self, request):
         """Generate Excel report for all employees' custom date range attendance in a company."""
@@ -8905,7 +8905,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['hr-dashboard'],['view'])
+    @require_permission(['record-attendance','hr-dashboard'],['view'])
     @action(detail=False, methods=['GET'], url_path='company-custom-range-pdf')
     def company_custom_range_pdf_report(self, request):
         """Generate PDF report for all employees' custom date range attendance in a company."""
@@ -9434,7 +9434,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['hr-dashboard','employee-list'],['view','export'])
+    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-custom-range-pdf')
     def employee_custom_range_pdf(self, request):
         """Generate PDF report for custom date range attendance for a single employee."""
@@ -9804,7 +9804,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['hr-dashboard','employee-list'],['excel_export'])
+    @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='employee-custom-range-excel')
     def employee_custom_range_excel_report(self, request):
         """Generate Excel report for a single employee's custom date range attendance."""
