@@ -247,6 +247,7 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
         allow_null=True
     )
     employee_details = serializers.SerializerMethodField()
+    approved_layers = serializers.SerializerMethodField()
     
     # Effective recommendations (cascading)
     effective_recommendations = serializers.SerializerMethodField()

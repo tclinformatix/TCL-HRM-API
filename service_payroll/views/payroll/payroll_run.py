@@ -748,11 +748,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 payroll_run.status = 'PAID'
                 payroll_run.save()
 
-                payroll_employees = EmployeeBasicInformation.objects.filter(employee_company=payroll_run.company,employee_working_company=payroll_run.location,
-                                                                            employee_status='Active')
-                payroll_records_paid = PayrollRecord.objects.filter(payroll_run=payroll_run,is_paid=True)
-                payroll_employee_counts = payroll_employees.count()
-                payroll_records_paid_counts = payroll_records_paid.count()
+                
 
                 for employee in payroll_employees:
                     # Mark all payroll records as paid
