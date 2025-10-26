@@ -263,6 +263,7 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
             'current_salary',
             'requested_increment_percentage',
             'request_status',
+            'approved_layers',
             'is_department_lead_layer',  
             'department_lead',  
             'department_lead_details',  
