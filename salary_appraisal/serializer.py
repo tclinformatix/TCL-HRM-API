@@ -52,6 +52,7 @@ class SalaryAppraisalSerializer(serializers.ModelSerializer):
 class SalaryIncrementRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     current_salary = serializers.SerializerMethodField()
+    approved_layers = serializers.SerializerMethodField()
     
     class Meta:
         model = SalaryIncrementRequest
@@ -69,6 +70,54 @@ class SalaryIncrementRequestSerializer(serializers.ModelSerializer):
             return EmployeeSalaryStructure.objects.get(employee=obj.employee).salary_amount
         else:
             return Decimal('0.00')
+        
+    def get_approved_layers(self, obj):
+        approved_layers = SalaryIncrementSignatoryApprovalLayer.objects.filter(
+            salary_increment_request=obj
+        ).select_related('signatory', 'action_by').prefetch_related('department_lead')
+        
+        result = []
+        
+        for layer_obj in approved_layers:
+            department_names = set()
+            for lead in layer_obj.department_lead.all():
+                department_names.add(lead.employee_full_name())
+            if layer_obj.department_lead.exists() and not layer_obj.signatory:
+                result.append({
+                    'layer': 'Department Lead',
+                    'name': list(department_names),
+                    'status': layer_obj.status,
+                    'action_by': {
+                        'id': layer_obj.action_by.employee_id if layer_obj.action_by else None,
+                        'employee_id': layer_obj.action_by.employee_id if layer_obj.action_by else None,
+                        'name': layer_obj.action_by.employee_full_name() if layer_obj.action_by else None
+                    } if layer_obj.action_by else None,
+                    'approved_percentage': layer_obj.recommended_salary_increment_percentage
+                })
+            # Handle Signatory layers
+            elif layer_obj.signatory:
+                signatory_names = set()
+                for signatory in layer_obj.signatory.signatory.all():
+                    signatory_names.add(signatory.employee_full_name())
+                result.append({
+                    'layer': layer_obj.signatory.signatory_layer,
+                    'name': list(signatory_names),
+                    'status': layer_obj.status,
+                    'action_by': {
+                        'id': layer_obj.action_by.employee_id if layer_obj.action_by else None,
+                        'employee_id': layer_obj.action_by.employee_id if layer_obj.action_by else None,
+                        'name': layer_obj.action_by.employee_full_name() if layer_obj.action_by else None
+                    } if layer_obj.action_by else None,
+                    'approved_percentage': layer_obj.recommended_salary_increment_percentage
+                })
+        
+        # Sort: Department Lead first, then signatory layers in descending order
+        result.sort(key=lambda x: (
+            0 if x['layer'] == 'Department Lead' else 1,  
+            -x['layer'] if isinstance(x['layer'], int) else 0 
+        ))
+        
+        return result
         
 class SalaryIncrementSignatoryLayerSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)
@@ -147,8 +196,10 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
         decimal_places=2,
         read_only=True
     )
-    requested_increment_percentage = serializers.IntegerField(
+    requested_increment_percentage = serializers.DecimalField(
         source='salary_increment_request.increment_percentage',
+        max_digits=15,
+        decimal_places=2,
         read_only=True
     )
     request_status = serializers.CharField(
@@ -196,6 +247,7 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
         allow_null=True
     )
     employee_details = serializers.SerializerMethodField()
+    approved_layers = serializers.SerializerMethodField()
     
     # Effective recommendations (cascading)
     effective_recommendations = serializers.SerializerMethodField()
@@ -212,6 +264,7 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
             'current_salary',
             'requested_increment_percentage',
             'request_status',
+            'approved_layers',
             'is_department_lead_layer',  
             'department_lead',  
             'department_lead_details',  
@@ -317,3 +370,53 @@ class SalaryIncrementSignatoryApprovalLayerSerializer(serializers.ModelSerialize
                 'department': employee.employee_department.pk if employee.employee_department else None
             }
         return None
+    
+    def get_approved_layers(self, obj):
+        approved_layers = SalaryIncrementSignatoryApprovalLayer.objects.filter(
+            salary_increment_request=obj.salary_increment_request
+        ).select_related('signatory', 'action_by').prefetch_related(
+            'department_lead',
+            'signatory__signatory'
+        )
+        result = []
+        
+        for layer_obj in approved_layers:
+            department_names = set()
+            for lead in layer_obj.department_lead.all():
+                department_names.add(lead.employee_full_name())
+            if layer_obj.department_lead.exists() and not layer_obj.signatory:
+                result.append({
+                    'layer': 'Department Lead',
+                    'name': list(department_names),
+                    'status': layer_obj.status,
+                    'action_by': {
+                        'id': layer_obj.action_by.employee_id if layer_obj.action_by else None,
+                        'employee_id': layer_obj.action_by.employee_id if layer_obj.action_by else None,
+                        'name': layer_obj.action_by.employee_full_name() if layer_obj.action_by else None
+                    } if layer_obj.action_by else None,
+                    'approved_percentage': layer_obj.recommended_salary_increment_percentage
+                })
+            # Handle Signatory layers
+            elif layer_obj.signatory:
+                signatory_names = set()
+                for signatory in layer_obj.signatory.signatory.all():
+                    signatory_names.add(signatory.employee_full_name())
+                result.append({
+                    'layer': layer_obj.signatory.signatory_layer,
+                    'name': list(signatory_names),
+                    'status': layer_obj.status,
+                    'action_by': {
+                        'id': layer_obj.action_by.employee_id if layer_obj.action_by else None,
+                        'employee_id': layer_obj.action_by.employee_id if layer_obj.action_by else None,
+                        'name': layer_obj.action_by.employee_full_name() if layer_obj.action_by else None
+                    } if layer_obj.action_by else None,
+                    'approved_percentage': layer_obj.recommended_salary_increment_percentage
+                })
+        
+        # Sort: Department Lead first, then signatory layers in descending order
+        result.sort(key=lambda x: (
+            0 if x['layer'] == 'Department Lead' else 1,  
+            -x['layer'] if isinstance(x['layer'], int) else 0 
+        ))
+        
+        return result

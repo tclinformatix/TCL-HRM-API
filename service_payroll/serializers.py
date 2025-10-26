@@ -16,8 +16,7 @@ class EmployeeBasicInfoSerializer(serializers.ModelSerializer):
         ]
     
     def get_full_name(self, obj):
-        parts = [obj.employee_first_name, obj.employee_middle_name, obj.employee_last_name]
-        return ' '.join(filter(None, parts))
+        return obj.employee_full_name()
     
 class PayrollSettingsSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)

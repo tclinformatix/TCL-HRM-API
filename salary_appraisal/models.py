@@ -14,7 +14,7 @@ from decimal import Decimal
 class CompanySalaryAppraisalSettings(models.Model):
 
     company = models.OneToOneField(Company,on_delete=models.CASCADE,related_name='salary_appraisal_settings')
-    policy = models.IntegerField(default=0)
+    policy = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
     date = models.IntegerField(default=1)
     month = models.IntegerField(default=1)
     is_department_lead_first_signatory = models.BooleanField(default=True)
@@ -51,7 +51,7 @@ class SalaryAppraisal(models.Model):
     current_working_location = models.ForeignKey(CompanyLocation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_appraisal_current_working_location')
     current_department = models.ForeignKey(CompanyDepartment,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_appraisal_current_department')
     
-    change_by = models.IntegerField(default=0)
+    change_by = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
 
     final_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)],null=True,blank=True)
     final_designation = models.ForeignKey(Designation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_appraisal_final_designation')
@@ -103,7 +103,7 @@ class SalaryIncrementRequest(models.Model):
     status = models.CharField(max_length=50,default='Pending',choices=STATUS_CHOICES,)
 
     current_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)],null=True,blank=True)
-    increment_percentage = models.IntegerField(default=0)
+    increment_percentage = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
 
     final_salary_structure = models.ForeignKey(SalaryStructure,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_request_final_salary_structure')
     final_designation = models.ForeignKey(Designation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_request_final_designation')
@@ -310,7 +310,7 @@ class SalaryIncrementSignatoryApprovalLayer(models.Model):
 
     action_by = models.ForeignKey(EmployeeBasicInformation,null=True,blank=True,on_delete=models.DO_NOTHING)
     recommended_salary_structure = models.ForeignKey(SalaryStructure,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_approval_recommended_salary_structure')
-    recommended_salary_increment_percentage = models.IntegerField(default=0,blank=True,null=True)
+    recommended_salary_increment_percentage = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)],null=True,blank=True)
     recommended_designation = models.ForeignKey(Designation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_approval_recommended_designation')
     recommended_working_location = models.ForeignKey(CompanyLocation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_approval_recommended_working_location')
     recommended_department = models.ForeignKey(CompanyDepartment,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_approval_recommended_department')
@@ -412,32 +412,27 @@ class SalaryIncrementSignatoryApprovalLayer(models.Model):
         
         department = employee.employee_department
         
-        # Get the highest designation weight in this department for management positions
-        from django.db.models import Max
+        department_employees = EmployeeBasicInformation.objects.filter(
+            employee_department=department,
+            employee_designation__isnull=False
+        ).select_related('employee_designation')
         
-        highest_weight = Designation.objects.filter(
-            department=department,
-            is_management=True
-        ).aggregate(Max('designation_weight'))['designation_weight__max']
+        if not department_employees.exists():
+            return None
+        
+        highest_weight = department_employees.filter(
+            employee_designation__is_management=True
+        ).aggregate(models.Max('employee_designation__designation_weight'))['employee_designation__designation_weight__max']
         
         if highest_weight is None:
-            return EmployeeBasicInformation.objects.none()
+            return None
         
-        # Get all designations with this highest weight and is_management=True
-        eligible_designations = Designation.objects.filter(
-            department=department,
-            designation_weight=highest_weight,
-            is_management=True
+        department_heads = department_employees.filter(
+            employee_designation__is_management=True,
+            employee_designation__designation_weight=highest_weight
         )
         
-        # Get all employees with these designations in this department
-        department_leads = EmployeeBasicInformation.objects.filter(
-            employee_department=department,
-            employee_designation__in=eligible_designations,
-            employee_status='Active'
-        )
-        
-        return department_leads
+        return department_heads
     
     @staticmethod
     def get_final_effective_recommendations(salary_increment_request):

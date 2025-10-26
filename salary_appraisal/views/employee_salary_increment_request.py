@@ -104,7 +104,6 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
                     current_salary = EmployeeSalaryStructure.objects.get(employee=employee).salary_amount,
                     increment_percentage = increment_percentage
                 )
-                salary_increment_request.save()
 
 
                 if company_salary_appraisal_settings.is_department_lead_first_signatory:
@@ -116,40 +115,39 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
                             {'error':'No eligible department leads found. Department leads must have highest designation weight and be marked as management.'},
                             status=status.HTTP_400_BAD_REQUEST
                         )
-                    
-                    # Create ONE department lead approval layer with all department leads
-                    department_lead_layer = SalaryIncrementSignatoryApprovalLayer.objects.create(
-                        salary_increment_request=salary_increment_request,
-                        signatory=None  # No signatory for department lead layer
-                    )
-                    # Add all department leads to the ManyToMany field
-                    department_lead_layer.department_lead.set(department_leads)
-                    department_lead_layer.save()
-                    
-                    self.log_action(
-                        request=request,
-                        action='CREATE',
-                        model_name='SalaryIncrementApprovalRecord',
-                        record_id=department_lead_layer.pk
-                    )
-                    
-                    # Notify ALL department leads
-                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                        link = f'?request_id={salary_increment_request.pk}'
-                    else:
-                        link = f'?request_id={salary_increment_request.pk}'
-                    
-                    for dept_lead in department_leads:
-                        title = f"Salary Increment Approval Required"
-                        notification = notification_service.create_notification(
-                            title=title,
-                            link=link,
-                            description=f"Employee - {employee.employee_full_name()}({employee.employee_id}) from your department requested for an increment percentage of: {increment_percentage}%.",
-                            company=employee.employee_company
+                    if employee not in department_leads:
+                        # Create ONE department lead approval layer with all department leads
+                        department_lead_layer = SalaryIncrementSignatoryApprovalLayer.objects.create(
+                            salary_increment_request=salary_increment_request,
+                            signatory=None  # No signatory for department lead layer
                         )
-                        notification_service.send_to_user(notification, dept_lead.employee_id)
+                        # Add all department leads to the ManyToMany field
+                        department_lead_layer.department_lead.set(department_leads)
+                        department_lead_layer.save()
+                        
+                        self.log_action(
+                            request=request,
+                            action='CREATE',
+                            model_name='SalaryIncrementApprovalRecord',
+                            record_id=department_lead_layer.pk
+                        )
+                        
+                        # Notify ALL department leads
+                        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                            link = f'?request_id={salary_increment_request.pk}'
+                        else:
+                            link = f'?request_id={salary_increment_request.pk}'
+                        
+                        for dept_lead in department_leads:
+                            title = f"Salary Increment Approval Required"
+                            notification = notification_service.create_notification(
+                                title=title,
+                                link=link,
+                                description=f"Employee - {employee.employee_full_name()}({employee.employee_id}) from your department requested for an increment percentage of: {increment_percentage}%.",
+                                company=employee.employee_company
+                            )
+                            notification_service.send_to_user(notification, dept_lead.employee_id)
 
-                # Create signatory layers (always created regardless of department lead setting)
                 for layer in signatory_layers:
                     salary_increment_approval = SalaryIncrementSignatoryApprovalLayer.objects.create(
                         salary_increment_request=salary_increment_request,
@@ -180,6 +178,8 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
                         record_id=salary_increment_approval.pk
                     )
 
+                salary_increment_request.save()
+                
                 self.log_action(
                     request=request,
                     action='CREATE',

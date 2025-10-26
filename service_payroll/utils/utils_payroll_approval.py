@@ -1,9 +1,10 @@
 from notification.utils.service import notification_service
 from service_payroll.models import (PayrollSignatoryApprovalLayer,
                                     LoanRepayment,EmployeeLoan,SalaryAdvance,
-                                    PayrollLineItem,OvertimeRecord,BonusRecord)
+                                    PayrollLineItem,OvertimeRecord,BonusRecord,
+                                    AdvanceRecovery)
 from decimal import Decimal
-from manage_permissions.manage_permission_decorators import require_permission
+from django.utils import timezone
 
 
 class PayrollApprovalUtil:
@@ -13,6 +14,7 @@ class PayrollApprovalUtil:
         loan_updates = []
         advance_updates = []
         repayment_records = []
+        advance_recovery_records = []
 
         for record in payroll_run.payroll_records.all():
             # Process loan deductions
@@ -48,6 +50,13 @@ class PayrollApprovalUtil:
                         item.advance.status = 'RECOVERED'
                     
                     advance_updates.append(item.advance)
+                    advance_recovery_records.append(AdvanceRecovery(
+                        advance=item.advance,
+                        pay_period=payroll_run.pay_period,
+                        payroll_record=record,
+                        recovery_date=payroll_run.pay_period.payment_date,
+                        amount_recovered=item.amount
+                    ))
 
         # Bulk updates
         if loan_updates:
@@ -55,6 +64,9 @@ class PayrollApprovalUtil:
         
         if advance_updates:
             SalaryAdvance.objects.bulk_update(advance_updates, ['remaining_balance', 'total_recovered', 'status'])
+
+        if advance_recovery_records:
+            AdvanceRecovery.objects.bulk_create(advance_recovery_records)
         
         if repayment_records:
             LoanRepayment.objects.bulk_create(repayment_records)
