@@ -1397,7 +1397,7 @@ class PayrollUtils:
                     })
                     
                     # Create loan repayment record for monthly calculation
-                    PayrollUtils._create_loan_repayment_record(loan, pay_period, deduction_amount)
+                    #PayrollUtils._create_loan_repayment_record(loan, pay_period, deduction_amount)
 
         return {
             'loan_deductions': Decimal(loan_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
@@ -1581,7 +1581,7 @@ class PayrollUtils:
                     })
                     
                     # Update advance recovery for monthly calculation
-                    PayrollUtils._update_advance_recovery(advance, pay_period, deduction_amount)
+                    #PayrollUtils._update_advance_recovery(advance, pay_period, deduction_amount)
 
         return {
             'advance_deductions': Decimal(advance_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),

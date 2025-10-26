@@ -1,9 +1,10 @@
 from notification.utils.service import notification_service
 from service_payroll.models import (PayrollSignatoryApprovalLayer,
                                     LoanRepayment,EmployeeLoan,SalaryAdvance,
-                                    PayrollLineItem,OvertimeRecord,BonusRecord)
+                                    PayrollLineItem,OvertimeRecord,BonusRecord,
+                                    AdvanceRecovery)
 from decimal import Decimal
-from manage_permissions.manage_permission_decorators import require_permission
+from django.utils import timezone
 
 
 class PayrollApprovalUtil:
@@ -13,6 +14,59 @@ class PayrollApprovalUtil:
         loan_updates = []
         advance_updates = []
         repayment_records = []
+
+        loan_line_items = PayrollLineItem.objects.filter(
+            payroll_record__payroll_run=payroll_run,
+            line_item_type=f'MONTHLY-LOAN-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+            loan__isnull=False
+        ).select_related('loan', 'payroll_record')
+
+        for item in loan_line_items:
+            if item.loan:
+                # Create LoanRepayment record
+                LoanRepayment.objects.create(
+                    loan=item.loan,
+                    pay_period=payroll_run.pay_period,
+                    payroll_record=item.payroll_record,
+                    repayment_date=payroll_run.pay_period.payment_date,
+                    amount_paid=item.amount,
+                    principal_amount=item.amount,
+                    interest_amount=Decimal('0.00'),
+                    remarks=f"Payroll deduction for {payroll_run.pay_period.period_name}"
+                )
+                
+                # Update loan balances
+                item.loan.total_paid += item.amount
+                item.loan.remaining_balance -= item.amount
+                if item.loan.remaining_balance <= 0:
+                    item.loan.status = 'COMPLETED'
+                    item.loan.remaining_balance = Decimal('0.00')
+                item.loan.save()
+
+        advance_line_items = PayrollLineItem.objects.filter(
+            payroll_record__payroll_run=payroll_run,
+            line_item_type=f'MONTHLY-ADVANCE-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+            advance__isnull=False
+        ).select_related('advance', 'payroll_record')
+        
+        for item in advance_line_items:
+            if item.advance:
+                # Create AdvanceRecovery record
+                AdvanceRecovery.objects.create(
+                    advance=item.advance,
+                    pay_period=payroll_run.pay_period,
+                    payroll_record=item.payroll_record,
+                    recovery_date=timezone.now().date(),
+                    amount_recovered=item.amount
+                )
+                
+                # Update advance balances
+                item.advance.total_recovered += item.amount
+                # remaining_balance will be recalculated by save()
+                if item.advance.remaining_balance <= 0:
+                    item.advance.status = 'RECOVERED'
+                    item.advance.remaining_balance = Decimal('0.00')
+                item.advance.save()
 
         for record in payroll_run.payroll_records.all():
             # Process loan deductions

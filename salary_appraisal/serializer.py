@@ -79,10 +79,13 @@ class SalaryIncrementRequestSerializer(serializers.ModelSerializer):
         result = []
         
         for layer_obj in approved_layers:
+            department_names = set()
+            for lead in layer_obj.department_lead.all():
+                department_names.add(lead.employee_full_name())
             if layer_obj.department_lead.exists() and not layer_obj.signatory:
                 result.append({
                     'layer': 'Department Lead',
-                    'name': layer_obj.action_by.employee_full_name() if layer_obj.action_by else None,
+                    'name': list(department_names),
                     'status': layer_obj.status,
                     'action_by': {
                         'id': layer_obj.action_by.employee_id if layer_obj.action_by else None,
@@ -93,9 +96,12 @@ class SalaryIncrementRequestSerializer(serializers.ModelSerializer):
                 })
             # Handle Signatory layers
             elif layer_obj.signatory:
+                signatory_names = set()
+                for signatory in layer_obj.signatory.signatory.all():
+                    signatory_names.add(signatory.employee_full_name())
                 result.append({
                     'layer': layer_obj.signatory.signatory_layer,
-                    'name': layer_obj.action_by.employee_full_name() if layer_obj.action_by else None,
+                    'name': list(signatory_names),
                     'status': layer_obj.status,
                     'action_by': {
                         'id': layer_obj.action_by.employee_id if layer_obj.action_by else None,
