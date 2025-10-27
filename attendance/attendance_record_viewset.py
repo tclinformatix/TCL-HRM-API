@@ -766,7 +766,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         check_out_location=emp_data.get('check_out_location', 'Manual Entry'),
                         workhours=work_hours,
                         overtime_hours=overtime_hours,
-                        manually_attendance_notes=emp_data.get('manually_attendance_notes', 'Manual attendance entry')
+                        manually_attendance_notes=emp_data.get('manually_attendance_notes', 'Manual attendance entry'),
+                        created_by = request.user
                     )
                     
                     # Serialize the created record
@@ -1179,6 +1180,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 attendance_record.overtime_hours = overtime_hours
                 updated_fields.extend(['workhours', 'overtime_hours'])
             
+            attendance_record.created_by = request.user
             # Save the record
             attendance_record.save()
             

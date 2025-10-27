@@ -312,12 +312,14 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
                 created_by = obj.created_by.username
                 created_by = EmployeeBasicInformation.objects.get(employee_id=created_by)
                 created_by_id = created_by.employee_id
+                name = created_by.employee_full_name()
             except:
-                created_by = 'Admin'
-                created_by_id = ''
+                name = 'Admin'
+                created_by_id = 'Super User'
+            
             reason = obj.manually_attendance_notes
     
-            notes_parts.append(f"Manually created by {created_by}({created_by_id}): {reason}")
+            notes_parts.append(f"Manually created by {name}({created_by_id}): {reason}")
         
         if obj.is_regularized:
             try:
