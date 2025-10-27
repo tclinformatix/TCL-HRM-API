@@ -3932,7 +3932,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ['Working Days:', str(working_days_count), 'Present Days:', str(present_days)],
                 ['Absent Days:', str(absent_days), 'Late Days:', str(late_days)],
                 ['Total Hours:', self.format_hours_minutes(total_weekly_hours) if total_weekly_hours else "0 hrs 0 mints", 'Overtime Hours:', self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints"],
-                ['Late Hours:', self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints", 'Attendance %:', f"{attendance_percentage:.1f}%"]
+                ['Late Hours:', self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints", 'Attendance %:', f"{attendance_percentage:.1f}%"],
+                ['Holiday:', str(len(holiday_days))],
+                ['Leave Days:', str(on_leave_days)],
             ]
             
             for summary_row in summary_data:
@@ -4411,6 +4413,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             total_regular_hours = 0
             total_overtime_hours = 0
             working_days_count = 0
+            holiday_days = []
             
             current_date = start_date
             while current_date <= end_date:
@@ -4431,10 +4434,42 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 location=employee.employee_working_location
                 is_holiday = Holiday.is_date_off(company, current_date,location)
                 is_non_working_day = is_weekend or is_holiday
+
+                holiday_info = None
+                if is_holiday:
+                    from django.db.models import Q
+                    holiday_record = Holiday.objects.filter(
+                        company=company,
+                        location=location
+                    ).filter(
+                        Q(date=current_date, end_date__isnull=True) | 
+                        Q(date__lte=current_date, end_date__gte=current_date) |
+                        Q(is_recurring_monthly=True, date__day=current_date.day) |
+                        Q(is_recurring_yearly=True, date__day=current_date.day, date__month=current_date.month)
+                    ).first()
+                    
+                    if not holiday_record:
+                        holiday_record = Holiday.objects.filter(
+                            company=company,
+                            is_recurring_weekly=True,
+                            location=location
+                        ).first()
+                    
+                    if holiday_record:
+                        holiday_info = {
+                            'name': holiday_record.name,
+                            'description': holiday_record.description or ''
+                        }
                 
                 # Count working days
                 if not is_non_working_day:
                     working_days_count += 1
+                
+                if is_holiday:
+                    holiday_days.append({
+                        'date': current_date.strftime('%Y-%m-%d'),
+                        'name': holiday_info['name'] if holiday_info else 'Holiday'
+                    })
                 
                 # Initialize daily data
                 daily_hours = 0
@@ -4472,7 +4507,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             absent_days = attendance_records.filter(status='absent').count()
             late_days = attendance_records.filter(status='late').count()
             attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
-            
+            leave_days = attendance_records.filter(status='on leave').count()
+            holiday_count = len(holiday_days)
+
             # Create PDF
             buffer = io.BytesIO()
             doc = SimpleDocTemplate(
@@ -4561,10 +4598,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ['Present Days:', str(present_days)],
                 ['Absent Days:', str(absent_days)],
                 ['Late Days:', str(late_days)],
+                ['Holiday:', str(holiday_count)],
+                ['Leave Days:', str(leave_days)],
                 ['Total Hours:', self.format_hours_minutes(total_weekly_hours)],
                 ['Overtime Hours:', self.format_hours_minutes(total_overtime_hours)],
                 ['Late Hours :',self.format_hours_minutes(total_late_hours)],
-                ['Attendance %:', f"{attendance_percentage:.1f}%"]
+
             ]
             
             summary_table = Table(summary_data, colWidths=[2*inch, 2*inch])
@@ -4887,7 +4926,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             present_days = attendance_records.filter(status='present').count()
             absent_days = attendance_records.filter(status='absent').count()
             late_days = attendance_records.filter(status='late').count()
+            leave_days = attendance_records.filter(status='on leave').count()
+            holiday_count = len(holiday_days)
             attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
+            
             
             # Create PDF with single page layout
             buffer = io.BytesIO()
@@ -4977,9 +5019,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ['Present Days:', str(present_days)],
                 ['Absent Days:', str(absent_days)],
                 ['Late Days:', str(late_days)],
+                ['Holiday:', str(holiday_count)],
+                ['Leave Days:', str(leave_days)],
                 ['Total Hours:', self.format_hours_minutes(total_worked_hours)],
-                ['Late Hours:',  self.format_hours_minutes(total_late_hours)],
-                ['Attendance %:', f"{attendance_percentage:.1f}% ({attendance_status})"]
+                ['Late Hours:',  self.format_hours_minutes(total_late_hours)]
             ]
             
             # Create side-by-side tables
@@ -6370,8 +6413,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ['Present Days:', present_days, 'Absent Days:', absent_days],
                 ['Late Days:', late_days, 'Half Days:', half_days],
                 ['Leave Days:', on_leave_days, 'Attendance %:', f"{attendance_percentage:.1f}%"],
+                ['Holiday:', str(len(holiday_days))],
+                ['Leave Days:', str(on_leave_days)],
                 ['Total Hours:', self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints", 'Overtime Hours:', self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints"],
-                ['Total Late Minutes:', total_late_minutes, 'Total Late Hours:', f"{total_late_hours:.2f}"]
+                ['Total Late Minutes:', total_late_minutes, 'Total Late Hours:', f"{total_late_hours:.2f}"],
+
             ]
             
             for summary_row in summary_data:
@@ -9516,6 +9562,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             present_days = attendance_records.filter(status='present').count()
             absent_days = attendance_records.filter(status='absent').count()
             late_days = attendance_records.filter(status='late').count()
+            
+            # ===== ADDED: Calculate leave days =====
+            leave_days = attendance_records.filter(status='on leave').count()
+            
             total_worked_hours = sum([record.workhours or 0 for record in attendance_records])
             total_late_minutes = sum([record.late_minutes or 0 for record in attendance_records])
             total_late_hours = round(total_late_minutes / 60, 2)
@@ -9652,28 +9702,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             total_worked_hours_formatted = format_hours_for_pdf(total_worked_hours)
             total_late_hours_formatted = format_hours_for_pdf(total_late_hours)
             
-            summary_data = [
-                ['Total Days:', str(total_days)],
-                ['Present Days:', str(present_days)],
-                ['Absent Days:', str(absent_days)],
-                ['Late Days:', str(late_days)],
-                ['Total Worked Hours:', total_worked_hours_formatted],
-                ['Total Late Minutes:', str(total_late_minutes)],
-                ['Total Late Hours:', total_late_hours_formatted]
-            ]
-            
-            summary_table = Table(summary_data, colWidths=[2*inch, 1.5*inch])
-            summary_table.setStyle(TableStyle([
-                ('BACKGROUND', (0, 0), (0, -1), colors.lightblue),
-                ('GRID', (0, 0), (-1, -1), 1, colors.black),
-                ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
-                ('FONTSIZE', (0, 0), (-1, -1), 10),
-                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-                ('VALIGN', (0, 0), (-1, -1), 'TOP'),  # Top align for wrapped text
-            ]))
-            
-            elements.append(summary_table)
-            elements.append(Spacer(1, 20))
+            # ===== ADDED: Initialize holiday tracking BEFORE the loop =====
+            holiday_days = []
             
             # Daily Attendance Table
             attendance_data = [['Date', 'Day', 'Check In', 'Check Out', 'Hours', 'Late Hrs', 'Status']]
@@ -9698,7 +9728,34 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     late_hours = format_hours_for_pdf((attendance_record.late_minutes or 0) / 60)
                     status_text = attendance_record.status
                 else:
-                    holiday_status = Holiday.is_date_off(employee.employee_company,current_date,employee.employee_working_location)
+                    holiday_status = Holiday.is_date_off(employee.employee_company, current_date, employee.employee_working_location)
+                    
+                    # ===== ADDED: Track holidays when there's no attendance record =====
+                    if holiday_status:
+                        from django.db.models import Q
+                        holiday_record = Holiday.objects.filter(
+                            company=employee.employee_company,
+                            location=employee.employee_working_location
+                        ).filter(
+                            Q(date=current_date, end_date__isnull=True) | 
+                            Q(date__lte=current_date, end_date__gte=current_date) |
+                            Q(is_recurring_monthly=True, date__day=current_date.day) |
+                            Q(is_recurring_yearly=True, date__day=current_date.day, date__month=current_date.month)
+                        ).first()
+                        
+                        if not holiday_record:
+                            holiday_record = Holiday.objects.filter(
+                                company=employee.employee_company,
+                                is_recurring_weekly=True,
+                                location=employee.employee_working_location
+                            ).first()
+                        
+                        if holiday_record:
+                            holiday_days.append({
+                                'date': current_date.strftime('%Y-%m-%d'),
+                                'name': holiday_record.name
+                            })
+                    
                     check_in = '--:--'
                     check_out = '--:--'
                     hours = "0h 0m"
@@ -9716,6 +9773,35 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ])
                 
                 current_date += timedelta(days=1)
+            
+            # ===== ADDED: Calculate holiday count AFTER the loop =====
+            holiday_count = len(holiday_days)
+            
+            # ===== MODIFIED: Add Holiday and Leave Days to summary =====
+            summary_data = [
+                ['Total Days:', str(total_days)],
+                ['Present Days:', str(present_days)],
+                ['Absent Days:', str(absent_days)],
+                ['Late Days:', str(late_days)],
+                ['Holiday:', str(holiday_count)],                    # ADDED
+                ['Leave Days:', str(leave_days)],                    # ADDED
+                ['Total Worked Hours:', total_worked_hours_formatted],
+                ['Total Late Minutes:', str(total_late_minutes)],
+                ['Total Late Hours:', total_late_hours_formatted]
+            ]
+            
+            summary_table = Table(summary_data, colWidths=[2*inch, 1.5*inch])
+            summary_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (0, -1), colors.lightblue),
+                ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+                ('FONTSIZE', (0, 0), (-1, -1), 10),
+                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),  # Top align for wrapped text
+            ]))
+            
+            elements.append(summary_table)
+            elements.append(Spacer(1, 20))
             
             # Create attendance table with adjusted column widths for wrapped text
             attendance_table = Table(attendance_data, colWidths=[1.1*inch, 0.9*inch, 0.9*inch, 0.9*inch, 0.8*inch, 0.8*inch, 0.8*inch])
