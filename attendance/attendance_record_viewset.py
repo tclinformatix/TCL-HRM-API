@@ -563,6 +563,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            if company not in companies:
+                return Response({'error':'You do not have permission to create manual attendance for this company'},status=status.HTTP_400_BAD_REQUEST)
+            if location not in locations:
+                return Response({'error':'You do not have permission to create manual attendance for this location'},status=status.HTTP_400_BAD_REQUEST)
+            
             # Verify department exists and belongs to company (if provided)
             department = None
             if department_id:
@@ -1224,8 +1230,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             location_id = request.data.get('location_id',None)
             location=None
 
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+
             if location_id:
                 location = CompanyLocation.objects.filter(pk=location_id).first()
+                if location in locations:
+                    pass
+                else:
+                    return Response({'error':'You do not have permission to sync biotime for this location'},status=status.HTTP_400_BAD_REQUEST)
 
             
             if not date_str:
