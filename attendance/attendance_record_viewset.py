@@ -4369,12 +4369,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             attendance_settings = AttendanceSettings.objects.filter(company=company).first()
             strict_attendance = attendance_settings.strict_attendance
             
-            # Get attendance records for the week
+            # Get attendance records for the week with related regularization requests
             attendance_records = AttendanceRecord.objects.filter(
                 employee=employee,
                 date__gte=start_date,
                 date__lte=end_date
-            ).order_by('date')
+            ).select_related('locked_by').prefetch_related('attendance_regularization_request').order_by('date')
             
             total_late_minutes = attendance_records.aggregate(
                 total_late=models.Sum('late_minutes')
@@ -4488,73 +4488,134 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 overtime_hours = 0
                 regular_hours = 0
                 
+                from attendance.models import AttendanceRegularizationRequest
+
+                remarks = ""
                 if attendance_record:
-                    worked_hours = attendance_record.workhours or 0
-                    overtime_hours = attendance_record.overtime_hours or 0
-                    regular_hours = max(0, worked_hours - overtime_hours)
-                    daily_hours = worked_hours
+                    remarks_parts = []
                     
-                    # Add to weekly totals
-                    total_weekly_hours += daily_hours
-                    total_regular_hours += regular_hours
-                    total_overtime_hours += overtime_hours
+                    # Check if regularized
+                    if attendance_record.is_regularized:
+                        try:
+                            regularization_request = attendance_record.attendance_regularization_request
+                            if regularization_request and regularization_request.reviewed_by:
+                                approver_name = regularization_request.reviewed_by.get_full_name() or regularization_request.reviewed_by.username
+                                reason = regularization_request.reason or ""
+                                remarks_parts.append(f"Regularized By {approver_name} {reason}".strip())
+                        except AttendanceRegularizationRequest.DoesNotExist:
+                            pass
+                    
+                    # Check if manually updated
+                    if attendance_record.manually_attendance_notes:
+                        approver_name = ""
+                        if attendance_record.locked_by:
+                            approver_name = attendance_record.locked_by.get_full_name() or attendance_record.locked_by.username
+                        reason = attendance_record.manually_attendance_notes
+                        if approver_name:
+                            remarks_parts.append(f"Manually updated by {approver_name} {reason}".strip())
+                        else:
+                            remarks_parts.append(f"Manually updated {reason}".strip())
+                    
+                    remarks = "; ".join(remarks_parts) if remarks_parts else "-"
                 
-                daily_record = {
+                if attendance_record:
+                    status_display = attendance_record.status
+                    clock_in = attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M') if attendance_record.check_in_time else '--:--'
+                    clock_out = attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M') if attendance_record.check_out_time else '--:--'
+                    daily_hours = float(attendance_record.workhours) if attendance_record.workhours else 0
+                    overtime_hours = float(attendance_record.overtime_hours) if attendance_record.overtime_hours else 0
+                    regular_hours = daily_hours
+                elif is_non_working_day:
+                    status_display = 'Holiday' if is_holiday else 'Weekend'
+                    clock_in = '--:--'
+                    clock_out = '--:--'
+                    remarks = "-"
+                else:
+                    status_display = 'No Record'
+                    clock_in = '--:--'
+                    clock_out = '--:--'
+                    remarks = "-"
+                
+                # Add to totals
+                total_weekly_hours += daily_hours
+                total_regular_hours += regular_hours
+                total_overtime_hours += overtime_hours
+                
+                daily_records.append({
                     'date': current_date.strftime('%Y-%m-%d'),
                     'weekday': current_date.strftime('%A'),
-                    'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record and attendance_record.check_in_time else '--:--:--',
-                    'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record and attendance_record.check_out_time else '--:--:--',
-                    'total_worked_hours': self.format_hours_minutes(daily_hours) if daily_hours else "0 hrs 0 mints",
-                    'late_hours':self.format_hours_minutes(late_hours) if late_hours else "0 hrs 0 mints",
-                    'status': attendance_record.status if attendance_record else ('holiday' if is_holiday else ('weekend' if is_weekend else 'no_record')),
-                    'is_weekend': is_weekend,
-                    'is_holiday': is_holiday,
-                }
+                    'clock_in': clock_in,
+                    'clock_out': clock_out,
+                    'total_worked_hours': self.format_hours_minutes(daily_hours),
+                    'status': status_display,
+                    'late_hours': self.format_hours_minutes(late_hours),
+                    'remarks': remarks
+                })
                 
-                daily_records.append(daily_record)
                 current_date += timedelta(days=1)
             
             # Calculate summary statistics
-            present_days = attendance_records.filter(status='present').count()
-            absent_days = attendance_records.filter(status='absent').count()
+            present_days = attendance_records.filter(
+                status__in=['present', 'late']
+            ).count()
+            
+            absent_days = attendance_records.filter(
+                status='absent'
+            ).exclude(date__in=[record['date'] for record in holiday_days])
+            absent_days = absent_days.count()
+            
             late_days = attendance_records.filter(status='late').count()
-            attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
-            leave_days = attendance_records.filter(status='on leave').count()
             holiday_count = len(holiday_days)
-
+            leave_days = attendance_records.filter(status__in=['on leave', 'exchanged leave']).count()
+            
             # Create PDF
-            buffer = io.BytesIO()
+            from reportlab.lib import colors
+            from reportlab.lib.pagesizes import A4, landscape
+            from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+            from reportlab.lib.units import inch
+            from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
+            from reportlab.lib.enums import TA_CENTER
+            from io import BytesIO
+            
+            buffer = BytesIO()
             doc = SimpleDocTemplate(
-                buffer, 
-                pagesize=A4,
-                rightMargin=0.5*inch,
-                leftMargin=0.5*inch,
-                topMargin=0.3*inch,
-                bottomMargin=0.7*inch  # Reduced from default
+                buffer,
+                pagesize=landscape(A4),
+                rightMargin=30,
+                leftMargin=30,
+                topMargin=30,
+                bottomMargin=18,
             )
-            styles = getSampleStyleSheet()
+            
+            # PDF Content
             story = []
-
+            styles = getSampleStyleSheet()
+            
             title_style = ParagraphStyle(
                 'CustomTitle',
                 parent=styles['Heading1'],
-                fontSize=15,
+                fontSize=16,
+                textColor=colors.HexColor('#333333'),
                 spaceAfter=10,
-                alignment=1  # Center text inside its cell
+                alignment=TA_CENTER
             )
-
             subtitle_style = ParagraphStyle(
-                'CustomTitle',
+                'Subtitle',
                 parent=styles['Heading2'],
-                fontSize=11,
-                spaceAfter=10,
-                alignment=1  # Center text inside its cell
+                fontSize=12,
+                textColor=colors.HexColor('#666666'),
+                spaceAfter=20,
+                alignment=TA_CENTER
             )
-
-            # Prepare logo
-            if company.logo and os.path.exists(company.logo.path):
-                logo = Image(company.logo.path, width=100, height=100)
-                logo.hAlign = 'LEFT'
+            
+            # Header with logos
+            if company.company_logo:
+                try:
+                    logo_path = company.company_logo.path
+                    logo = Image(logo_path, width=80, height=80)
+                    logo.hAlign = 'LEFT'
+                except Exception:
+                    logo = Spacer(1, 80)
             else:
                 logo = Spacer(1, 80)
 
@@ -4648,14 +4709,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
 
             # Daily Attendance Details
             story.append(Paragraph("Daily Attendance Details", daily_style))
-            daily_headers = [['Date', 'Day', 'Clock In', 'Clock Out', 'Hours', 'Status','Total Late Hours']]
+            daily_headers = [['Date', 'Day', 'Clock In', 'Clock Out', 'Hours', 'Status','Total Late Hours', 'Remarks']]
             daily_data = daily_headers + [
                 [record['date'], record['weekday'], record['clock_in'], record['clock_out'],
-                record['total_worked_hours'], record['status'],record['late_hours']]for record in daily_records
+                record['total_worked_hours'], record['status'], record['late_hours'], record['remarks']] for record in daily_records
             ]
            
             
-            daily_table = Table(daily_data, colWidths=[1.2*inch, 1*inch, 1*inch, 1*inch, 0.8*inch, 1*inch, 1*inch])
+            daily_table = Table(daily_data, colWidths=[0.9*inch, 0.8*inch, 0.7*inch, 0.7*inch, 0.6*inch, 0.8*inch, 0.8*inch, 2.5*inch])
             table_style = [
                 ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
