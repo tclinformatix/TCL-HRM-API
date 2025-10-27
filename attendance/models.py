@@ -172,6 +172,20 @@ class AttendanceRecord(models.Model):
         null=True, 
         blank=True,
     )
+    created_by = models.ForeignKey(
+        User, 
+        on_delete=models.DO_NOTHING, 
+        related_name='manual_attendance_created_by', 
+        null=True, 
+        blank=True,
+    )
+    updated_by = models.ForeignKey(
+        User, 
+        on_delete=models.DO_NOTHING, 
+        related_name='manual_attendance_updated_by', 
+        null=True, 
+        blank=True,
+    )
     
     created_at=models.DateTimeField(auto_now_add=True)
     updated_at=models.DateTimeField(auto_now=True)

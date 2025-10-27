@@ -150,7 +150,9 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'locked_at',
             'locked_by',
             'created_at',
-            'updated_at'
+            'updated_at',
+            'created_by',
+            'updated_by'
         ]
         read_only_fields = ['created_at', 'updated_at']
     
@@ -296,10 +298,87 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
         # Fallback to 8 hours
         return 8.0
     
-    def get_notes(self,obj):
-        if obj:
-            notes_parts = []
-            note = f""""""
+    def get_notes(self, obj):
+        if not obj:
+            return ""
+        
+        notes_parts = []
+        if obj.manually_attendance_notes:
+            approver_name = "System"
+            if obj.locked_by:
+                try:
+                    approver = User.objects.get(username=obj.locked_by)
+                    # Get employee name if available
+                    employee = EmployeeBasicInformation.objects.filter(employee_id=obj.locked_by).first()
+                    if employee:
+                        first_name = employee.employee_first_name or ""
+                        middle_name = employee.employee_middle_name or ""
+                        last_name = employee.employee_last_name or ""
+                        
+                        if middle_name:
+                            approver_name = f"{first_name} {middle_name} {last_name}".strip()
+                        else:
+                            approver_name = f"{first_name} {last_name}".strip()
+                    else:
+                        approver_name = obj.locked_by
+                except:
+                    approver_name = obj.locked_by or "System"
+            
+            # Extract the latest manual edit remarks (remove timestamp and prefix)
+            remarks = obj.manually_attendance_notes.strip()
+            # Remove timestamp pattern like [2025-10-27 10:30:00] Manual edit:
+            import re
+            remarks = re.sub(r'\[.*?\]\s*Manual edit:\s*', '', remarks)
+            
+            notes_parts.append(f"Manually updated by {approver_name}: {remarks}")
+        
+        # Add regularization section if the record is regularized
+        if obj.is_regularized:
+            try:
+                regularization = AttendanceRegularizationRequest.objects.filter(
+                    attendance_record=obj,
+                    status='Approved'
+                ).first()
+                
+                if regularization:
+                    # Get reviewer name
+                    reviewer_name = "System"
+                    if regularization.reviewed_by:
+                        try:
+                            employee = EmployeeBasicInformation.objects.filter(
+                                employee_id=regularization.reviewed_by
+                            ).first()
+                            if employee:
+                                first_name = employee.employee_first_name or ""
+                                middle_name = employee.employee_middle_name or ""
+                                last_name = employee.employee_last_name or ""
+                                
+                                if middle_name:
+                                    reviewer_name = f"{first_name} {middle_name} {last_name}".strip()
+                                else:
+                                    reviewer_name = f"{first_name} {last_name}".strip()
+                            else:
+                                reviewer_name = regularization.reviewed_by
+                        except:
+                            reviewer_name = regularization.reviewed_by or "System"
+                    
+                    # Get reviewer comments
+                    remarks = regularization.reviewer_comments or "Approved"
+                    notes_parts.append(f"Regularized by {reviewer_name}: {remarks}")
+            except Exception as e:
+                pass
+        
+        # Add punches section header
+        notes_parts.append("Punches:")
+        
+        # Add existing punch data with timezone removed
+        if obj.notes:
+            # Remove +06 timezone from shift times
+            cleaned_notes = obj.notes.replace(" +06", "")
+            notes_parts.append(cleaned_notes)
+        
+        # Join all parts with double newlines
+        return "\n\n".join(notes_parts)
 
 class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField(read_only=True)
