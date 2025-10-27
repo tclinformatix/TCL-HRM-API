@@ -766,10 +766,10 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             for _ in leave_requests:
                 if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
                     url = f'{DEVELOPMENT_BASE_LINK}leave-management/leave-approval'
-                    detailed_url = f'{DEVELOPMENT_BASE_LINK}leave-management/leave-approval/{_.pk}'
+                    detailed_url = f'{DEVELOPMENT_BASE_LINK}leave-management/leave-approval?id={_.pk}'
                 else:
                     url = f'{PRODUCTION_BASE_LINK}leave-management/leave-approval'
-                    detailed_url = f'{PRODUCTION_BASE_LINK}leave-management/leave-approval/{_.pk}'
+                    detailed_url = f'{PRODUCTION_BASE_LINK}leave-management/leave-approval?id={_.pk}'
                 leave_request_dic.append({
                     'pk':_.pk,
                     'leave_type':_.leave_request.leave_policy.leave_type,
@@ -793,10 +793,10 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 for _ in regularization_requests:
                     if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
                         url = f'{DEVELOPMENT_BASE_LINK}attendance/attendance-regularization-request'
-                        detailed_url = f'{DEVELOPMENT_BASE_LINK}attendance/attendance-regularization-request/{_.pk}'
+                        detailed_url = f'{DEVELOPMENT_BASE_LINK}attendance/attendance-regularization-request?id={_.pk}'
                     else:
                         url = f'{PRODUCTION_BASE_LINK}attendance/attendance-regularization-request'
-                        detailed_url = f'{PRODUCTION_BASE_LINK}attendance/attendance-regularization-request/{_.pk}'
+                        detailed_url = f'{PRODUCTION_BASE_LINK}attendance/attendance-regularization-request?id={_.pk}'
                     attendance_regularization_request_dic.append({
                     'pk':_.pk,
                     'requested_by':_.employee.employee_full_name(),
@@ -812,10 +812,10 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             for approval in pending_payroll_approvals:
                 if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
                     url = f'{DEVELOPMENT_BASE_LINK}payroll/payroll-approval/'
-                    detailed_url = f'{PRODUCTION_BASE_LINK}payroll/payroll-approval/{_.pk}'
+                    detailed_url = f'{DEVELOPMENT_BASE_LINK}payroll/payroll-approval?id={_.pk}'
                 else:
-                    url = f'{DEVELOPMENT_BASE_LINK}payroll/payroll-approval/'
-                    detailed_url = f'{PRODUCTION_BASE_LINK}payroll/payroll-approval/{_.pk}'
+                    url = f'{PRODUCTION_BASE_LINK}payroll/payroll-approval/'
+                    detailed_url = f'{PRODUCTION_BASE_LINK}payroll/payroll-approval?id={_.pk}'
                 
                 payroll_requests_dic.append({
                     'pk': approval.pk,
@@ -830,11 +830,11 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             investment_approval_layer = InvestmentSignatoryApproval.objects.filter(approval_status='Pending',signatory_layer__signatory_employee=current_employee).select_related('investment', 'signatory_layer','investment__employee').order_by('-investment__pk')
             for approval in investment_approval_layer:
                 if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                    url = ''
-                    detailed_url = f''
+                    url = f'{DEVELOPMENT_BASE_LINK}investment/investment-approval/'
+                    detailed_url = f'{DEVELOPMENT_BASE_LINK}investment/investment-approval?id={approval.pk}'
                 else:
-                    url = ''
-                    detailed_url = f''
+                    url = f'{PRODUCTION_BASE_LINK}investment/investment-approval/'
+                    detailed_url = f'{PRODUCTION_BASE_LINK}investment/investment-approval?id={approval.pk}'
                 
                 payroll_requests_dic.append({
                     'pk': approval.pk,
