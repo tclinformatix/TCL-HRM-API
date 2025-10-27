@@ -34,6 +34,7 @@ urlpatterns = [
     path('api/core_hr/',include('core_hr.urls')),
     path('api/dashboard/',include('dashboard.urls')),
     path('api/salary_appraisal/',include('salary_appraisal.urls'))
+    path('api/sync_provider/', include('sync_provider.urls')),
 ]
 urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)

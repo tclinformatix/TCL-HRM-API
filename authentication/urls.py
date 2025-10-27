@@ -7,6 +7,8 @@ from .views import (
     LoginView,ResendVerificationView,LogoutView,PasswordResetRequestView,PasswordResetConfirmView,
     AuthenticatedUser
 )
+from .utils.service_auth import TokenValidationView
+
 app_name='authentication'
 
 urlpatterns = [
@@ -29,4 +31,6 @@ urlpatterns = [
     path('change-password/',AuthenticatedUser.as_view({'post':'change_password'}),name='change_password'),
     path('update-profile/', AuthenticatedUser.as_view({'post': 'update_profile'}), name='update_profile'),
 
+    # Service token validation
+    path('service/validate-token/', TokenValidationView.as_view(), name='service-validate-token'),
 ]

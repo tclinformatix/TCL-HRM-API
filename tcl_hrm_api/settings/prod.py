@@ -88,3 +88,6 @@ CACHES = {
             }
         }
     }
+
+# ERP Webhook URL
+ERP_WEBHOOK_URL=f'{os.environ.get('PROD_ERP_WEBHOOK_URL')}'
