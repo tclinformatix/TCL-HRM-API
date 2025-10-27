@@ -563,6 +563,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            if company not in companies:
+                return Response({'error':'You do not have permission to create manual attendance for this company'},status=status.HTTP_400_BAD_REQUEST)
+            if location not in locations:
+                return Response({'error':'You do not have permission to create manual attendance for this location'},status=status.HTTP_400_BAD_REQUEST)
+            
             # Verify department exists and belongs to company (if provided)
             department = None
             if department_id:
@@ -760,7 +766,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         check_out_location=emp_data.get('check_out_location', 'Manual Entry'),
                         workhours=work_hours,
                         overtime_hours=overtime_hours,
-                        notes=emp_data.get('notes', 'Manual attendance entry')
+                        manually_attendance_notes=emp_data.get('manually_attendance_notes', 'Manual attendance entry')
                     )
                     
                     # Serialize the created record
@@ -908,7 +914,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 'status': attendance_record.status,
                 'workhours': attendance_record.workhours,
                 'overtime_hours': attendance_record.overtime_hours,
-                'notes': attendance_record.notes,
+                'manually_attendance_notes': attendance_record.manually_attendance_notes,
                 'check_in_location': attendance_record.check_in_location,
                 'check_out_location': attendance_record.check_out_location
             }
@@ -1127,6 +1133,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     timestamp = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
                     attendance_record.notes = f"{existing_notes}\n[{timestamp}] Manual edit: {new_notes}".strip()
                 updated_fields.append('notes')
+
+            if 'manually_attendance_notes' in request.data:
+                attendance_record.manually_attendance_notes = request.data.get('manually_attendance_notes','')
             
             # Recalculate work hours if times were updated
             if attendance_record.check_in_time and attendance_record.check_out_time:
@@ -1184,6 +1193,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'workhours': str(attendance_record.workhours),
                     'overtime_hours': str(attendance_record.overtime_hours),
                     'notes': attendance_record.notes,
+                    'manually_attendance_notes':attendance_record.manually_attendance_notes,
                     'check_in_location': attendance_record.check_in_location,
                     'check_out_location': attendance_record.check_out_location
                 }
@@ -1224,8 +1234,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             location_id = request.data.get('location_id',None)
             location=None
 
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+
             if location_id:
                 location = CompanyLocation.objects.filter(pk=location_id).first()
+                if location in locations:
+                    pass
+                else:
+                    return Response({'error':'You do not have permission to sync biotime for this location'},status=status.HTTP_400_BAD_REQUEST)
 
             
             if not date_str:
@@ -8409,7 +8425,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['hr-dashboard'],['excel_report'])
+    @require_permission(['record-attendance','hr-dashboard'],['excel_report'])
     @action(detail=False, methods=['GET'], url_path='company-custom-range-excel')
     def company_custom_range_excel_report(self, request):
         """Generate Excel report for all employees' custom date range attendance in a company."""
@@ -8905,7 +8921,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['hr-dashboard'],['view'])
+    @require_permission(['record-attendance','hr-dashboard'],['view'])
     @action(detail=False, methods=['GET'], url_path='company-custom-range-pdf')
     def company_custom_range_pdf_report(self, request):
         """Generate PDF report for all employees' custom date range attendance in a company."""
@@ -9434,7 +9450,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['hr-dashboard','employee-list'],['view','export'])
+    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-custom-range-pdf')
     def employee_custom_range_pdf(self, request):
         """Generate PDF report for custom date range attendance for a single employee."""
@@ -9804,7 +9820,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['hr-dashboard','employee-list'],['excel_export'])
+    @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='employee-custom-range-excel')
     def employee_custom_range_excel_report(self, request):
         """Generate Excel report for a single employee's custom date range attendance."""

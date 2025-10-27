@@ -1511,7 +1511,6 @@ class PaymentMethod(models.Model):
     def __str__(self):
         return f"{self.employee.employee_id} → {self.get_method_type_display()}" # type: ignore
     
-
 class PayrollSignatoryLayer(models.Model):
 
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='payroll_signatory_layers')
