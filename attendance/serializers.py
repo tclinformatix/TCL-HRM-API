@@ -307,7 +307,7 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
         notes_parts = []
         
         if obj.manually_attendance_notes:        
-            
+            from employee.models import EmployeeBasicInformation
             try:
                 created_by = obj.created_by.username
                 created_by = EmployeeBasicInformation.objects.get(employee_id=created_by)
