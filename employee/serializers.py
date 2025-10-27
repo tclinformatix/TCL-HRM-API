@@ -342,6 +342,7 @@ class EmployeeDetailSerializer(serializers.ModelSerializer):
     police_case_information = serializers.SerializerMethodField()
     bank_information = serializers.SerializerMethodField()
     employee_photo = serializers.SerializerMethodField()
+    employee_full_name = serializers.SerializerMethodField()
 
     class Meta:
         model = EmployeeBasicInformation
@@ -413,6 +414,9 @@ class EmployeeDetailSerializer(serializers.ModelSerializer):
             return request.build_absolute_uri(obj.employee_photo.url)
         else:
             return None
+    
+    def get_employee_full_name(self,obj):
+        return obj.employee_full_name()
 
 
 

@@ -58,7 +58,7 @@ INSTALLED_APPS = [
     'manage_permissions',
     'service_recruitment_management',
     'core_hr',
-    'salary_appraisal'
+    'salary_appraisal',
     'sync_provider',
 ]
 
