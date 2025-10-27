@@ -123,6 +123,7 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
 
     employee_name = serializers.SerializerMethodField(read_only=True)
     leave_id = serializers.SerializerMethodField(read_only=True)
+    notes = serializers.SerializerMethodField()
     
     class Meta:
         model = AttendanceRecord
@@ -143,6 +144,7 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'overtime_hours',
             'is_regularized',
             'notes',
+            'manually_attendance_notes',
             'leave_id',
             'is_locked',
             'locked_at',
@@ -293,6 +295,11 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
         
         # Fallback to 8 hours
         return 8.0
+    
+    def get_notes(self,obj):
+        if obj:
+            notes_parts = []
+            note = f""""""
 
 class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField(read_only=True)

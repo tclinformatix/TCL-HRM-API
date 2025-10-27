@@ -766,7 +766,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         check_out_location=emp_data.get('check_out_location', 'Manual Entry'),
                         workhours=work_hours,
                         overtime_hours=overtime_hours,
-                        notes=emp_data.get('notes', 'Manual attendance entry')
+                        manually_attendance_notes=emp_data.get('notes', 'Manual attendance entry')
                     )
                     
                     # Serialize the created record
@@ -914,7 +914,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 'status': attendance_record.status,
                 'workhours': attendance_record.workhours,
                 'overtime_hours': attendance_record.overtime_hours,
-                'notes': attendance_record.notes,
+                'manually_attendance_notes': attendance_record.manually_attendance_notes,
                 'check_in_location': attendance_record.check_in_location,
                 'check_out_location': attendance_record.check_out_location
             }
@@ -1129,10 +1129,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             if 'notes' in request.data:
                 new_notes = request.data.get('notes', '')
                 if new_notes:
-                    existing_notes = attendance_record.notes or ''
+                    existing_notes = attendance_record.manually_attendance_notes or ''
                     timestamp = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
-                    attendance_record.notes = f"{existing_notes}\n[{timestamp}] Manual edit: {new_notes}".strip()
-                updated_fields.append('notes')
+                    attendance_record.manually_attendance_notes = f"{existing_notes}\n[{timestamp}] Manual edit: {new_notes}".strip()
+                updated_fields.append('manually_attendance_notes')
             
             # Recalculate work hours if times were updated
             if attendance_record.check_in_time and attendance_record.check_out_time:
@@ -1189,7 +1189,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'status': attendance_record.status,
                     'workhours': str(attendance_record.workhours),
                     'overtime_hours': str(attendance_record.overtime_hours),
-                    'notes': attendance_record.notes,
+                    'manually_attendance_notes': attendance_record.manually_attendance_notes,
                     'check_in_location': attendance_record.check_in_location,
                     'check_out_location': attendance_record.check_out_location
                 }
