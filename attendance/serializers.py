@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from business_company.serializers import *
 from . models import *
-from employee.models import EmployeeWorkSchedule
+from employee.models import EmployeeWorkSchedule,EmployeeBasicInformation
 from decimal import Decimal
 
 from rest_framework import serializers

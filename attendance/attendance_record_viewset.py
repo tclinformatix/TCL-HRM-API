@@ -38,6 +38,8 @@ from django.conf import settings
 import io
 from reportlab.lib.units import inch
 from manage_permissions.manage_permission_decorators import require_permission
+from reportlab.lib.enums import TA_CENTER, TA_LEFT
+import calendar
 
 class NumberedCanvas(canvas.Canvas):
     """Custom Canvas class to add page numbers to PDF"""
@@ -3805,13 +3807,44 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 if is_weekend:
                     weekend_days.append(current_date.strftime('%Y-%m-%d'))
                 
-                # Initialize daily data
                 daily_hours = 0
                 overtime_hours = 0
                 regular_hours = 0
                 late_hours = 0
                 all_punches = []
                 punch_fetch_error = None
+
+                from attendance.models import AttendanceRegularizationRequest
+
+                remarks=""
+                if attendance_record:
+                    remarks_parts=[]
+
+                    if attendance_record.is_regularized:
+                        try:
+                            regularization_request=attendance_record.attendance_regularization_request
+                            if regularization_request and regularization_request.reviewed_by:
+                                approver_name=regularization_request.reviewed_by.employee_profile.employee_full_name()
+                                reason = regularization_request.reason or ""
+                                remarks_parts.append(f"Regularized By {approver_name} {reason}".strip())
+                        except AttendanceRegularizationRequest.DoesNotExist:
+                            pass
+                    remarks_parts = []
+
+                    if attendance_record.manually_attendance_notes and attendance_record.created_by:
+                        approver_name = ""
+                        if attendance_record.created_by:
+                            approver_name = attendance_record.created_by.employee_profile.employee_full_name() or attendance_record.updated_by.username
+                        reason = attendance_record.manually_attendance_notes.strip()
+                        if approver_name:
+                            remarks_parts.append(f"Manually updated by {approver_name}: {reason}")
+                        else:
+                            remarks_parts.append(f"Manually updated: {reason}")
+
+                    remarks = "; ".join(part.strip() for part in remarks_parts if part.strip()) or "-"
+                
+                # Initialize daily data
+
                 
                 if attendance_record:
                     worked_hours = attendance_record.workhours or 0
@@ -3865,7 +3898,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
                         'punch_data': ' | '.join(all_punches) if all_punches else (punch_fetch_error or 'No punch data'),
-                        'total_punches': len(all_punches)
+                        'total_punches': len(all_punches),
+                        'remarks': remarks,
                     }
                 else:
                     daily_record = {
@@ -3879,7 +3913,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
                         'punch_data': 'N/A',
-                        'total_punches': 0
+                        'total_punches': 0,
+                        'remarks': remarks
                     }
                 
                 daily_records.append(daily_record)
@@ -3969,7 +4004,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             cell.alignment = center_alignment
             
             row += 1
-            daily_headers = ['SL No.', 'Date', 'Day', 'Clock In', 'Clock Out', 'Hours', 'Late Hours', 'Status']
+            daily_headers = ['SL No.', 'Date', 'Day', 'Clock In', 'Clock Out', 'Hours', 'Late Hours', 'Status','Remarks']
             
             if strict_attendance:
                 daily_headers.extend(['Total Punches', 'Punch Times'])
@@ -3993,7 +4028,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     record['clock_out'],
                     record['total_worked_hours'],
                     record['late_hours'],
-                    record['status'].upper()
+                    record['status'].upper(),
+                    record.get('remarks', '-')
                 ]
                 
                 if strict_attendance:
@@ -4497,29 +4533,30 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 if attendance_record:
                     remarks_parts = []
                     
-                    # Check if regularized
                     if attendance_record.is_regularized:
                         try:
                             regularization_request = attendance_record.attendance_regularization_request
                             if regularization_request and regularization_request.reviewed_by:
-                                approver_name = regularization_request.reviewed_by.get_full_name() or regularization_request.reviewed_by.username
+                                approver_name = regularization_request.reviewed_by.employee_profile.employee_full_name()
                                 reason = regularization_request.reason or ""
                                 remarks_parts.append(f"Regularized By {approver_name} {reason}".strip())
                         except AttendanceRegularizationRequest.DoesNotExist:
                             pass
                     
-                    # Check if manually updated
-                    if attendance_record.manually_attendance_notes:
+                    remarks_parts = []
+
+                    if attendance_record.manually_attendance_notes and attendance_record.created_by:
                         approver_name = ""
-                        if attendance_record.locked_by:
-                            approver_name = attendance_record.locked_by.get_full_name() or attendance_record.locked_by.username
-                        reason = attendance_record.manually_attendance_notes
+                        if attendance_record.created_by:
+                            approver_name = attendance_record.created_by.employee_profile.employee_full_name() or attendance_record.updated_by.username
+                        reason = attendance_record.manually_attendance_notes.strip()
                         if approver_name:
-                            remarks_parts.append(f"Manually updated by {approver_name} {reason}".strip())
+                            remarks_parts.append(f"Manually updated by {approver_name}: {reason}")
                         else:
-                            remarks_parts.append(f"Manually updated {reason}".strip())
-                    
-                    remarks = "; ".join(remarks_parts) if remarks_parts else "-"
+                            remarks_parts.append(f"Manually updated: {reason}")
+
+                    remarks = "; ".join(part.strip() for part in remarks_parts if part.strip()) or "-"
+
                 
                 if attendance_record:
                     status_display = attendance_record.status
@@ -4584,10 +4621,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             doc = SimpleDocTemplate(
                 buffer,
                 pagesize=landscape(A4),
-                rightMargin=30,
-                leftMargin=30,
-                topMargin=30,
-                bottomMargin=18,
+                rightMargin=20,
+                leftMargin=20,
+                topMargin=20,
+                bottomMargin=15,
             )
             
             # PDF Content
@@ -4597,28 +4634,24 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             title_style = ParagraphStyle(
                 'CustomTitle',
                 parent=styles['Heading1'],
-                fontSize=16,
+                fontSize=14,
                 textColor=colors.HexColor('#333333'),
-                spaceAfter=10,
+                spaceAfter=56,
                 alignment=TA_CENTER
             )
             subtitle_style = ParagraphStyle(
                 'Subtitle',
                 parent=styles['Heading2'],
-                fontSize=12,
+                fontSize=10,
                 textColor=colors.HexColor('#666666'),
-                spaceAfter=20,
+                spaceAfter=5,
                 alignment=TA_CENTER
             )
             
             # Header with logos
-            if company.company_logo:
-                try:
-                    logo_path = company.company_logo.path
-                    logo = Image(logo_path, width=80, height=80)
-                    logo.hAlign = 'LEFT'
-                except Exception:
-                    logo = Spacer(1, 80)
+            if company.logo and os.path.exists(company.logo.path):
+                logo = Image(company.logo.path, width=100, height=100)
+                logo.hAlign = 'LEFT'
             else:
                 logo = Spacer(1, 80)
 
@@ -4631,7 +4664,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             header_table = Table(
                 [[logo, title, nexora_logo]],
                 colWidths=[90, doc.width - 180, 90],
-                rowHeights=90
+                rowHeights=70
             )
 
             header_table.setStyle(TableStyle([
@@ -4646,9 +4679,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             ]))
 
             story.append(header_table)
-            story.append(Spacer(1,5))
+            story.append(Spacer(1,2))
             story.append(sub_heading)
-            story.append(Spacer(1, 5))
+            story.append(Spacer(1, 2))
         
             # Employee Information
             employee_data = [
@@ -4662,11 +4695,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             employee_table.setStyle(TableStyle([
                 ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
                 ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, -1), 10),
+                ('FONTSIZE', (0, 0), (-1, -1), 8),
                 ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
             ]))
             story.append(employee_table)
-            story.append(Spacer(1, 20))
+            story.append(Spacer(1, 10))
             
             # Weekly Summary
             summary_data = [
@@ -4686,7 +4719,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             summary_table.setStyle(TableStyle([
                 ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
                 ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, -1), 10),
+                ('FONTSIZE', (0, 0), (-1, -1), 8),
                 ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
                 ('GRID', (0, 0), (-1, -1), 1, colors.black),
             ]))
@@ -4700,14 +4733,22 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             )
             story.append(Paragraph("Weekly Summary", weekend_style))
             story.append(summary_table)
-            story.append(Spacer(1, 6))
+            story.append(Spacer(1, 3))
             
             daily_style = ParagraphStyle(
                 'CustomTitle',
                 parent=styles['Heading2'],
                 fontSize=11,
                 spaceAfter=10,
-                alignment=1  # Center text inside its cell
+                alignment=0,
+                wordWrap='CJK' # Center text inside its cell
+            )
+            remarks_style = ParagraphStyle(
+                'RemarksStyle',
+                parent=styles['Normal'],
+                fontSize=5,
+                alignment=0,  # Left align
+                wordWrap='CJK'
             )
 
             # Daily Attendance Details
@@ -4715,19 +4756,19 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             daily_headers = [['Date', 'Day', 'Clock In', 'Clock Out', 'Hours', 'Status','Total Late Hours', 'Remarks']]
             daily_data = daily_headers + [
                 [record['date'], record['weekday'], record['clock_in'], record['clock_out'],
-                record['total_worked_hours'], record['status'], record['late_hours'], record['remarks']] for record in daily_records
+                record['total_worked_hours'], record['status'], record['late_hours'],  Paragraph(record['remarks'], remarks_style)] for record in daily_records
             ]
            
             
-            daily_table = Table(daily_data, colWidths=[0.9*inch, 0.8*inch, 0.7*inch, 0.7*inch, 0.6*inch, 0.8*inch, 0.8*inch, 2.5*inch])
+            daily_table = Table(daily_data, colWidths=[0.8*inch, 0.7*inch, 0.6*inch, 0.6*inch, 0.5*inch, 0.7*inch, 0.7*inch, 2.2*inch])
             table_style = [
                 ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
                 ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, -1), 6),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
-                ('TOPPADDING', (0, 0), (-1, -1), 2),
+                ('FONTSIZE', (0, 0), (-1, -1), 5),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 1),
+                ('TOPPADDING', (0, 0), (-1, -1), 1),
                 ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ]
@@ -4835,7 +4876,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             attendance_settings = AttendanceSettings.objects.filter(company=company).first()
             strict_attendance = attendance_settings.strict_attendance
             
-            # Get attendance records for the month
+            # Get attendance records for the month with related data
             start_date = date(year, month_num, 1)
             if month_num == 12:
                 end_date = date(year + 1, 1, 1) - timedelta(days=1)
@@ -4845,7 +4886,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             attendance_records = AttendanceRecord.objects.filter(
                 employee=employee,
                 date__range=[start_date, end_date]
-            ).order_by('date')
+            ).select_related('locked_by').prefetch_related('attendance_regularization_request').order_by('date')
 
             total_late_minutes = attendance_records.aggregate(
                 total_late=models.Sum('late_minutes')
@@ -4959,6 +5000,38 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 if is_weekend:
                     weekend_days.append(current_date.strftime('%Y-%m-%d'))
                 
+                from attendance.models import AttendanceRegularizationRequest
+                # Build remarks
+                remarks = ""
+                if attendance_record:
+                    remarks_parts = []
+                    
+                    # Check if regularized
+                    if attendance_record.is_regularized:
+                        try:
+                            regularization_request = attendance_record.attendance_regularization_request
+                            if regularization_request and regularization_request.reviewed_by:
+                                approver_name = regularization_request.reviewed_by.get_full_name() or regularization_request.reviewed_by.username
+                                reason = regularization_request.reason or ""
+                                remarks_parts.append(f"Regularized By {approver_name} {reason}".strip())
+                        except AttendanceRegularizationRequest.DoesNotExist:
+                            pass
+                    
+                    # Check if manually updated
+                    if attendance_record.manually_attendance_notes and attendance_record.created_by:
+                        approver_name = ""
+                        if attendance_record.created_by:
+                            approver_name = attendance_record.created_by.employee_profile.employee_full_name() or attendance_record.created_by.username
+                        reason = attendance_record.manually_attendance_notes
+                        if approver_name:
+                            remarks_parts.append(f"Manually updated by {approver_name} {reason}".strip())
+                        else:
+                            remarks_parts.append(f"Manually updated {reason}".strip())
+                    
+                    remarks = "; ".join(remarks_parts) if remarks_parts else "-"
+                else:
+                    remarks = "-"
+                
                 if attendance_record:
                     # Calculate worked hours
                     worked_hours = attendance_record.workhours or 0
@@ -4980,6 +5053,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'status': attendance_record.status,
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
+                        'remarks': remarks
                     }
                 else:
                     record_data = {
@@ -4992,6 +5066,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'absent'),
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
+                        'remarks': remarks
                     }
                 
                 detailed_records.append(record_data)
@@ -5140,12 +5215,21 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 spaceAfter=10,
                 alignment=1  # Center text inside its cell
             )
+            
+            # Remarks style for text wrapping
+            remarks_style = ParagraphStyle(
+                'RemarksStyle',
+                parent=styles['Normal'],
+                fontSize=6,
+                alignment=0,  # Left align
+                wordWrap='CJK'
+            )
 
             # Daily Attendance Details - Compact
             story.append(Paragraph("Daily Attendance Details", daily_style))
             
             # Prepare daily data with status-based styling
-            daily_headers = [['Date', 'Day', 'Check In', 'Check Out', 'Hours', 'Late Hrs', 'Status']]
+            daily_headers = [['Date', 'Day', 'Check In', 'Check Out', 'Hours', 'Late Hrs', 'Status', 'Remarks']]
             daily_data = daily_headers.copy()
             
             
@@ -5158,10 +5242,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     record['clock_out'], 
                     record['total_worked_hours'], 
                     record['late_hours'],
-                    record['status'].title()
+                    record['status'].title(),
+                    Paragraph(record['remarks'], remarks_style)
                 ])
             
-            daily_table = Table(daily_data, colWidths=[0.7*inch, 0.5*inch, 0.6*inch, 0.6*inch, 0.6*inch, 0.7*inch, 0.8*inch],repeatRows=1)
+            daily_table = Table(daily_data, colWidths=[0.6*inch, 0.4*inch, 0.5*inch, 0.5*inch, 0.5*inch, 0.5*inch, 0.6*inch, 2*inch],repeatRows=1)
             
             # Create table style with conditional formatting
             table_style = [
@@ -5174,6 +5259,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ('TOPPADDING', (0, 0), (-1, -1), 2),
                 ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('ALIGN', (7, 1), (7, -1), 'LEFT'),  # Left align remarks column data rows only
             ]
             
             # Add conditional styling for absent and late records
@@ -6362,6 +6448,39 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 if is_weekend:
                     weekend_days.append(current_date.strftime('%Y-%m-%d'))
                 
+                daily_hours = 0
+                overtime_hours = 0
+                regular_hours = 0
+                
+                from attendance.models import AttendanceRegularizationRequest
+
+                remarks = ""
+                if attendance_record:
+                    remarks_parts = []
+                    
+                    if attendance_record.is_regularized:
+                        try:
+                            regularization_request = attendance_record.attendance_regularization_request
+                            if regularization_request and regularization_request.reviewed_by:
+                                approver_name = regularization_request.reviewed_by.employee_profile.employee_full_name()
+                                reason = regularization_request.reason or ""
+                                remarks_parts.append(f"Regularized By {approver_name} {reason}".strip())
+                        except AttendanceRegularizationRequest.DoesNotExist:
+                            pass
+                    
+                    remarks_parts = []
+
+                    if attendance_record.manually_attendance_notes and attendance_record.created_by:
+                        approver_name = ""
+                        if attendance_record.created_by:
+                            approver_name = attendance_record.created_by.employee_profile.employee_full_name() or attendance_record.updated_by.username
+                        reason = attendance_record.manually_attendance_notes.strip()
+                        if approver_name:
+                            remarks_parts.append(f"Manually updated by {approver_name}: {reason}")
+                        else:
+                            remarks_parts.append(f"Manually updated: {reason}")
+
+                    remarks = "; ".join(part.strip() for part in remarks_parts if part.strip()) or "-"
                 # Process attendance record
                 if attendance_record:
                     worked_hours = attendance_record.workhours or 0
@@ -6403,7 +6522,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'is_holiday': is_holiday,
                         'notes': attendance_record.notes or '',
                         'check_in_location': attendance_record.check_in_location or 'N/A',
-                        'check_out_location': attendance_record.check_out_location or 'N/A'
+                        'check_out_location': attendance_record.check_out_location or 'N/A',
+                        'remarks':remarks
                     }
                 else:
                     record_data = {
@@ -6421,7 +6541,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'is_holiday': is_holiday,
                         'notes': 'Holiday' if is_holiday else ('Weekend' if is_weekend else 'No attendance record'),
                         'check_in_location': 'N/A',
-                        'check_out_location': 'N/A'
+                        'check_out_location': 'N/A',
+                        'remarks':remarks
                     }
                 
                 detailed_records.append(record_data)
@@ -6505,7 +6626,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Daily Attendance Table
             row += 2
-            headers = ['SL no.','Date', 'Day', 'Check In', 'Check Out', 'Work Hours', 'Regular Hours', 'Overtime', 'Late Mins', 'Late Hours', 'Status', 'In Location', 'Out Location', 'Notes']
+            headers = ['SL no.','Date', 'Day', 'Check In', 'Check Out', 'Work Hours', 'Regular Hours', 'Overtime', 'Late Mins', 'Late Hours', 'Status', 'In Location', 'Out Location', 'Notes','Remarks']
             
             for col, header in enumerate(headers, 1):
                 cell = ws.cell(row=row, column=col, value=header)
@@ -6532,7 +6653,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     record['status'].upper(),
                     record['check_in_location'],
                     record['check_out_location'],
-                    record['notes']
+                    record['notes'],
+                    record.get('remarks', '-')
                 ]
                 
                 for col, value in enumerate(data, 1):
@@ -9627,11 +9749,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            # Get attendance records
+            # Get attendance records with related data
             attendance_records = AttendanceRecord.objects.filter(
                 employee=employee,
                 date__range=[start_date, end_date]
-            ).order_by('date')
+            ).select_related('locked_by').prefetch_related('attendance_regularization_request').order_by('date')
             
             # Calculate summary data
             total_days = (end_date - start_date).days + 1
@@ -9717,6 +9839,15 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 spaceAfter=10,
                 alignment=1  # Center text inside its cell
             )
+            
+            # Remarks style for text wrapping
+            remarks_style = ParagraphStyle(
+                'RemarksStyle',
+                parent=styles['Normal'],
+                fontSize=8,
+                alignment=0,  # Left align
+                wordWrap='CJK'
+            )
 
             # Prepare logo
             if company.logo and os.path.exists(company.logo.path):
@@ -9782,13 +9913,45 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             holiday_days = []
             
             # Daily Attendance Table
-            attendance_data = [['Date', 'Day', 'Check In', 'Check Out', 'Hours', 'Late Hrs', 'Status']]
+            attendance_data = [['Date', 'Day', 'Check In', 'Check Out', 'Hours', 'Late Hrs', 'Status', 'Remarks']]
             
             current_date = start_date
             while current_date <= end_date:
                 # Find attendance record for this date
                 attendance_record = attendance_records.filter(date=current_date).first()
                 weekday = current_date.strftime('%A')
+                
+                # Build remarks
+                remarks = ""
+                if attendance_record:
+                    remarks_parts = []
+                    
+                    from attendance.models import AttendanceRegularizationRequest
+                    # Check if regularized
+                    if attendance_record.is_regularized:
+                        try:
+                            regularization_request = attendance_record.attendance_regularization_request
+                            if regularization_request and regularization_request.reviewed_by:
+                                approver_name = regularization_request.reviewed_by.employee_profile.employee_full_name() or regularization_request.reviewed_by.username
+                                reason = regularization_request.reason or ""
+                                remarks_parts.append(f"Regularized By {approver_name} {reason}".strip())
+                        except AttendanceRegularizationRequest.DoesNotExist:
+                            pass
+                    
+                    # Check if manually updated
+                    if attendance_record.manually_attendance_notes and attendance_record.created_by:
+                        approver_name = ""
+                        if attendance_record.created_by:
+                            approver_name = attendance_record.created_by.employee_profile.employee_full_name() or attendance_record.created_by.username
+                        reason = attendance_record.manually_attendance_notes
+                        if approver_name:
+                            remarks_parts.append(f"Manually updated by {approver_name} {reason}".strip())
+                        else:
+                            remarks_parts.append(f"Manually updated {reason}".strip())
+                    
+                    remarks = "; ".join(remarks_parts) if remarks_parts else "-"
+                else:
+                    remarks = "-"
                 
                 if attendance_record:
                     check_in = attendance_record.check_in_time.astimezone(
@@ -9845,7 +10008,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     check_out,
                     hours,
                     late_hours,
-                    status_text
+                    status_text,
+                    Paragraph(remarks, remarks_style)
                 ])
                 
                 current_date += timedelta(days=1)
@@ -9880,7 +10044,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             elements.append(Spacer(1, 20))
             
             # Create attendance table with adjusted column widths for wrapped text
-            attendance_table = Table(attendance_data, colWidths=[1.1*inch, 0.9*inch, 0.9*inch, 0.9*inch, 0.8*inch, 0.8*inch, 0.8*inch])
+            attendance_table = Table(attendance_data, colWidths=[0.9*inch, 0.7*inch, 0.7*inch, 0.7*inch, 0.6*inch, 0.6*inch, 0.7*inch, 1.5*inch])
             
             # Base table style
             table_style = [
@@ -9891,6 +10055,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ('FONTSIZE', (0, 0), (-1, -1), 9),
                 ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                 ('VALIGN', (0, 0), (-1, -1), 'TOP'),  # Top align for wrapped text
+                ('ALIGN', (7, 1), (7, -1), 'LEFT'),  # Left align remarks column data rows only
             ]
             
             # Apply color coding based on status
@@ -10450,3 +10615,5 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             return f"{hours} {hour_text}"
         else:
             return f"{hours} {hour_text} {minutes} {minute_text}"
+        
+ 
