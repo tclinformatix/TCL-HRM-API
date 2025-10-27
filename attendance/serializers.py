@@ -1,12 +1,12 @@
 from rest_framework import serializers
 from business_company.serializers import *
 from . models import *
-from employee.models import EmployeeWorkSchedule
+from employee.models import EmployeeWorkSchedule,EmployeeBasicInformation
 from decimal import Decimal
-
+import re
 from rest_framework import serializers
 from .models import AttendanceSettings, Company
-import pytz
+import pytz,re
 from service_leave_management.models import LeaveRequest
 
 class AttendanceSettingsSerializer(serializers.ModelSerializer):
@@ -123,7 +123,7 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
 
     employee_name = serializers.SerializerMethodField(read_only=True)
     leave_id = serializers.SerializerMethodField(read_only=True)
-    notes = serializers.SerializerMethodField()
+    display_notes= serializers.SerializerMethodField()
     
     class Meta:
         model = AttendanceRecord
@@ -144,6 +144,7 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'overtime_hours',
             'is_regularized',
             'notes',
+            'display_notes',
             'manually_attendance_notes',
             'leave_id',
             'is_locked',
@@ -260,7 +261,8 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             # Fallback to default
             total_hours = total_minutes / 60
             return 60 if total_hours > 6 else 0
-    
+
+
     def get_standard_work_hours(self, employee, date):
         """Get standard work hours for the employee's schedule based on the date."""
         try:
@@ -298,86 +300,56 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
         # Fallback to 8 hours
         return 8.0
     
-    def get_notes(self, obj):
+    def get_display_notes(self, obj):
         if not obj:
             return ""
         
         notes_parts = []
-        if obj.manually_attendance_notes:
-            approver_name = "System"
-            if obj.locked_by:
-                try:
-                    approver = User.objects.get(username=obj.locked_by)
-                    # Get employee name if available
-                    employee = EmployeeBasicInformation.objects.filter(employee_id=obj.locked_by).first()
-                    if employee:
-                        first_name = employee.employee_first_name or ""
-                        middle_name = employee.employee_middle_name or ""
-                        last_name = employee.employee_last_name or ""
-                        
-                        if middle_name:
-                            approver_name = f"{first_name} {middle_name} {last_name}".strip()
-                        else:
-                            approver_name = f"{first_name} {last_name}".strip()
-                    else:
-                        approver_name = obj.locked_by
-                except:
-                    approver_name = obj.locked_by or "System"
-            
-            # Extract the latest manual edit remarks (remove timestamp and prefix)
-            remarks = obj.manually_attendance_notes.strip()
-            # Remove timestamp pattern like [2025-10-27 10:30:00] Manual edit:
-            import re
-            remarks = re.sub(r'\[.*?\]\s*Manual edit:\s*', '', remarks)
-            
-            notes_parts.append(f"Manually updated by {approver_name}: {remarks}")
         
-        # Add regularization section if the record is regularized
+        if obj.manually_attendance_notes:        
+            
+            try:
+                created_by = obj.created_by.username
+                created_by = EmployeeBasicInformation.objects.get(employee_id=created_by)
+                created_by_id = created_by.employee_id
+            except:
+                created_by = 'Admin'
+                created_by_id = ''
+            reason = obj.manually_attendance_notes
+    
+            notes_parts.append(f"Manually created by {created_by}({created_by_id}): {reason}")
+        
         if obj.is_regularized:
             try:
+                from employee.models import EmployeeBasicInformation
                 regularization = AttendanceRegularizationRequest.objects.filter(
                     attendance_record=obj,
-                    status='Approved'
+                    status='approved'
                 ).first()
                 
                 if regularization:
-                    # Get reviewer name
-                    reviewer_name = "System"
-                    if regularization.reviewed_by:
-                        try:
+                    reviewer_name = "Admin"
+                    try:
+                        if regularization.reviewed_by and hasattr(regularization.reviewed_by, 'employee_profile'):
+                            employee = regularization.reviewed_by.employee_profile
+                            reviewer_name = f"{employee.employee_full_name()} ({employee.employee_id})"
+                        elif regularization.reviewed_by:
                             employee = EmployeeBasicInformation.objects.filter(
-                                employee_id=regularization.reviewed_by
+                                employee_id=regularization.reviewed_by.username
                             ).first()
                             if employee:
-                                first_name = employee.employee_first_name or ""
-                                middle_name = employee.employee_middle_name or ""
-                                last_name = employee.employee_last_name or ""
-                                
-                                if middle_name:
-                                    reviewer_name = f"{first_name} {middle_name} {last_name}".strip()
-                                else:
-                                    reviewer_name = f"{first_name} {last_name}".strip()
-                            else:
-                                reviewer_name = regularization.reviewed_by
-                        except:
-                            reviewer_name = regularization.reviewed_by or "System"
-                    
-                    # Get reviewer comments
+                                reviewer_name = f"{employee.employee_full_name()} ({employee.employee_id})"
+                    except Exception as e:
+                        pass
                     remarks = regularization.reviewer_comments or "Approved"
                     notes_parts.append(f"Regularized by {reviewer_name}: {remarks}")
             except Exception as e:
                 pass
-        
-        # Add punches section header
+    
         notes_parts.append("Punches:")
-        
-        # Add existing punch data with timezone removed
         if obj.notes:
-            # Remove +06 timezone from shift times
             cleaned_notes = obj.notes.replace(" +06", "")
             notes_parts.append(cleaned_notes)
-        
-        # Join all parts with double newlines
         return "\n\n".join(notes_parts)
 
 class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):

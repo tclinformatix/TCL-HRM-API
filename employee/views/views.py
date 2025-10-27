@@ -128,7 +128,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
-    @require_permission(['restricted'],['view'])
+    @require_permission(['add-employee'],['create'])
     @action(detail=False, methods=['post'])
     def create_employee(self, request):
         """Create a new employee"""
