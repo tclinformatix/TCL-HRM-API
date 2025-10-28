@@ -323,7 +323,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
     
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return LeaveRequest.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations)
+        return LeaveRequest.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).order_by('-pk')
     
     @require_permission(['hr-leave-requests'],['view'])
     @action(detail=False, methods=['get'])
@@ -584,7 +584,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return LeaveRequestApproval.objects.filter(leave_request__employee__employee_company__in=companies,leave_request__employee__employee_working_location__in=locations,
-                                                   leave_request__status__in = ['Pending','Approved','Rejected']).order_by()
+                                                   leave_request__status__in = ['Pending','Approved','Rejected']).order_by('-pk')
     
     @require_permission(['leave-approval'],['view'])
     @action(detail=False, methods=['get'])
