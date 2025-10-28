@@ -1237,10 +1237,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_pdf['Net Wages'] = max(0,((record.gross_salary) - record.total_deductions))
                 row_data_pdf['Remarks'] = record.remarks if record.remarks else ''
 
+
                 row_data_excel = row_data_pdf
                 row_data_excel['Payment Method'] = payment_method_type
                 row_data_excel['Bank Name'] = bank_name
                 row_data_excel['Account Number'] = account_number
+
+                if isinstance(record.outstanding_deductions_for_current_month, dict):
+                    for key, value in record.outstanding_deductions_for_current_month.items():
+                        row_data_excel[f'Outstanding for Current Month.{key}'] = value
 
                 s_n += 1
                 pdf_export_data.append(row_data_pdf)
@@ -1315,6 +1320,33 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         location_wise_deductions[location_name][deduction_type] = Decimal('0')
                     location_wise_deductions[location_name][deduction_type] += Decimal(item.amount)
 
+            outstanding_totals = {}
+            location_wise_outstanding = {}
+
+            for record in payroll_records:
+                location_name = record.employee.employee_working_location.name if record.employee.employee_working_location else 'Unknown'
+                
+                if location_name not in location_wise_outstanding:
+                    location_wise_outstanding[location_name] = {}
+                
+                # Process outstanding deductions
+                if isinstance(record.outstanding_deductions_for_current_month, dict):
+                    for outstanding_type, amount in record.outstanding_deductions_for_current_month.items():
+                        try:
+                            amount_decimal = Decimal(str(amount)) if amount else Decimal('0')
+                            
+                            # Overall totals
+                            if outstanding_type not in outstanding_totals:
+                                outstanding_totals[outstanding_type] = Decimal('0')
+                            outstanding_totals[outstanding_type] += amount_decimal
+                            
+                            # Location-wise totals
+                            if outstanding_type not in location_wise_outstanding[location_name]:
+                                location_wise_outstanding[location_name][outstanding_type] = Decimal('0')
+                            location_wise_outstanding[location_name][outstanding_type] += amount_decimal
+                        except (ValueError, TypeError, InvalidOperation):
+                            continue
+
             totals_data = {
                 'total_employees': total_employees,
                 'total_allowances': total_allowances,
@@ -1327,6 +1359,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'deduction_totals': deduction_totals,
                 'location_wise_deductions': location_wise_deductions,
                 'export_settings': export_settings,
+                'outstanding_totals': outstanding_totals,
+                'location_wise_outstanding': location_wise_outstanding, 
                 'company': company.name,
                 'payroll_name': f'{payroll_run.pay_period.start_date.strftime("%B")} - {payroll_run.pay_period.end_date.year}',
                 'total_days_in_the_month':(payroll_run.pay_period.end_date - payroll_run.pay_period.start_date).days+1,

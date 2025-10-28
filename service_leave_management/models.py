@@ -82,7 +82,8 @@ class CompanyLeaveSignatoryLayer(models.Model):
         verbose_name_plural = "Company Leave Signatory Layers"
         ordering = ['company_leave_policy', 'signatory_layer']
 
-
+def getEmployeeLeaveRequestPicture(instance, filename):
+    return f'employee_leave_request/{instance.employee.employee_id}/{instance.leave_policy.leave_type}/({instance.leave_start_date}-{instance.leave_end_date})/{filename}'
 class LeaveRequest(models.Model):
     STATUS_CHOICES = [
         ('Pending', 'Pending'),
