@@ -47,6 +47,7 @@ from openpyxl.styles import Font, PatternFill, Border, Side, Alignment
 from rest_framework import serializers
 from service_payroll.utils.utils_workhours import get_employee_salary_for_the_month
 from service_payroll.audit_utils import AuditLogMixin
+from reportlab.lib.units import inch
 
 
 class PayrollUtils:
@@ -5333,6 +5334,132 @@ class PayrollRunExportUtils:
             # Add signatory information
             elements.append(Spacer(1, 20))
             
+            def get_all_outstanding_headers(data):
+                """Get all unique outstanding deduction types across all employees"""
+                headers = set()
+                for record_data in data:
+                    outstanding = record_data.get('Outstanding for Current Month', {})
+                    if isinstance(outstanding, dict):
+                        headers.update(outstanding.keys())
+                return sorted(list(headers))
+
+            outstanding_headers = get_all_outstanding_headers(data)
+            if outstanding_headers:
+                # Add page break to ensure signatory comes on new page
+                elements.append(PageBreak())
+                
+                # Outstanding deductions table
+                outstanding_table_data = []
+                
+                # Main header row
+                outstanding_table_data.append([Paragraph('<b>Outstanding for Current Month</b>', 
+                    ParagraphStyle('OutstandingMainHeader', fontSize=12, alignment=TA_CENTER, 
+                                fontName='Helvetica-Bold', textColor=colors.white))])
+                
+                # Sub-header row
+                sub_header_style = ParagraphStyle('OutstandingSubHeader', fontSize=9, 
+                                                alignment=TA_CENTER, fontName='Helvetica-Bold', 
+                                                textColor=colors.black)
+                sub_headers = [
+                    Paragraph('S/N', sub_header_style), 
+                    Paragraph('Employee ID', sub_header_style),
+                    Paragraph('Name', sub_header_style),
+                    Paragraph('Designation', sub_header_style),
+                    Paragraph('Joining Date', sub_header_style)
+                ]
+                for header in outstanding_headers:
+                    sub_headers.append(Paragraph(header, sub_header_style))
+                outstanding_table_data.append(sub_headers)
+                
+                # Initialize totals dictionary
+                totals = {header: 0 for header in outstanding_headers}
+                
+                # Data rows
+                for idx, record_data in enumerate(data, 1):
+                    outstanding_dict = record_data.get('Outstanding for Current Month', {})
+                    
+                    # Check if any outstanding value is greater than 0
+                    has_outstanding = any(float(outstanding_dict.get(header, 0) or 0) > 0 for header in outstanding_headers)
+                    
+                    if has_outstanding:
+                        row_style = ParagraphStyle('OutstandingData', fontSize=8, alignment=TA_CENTER)
+                        row = [
+                            Paragraph(str(idx), row_style), 
+                            Paragraph(str(record_data.get('EMP.ID', '')), row_style),
+                            Paragraph(str(record_data.get('Name', '')), row_style),
+                            Paragraph(str(record_data.get('Designation', '')), row_style),
+                            Paragraph(str(record_data.get('J.Date', '')), row_style)
+                        ]
+                        
+                        for header in outstanding_headers:
+                            value = outstanding_dict.get(header, 0)
+                            # Add to totals
+                            totals[header] += float(value) if value else 0
+                            formatted_value = f"{float(value):,.2f}" if value else "0.00"
+                            row.append(Paragraph(formatted_value, row_style))
+                            
+                        outstanding_table_data.append(row)
+                
+                # Add totals row
+                total_row_style = ParagraphStyle('OutstandingTotal', fontSize=9, 
+                                                alignment=TA_CENTER, fontName='Helvetica-Bold')
+                total_row = [
+                    Paragraph('', total_row_style),  # S/N
+                    Paragraph('', total_row_style),  # Employee ID
+                    Paragraph('', total_row_style),  # Name
+                    Paragraph('', total_row_style),  # Designation
+                    Paragraph('<b>Total:</b>', total_row_style)  # Joining Date column shows "Total:"
+                ]
+                for header in outstanding_headers:
+                    total_value = totals[header]
+                    formatted_total = f"{total_value:,.2f}"
+                    total_row.append(Paragraph(f'<b>{formatted_total}</b>', total_row_style))
+                outstanding_table_data.append(total_row)
+                
+                # Calculate column widths
+                num_cols = 5 + len(outstanding_headers)
+                col_widths = [30, 80, 120, 100, 80] + [100] * len(outstanding_headers)
+                
+                # Create table
+                outstanding_table = Table(outstanding_table_data, colWidths=col_widths, repeatRows=2)
+                
+                # Style the table
+                table_styles = [
+                    # Main header styling
+                    ('SPAN', (0, 0), (-1, 0)),
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
+                    ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                    ('BOTTOMPADDING', (0, 0), (-1, 0), 10),
+                    ('TOPPADDING', (0, 0), (-1, 0), 10),
+                    
+                    # Sub-header styling
+                    ('BACKGROUND', (0, 1), (-1, 1), colors.lightgreen),
+                    ('BOTTOMPADDING', (0, 1), (-1, 1), 8),
+                    ('TOPPADDING', (0, 1), (-1, 1), 8),
+                    
+                    # Data rows styling
+                    ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 5),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+                    
+                    # Totals row styling
+                    ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
+                    ('TOPPADDING', (0, -1), (-1, -1), 10),
+                    ('BOTTOMPADDING', (0, -1), (-1, -1), 10),
+                    ('LINEABOVE', (0, -1), (-1, -1), 2, colors.black),
+                ]
+                
+                # Add alternating row colors for data (excluding header and total rows)
+                for i in range(2, len(outstanding_table_data) - 1, 2):
+                    table_styles.append(('BACKGROUND', (0, i), (-1, i), colors.HexColor('#f0f0f0')))
+                
+                outstanding_table.setStyle(TableStyle(table_styles))
+                
+                elements.append(Spacer(1, 0.3*inch))
+                elements.append(outstanding_table)
+                elements.append(PageBreak())
+
             # Get signatory layers
         try:
             company_obj = Company.objects.get(name=totals_data['company'])
