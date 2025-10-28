@@ -11,7 +11,7 @@ class CompanyLeavePolicy(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE)
     is_department_lead_first_signatory = models.BooleanField(default=True, null=False, blank=False)
     leave_type = models.CharField(max_length=255, null=False, blank=False)
-    leave_days_per_year = models.IntegerField(default=0)
+    leave_days_per_year = models.IntegerField(null=True,blank=True)
     max_carry_forward_days = models.IntegerField(default=0, help_text="Maximum number of days that can be carried forward to the next year")
     is_paid = models.BooleanField(default=True, null=False, blank=False)
     requires_approval = models.BooleanField(default=True, null=False, blank=False)
@@ -20,6 +20,20 @@ class CompanyLeavePolicy(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     include_holidays = models.BooleanField(default=False, help_text="If true, weekends are counted as leave days")
+    include_earned_leave = models.BooleanField(default=False)
+
+    employee_eligibilty = models.IntegerField(help_text="Number of years after Joining date, for leave to be effective",null=True,blank=True)
+    number_of_days = models.IntegerField(null=True,blank=True)
+    leave_earned_for_number_of_days = models.IntegerField(null=True,blank=True)
+    encashment_policy = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+
+    def clean(self):
+        if self.include_earned_leave and CompanyLeavePolicy.objects.filter(include_earned_leave=True).exclude(id=self.id).exists():
+            raise ValidationError(f"Earned Leave Category Already exists")
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.company.name} - {self.leave_type}"
@@ -922,6 +936,22 @@ class LeaveRequestApproval(models.Model):
         verbose_name = "Leave Approval"
         verbose_name_plural = "Leave Approvals"
         ordering = ['leave_request', 'signatory']
+
+class EmployeeAttendanceCountUtil:
+
+    employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
+    counter = models.IntegerField(default=0)
+
+    def save(self, *args, **kwargs):
+
+        employee_earned_leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave = True).first()
+        number_of_days = employee_earned_leave_policy.number_of_days
+        increment_amount = employee_earned_leave_policy.leave_earned_for_number_of_days
+
+        
+
+        
+        super().save(*args, **kwargs)
 
 
 class EmployeeLeaveBalance(models.Model):
