@@ -1,12 +1,12 @@
 from rest_framework import serializers
 from business_company.serializers import *
 from . models import *
-from employee.models import EmployeeWorkSchedule
+from employee.models import EmployeeWorkSchedule,EmployeeBasicInformation
 from decimal import Decimal
-
+import re
 from rest_framework import serializers
 from .models import AttendanceSettings, Company
-import pytz
+import pytz,re
 from service_leave_management.models import LeaveRequest
 
 class AttendanceSettingsSerializer(serializers.ModelSerializer):
@@ -123,6 +123,7 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
 
     employee_name = serializers.SerializerMethodField(read_only=True)
     leave_id = serializers.SerializerMethodField(read_only=True)
+    display_notes= serializers.SerializerMethodField()
     
     class Meta:
         model = AttendanceRecord
@@ -143,12 +144,16 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'overtime_hours',
             'is_regularized',
             'notes',
+            'display_notes',
+            'manually_attendance_notes',
             'leave_id',
             'is_locked',
             'locked_at',
             'locked_by',
             'created_at',
-            'updated_at'
+            'updated_at',
+            'created_by',
+            'updated_by'
         ]
         read_only_fields = ['created_at', 'updated_at']
     
@@ -256,7 +261,8 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             # Fallback to default
             total_hours = total_minutes / 60
             return 60 if total_hours > 6 else 0
-    
+
+
     def get_standard_work_hours(self, employee, date):
         """Get standard work hours for the employee's schedule based on the date."""
         try:
@@ -293,6 +299,60 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
         
         # Fallback to 8 hours
         return 8.0
+    
+    def get_display_notes(self, obj):
+        if not obj:
+            return ""
+        
+        notes_parts = []
+        
+        if obj.manually_attendance_notes:        
+            from employee.models import EmployeeBasicInformation
+            try:
+                created_by = obj.created_by.username
+                created_by = EmployeeBasicInformation.objects.get(employee_id=created_by)
+                created_by_id = created_by.employee_id
+                name = created_by.employee_full_name()
+            except:
+                name = 'Admin'
+                created_by_id = 'Super User'
+            
+            reason = obj.manually_attendance_notes
+    
+            notes_parts.append(f"Manually created by {name}({created_by_id}): {reason}")
+        
+        if obj.is_regularized:
+            try:
+                from employee.models import EmployeeBasicInformation
+                regularization = AttendanceRegularizationRequest.objects.filter(
+                    attendance_record=obj,
+                    status='approved'
+                ).first()
+                
+                if regularization:
+                    reviewer_name = "Admin"
+                    try:
+                        if regularization.reviewed_by and hasattr(regularization.reviewed_by, 'employee_profile'):
+                            employee = regularization.reviewed_by.employee_profile
+                            reviewer_name = f"{employee.employee_full_name()} ({employee.employee_id})"
+                        elif regularization.reviewed_by:
+                            employee = EmployeeBasicInformation.objects.filter(
+                                employee_id=regularization.reviewed_by.username
+                            ).first()
+                            if employee:
+                                reviewer_name = f"{employee.employee_full_name()} ({employee.employee_id})"
+                    except Exception as e:
+                        pass
+                    remarks = regularization.reviewer_comments or "Approved"
+                    notes_parts.append(f"Regularized by {reviewer_name}: {remarks}")
+            except Exception as e:
+                pass
+    
+        notes_parts.append("Punches:")
+        if obj.notes:
+            cleaned_notes = obj.notes.replace(" +06", "")
+            notes_parts.append(cleaned_notes)
+        return "\n\n".join(notes_parts)
 
 class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField(read_only=True)

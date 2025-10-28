@@ -147,12 +147,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             payroll_run_id = request.query_params.get('id')
             if not payroll_run_id:
                 return Response({'error':'Payroll run ID required'},status=status.HTTP_400_BAD_REQUEST)
-            payroll_run = PayrollRun.objects.select_related('company','location').get(pk=payroll_run_id)
-            employees = EmployeeBasicInformation.objects.filter(employee_company=payroll_run.company,employee_working_location=payroll_run.location,
-                                                                employee_status='Active')
-
-            serializer = EmployeeBasicInfoSerializer(employees,many=True)
-            return Response(serializer.data,status=status.HTTP_200_OK)
+            payroll_run = PayrollRun.objects.get(pk=payroll_run_id)
+            
+            payroll_employees = EmployeeBasicInformation.objects.filter(
+                employee_id__in=PayrollRecord.objects.filter(payroll_run=payroll_run).values_list('employee_id', flat=True)
+            )
+            payroll_employee_data = {}
+            for _ in payroll_employees:
+                payroll_employee_data[_.employee_id] = {
+                    'payroll_run': payroll_run.run_name,
+                    'pay_period':payroll_run.pay_period.period_name,
+                    'employee_full_name': _.employee_full_name(),
+                    'is_paid': PayrollRecord.objects.get(payroll_run=payroll_run,employee=_).is_paid
+                }
+            return Response(payroll_employee_data,status=status.HTTP_200_OK)
 
         except Exception as e:
             return Response(
