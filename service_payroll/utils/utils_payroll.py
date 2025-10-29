@@ -47,6 +47,7 @@ from openpyxl.styles import Font, PatternFill, Border, Side, Alignment
 from rest_framework import serializers
 from service_payroll.utils.utils_workhours import get_employee_salary_for_the_month
 from service_payroll.audit_utils import AuditLogMixin
+from reportlab.lib.units import inch
 
 
 class PayrollUtils:
@@ -640,88 +641,7 @@ class PayrollUtils:
                                 'created_at':timezone.now()
                             })
                     return line_items
-
-                # Process regular deductions
-                deduction_line_items = convert_dict_to_line_items(user_regular_deductions, 'MONTHLY-DEDUCTION')
-                items_to_remove = []
-                for item in deduction_line_items:
-                    if not carry_forward and net_salary > Decimal('0.00'):
-                        if net_salary - item['amount'] < Decimal('0.00'):
-                            actual_amount = item['amount']
-                            amount_paid = net_salary
-                            item['amount'] = amount_paid
-                            item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
-                            item['formula'] = None
-                            carry_forward = True
-                            total_deductions += amount_paid
-                            net_salary -= amount_paid
-                            
-                            outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
-                            total_outstanding += Decimal(actual_amount - amount_paid)
-                        else:
-                            net_salary -= item['amount']
-                            total_deductions += item['amount']
-                    else:
-                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
-                        total_outstanding += item['amount']
-                        items_to_remove.append(item)
                 
-                deduction_line_items = [i for i in deduction_line_items if i not in items_to_remove]
-
-                # Process loan deductions
-                loan_line_items = convert_dict_to_line_items(user_loan_deductions, 'MONTHLY-LOAN')
-                items_to_remove = []
-                for item in loan_line_items:
-                    if not carry_forward and net_salary > Decimal('0.00'):
-                        if net_salary - item['amount'] < Decimal('0.00'):
-                            actual_amount = item['amount']
-                            amount_paid = net_salary
-                            item['amount'] = amount_paid
-                            item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
-                            item['formula'] = None
-                            carry_forward = True
-                            total_deductions += amount_paid
-                            net_salary -= amount_paid
-                            
-                            outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
-                            total_outstanding += Decimal(actual_amount - amount_paid)
-                        else:
-                            net_salary -= item['amount']
-                            total_deductions += item['amount']
-                    else:
-                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
-                        total_outstanding += item['amount']
-                        items_to_remove.append(item)
-
-                loan_line_items = [i for i in loan_line_items if i not in items_to_remove]
-
-                # Process advance deductions
-                advance_line_items = convert_dict_to_line_items(user_advance_deductions, 'MONTHLY-ADVANCE')
-                items_to_remove = []
-                for item in advance_line_items:
-                    if not carry_forward and net_salary > Decimal('0.00'):
-                        if net_salary - item['amount'] < Decimal('0.00'):
-                            actual_amount = item['amount']
-                            amount_paid = net_salary
-                            item['amount'] = amount_paid
-                            item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
-                            item['formula'] = None
-                            carry_forward = True
-                            total_deductions += amount_paid
-                            net_salary -= amount_paid
-                            
-                            outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
-                            total_outstanding += Decimal(actual_amount - amount_paid)
-                        else:
-                            net_salary -= item['amount']
-                            total_deductions += item['amount']
-                    else:
-                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
-                        total_outstanding += item['amount']
-                        items_to_remove.append(item)
-
-                advance_line_items = [i for i in advance_line_items if i not in items_to_remove]
-
                 # Process attendance deductions
                 attendance_line_items = monthly_salary_line_items.copy()
                 if user_absent_late_deductions:
@@ -789,6 +709,87 @@ class PayrollUtils:
                         items_to_remove.append(item)
 
                 attendance_line_items = [i for i in attendance_line_items if i not in items_to_remove]
+
+                # Process advance deductions
+                advance_line_items = convert_dict_to_line_items(user_advance_deductions, 'MONTHLY-ADVANCE')
+                items_to_remove = []
+                for item in advance_line_items:
+                    if not carry_forward and net_salary > Decimal('0.00'):
+                        if net_salary - item['amount'] < Decimal('0.00'):
+                            actual_amount = item['amount']
+                            amount_paid = net_salary
+                            item['amount'] = amount_paid
+                            item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
+                            item['formula'] = None
+                            carry_forward = True
+                            total_deductions += amount_paid
+                            net_salary -= amount_paid
+                            
+                            outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
+                            total_outstanding += Decimal(actual_amount - amount_paid)
+                        else:
+                            net_salary -= item['amount']
+                            total_deductions += item['amount']
+                    else:
+                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
+                        total_outstanding += item['amount']
+                        items_to_remove.append(item)
+
+                advance_line_items = [i for i in advance_line_items if i not in items_to_remove]
+                
+                # Process loan deductions
+                loan_line_items = convert_dict_to_line_items(user_loan_deductions, 'MONTHLY-LOAN')
+                items_to_remove = []
+                for item in loan_line_items:
+                    if not carry_forward and net_salary > Decimal('0.00'):
+                        if net_salary - item['amount'] < Decimal('0.00'):
+                            actual_amount = item['amount']
+                            amount_paid = net_salary
+                            item['amount'] = amount_paid
+                            item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
+                            item['formula'] = None
+                            carry_forward = True
+                            total_deductions += amount_paid
+                            net_salary -= amount_paid
+                            
+                            outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
+                            total_outstanding += Decimal(actual_amount - amount_paid)
+                        else:
+                            net_salary -= item['amount']
+                            total_deductions += item['amount']
+                    else:
+                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
+                        total_outstanding += item['amount']
+                        items_to_remove.append(item)
+
+                loan_line_items = [i for i in loan_line_items if i not in items_to_remove]
+                
+                # Process regular deductions
+                deduction_line_items = convert_dict_to_line_items(user_regular_deductions, 'MONTHLY-DEDUCTION')
+                items_to_remove = []
+                for item in deduction_line_items:
+                    if not carry_forward and net_salary > Decimal('0.00'):
+                        if net_salary - item['amount'] < Decimal('0.00'):
+                            actual_amount = item['amount']
+                            amount_paid = net_salary
+                            item['amount'] = amount_paid
+                            item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
+                            item['formula'] = None
+                            carry_forward = True
+                            total_deductions += amount_paid
+                            net_salary -= amount_paid
+                            
+                            outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
+                            total_outstanding += Decimal(actual_amount - amount_paid)
+                        else:
+                            net_salary -= item['amount']
+                            total_deductions += item['amount']
+                    else:
+                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
+                        total_outstanding += item['amount']
+                        items_to_remove.append(item)
+                
+                deduction_line_items = [i for i in deduction_line_items if i not in items_to_remove]
 
 
                 # ============================================================================
@@ -5332,8 +5333,6 @@ class PayrollRunExportUtils:
             
             # Add signatory information
             elements.append(Spacer(1, 20))
-            
-            # Get signatory layers
         try:
             company_obj = Company.objects.get(name=totals_data['company'])
             signatory_layers = PayrollSignatoryLayer.objects.filter(
@@ -5524,6 +5523,132 @@ class PayrollRunExportUtils:
         except Exception as e:
             import traceback
             traceback.print_exc()
+            
+        def get_all_outstanding_headers(data):
+            """Get all unique outstanding deduction types across all employees"""
+            headers = set()
+            for record_data in data:
+                outstanding = record_data.get('Outstanding for Current Month', {})
+                if isinstance(outstanding, dict):
+                    headers.update(outstanding.keys())
+            return sorted(list(headers))
+
+        outstanding_headers = get_all_outstanding_headers(data)
+        if outstanding_headers:
+            # Add page break to ensure signatory comes on new page
+            elements.append(PageBreak())
+            
+            # Outstanding deductions table
+            outstanding_table_data = []
+            
+            # Main header row
+            outstanding_table_data.append([Paragraph('<b>Outstanding for Current Month</b>', 
+                ParagraphStyle('OutstandingMainHeader', fontSize=12, alignment=TA_CENTER, 
+                            fontName='Helvetica-Bold', textColor=colors.white))])
+            
+            # Sub-header row
+            sub_header_style = ParagraphStyle('OutstandingSubHeader', fontSize=9, 
+                                            alignment=TA_CENTER, fontName='Helvetica-Bold', 
+                                            textColor=colors.black)
+            sub_headers = [
+                Paragraph('S/N', sub_header_style), 
+                Paragraph('Employee ID', sub_header_style),
+                Paragraph('Name', sub_header_style),
+                Paragraph('Designation', sub_header_style),
+                Paragraph('Joining Date', sub_header_style)
+            ]
+            for header in outstanding_headers:
+                sub_headers.append(Paragraph(header, sub_header_style))
+            outstanding_table_data.append(sub_headers)
+            
+            # Initialize totals dictionary
+            totals = {header: 0 for header in outstanding_headers}
+            
+            # Data rows
+            for idx, record_data in enumerate(data, 1):
+                outstanding_dict = record_data.get('Outstanding for Current Month', {})
+                
+                # Check if any outstanding value is greater than 0
+                has_outstanding = any(float(outstanding_dict.get(header, 0) or 0) > 0 for header in outstanding_headers)
+                
+                if has_outstanding:
+                    row_style = ParagraphStyle('OutstandingData', fontSize=8, alignment=TA_CENTER)
+                    row = [
+                        Paragraph(str(idx), row_style), 
+                        Paragraph(str(record_data.get('EMP.ID', '')), row_style),
+                        Paragraph(str(record_data.get('Name', '')), row_style),
+                        Paragraph(str(record_data.get('Designation', '')), row_style),
+                        Paragraph(str(record_data.get('J.Date', '')), row_style)
+                    ]
+                    
+                    for header in outstanding_headers:
+                        value = outstanding_dict.get(header, 0)
+                        # Add to totals
+                        totals[header] += float(value) if value else 0
+                        formatted_value = f"{float(value):,.2f}" if value else "0.00"
+                        row.append(Paragraph(formatted_value, row_style))
+                        
+                    outstanding_table_data.append(row)
+            
+            # Add totals row
+            total_row_style = ParagraphStyle('OutstandingTotal', fontSize=9, 
+                                            alignment=TA_CENTER, fontName='Helvetica-Bold')
+            total_row = [
+                Paragraph('', total_row_style),  # S/N
+                Paragraph('', total_row_style),  # Employee ID
+                Paragraph('', total_row_style),  # Name
+                Paragraph('', total_row_style),  # Designation
+                Paragraph('<b>Total:</b>', total_row_style)  # Joining Date column shows "Total:"
+            ]
+            for header in outstanding_headers:
+                total_value = totals[header]
+                formatted_total = f"{total_value:,.2f}"
+                total_row.append(Paragraph(f'<b>{formatted_total}</b>', total_row_style))
+            outstanding_table_data.append(total_row)
+            
+            # Calculate column widths
+            num_cols = 5 + len(outstanding_headers)
+            col_widths = [30, 80, 120, 100, 80] + [100] * len(outstanding_headers)
+            
+            # Create table
+            outstanding_table = Table(outstanding_table_data, colWidths=col_widths, repeatRows=2)
+            
+            # Style the table
+            table_styles = [
+                # Main header styling
+                ('SPAN', (0, 0), (-1, 0)),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
+                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                ('BOTTOMPADDING', (0, 0), (-1, 0), 10),
+                ('TOPPADDING', (0, 0), (-1, 0), 10),
+                
+                # Sub-header styling
+                ('BACKGROUND', (0, 1), (-1, 1), colors.lightgreen),
+                ('BOTTOMPADDING', (0, 1), (-1, 1), 8),
+                ('TOPPADDING', (0, 1), (-1, 1), 8),
+                
+                # Data rows styling
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 5),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+                
+                # Totals row styling
+                ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
+                ('TOPPADDING', (0, -1), (-1, -1), 10),
+                ('BOTTOMPADDING', (0, -1), (-1, -1), 10),
+                ('LINEABOVE', (0, -1), (-1, -1), 2, colors.black),
+            ]
+            
+            # Add alternating row colors for data (excluding header and total rows)
+            for i in range(2, len(outstanding_table_data) - 1, 2):
+                table_styles.append(('BACKGROUND', (0, i), (-1, i), colors.HexColor('#f0f0f0')))
+            
+            outstanding_table.setStyle(TableStyle(table_styles))
+            
+            elements.append(Spacer(1, 0.3*inch))
+            elements.append(outstanding_table)
+            elements.append(PageBreak())
         
         try:
             doc.build(elements,canvasmaker=NumberedCanvas)
@@ -5559,9 +5684,12 @@ class PayrollRunExportUtils:
         deductions_standard = ['Absent', 'Late']
         total_income_section = ['Total Income']
         
+        outstanding_cols = [c for c in df_columns if c.startswith('Outstanding') and c != 'Outstanding for Current Month']
+        
         other_deductions = [c for c in df_columns if c not in general_info + gross_salary_section + attendance + 
                             leave_cols + benefit_cols + benefits_gross_pay + deductions_standard + total_income_section +
-                            ['Adv', 'Loan', 'AIT', 'Adjust', 'Total', 'Net Wages', 'Remarks', 'Location']]
+                            ['Adv', 'Loan', 'AIT', 'Adjust', 'Total', 'Net Wages', 'Remarks', 'Location','Outstanding Total'] and
+                            not c.startswith('Outstanding')]
         
         other_deductions_full = ['Adv', 'Loan', 'AIT'] + other_deductions + ['Adjust', 'Total']
         net_wages_section = ['Net Wages']
@@ -5578,6 +5706,7 @@ class PayrollRunExportUtils:
             ('', total_income_section),
             ('Other Deductions', other_deductions_full),
             ('', net_wages_section),
+            ('Outstanding For This Month', outstanding_cols),
             ('', remarks_section)
         ]
         
@@ -5630,6 +5759,8 @@ class PayrollRunExportUtils:
         df = pd.json_normalize(excel_data)
         df.rename(columns=lambda x: x.replace("Leave Types.", ""), inplace=True)
 
+        df.rename(columns=lambda x: x.replace("Outstanding for Current Month.", ""), inplace=True)
+
         base_order = [
             'S/N', 'EMP.ID', 'Location', 'Name', 'Designation', 'J.Date',
             'Gross Salary', 'Work Days', 'Absent Days', 'Holidays', 'Late Days'
@@ -5639,6 +5770,14 @@ class PayrollRunExportUtils:
 
         leave_cols = [c for c in all_columns if c in ['Annual Leave', 'Casual Leave', 'Sick Leave'] or 
               ('Leave' in c and c not in base_order and c not in ['Leave Types'])]
+        
+        outstanding_cols = [c for c in all_columns if c.startswith('Outstanding') and 'Outstanding for Current Month' not in c]
+        
+        if outstanding_cols:
+            df['Outstanding Total'] = df[outstanding_cols].sum(axis=1)
+            outstanding_cols_with_total = outstanding_cols + ['Outstanding Total']
+        else:
+            outstanding_cols_with_total = outstanding_cols
         
         exclude_from_benefits = base_order + leave_cols + [
             'Benefits', 'Gross Pay', 'Absent', 'Late', 'Total Income', 
@@ -5653,7 +5792,7 @@ class PayrollRunExportUtils:
             'Adv', 'Loan', 'AIT', 'Adjust', 'Total', 'Net Wages', 'Remarks',
             'Payment Method', 'Bank Name', 'Account Number', 'Leave Types'
         ]
-        deduction_cols = [c for c in all_columns if c not in standard_fields]
+        deduction_cols = [c for c in all_columns if c not in standard_fields and not c.startswith('Outstanding')]
 
         desired_order = (
             base_order[:11] +
@@ -5661,7 +5800,8 @@ class PayrollRunExportUtils:
             benefit_cols +
             ['Benefits', 'Gross Pay', 'Absent', 'Late', 'Total Income', 'Adv', 'Loan', 'AIT'] +
             deduction_cols +
-            ['Adjust', 'Total', 'Net Wages']
+            ['Adjust', 'Total', 'Net Wages'] +
+            outstanding_cols_with_total
         )
 
         if 'Remarks' in all_columns:
@@ -5742,6 +5882,22 @@ class PayrollRunExportUtils:
                             worksheet[f'A{start_row}'].font = Font(bold=True)
                             worksheet[f'B{start_row}'].number_format = '#,##0'
                             start_row += 1
+
+                    if outstanding_cols:
+                        start_row += 1
+                        worksheet[f'A{start_row}'] = 'OUTSTANDING FOR THIS MONTH TOTALS'
+                        worksheet[f'A{start_row}'].font = Font(bold=True, size=12)
+                        start_row += 1
+                        
+                        # Calculate totals for each outstanding column
+                        for outstanding_col in outstanding_cols:
+                            total_outstanding = df[outstanding_col].sum()
+                            if total_outstanding > 0:  # Only show if there's a value
+                                worksheet[f'A{start_row}'] = f'{outstanding_col}:'
+                                worksheet[f'B{start_row}'] = float(total_outstanding)
+                                worksheet[f'A{start_row}'].font = Font(bold=True)
+                                worksheet[f'B{start_row}'].number_format = '#,##0'
+                                start_row += 1
                     
                     # OVERALL LOCATION-WISE BREAKDOWN TABLE
                     start_row += 3
@@ -5956,7 +6112,12 @@ class PayrollRunExportUtils:
                     location_df = pd.json_normalize(location_data)
                     location_df = location_df.drop(columns=['Location'], errors='ignore')
                     location_df.rename(columns=lambda x: x.replace("Leave Types.", ""), inplace=True)
+                    location_df.rename(columns=lambda x: x.replace("Outstanding for Current Month.", ""), inplace=True)
 
+                    location_outstanding_cols = [c for c in location_df.columns if c.startswith('Outstanding') and 'Outstanding for Current Month' not in c]
+                    if location_outstanding_cols:
+                        location_df['Outstanding Total'] = location_df[location_outstanding_cols].sum(axis=1)
+                    
                     location_desired_order = [c for c in desired_order if c != 'Location']
                     location_df = location_df.reindex(columns=[c for c in location_desired_order if c in location_df.columns])
 

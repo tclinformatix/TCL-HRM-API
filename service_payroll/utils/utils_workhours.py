@@ -93,6 +93,12 @@ def get_pay_period_holidays_count(employee, attendance_settings, start_date, end
         start_date = start_date.date()
     if isinstance(end_date, datetime):
         end_date = end_date.date()
+
+    if employee.employee_joining_date and employee.employee_joining_date > start_date:
+        start_date = employee.employee_joining_date
+    
+    if start_date > end_date:
+        return 0
     
     holiday_count = 0
     current_date = start_date
@@ -130,6 +136,12 @@ def get_other_holidays_count(employee, company, start_date, end_date):
         start_date = start_date.date()
     if isinstance(end_date, datetime):
         end_date = end_date.date()
+
+    if employee.employee_joining_date and employee.employee_joining_date > start_date:
+        start_date = employee.employee_joining_date
+    
+    if start_date > end_date:
+        return 0
     
     holiday_count = 0
     current_date = start_date

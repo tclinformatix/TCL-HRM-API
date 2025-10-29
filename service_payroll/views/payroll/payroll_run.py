@@ -1188,7 +1188,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Created At': record.created_at.strftime('%Y-%m-%d %H:%M:%S') if record.created_at else '',
                     'Payment Method': payment_method_type,
                     'Bank Name': bank_name,
-                    'Account Number': account_number
+                    'Account Number': account_number,
+                    'Outstanding for Current Month':record.outstanding_deductions_for_current_month
                 })
                 if export_settings['include_overtime']:
                     row_data.update({'Overtime Hours': float(record.overtime_hours or 0)})
@@ -1236,6 +1237,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_pdf['Total'] =  row_data_pdf['Adv'] + row_data_pdf['Loan'] + deduction_total + row_data_pdf['Adjust'] + row_data_pdf['AIT']
                 row_data_pdf['Net Wages'] = max(0,((record.gross_salary) - record.total_deductions))
                 row_data_pdf['Remarks'] = record.remarks if record.remarks else ''
+                row_data_pdf['Outstanding for Current Month'] = record.outstanding_deductions_for_current_month
 
                 row_data_excel = row_data_pdf
                 row_data_excel['Payment Method'] = payment_method_type
