@@ -30,7 +30,7 @@ class EmployeeBasicInformationSerializer(serializers.ModelSerializer):
     employee_photo_url = serializers.SerializerMethodField() 
     employee_contact_number = serializers.SerializerMethodField()
     employee_email = serializers.SerializerMethodField()
-    employee_working_location_name = serializers.CharField(source='employee_id.employee_working_location.name', read_only=True)
+    employee_working_location_name = serializers.CharField(source='employee_working_location.name', read_only=True)
     
     class Meta:
         model = EmployeeBasicInformation
