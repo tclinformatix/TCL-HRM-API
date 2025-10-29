@@ -27,6 +27,16 @@ class LeaveRequestAdmin(admin.ModelAdmin):
     def approve_leave(self, request, queryset):
         queryset.update(status='Approved')
         self.message_user(request, "Selected leave requests have been approved.")
+
+@admin.register(LeaveRequestDocuments)
+class LeaveRequestDocumentsAdmin(admin.ModelAdmin):
+    list_display = ('id','leave_request','document','uploaded_at')
+
+    fieldsets = (
+        ('Details',{
+            'fields': ('id','leave_request','document','uploaded_at')
+        }),
+    )
     
 @admin.register(LeaveRequestApproval)
 class LeaveRequestApprovalAdmin(admin.ModelAdmin):
