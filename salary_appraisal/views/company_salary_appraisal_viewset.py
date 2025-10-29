@@ -10,9 +10,11 @@ from ..models import SalaryAppraisal,SalaryChangeHistory
 from ..serializer import SalaryAppraisalSerializer
 from business_company.models import CompanyDepartment,CompanyLocation,Designation
 from service_payroll.models import SalaryStructure,EmployeeSalaryStructure
-from service_payroll.serializers import EmployeeSalaryStructureSerializer
+from service_payroll.serializers import EmployeeSalaryStructureSerializer,SalaryStructureSerializer
 from django.utils import timezone
 from employee.serializers import EmployeeBasicInformationSerializer
+from business_company.serializers import CompanySerializer,CompanyLocationSerializer,CompanyDepartmentSerializer,DesignationSerializer
+from manage_permissions.manage_permission_decorators import require_permission
 
 COMPANY_SALARY_APPRAISAL = 'CompanySalaryAppraisal'
 
@@ -25,6 +27,37 @@ class CompanySalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
         companies, locations = PrivateUserData._get_user_company_and_location(request)
         return SalaryAppraisal.objects.filter(company__in=companies,auto_created=True).select_related('company').order_by('employee__employee_id','-created_at')
     
+    @require_permission(['auto-created-appraisals'],['view'])
+    @action(detail=False,methods=['get'],url_path='fetch-utils')
+    def fetch_utils(self,request):
+        try:
+
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            departments = CompanyDepartment.objects.filter(company__in=companies,location__in=locations)
+            designation = Designation.objects.filter(company__in=companies)
+            salary_structures = SalaryStructure.objects.filter(company__in=companies)
+            
+            company_data = CompanySerializer(companies,many=True).data
+            location_data = CompanyLocationSerializer(locations,many=True).data
+            department_data = CompanyDepartmentSerializer(departments,many=True).data
+            designation_data = DesignationSerializer(designation,many=True).data
+            salary_structure_data = SalaryStructureSerializer(salary_structures,many=True).data
+
+            data = {
+                'companies':company_data,
+                'locationies':location_data,
+                'departments':department_data,
+                'designations':designation_data,
+                'salary_structures':salary_structure_data
+            }
+            
+            return Response(data,status.HTTP_200_OK)
+        
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    
+    @require_permission(['auto-created-appraisals'],['view'])
     @action(detail=False,methods=['get'],url_path='fetch-auto-created-appraisal')
     def fetch_auto_created_appraisal(self,request):
         try:
@@ -43,6 +76,7 @@ class CompanySalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['auto-created-appraisals'],['view'])
     @action(detail=True,methods=['get'],url_path='fetch-an-auto-created-appraisal')
     def fetch_an_auto_created_appraisal(self,request,pk=None):
         try:
@@ -61,6 +95,7 @@ class CompanySalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['auto-created-appraisals'],['approve'])
     @action(detail=True,methods=['put'],url_path='apply-salary-appraisal')
     def apply_salary_appraisal(self,request,pk):
         try:
@@ -155,6 +190,7 @@ class CompanySalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['auto-created-appraisals'],['reject'])
     @action(detail=True,methods=['put'],url_path='reject-salary-appraisal')
     def reject_salary_appraisal(self,request,pk):
 
@@ -171,6 +207,7 @@ class CompanySalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['auto-created-appraisals'],['delete'])
     @action(detail=True,methods=['delete'],url_path='delete-salary-appraisal')
     def delete_salary_appraisal(self,request,pk):
 

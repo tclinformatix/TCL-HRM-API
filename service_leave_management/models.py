@@ -165,6 +165,15 @@ class LeaveRequest(models.Model):
             except EmployeeLeaveBalance.DoesNotExist:
                 # If no balance record exists, we might want to create one or raise an error
                 raise ValidationError("No leave balance record exists for this employee and leave type.")
+            
+    def delete(self,*args, **kwargs):
+        docs = LeaveRequestDocuments.objects.filter(leave_request=self)
+        for doc in docs:
+            path = doc.document.path
+            if os.path.isfile(path):
+                os.remove(path)
+            doc.delete()
+        super().delete()
 
     # In your LeaveRequest model's save method:
     def save(self, *args, **kwargs):
@@ -402,7 +411,7 @@ class LeaveRequest(models.Model):
         ordering = ['employee', 'leave_start_date']
 
 def getEmployeeLeaveRequestPicture(instance, filename):
-    return f'employee_leave_request/{instance.employee.employee_id}/{instance.leave_policy.leave_type}/({instance.leave_start_date}_{instance.leave_end_date})/{filename}'
+    return f'employee_leave_request/{instance.leave_request.employee.employee_id}/{instance.leave_request.leave_policy.leave_type}/({instance.leave_request.leave_start_date}_{instance.leave_request.leave_end_date})/{filename}'
 class LeaveRequestDocuments(models.Model):
 
     leave_request = models.ForeignKey(LeaveRequest,on_delete=models.CASCADE)
