@@ -18,18 +18,29 @@ class CompanyLeavePolicy(models.Model):
     terms_and_conditions = models.TextField(null=True, blank=True, help_text="Terms and conditions for the leave policy")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-
     include_holidays = models.BooleanField(default=False, help_text="If true, weekends are counted as leave days")
+    
+    #earned leave
     include_earned_leave = models.BooleanField(default=False)
-
+    earned_leave_start_date = models.DateField(nul=True,blank=True)
+    earned_leave_end_data = models.DateField(null=True,blank=True)
     employee_eligibilty = models.IntegerField(help_text="Number of years after Joining date, for leave to be effective",null=True,blank=True)
     number_of_days = models.IntegerField(null=True,blank=True)
     leave_earned_for_number_of_days = models.IntegerField(null=True,blank=True)
     encashment_policy = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    max_earned_leave_balance = models.IntegerField(null=True,blank=True,default=40)
 
     def clean(self):
         if self.include_earned_leave and CompanyLeavePolicy.objects.filter(include_earned_leave=True).exclude(id=self.id).exists():
             raise ValidationError(f"Earned Leave Category Already exists")
+        if self.include_earned_leave:
+            if not self.earned_leave_start_date or not self.earned_leave_end_date:
+                raise ValidationError("Earned leave start and end dates are required.")
+            delta_days = (self.earned_leave_end_date - self.earned_leave_start_date).days
+            if not (364 <= delta_days <= 366):
+                raise ValidationError("Earned Leave cycle must cover exactly 1 year.")
+
+        super().clean()
 
     def save(self, *args, **kwargs):
         self.clean()
@@ -938,35 +949,6 @@ class LeaveRequestApproval(models.Model):
         verbose_name_plural = "Leave Approvals"
         ordering = ['leave_request', 'signatory']
 
-class EmployeeAttendanceCountUtil:
-
-    employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
-    counter = models.IntegerField(default=0)
-    date=models.DateField(auto_now=False, auto_now_add=False)  
-    status = models.CharField(max_length=100)
-
-    def save(self, *args, **kwargs):
-
-        employee_earned_leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave = True).first()
-        number_of_days = employee_earned_leave_policy.number_of_days
-        increment_amount = employee_earned_leave_policy.leave_earned_for_number_of_days
-
-        if not EmployeeLeaveBalance.objects.filter(employee=self.employee,year=timezone.now().year,leave_policy=employee_earned_leave_policy).exists():
-            employee_earned_leave = EmployeeLeaveBalance.objects.create(
-                employee=self.employee,
-                year=timezone.now().year,
-                leave_policy = employee_earned_leave_policy
-            )
-        else:
-            employee_earned_leave = EmployeeLeaveBalance.objects.filter(employee=self.employee,year=timezone.now().year,leave_policy=employee_earned_leave_policy).first()
-        
-        if self.counter == number_of_days:
-            employee_earned_leave.leave_balance += increment_amount
-            employee_earned_leave.save()
-            self.counter = 0
-        
-        super().save(*args, **kwargs)
-
 
 class EmployeeLeaveBalance(models.Model):
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='leave_balances')
@@ -986,7 +968,10 @@ class EmployeeLeaveBalance(models.Model):
     
     def get_available_balance(self):
         """Get the total available leave balance including carried forward days"""
-        return self.leave_policy.leave_days_per_year + self.carry_forward_balance - self.total_used_days
+        if self.leave_policy.include_earned_leave:
+            return self.leave_balance - self.total_used_days
+        else:
+            return self.leave_policy.leave_days_per_year + self.carry_forward_balance - self.total_used_days
     
     def save(self, *args, **kwargs):
         # Calculate leave balance properly including carry forward
