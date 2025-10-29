@@ -75,7 +75,7 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
-    @require_permission(['restricted'],['view'])
+    @require_permission(['leave-policy'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_policy(self, request, pk=None):
         """Fetch a single leave policy"""
