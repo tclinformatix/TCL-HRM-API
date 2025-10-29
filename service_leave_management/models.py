@@ -951,9 +951,19 @@ class EmployeeAttendanceCountUtil:
         number_of_days = employee_earned_leave_policy.number_of_days
         increment_amount = employee_earned_leave_policy.leave_earned_for_number_of_days
 
-        if EmployeeLeaveBalance.objects.filter(employee=self.employee,year=timezone.now().year):
-            pass
-
+        if not EmployeeLeaveBalance.objects.filter(employee=self.employee,year=timezone.now().year,leave_policy=employee_earned_leave_policy).exists():
+            employee_earned_leave = EmployeeLeaveBalance.objects.create(
+                employee=self.employee,
+                year=timezone.now().year,
+                leave_policy = employee_earned_leave_policy
+            )
+        else:
+            employee_earned_leave = EmployeeLeaveBalance.objects.filter(employee=self.employee,year=timezone.now().year,leave_policy=employee_earned_leave_policy).first()
+        
+        if self.counter == number_of_days:
+            employee_earned_leave.leave_balance += increment_amount
+            employee_earned_leave.save()
+            self.counter = 0
         
         super().save(*args, **kwargs)
 
