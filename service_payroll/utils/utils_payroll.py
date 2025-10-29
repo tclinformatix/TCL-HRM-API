@@ -5684,9 +5684,12 @@ class PayrollRunExportUtils:
         deductions_standard = ['Absent', 'Late']
         total_income_section = ['Total Income']
         
+        outstanding_cols = [c for c in df_columns if c.startswith('Outstanding') and c != 'Outstanding for Current Month']
+        
         other_deductions = [c for c in df_columns if c not in general_info + gross_salary_section + attendance + 
                             leave_cols + benefit_cols + benefits_gross_pay + deductions_standard + total_income_section +
-                            ['Adv', 'Loan', 'AIT', 'Adjust', 'Total', 'Net Wages', 'Remarks', 'Location']]
+                            ['Adv', 'Loan', 'AIT', 'Adjust', 'Total', 'Net Wages', 'Remarks', 'Location','Outstanding Total'] and
+                            not c.startswith('Outstanding')]
         
         other_deductions_full = ['Adv', 'Loan', 'AIT'] + other_deductions + ['Adjust', 'Total']
         net_wages_section = ['Net Wages']
@@ -5703,6 +5706,7 @@ class PayrollRunExportUtils:
             ('', total_income_section),
             ('Other Deductions', other_deductions_full),
             ('', net_wages_section),
+            ('Outstanding For This Month', outstanding_cols),
             ('', remarks_section)
         ]
         
@@ -5755,6 +5759,8 @@ class PayrollRunExportUtils:
         df = pd.json_normalize(excel_data)
         df.rename(columns=lambda x: x.replace("Leave Types.", ""), inplace=True)
 
+        df.rename(columns=lambda x: x.replace("Outstanding for Current Month.", ""), inplace=True)
+
         base_order = [
             'S/N', 'EMP.ID', 'Location', 'Name', 'Designation', 'J.Date',
             'Gross Salary', 'Work Days', 'Absent Days', 'Holidays', 'Late Days'
@@ -5764,6 +5770,14 @@ class PayrollRunExportUtils:
 
         leave_cols = [c for c in all_columns if c in ['Annual Leave', 'Casual Leave', 'Sick Leave'] or 
               ('Leave' in c and c not in base_order and c not in ['Leave Types'])]
+        
+        outstanding_cols = [c for c in all_columns if c.startswith('Outstanding') and 'Outstanding for Current Month' not in c]
+        
+        if outstanding_cols:
+            df['Outstanding Total'] = df[outstanding_cols].sum(axis=1)
+            outstanding_cols_with_total = outstanding_cols + ['Outstanding Total']
+        else:
+            outstanding_cols_with_total = outstanding_cols
         
         exclude_from_benefits = base_order + leave_cols + [
             'Benefits', 'Gross Pay', 'Absent', 'Late', 'Total Income', 
@@ -5778,7 +5792,7 @@ class PayrollRunExportUtils:
             'Adv', 'Loan', 'AIT', 'Adjust', 'Total', 'Net Wages', 'Remarks',
             'Payment Method', 'Bank Name', 'Account Number', 'Leave Types'
         ]
-        deduction_cols = [c for c in all_columns if c not in standard_fields]
+        deduction_cols = [c for c in all_columns if c not in standard_fields and not c.startswith('Outstanding')]
 
         desired_order = (
             base_order[:11] +
@@ -5786,7 +5800,8 @@ class PayrollRunExportUtils:
             benefit_cols +
             ['Benefits', 'Gross Pay', 'Absent', 'Late', 'Total Income', 'Adv', 'Loan', 'AIT'] +
             deduction_cols +
-            ['Adjust', 'Total', 'Net Wages']
+            ['Adjust', 'Total', 'Net Wages'] +
+            outstanding_cols_with_total
         )
 
         if 'Remarks' in all_columns:
@@ -5867,6 +5882,22 @@ class PayrollRunExportUtils:
                             worksheet[f'A{start_row}'].font = Font(bold=True)
                             worksheet[f'B{start_row}'].number_format = '#,##0'
                             start_row += 1
+
+                    if outstanding_cols:
+                        start_row += 1
+                        worksheet[f'A{start_row}'] = 'OUTSTANDING FOR THIS MONTH TOTALS'
+                        worksheet[f'A{start_row}'].font = Font(bold=True, size=12)
+                        start_row += 1
+                        
+                        # Calculate totals for each outstanding column
+                        for outstanding_col in outstanding_cols:
+                            total_outstanding = df[outstanding_col].sum()
+                            if total_outstanding > 0:  # Only show if there's a value
+                                worksheet[f'A{start_row}'] = f'{outstanding_col}:'
+                                worksheet[f'B{start_row}'] = float(total_outstanding)
+                                worksheet[f'A{start_row}'].font = Font(bold=True)
+                                worksheet[f'B{start_row}'].number_format = '#,##0'
+                                start_row += 1
                     
                     # OVERALL LOCATION-WISE BREAKDOWN TABLE
                     start_row += 3
@@ -6081,7 +6112,12 @@ class PayrollRunExportUtils:
                     location_df = pd.json_normalize(location_data)
                     location_df = location_df.drop(columns=['Location'], errors='ignore')
                     location_df.rename(columns=lambda x: x.replace("Leave Types.", ""), inplace=True)
+                    location_df.rename(columns=lambda x: x.replace("Outstanding for Current Month.", ""), inplace=True)
 
+                    location_outstanding_cols = [c for c in location_df.columns if c.startswith('Outstanding') and 'Outstanding for Current Month' not in c]
+                    if location_outstanding_cols:
+                        location_df['Outstanding Total'] = location_df[location_outstanding_cols].sum(axis=1)
+                    
                     location_desired_order = [c for c in desired_order if c != 'Location']
                     location_df = location_df.reindex(columns=[c for c in location_desired_order if c in location_df.columns])
 
