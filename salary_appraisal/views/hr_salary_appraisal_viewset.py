@@ -253,12 +253,6 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                 current_department = employee.employee_department
                 current_working_location = employee.employee_working_location
 
-                # Calculate final salary
-                if appraisal_type in ["increment", "INCREMENT"]:
-                    final_salary = current_salary + change_by
-                else:
-                    final_salary = max(0, current_salary - change_by)
-
                 # Validate effective date
                 today = datetime.now().date()
                 if effective_from < today:
@@ -278,7 +272,6 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                     current_working_location=current_working_location,
                     current_department=current_department,
                     change_by=change_by,
-                    final_salary=final_salary,
                     final_designation=final_designation if final_designation else current_designation,
                     final_salary_structure=final_salary_structure if final_salary_structure else current_salary_structure,
                     final_working_location=final_working_location if final_working_location else current_working_location,
@@ -286,6 +279,8 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                     effective_from=effective_from,
                     effective_to=effective_to
                 )
+                salary_appraisal.final_salary = salary_appraisal.get_final_salary()
+                salary_appraisal.save()
                 
                 # Apply or schedule the appraisal
                 if effective_from == today:
@@ -305,7 +300,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                         'task_id': str(task.id),
                         'effective_from': str(effective_from),
                         'effective_to': str(effective_to) if effective_to else None,
-                        'final_salary': str(final_salary)
+                        'final_salary': str(salary_appraisal.final_salary)
                     }, status=status.HTTP_201_CREATED)
                 else:
                     # Schedule for future date using Celery Beat
@@ -325,7 +320,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                         'appraisal_id': salary_appraisal.id,
                         'effective_from': str(effective_from),
                         'effective_to': str(effective_to) if effective_to else None,
-                        'final_salary': str(final_salary),
+                        'final_salary': str(salary_appraisal.final_salary),
                         'message': f'The appraisal will be automatically applied on {effective_from}'
                     }, status=status.HTTP_201_CREATED)
 
@@ -469,12 +464,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                 current_salary_structure = current_emp_salary.salary_structure
                 current_department = salary_appraisal.employee.employee_department
                 current_working_location = salary_appraisal.employee.employee_working_location
-                
-                # Recalculate final salary
-                if appraisal_type in ["increment", "INCREMENT"]:
-                    final_salary = current_salary + change_by
-                else:
-                    final_salary = max(0, current_salary - change_by)
+            
                 
                 # Cancel existing scheduled task if it exists
                 old_effective_from = salary_appraisal.effective_from
@@ -493,13 +483,13 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                 salary_appraisal.current_department = current_department
                 salary_appraisal.current_working_location = current_working_location
                 salary_appraisal.change_by = change_by
-                salary_appraisal.final_salary = final_salary
                 salary_appraisal.final_designation = final_designation if final_designation else current_designation
                 salary_appraisal.final_salary_structure = final_salary_structure if final_salary_structure else current_salary_structure
                 salary_appraisal.final_department = final_department if final_department else current_department
                 salary_appraisal.final_working_location = final_working_location if final_working_location else current_working_location
                 salary_appraisal.effective_from = effective_from
                 salary_appraisal.effective_to = effective_to
+                salary_appraisal.final_salary = salary_appraisal.get_final_salary()
                 salary_appraisal.save()
                 
                 # Apply or reschedule the appraisal
@@ -520,7 +510,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                         'task_id': str(task.id),
                         'effective_from': str(effective_from),
                         'effective_to': str(effective_to) if effective_to else None,
-                        'final_salary': str(final_salary)
+                        'final_salary': str(salary_appraisal.final_salary)
                     }, status=status.HTTP_200_OK)
                 else:
                     # Schedule for future date using Celery Beat
@@ -540,7 +530,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                         'appraisal_id': salary_appraisal.id,
                         'effective_from': str(effective_from),
                         'effective_to': str(effective_to) if effective_to else None,
-                        'final_salary': str(final_salary),
+                        'final_salary': str(salary_appraisal.final_salary),
                         'message': f'The appraisal will be automatically applied on {effective_from}'
                     }, status=status.HTTP_200_OK)
         
