@@ -365,7 +365,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
             exclude_auto_approval = request.data.get('exclude',False)
             
             # Parse change_by if provided
-            change_by = int(change_by_str) if change_by_str else salary_appraisal.change_by
+            change_by = Decimal(change_by_str) if change_by_str else salary_appraisal.change_by
             
             # Parse dates if provided
             effective_from = (
