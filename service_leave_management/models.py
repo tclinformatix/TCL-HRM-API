@@ -165,15 +165,7 @@ class LeaveRequest(models.Model):
             except EmployeeLeaveBalance.DoesNotExist:
                 # If no balance record exists, we might want to create one or raise an error
                 raise ValidationError("No leave balance record exists for this employee and leave type.")
-            
-    def delete(self,*args, **kwargs):
-        docs = LeaveRequestDocuments.objects.filter(leave_request=self)
-        for doc in docs:
-            path = doc.document.path
-            if os.path.isfile(path):
-                os.remove(path)
-            doc.delete()
-        super().delete()
+
 
     # In your LeaveRequest model's save method:
     def save(self, *args, **kwargs):

@@ -525,8 +525,12 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 with transaction.atomic():
                     serializer.save()
                     documents = request.FILES.getlist('documents')
-                    docs = LeaveRequestDocuments.objects.filter(leave_request = leave_request)
-                    docs.delete()
+                    docs = LeaveRequestDocuments.objects.filter(leave_request=leave_request)
+                    for doc in docs:
+                        path = doc.document.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+                        doc.delete()
                     for doc in documents:
                         LeaveRequestDocuments.objects.create(
                             leave_request=leave_request,
@@ -575,7 +579,11 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             
             with transaction.atomic():
                 docs = LeaveRequestDocuments.objects.filter(leave_request=leave_request)
-                docs.delete()
+                for doc in docs:
+                    path = doc.document.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+                    doc.delete()
                 leave_request.delete()
                 
                 # Log the delete action
@@ -2110,7 +2118,11 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                 with transaction.atomic():
                     serializer.save()
                     docs = LeaveRequestDocuments.objects.filter(leave_request=leave_request)
-                    docs.delete()
+                    for doc in docs:
+                        path = doc.document.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+                        doc.delete()
                     documents = request.FILES.getlist('documents')
                     for doc in documents:
                         LeaveRequestDocuments.objects.create(
@@ -2175,8 +2187,12 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                 new_data = LeaveRequestSerializer(leave_request,context={'request': request}).data
                 changes = self._get_changes(old_data, new_data)
 
-                documents = LeaveRequestDocuments.objects.filter(leave_request=leave_request)
-                documents.delete()
+                docs = LeaveRequestDocuments.objects.filter(leave_request=leave_request)
+                for doc in docs:
+                    path = doc.document.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+                    doc.delete()
 
                 leave_request.delete()
                 
