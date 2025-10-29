@@ -11,7 +11,7 @@ class CompanyLeavePolicy(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE)
     is_department_lead_first_signatory = models.BooleanField(default=True, null=False, blank=False)
     leave_type = models.CharField(max_length=255, null=False, blank=False)
-    leave_days_per_year = models.IntegerField(null=True,blank=True)
+    leave_days_per_year = models.IntegerField(default=0)
     max_carry_forward_days = models.IntegerField(default=0, help_text="Maximum number of days that can be carried forward to the next year")
     is_paid = models.BooleanField(default=True, null=False, blank=False)
     requires_approval = models.BooleanField(default=True, null=False, blank=False)
@@ -29,6 +29,9 @@ class CompanyLeavePolicy(models.Model):
     leave_earned_for_number_of_days = models.IntegerField(null=True,blank=True)
     encashment_policy = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     max_earned_leave_balance = models.IntegerField(null=True,blank=True,default=40)
+
+    #special leave
+    is_special_leave = models.BooleanField(default=False)
 
     def clean(self):
         if self.include_earned_leave and CompanyLeavePolicy.objects.filter(include_earned_leave=True).exclude(id=self.id).exists():
@@ -980,29 +983,30 @@ class EmployeeLeaveBalance(models.Model):
     
     def carry_forward_to_next_year(self):
         """Carry forward unused leave days to the next year"""
-        unused_days = self.leave_policy.leave_days_per_year - self.total_used_days
-        
-        # Apply maximum carry forward limit
-        carry_forward = min(unused_days, self.leave_policy.max_carry_forward_days)
-        
-        # Create or update balance for next year
-        next_year = self.year + 1
-        
-        next_year_balance, created = EmployeeLeaveBalance.objects.get_or_create(
-            employee=self.employee,
-            leave_policy=self.leave_policy,
-            year=next_year,
-            defaults={
-                'carry_forward_balance': carry_forward,
-                'total_used_days': 0,
-            }
-        )
-        
-        if not created:
-            next_year_balance.carry_forward_balance = carry_forward
-            next_year_balance.save()
-        
-        return next_year_balance
+        if not self.leave_policy.include_earned_leave or not self.leave_policy.is_special_leave:
+            unused_days = self.leave_policy.leave_days_per_year - self.total_used_days
+            
+            # Apply maximum carry forward limit
+            carry_forward = min(unused_days, self.leave_policy.max_carry_forward_days)
+            
+            # Create or update balance for next year
+            next_year = self.year + 1
+            
+            next_year_balance, created = EmployeeLeaveBalance.objects.get_or_create(
+                employee=self.employee,
+                leave_policy=self.leave_policy,
+                year=next_year,
+                defaults={
+                    'carry_forward_balance': carry_forward,
+                    'total_used_days': 0,
+                }
+            )
+            
+            if not created:
+                next_year_balance.carry_forward_balance = carry_forward
+                next_year_balance.save()
+            
+            return next_year_balance
 
     class Meta:
         verbose_name = "Employee Leave Balance"
