@@ -942,6 +942,8 @@ class EmployeeAttendanceCountUtil:
 
     employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
     counter = models.IntegerField(default=0)
+    date=models.DateField(auto_now=False, auto_now_add=False)  
+    status = models.CharField(max_length=100)
 
     def save(self, *args, **kwargs):
 
@@ -949,7 +951,8 @@ class EmployeeAttendanceCountUtil:
         number_of_days = employee_earned_leave_policy.number_of_days
         increment_amount = employee_earned_leave_policy.leave_earned_for_number_of_days
 
-        
+        if EmployeeLeaveBalance.objects.filter(employee=self.employee,year=timezone.now().year):
+            pass
 
         
         super().save(*args, **kwargs)
