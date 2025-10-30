@@ -594,7 +594,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
-    @require_permission(['employee-loans'],['views'])
+    @require_permission(['employee-loans'],['view'])
     @action(detail=False, methods=['get'])
     def loan_summary(self, request):
         """Get loan summary statistics for reviewer scope"""
