@@ -23,8 +23,8 @@ class CompanyLeavePolicy(models.Model):
     
     #earned leave
     include_earned_leave = models.BooleanField(default=False)
-    earned_leave_start_date = models.DateField(nul=True,blank=True)
-    earned_leave_end_data = models.DateField(null=True,blank=True)
+    earned_leave_start_date = models.DateField(null=True,blank=True)
+    earned_leave_end_date = models.DateField(null=True,blank=True)
     employee_eligibilty = models.IntegerField(help_text="Number of years after Joining date, for leave to be effective",null=True,blank=True)
     number_of_days = models.IntegerField(null=True,blank=True)
     leave_earned_for_number_of_days = models.IntegerField(null=True,blank=True)
@@ -34,15 +34,15 @@ class CompanyLeavePolicy(models.Model):
     #special leave
     is_special_leave = models.BooleanField(default=False)
 
+    allow_document_upload = models.BooleanField(default=False)
+    allow_previous_date = models.BooleanField(default=False)
+
     def clean(self):
         if self.include_earned_leave and CompanyLeavePolicy.objects.filter(include_earned_leave=True).exclude(id=self.id).exists():
             raise ValidationError(f"Earned Leave Category Already exists")
         if self.include_earned_leave:
             if not self.earned_leave_start_date or not self.earned_leave_end_date:
                 raise ValidationError("Earned leave start and end dates are required.")
-            delta_days = (self.earned_leave_end_date - self.earned_leave_start_date).days
-            if not (364 <= delta_days <= 366):
-                raise ValidationError("Earned Leave cycle must cover exactly 1 year.")
 
         super().clean()
 
@@ -996,6 +996,8 @@ class EmployeeLeaveBalance(models.Model):
         """Get the total available leave balance including carried forward days"""
         if self.leave_policy.include_earned_leave:
             return self.leave_balance - self.total_used_days
+        elif self.leave_policy.is_special_leave:
+            return 365
         else:
             return self.leave_policy.leave_days_per_year + self.carry_forward_balance - self.total_used_days
     
@@ -1008,7 +1010,6 @@ class EmployeeLeaveBalance(models.Model):
         """Carry forward unused leave days to the next year"""
         if not self.leave_policy.include_earned_leave or not self.leave_policy.is_special_leave:
             unused_days = self.leave_policy.leave_days_per_year - self.total_used_days
-            
             # Apply maximum carry forward limit
             carry_forward = min(unused_days, self.leave_policy.max_carry_forward_days)
             

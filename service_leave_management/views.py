@@ -328,6 +328,24 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
     
     @require_permission(['hr-leave-requests'],['view'])
     @action(detail=False, methods=['get'])
+    def fetch_employee_earned_leave_eligiblity(self, request):
+        try:
+
+            employee_id = request.query_params.get('employee_id')
+            if not employee_id:
+                return Response({'error':'Employee Id is required'},status=status.HTTP_400_BAD_REQUEST)
+            current_date = timezone.now().year
+            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            if abs(current_date - employee.employee_joining_date.year) >= 1:
+                return Response({'success':'Eligible'},status=status.HTTP_200_OK)
+            else:
+                return Response({'error':'Not Eligible'},status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @require_permission(['hr-leave-requests'],['view'])
+    @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave requests"""
         queryset = self.get_queryset(request)
@@ -1895,6 +1913,25 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         employee = self.request.user.employee_profile
         return LeaveRequest.objects.filter(employee=employee)
     
+    @require_permission(['employee-leave'],['view'])
+    @action(detail=False, methods=['get'])
+    def fetch_employee_earned_leave_eligiblity(self, request):
+        try:
+
+            employee_id = request.query_params.get('employee_id')
+            if not employee_id:
+                return Response({'error':'Employee Id is required'},status=status.HTTP_400_BAD_REQUEST)
+            current_date = timezone.now().year
+            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            if abs(current_date - employee.employee_joining_date.year) >= 1:
+                return Response({'success':'Eligible'},status=status.HTTP_200_OK)
+            else:
+                return Response({'error':'Not Eligible'},status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+
     @require_permission(['employee-leave'],['view'])
     @action(detail=False, methods=['get'])
     def my_leave_requests(self, request):

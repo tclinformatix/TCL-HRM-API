@@ -14,7 +14,7 @@ def update_earned_leave_changes(sender, instance, **kwargs):
         PeriodicTask.objects.filter(name=task_name).delete()
         return
 
-    task_name = f"earned_leave_accrual_company_{instance.company.id}"
+    task_name = f"earned_leave_company_{instance.company.id}"
 
     schedule, _ = CrontabSchedule.objects.get_or_create(
         minute='59',
@@ -29,7 +29,7 @@ def update_earned_leave_changes(sender, instance, **kwargs):
         name=task_name,
         defaults={
             'crontab': schedule,
-            'task': 'service_leave_management.tasks.process_earned_leave_accrual',
+            'task': 'service_leave_management.tasks.process_monthly_earned_leave_accrual',
             'args': json.dumps([str(instance.company.id)]),
             'enabled': True,
             'description': f'Monthly earned leave accrual for {instance.company.name}'
