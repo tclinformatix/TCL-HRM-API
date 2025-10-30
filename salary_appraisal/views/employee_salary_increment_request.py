@@ -16,7 +16,7 @@ from service_payroll.models import EmployeeSalaryStructure
 from service_payroll.serializers import EmployeeSalaryStructureDetailSerializer
 from decimal import Decimal
 from notification.utils.service import notification_service
-from datetime import timezone
+from django.utils import timezone
 from django.db.models import Q
 from manage_permissions.manage_permission_decorators import require_permission
 
