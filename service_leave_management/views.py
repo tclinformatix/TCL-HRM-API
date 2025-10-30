@@ -2117,8 +2117,11 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             data = request.data.copy()
             data['employee'] = employee.employee_id
 
-            if not ServiceLeaveManagementUtils.check_previous_date_leave_eligibility(data.get('leave_start_date'),data.get('leave_policy')):
-                return Response({'error':"You cannot take previous days leave"},status=status.HTTP_400_BAD_REQUEST)
+            leave_start_date = data.get('leave_start_date')
+            leave_start_date = datetime.strptime(leave_start_date, "%Y-%m-%d").date()
+            if leave_start_date != leave_request.leave_start_date:
+                if not ServiceLeaveManagementUtils.check_previous_date_leave_eligibility(data.get('leave_start_date'),data.get('leave_policy')):
+                    return Response({'error':"You cannot take previous days leave"},status=status.HTTP_400_BAD_REQUEST)
             
             serializer = LeaveRequestSerializer(leave_request, data=data, partial=True,context={'request': request})
             if serializer.is_valid():
