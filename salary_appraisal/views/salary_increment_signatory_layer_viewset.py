@@ -8,10 +8,13 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from service_leave_management.audit_utils import AuditLogMixin
 from employee.models import EmployeeBasicInformation
+from employee.serializers import EmployeeBasicInformationSerializer
 from system_manager.utils import PrivateUserData
 from ..models import (SalaryIncrementSignatoryLayer)
 from ..serializer import (SalaryIncrementSignatoryLayerSerializer)
 from business_company.models import Company
+from business_company.serializers import CompanySerializer
+from manage_permissions.manage_permission_decorators import require_permission
 
 SALARY_INCREMENT_SIGNATORY_LAYER = 'SalaryIncrementSignatoryLayer'
 
@@ -24,6 +27,29 @@ class SalaryIncrementSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return SalaryIncrementSignatoryLayer.objects.filter(company__in=companies).order_by('-signatory_layer')
     
+    @require_permission(['salary-increment-signatory-layer'],['view'])
+    @action(detail=False,methods=['get'],url_path='fetch-utils')
+    def fetch_utils(self,request):
+        try:
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            company_id = request.query_params.get('company_id')
+            if company_id:
+                company = Company.objects.get(pk=company_id)
+                employees= EmployeeBasicInformation.objects.filter(employee_company=company)
+            else:
+                employees = EmployeeBasicInformation.objects.filter(employee_company__in=companies)
+            company_data = CompanySerializer(companies,many=True).data
+            employee_data = EmployeeBasicInformationSerializer(employees,many=True).data
+
+            data = {
+                'companies':company_data,
+                'employees':employee_data
+            }
+            return Response(data,status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @require_permission(['salary-increment-signatory-layer'],['view'])
     @action(detail=False, methods=['get'],url_name='fetch-all',url_path='fetch-all')
     def fetch_all(self, request):
         """Fetch all salary increment signatory layers"""
@@ -40,6 +66,7 @@ class SalaryIncrementSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data,status=status.HTTP_200_OK)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True,methods=['get'])
     def fetch_signatory_layer(self,request,pk=None):
 
@@ -57,6 +84,7 @@ class SalaryIncrementSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['salary-increment-signatory-layer'],['create'])
     @action(detail=False,methods=['post'],url_path='create-salary-increment-signatory-layer')
     def create_salary_increment_signatory_layer(self,request):
 
@@ -98,6 +126,7 @@ class SalaryIncrementSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
 
+    @require_permission(['salary-increment-signatory-layer'],['update'])
     @action(detail=True,methods=['put'],url_path='update-salary-increment-signatory-layer')
     def update_salary_increment_signatory_layer(self,request,pk=None):
         try:
@@ -131,6 +160,7 @@ class SalaryIncrementSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['salary-increment-signatory-layer'],['delete'])
     @action(detail=True,methods=['delete'],url_path='delete-salary-increment-signatory-layer')
     def delete_payroll_signatory_layer(self,request,pk=None):
 

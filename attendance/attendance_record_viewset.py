@@ -1668,12 +1668,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'late_minutes': 0,  # ADD THIS LINE
                         'late_hours': 0.00,  # ADD THIS LINE
                         'late_display': 'No record',  # ADD THIS LINE
-                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
+                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no record'),
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
                         'is_non_working_day': is_non_working_day,
                         'holiday_info': holiday_info,
-                        'notes': holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'No attendance record'),
+                        'notes': holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'No Record'),
                         'check_in_location': 'N/A',
                         'check_out_location': 'N/A'
                     }
@@ -2114,12 +2114,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'late_minutes': 0,  # ADD THIS LINE
                         'late_hours': 0.00,  # ADD THIS LINE
                         'late_display': 'No record',  # ADD THIS LINE
-                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
+                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no record'),
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
                         'is_non_working_day': is_non_working_day,
                         'holiday_info': holiday_info,
-                        'notes': holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'No attendance record'),
+                        'notes': holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'No Record'),
                         'check_in_location': 'N/A',
                         'check_out_location': 'N/A'
                     }
@@ -2517,12 +2517,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'regular_hours': '0.00',
                         'overtime_hours': '0.00',
                         'late_minutes':'0.00',
-                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
+                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no record'),
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
                         'is_non_working_day': is_non_working_day,
                         'holiday_info': holiday_info,
-                        'notes': holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'No attendance record'),
+                        'notes': holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'No Record'),
                         'check_in_location': 'N/A',
                         'check_out_location': 'N/A'
                     }
@@ -2914,12 +2914,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'regular_hours': '0.00',
                         'overtime_hours': '0.00',
                         'late_minutes':'0.00',
-                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
+                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no record'),
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
                         'is_non_working_day': is_non_working_day,
                         'holiday_info': holiday_info,
-                        'notes': holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'No attendance record'),
+                        'notes': holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'No Record'),
                         'check_in_location': 'N/A',
                         'check_out_location': 'N/A'
                     }
@@ -3577,7 +3577,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ['Total Hours:',  self.format_hours_minutes(worked_hours)],
                 ['Overtime Hours:', self.format_hours_minutes(overtime_hours)],
                 ['Late Hours :', self.format_hours_minutes(total_late_hours)],
-                ['Status:', attendance_record.status.upper() if attendance_record else ('Holiday' if holiday_status else 'Absent')]
+                ['Status:', attendance_record.status.upper() if attendance_record else ('Holiday' if holiday_status else 'no record')]
             ]
             
             attendance_table = Table(attendance_data, colWidths=[2*inch, 3*inch])
@@ -3912,7 +3912,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'clock_out': '--:--:--',
                         'total_worked_hours': '0 hrs 0 mints',
                         'late_hours': '0 hrs 0 mints',
-                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
+                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no record'),
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
                         'punch_data': 'N/A',
@@ -4266,7 +4266,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 ['Total Hours:', self.format_hours_minutes(worked_hours) if worked_hours else "0 hrs 0 mints"],
                 ['Overtime Hours:', self.format_hours_minutes(overtime_hours) if overtime_hours else "0 hrs 0 mints"],
                 ['Late Hours:', self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints"],
-                ['Status:', attendance_record.status.upper() if attendance_record else ('Holiday' if holiday_status else 'Absent')]
+                ['Status:', attendance_record.status.upper() if attendance_record else ('Holiday' if holiday_status else 'no record')]
             ]
             
             for attendance_row in attendance_data:
@@ -4606,11 +4606,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 daily_records.append({
                     'date': current_date.strftime('%Y-%m-%d'),
                     'weekday': current_date.strftime('%A'),
-                    'clock_in': clock_in,
-                    'clock_out': clock_out,
-                    'total_worked_hours': self.format_hours_minutes(daily_hours),
-                    'status': status_display,
-                    'late_hours': self.format_hours_minutes(late_hours),
+                    'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record and attendance_record.check_in_time else '--:--:--',
+                    'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record and attendance_record.check_out_time else '--:--:--',
+                    'total_worked_hours': self.format_hours_minutes(daily_hours) if daily_hours else "0 hrs 0 mints",
+                    'late_hours':self.format_hours_minutes(late_hours) if late_hours else "0 hrs 0 mints",
+                    'status': attendance_record.status if attendance_record else ('holiday' if is_holiday else ('weekend' if is_weekend else 'no record')),
                     'remarks': remarks,
                     'is_weekend': is_weekend,
                     'is_holiday': is_holiday
@@ -5138,7 +5138,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'clock_out': '--:--',
                         'total_worked_hours': '0 hrs 0 mints',
                         'late_hours': '0 hrs 0 mints',
-                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'absent'),
+                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no record'),
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
                         'remarks': remarks
@@ -5295,7 +5295,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             text_style = ParagraphStyle(
                 'TextStyle',
                 parent=styles['Normal'],
-                fontSize=6,
+                fontSize=8,
                 alignment=1,  # Center align
                 wordWrap='CJK'
             )
@@ -6659,10 +6659,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'overtime_hours': '0 hrs 0 mints',
                         'late_minutes': 0,
                         'late_hours': '0 hrs 0 mints',
-                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
+                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no record'),
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
-                        'notes': 'Holiday' if is_holiday else ('Weekend' if is_weekend else 'No attendance record'),
+                        'notes': 'Holiday' if is_holiday else ('Weekend' if is_weekend else 'No Record'),
                         'check_in_location': 'N/A',
                         'check_out_location': 'N/A',
                         'remarks': remarks
@@ -8217,12 +8217,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             'regular_hours': '0 hrs 0 mints',
                             'overtime_hours': '0 hrs 0 mints',
                             'late_hours':0,
-                            'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
+                            'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no record'),
                             'is_weekend': is_weekend,
                             'is_holiday': is_holiday,
                             'is_non_working_day': is_weekend or is_holiday,
                             'holiday_info': holiday_info,
-                            'notes': holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'No attendance record'),
+                            'notes': holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'No Record'),
                             'check_in_location': 'N/A',
                             'check_out_location': 'N/A',
                             'check_in_method': 'N/A',
@@ -8676,12 +8676,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'regular_hours': '0 hrs 0 mints',
                         'overtime_hours': '0 hrs 0 mints',
                         'late_hours': 0,
-                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
+                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no record'),
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
                         'is_non_working_day': is_non_working_day,
                         'holiday_info': holiday_info,
-                        'notes': holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'No attendance record'),
+                        'notes': holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'No Record'),
                         'check_in_location': 'N/A',
                         'check_out_location': 'N/A',
                         'check_in_method': 'N/A',
@@ -9206,7 +9206,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         ]
                     else:
                         # No attendance record
-                        status = 'Holiday' if is_holiday else ('Weekend' if is_weekend else 'No Record')
+                        status = 'Holiday' if is_holiday else ('Weekend' if is_weekend else 'no record')
                         detailed_data = [
                             employee.employee_id,
                             employee.employee_full_name(),
@@ -10625,11 +10625,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'regular_hours': 0,
                         'overtime_hours': 0,
                         'late_minutes': 0,
-                        'late_hours': 0,
-                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no_record'),
+                        'late_hours': '0.00',
+                        'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no record'),
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
-                        'notes': holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'No attendance record'),
+                        'notes': holiday_info['name'] if holiday_info else ('Weekend' if is_weekend else 'No Record'),
                         'check_in_location': 'N/A',
                         'check_out_location': 'N/A',
                         'punch_data': 'N/A',
