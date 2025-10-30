@@ -2172,7 +2172,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             )
             
             
-            if now > cutoff_datetime:
+            if now > cutoff_datetime and not leave_request.leave_policy.allow_previous_date:
                 return Response(
                     {"error": f"Cannot cancel leave request. Cancellation is only allowed until 11:59 PM on {cutoff_date.strftime('%d %B %Y')}"},
                     status=status.HTTP_400_BAD_REQUEST
