@@ -1802,22 +1802,31 @@ class PayrollUtils:
                 
                 next_day += timedelta(days=1)
 
+        attendance_start_date = pay_period.start_date
+
+        if employee.employee_joining_date and employee.employee_joining_date > attendance_start_date:
+            attendance_start_date = employee.employee_joining_date
+        
+        if employee.employee_termination_date and employee.employee_termination_date < end_date:
+            end_date = employee.employee_termination_date
+        
+
         on_leave_records = AttendanceRecord.objects.filter(
             employee=employee,
-            date__range=[pay_period.start_date, end_date],
+            date__range=[attendance_start_date, end_date],
             status__in=['on leave']
         )
 
         absent_records = AttendanceRecord.objects.filter(
             employee=employee,
-            date__range=[pay_period.start_date, end_date],
+            date__range=[attendance_start_date, end_date],
             status__in=['absent']
         )
 
         # Get attendance records
         attendance_records = AttendanceRecord.objects.filter(
             employee=employee,
-            date__range=[pay_period.start_date, end_date],
+            date__range=[attendance_start_date, end_date],
             status__in=['present', 'late', 'half day']
         )
 
