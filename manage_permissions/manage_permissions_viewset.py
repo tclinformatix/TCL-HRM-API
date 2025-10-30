@@ -354,7 +354,7 @@ class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_roles(self, request):
         """Retrieves all roles."""
-        roles = Role.objects.filter(is_active=True).order_by('name')
+        roles = Role.objects.filter(is_active=True).order_by('-pk','name')
         serializer = RoleSerializer(roles, many=True)
         self.log_action('READ', changes={'count': roles.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -933,7 +933,7 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_user_roles(self, request):
         """Retrieves all user roles."""
-        user_roles = UserRole.objects.filter().order_by('user__username')
+        user_roles = UserRole.objects.filter().order_by('-pk','user__username')
         serializer = UserRoleSerializer(user_roles, many=True)
         self.log_action('read', changes={'count': user_roles.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
