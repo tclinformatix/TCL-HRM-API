@@ -525,7 +525,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 with transaction.atomic():
                     serializer.save()
                     documents = request.FILES.getlist('documents')
-                    removed_docs = request.data.get('removed_docs')
+                    removed_docs = request.data.getlist('removed_docs',[])
                     for doc in removed_docs:
                         file = LeaveRequestDocuments.objects.get(pk=doc)
                         path = file.document.path
@@ -2127,7 +2127,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             if serializer.is_valid():
                 with transaction.atomic():
                     serializer.save()
-                    removed_docs = request.data.get('removed_docs')
+                    removed_docs = request.data.getlist('removed_docs',[])
                     for doc in removed_docs:
                         file = LeaveRequestDocuments.objects.get(pk=doc)
                         path = file.document.path
