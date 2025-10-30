@@ -16,7 +16,8 @@ from .models import (
     CompanyLeaveSignatoryLayer, 
     LeaveRequest, 
     LeaveRequestApproval, 
-    EmployeeLeaveBalance
+    EmployeeLeaveBalance,
+    LeaveRequestDocuments
 )
 from .serializers import (
     CompanyLeavePolicySerializer,
@@ -74,7 +75,7 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
-    @require_permission(['restricted'],['view'])
+    @require_permission(['leave-policy'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_policy(self, request, pk=None):
         """Fetch a single leave policy"""
@@ -355,7 +356,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         if end_date:
             queryset = queryset.filter(leave_end_date__lte=end_date)
             
-        serializer = LeaveRequestSerializer(queryset, many=True)
+        serializer = LeaveRequestSerializer(queryset, many=True,context={'request': request})
         
         # Log the read action
         self.log_action(
@@ -373,7 +374,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch a single leave request with detailed information"""
         try:
             leave_request = get_object_or_404(LeaveRequest, pk=pk)
-            serializer = LeaveRequestDetailSerializer(leave_request)
+            serializer = LeaveRequestDetailSerializer(leave_request,context={'request': request})
             
             # Log the read action
             self.log_action(
@@ -401,7 +402,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         if not company_leave_policy_id:
             return Response({"error": "Company Leave Policy ID is required."}, status=status.HTTP_400_BAD_REQUEST)
         
-        serializer = LeaveRequestSerializer(data=data)
+        serializer = LeaveRequestSerializer(data=data,context={'request': request})
 
         employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
         company_leave_policy = CompanyLeavePolicy.objects.get(id=company_leave_policy_id)
@@ -418,6 +419,12 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         if serializer.is_valid():
             with transaction.atomic():
                 leave_request = serializer.save()
+                documents = request.FILES.getlist('documents')
+                for doc in documents:
+                    LeaveRequestDocuments.objects.create(
+                        leave_request=leave_request,
+                        document=doc
+                    )
 
                 # Send confirmation to employee
                 link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')
@@ -511,12 +518,25 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
             
             # Get old data for change tracking
-            old_data = LeaveRequestSerializer(leave_request).data
+            old_data = LeaveRequestSerializer(leave_request,context={'request': request}).data
             
-            serializer = LeaveRequestSerializer(leave_request, data=request.data)
+            serializer = LeaveRequestSerializer(leave_request, data=request.data,context={'request': request})
             if serializer.is_valid():
                 with transaction.atomic():
                     serializer.save()
+                    documents = request.FILES.getlist('documents')
+                    removed_docs = request.data.getlist('removed_docs',[])
+                    for doc in removed_docs:
+                        file = LeaveRequestDocuments.objects.get(pk=doc)
+                        path = file.document.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+                        file.delete()
+                    for doc in documents:
+                        LeaveRequestDocuments.objects.create(
+                            leave_request=leave_request,
+                            document=doc
+                        )
                     
                     # Get new data and compare for changes
                     new_data = serializer.data
@@ -556,9 +576,15 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
             
             # Get data for logging before deleting
-            request_data = LeaveRequestSerializer(leave_request).data
+            request_data = LeaveRequestSerializer(leave_request,context={'request': request}).data
             
             with transaction.atomic():
+                docs = LeaveRequestDocuments.objects.filter(leave_request=leave_request)
+                for doc in docs:
+                    path = doc.document.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+                    doc.delete()
                 leave_request.delete()
                 
                 # Log the delete action
@@ -634,7 +660,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         if status_filter:
             queryset = queryset.filter(status=status_filter)
             
-        serializer = LeaveRequestApprovalSerializer(queryset, many=True)
+        serializer = LeaveRequestApprovalSerializer(queryset, many=True,context={'request': request})
         
         self.log_action(
             request=request,
@@ -673,7 +699,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
                 return Response(status=status.HTTP_200_OK)
             
-            serializer = LeaveRequestApprovalSerializer(approval,many=False)
+            serializer = LeaveRequestApprovalSerializer(approval,many=False,context={'request': request})
             
             # Log the read action
             self.log_action(
@@ -738,7 +764,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
             
             # Get old data for change tracking
-            old_data = LeaveRequestApprovalSerializer(approval).data
+            old_data = LeaveRequestApprovalSerializer(approval,context={'request': request}).data
             
             comments = request.data.get('comments', 'Approved')
             
@@ -945,7 +971,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     response_message = f"Leave request approved by {approver_type}. Additional approvals pending."
                 
                 # Log the action
-                new_data = LeaveRequestApprovalSerializer(approval).data
+                new_data = LeaveRequestApprovalSerializer(approval,context={'request': request}).data
                 changes = self._get_changes(old_data, new_data)
                 
                 self.log_action(
@@ -1013,7 +1039,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
             
             # Get old data for change tracking
-            old_data = LeaveRequestApprovalSerializer(approval).data
+            old_data = LeaveRequestApprovalSerializer(approval,context={'request': request}).data
             
             # Comments required for rejection
             comments = request.data.get('comments')
@@ -1056,7 +1082,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     print(f"Error sending rejection notification: {str(e)}")
                 
                 # Get updated data for audit logging
-                new_data = LeaveRequestApprovalSerializer(approval).data
+                new_data = LeaveRequestApprovalSerializer(approval,context={'request': request}).data
                 changes = self._get_changes(old_data, new_data)
                 
                 # Log the update action
@@ -1121,7 +1147,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
             
             # Get old data for change tracking
-            old_data = LeaveRequestApprovalSerializer(approval).data
+            old_data = LeaveRequestApprovalSerializer(approval,context={'request': request}).data
             
             # Get cancellation reason
             cancellation_reason = request.data.get('reason', 'Cancelled by approver')
@@ -1218,7 +1244,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 if approval.department_lead:
                     # Department head approvals - can always act if policy requires it
                     if approval.leave_request.leave_policy.is_department_lead_first_signatory:
-                        approval_data = LeaveRequestApprovalSerializer(approval).data
+                        approval_data = LeaveRequestApprovalSerializer(approval,context={'request': request}).data
                         approval_data['can_override'] = False
                         approval_data['approver_type'] = 'Department Head'
                         valid_approvals.append(approval_data)
@@ -1233,7 +1259,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     if is_highest_layer:
                         # Highest layer can see all and can override
-                        approval_data = LeaveRequestApprovalSerializer(approval).data
+                        approval_data = LeaveRequestApprovalSerializer(approval,context={'request': request}).data
                         service_leave_management = ServiceLeaveManagementUtils()
                         approval_data['all_layer_statuses'] = service_leave_management._get_all_layer_statuses(approval.leave_request)
                         print("herer2")
@@ -1243,7 +1269,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     else:
                         # Lower layers - check if it's their turn
                         if approval._can_user_act_now():
-                            approval_data = LeaveRequestApprovalSerializer(approval).data
+                            approval_data = LeaveRequestApprovalSerializer(approval,context={'request': request}).data
                             approval_data['can_override'] = False
                             approval_data['approver_type'] = f'Layer {approval.signatory.signatory_layer}'
                             valid_approvals.append(approval_data)
@@ -1888,7 +1914,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         #only show approve or rejected or pending requests
         queryset = queryset.filter(status__in=['Approved', 'Rejected', 'Pending','Cancelled'])
         
-        serializer = LeaveRequestSerializer(queryset, many=True)
+        serializer = LeaveRequestSerializer(queryset, many=True,context={'request': request})
         
         # Log the read action
         self.log_action(
@@ -1909,7 +1935,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             employee = request.user.employee_profile
             leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
             
-            serializer = LeaveRequestDetailSerializer(leave_request)
+            serializer = LeaveRequestDetailSerializer(leave_request,context={'request': request})
             
             # Log the read action
             self.log_action(
@@ -1935,8 +1961,11 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         # Add employee ID to the request data
         data = request.data.copy()
         data['employee'] = employee.employee_id
+
+        if not ServiceLeaveManagementUtils.check_previous_date_leave_eligibility(data.get('leave_start_date'),data.get('leave_policy')):
+            return Response({'error':"You cannot take previous days leave"},status=status.HTTP_400_BAD_REQUEST)
         
-        serializer = LeaveRequestSerializer(data=data)
+        serializer = LeaveRequestSerializer(data=data,context={'request': request})
 
         all_leave_types = CompanyLeavePolicy.objects.filter(company=employee.employee_company)
         for _ in all_leave_types:
@@ -1952,8 +1981,14 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         if serializer.is_valid():
             try:
                 with transaction.atomic():
-                    leave_request = serializer.save()
-                    
+                    leave_request = serializer.save()                    
+                    documents = request.FILES.getlist('documents')
+                    for doc in documents:
+                        LeaveRequestDocuments.objects.create(
+                            leave_request = leave_request,
+                            document = doc
+                        )
+
                     # Send confirmation to employee
                     link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')
                     
@@ -2076,17 +2111,35 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
             
             # Get old data for change tracking
-            old_data = LeaveRequestSerializer(leave_request).data
+            old_data = LeaveRequestSerializer(leave_request,context={'request': request}).data
             
             # Add employee ID to the request data
             data = request.data.copy()
             data['employee'] = employee.employee_id
+
+            leave_start_date = data.get('leave_start_date')
+            leave_start_date = datetime.strptime(leave_start_date, "%Y-%m-%d").date()
+            if leave_start_date != leave_request.leave_start_date:
+                if not ServiceLeaveManagementUtils.check_previous_date_leave_eligibility(data.get('leave_start_date'),data.get('leave_policy')):
+                    return Response({'error':"You cannot take previous days leave"},status=status.HTTP_400_BAD_REQUEST)
             
-            serializer = LeaveRequestSerializer(leave_request, data=data, partial=True)
+            serializer = LeaveRequestSerializer(leave_request, data=data, partial=True,context={'request': request})
             if serializer.is_valid():
                 with transaction.atomic():
                     serializer.save()
-                    
+                    removed_docs = request.data.getlist('removed_docs',[])
+                    for doc in removed_docs:
+                        file = LeaveRequestDocuments.objects.get(pk=doc)
+                        path = file.document.path
+                        if os.path.isfile(path):
+                            os.remove(path)
+                        file.delete()
+                    documents = request.FILES.getlist('documents')
+                    for doc in documents:
+                        LeaveRequestDocuments.objects.create(
+                            leave_request=leave_request,
+                            document=doc
+                        )
                     # Get new data and compare for changes
                     new_data = serializer.data
                     changes = self._get_changes(old_data, new_data)
@@ -2122,14 +2175,14 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             )
             
             
-            if now > cutoff_datetime:
+            if now > cutoff_datetime and not leave_request.leave_policy.allow_previous_date:
                 return Response(
                     {"error": f"Cannot cancel leave request. Cancellation is only allowed until 11:59 PM on {cutoff_date.strftime('%d %B %Y')}"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
             # Get old data for change tracking
-            old_data = LeaveRequestSerializer(leave_request).data
+            old_data = LeaveRequestSerializer(leave_request,context={'request': request}).data
             
             with transaction.atomic():
                 # Update request status
@@ -2142,8 +2195,15 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     employee_leave_balance.save()
                 
                 # Get updated data
-                new_data = LeaveRequestSerializer(leave_request).data
+                new_data = LeaveRequestSerializer(leave_request,context={'request': request}).data
                 changes = self._get_changes(old_data, new_data)
+
+                docs = LeaveRequestDocuments.objects.filter(leave_request=leave_request)
+                for doc in docs:
+                    path = doc.document.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+                    doc.delete()
 
                 leave_request.delete()
                 
@@ -2349,7 +2409,7 @@ class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
                 "employee_id": employee_id,
                 "year": year,
                 "balances": EmployeeLeaveBalanceSerializer(balances, many=True).data,
-                "requests": LeaveRequestSerializer(requests, many=True).data,
+                "requests": LeaveRequestSerializer(requests, many=True,context={'request': request}).data,
                 "total_leave_days_taken": sum(request.leave_days for request in requests if request.status == "Approved"),
                 "leave_status_summary": {
                     "approved": requests.filter(status="Approved").count(),

@@ -4,7 +4,8 @@ from .models import (
     CompanyLeaveSignatoryLayer,
     LeaveRequest,
     LeaveRequestApproval,
-    EmployeeLeaveBalance
+    EmployeeLeaveBalance,
+    LeaveRequestDocuments
 )
 from business_company.models import CompanyDepartment
 from employee.models import EmployeeBasicInformation
@@ -40,11 +41,26 @@ class CompanyLeaveSignatoryLayerSerializer(serializers.ModelSerializer):
         if obj.signatory_location:
             return obj.signatory_location.name
         return None
+    
+class LeaveRequestDocumentSerializer(serializers.ModelSerializer):
+    document = serializers.SerializerMethodField()
+    class Meta:
+        model = LeaveRequestDocuments
+        fields = '__all__'
+
+    def get_document(self,obj):
+        request = self.context.get('request')
+        if obj.document and request:
+            return request.build_absolute_uri(obj.document.url)
+        else:
+            return None
+
 
 class LeaveRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     leave_type = serializers.SerializerMethodField()
     excluded_days_info = serializers.SerializerMethodField()
+    documents = LeaveRequestDocumentSerializer(source='leaverequestdocuments_set', many=True, read_only=True)
     
     class Meta:
         model = LeaveRequest
@@ -95,6 +111,14 @@ class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
     def get_leave_request_details(self, obj):
         """Get detailed information about the leave request"""
         leave_request = obj.leave_request
+        request = self.context.get('request')
+
+        documents = LeaveRequestDocumentSerializer(
+            leave_request.leaverequestdocuments_set.all(),
+            many=True,
+            context={'request': request}
+        ).data
+
         return {
             "id": leave_request.id,
             "employee_id": leave_request.employee.employee_id,
@@ -103,6 +127,7 @@ class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
             "start_date": leave_request.leave_start_date,
             "end_date": leave_request.leave_end_date,
             "days": leave_request.leave_days,
+            "documents": documents,
             "reason": leave_request.leave_reason,
             "status": leave_request.status,
             "created_at": leave_request.created_at
@@ -137,6 +162,7 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
     approvals = serializers.SerializerMethodField()
     company_name = serializers.SerializerMethodField()
     department_name = serializers.SerializerMethodField()
+    documents = LeaveRequestDocumentSerializer(source='leaverequestdocuments_set', many=True, read_only=True)
     
     class Meta:
         model = LeaveRequest
@@ -160,6 +186,7 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
         return None
 
     def get_approvals(self, obj):
+        request = self.context.get('request')
         all_approvals = obj.approvals.all()
         
         dept_head_approvals = []
@@ -177,7 +204,7 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
         # Combine: department head first, then ordered layers
         ordered_approvals = dept_head_approvals + layer_approvals
         
-        return LeaveRequestApprovalSerializer(ordered_approvals, many=True).data
+        return LeaveRequestApprovalSerializer(ordered_approvals, many=True,context={'request': request}).data
 
 class EmployeeLeaveBalanceSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()

@@ -11,10 +11,14 @@ import os
 from employee.models import EmployeeBasicInformation
 from ..models import (SalaryIncrementRequest,SalaryIncrementSignatoryLayer,SalaryIncrementSignatoryApprovalLayer,
                       CompanySalaryAppraisalSettings)
-from ..serializer import (SalaryIncrementRequestSerializer)
+from ..serializer import (SalaryIncrementRequestSerializer,SalaryIncrementSignatoryApprovalLayerSerializer)
 from service_payroll.models import EmployeeSalaryStructure
+from service_payroll.serializers import EmployeeSalaryStructureDetailSerializer
 from decimal import Decimal
 from notification.utils.service import notification_service
+from django.utils import timezone
+from django.db.models import Q
+from manage_permissions.manage_permission_decorators import require_permission
 
 class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
 
@@ -24,6 +28,41 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return SalaryIncrementRequest.objects.filter(company__in=companies,employee=request.user.employee_profile)
     
+    @require_permission(['employee-salary-increment-request'],['view'])
+    @action(detail=False,methods=['get'],url_path='fetch-utils')
+    def fetch_utils(self,request):
+        try:
+            employee_id = request.query_params.get('employee_id')
+            if not employee_id:
+                return Response({"error": "employee_id parameter is required"},
+                                status=status.HTTP_400_BAD_REQUEST)
+            
+            today = timezone.now().date()
+            query_set = EmployeeSalaryStructure.objects.filter(employee__employee_id=employee_id,effective_from__lte=today,is_active=True).filter(
+                Q(effective_to__isnull=True) | Q(effective_to__gte=today)
+            ).first()
+            
+
+            if not query_set:
+                return Response({"error": "No active salary structure found"},
+                                status=status.HTTP_404_NOT_FOUND)
+
+            serializer = EmployeeSalaryStructureDetailSerializer(query_set)
+
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeSalaryStructure',
+                record_id=f'current_employee_{employee_id}'
+            )
+
+            return Response(serializer.data)
+
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+    @require_permission(['employee-salary-increment-request'],['view'])
     @action(detail=False, methods=['get'],url_name='my-salary-increment-requests',url_path='my-salary-increment-requests')
     def my_salary_increment_requests(self, request):
         """Fetch all salary increment requests for the current employee"""
@@ -46,6 +85,7 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data,status=status.HTTP_200_OK)
     
+    @require_permission(['employee-salary-increment-request'],['view'])
     @action(detail=True, methods=['get'],url_name='fetch-salary-increment-request',url_path='fetch-salary-increment-request')
     def fetch_request(self, request, pk=None):
         """Fetch a single salary increment request with detailed information for the employee"""
@@ -68,6 +108,7 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         
+    @require_permission(['employee-salary-increment-request'],['create'])
     @action(detail=False,methods=['POST'],url_name='create-salary-increment',url_path='create-salary-increment')
     def create_salary_increment(self,request):
 
@@ -196,6 +237,7 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
+    @require_permission(['employee-salary-increment-request'],['update'])
     @action(detail=True,methods=['PUT'],url_name='update-salary-increment',url_path='update-salary-increment')
     def update_salary_increment(self,request,pk=None):
 
@@ -253,6 +295,7 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['employee-salary-increment-request'],['delete'])
     @action(detail=True,methods=['DELETE'],url_name='delete-salary-increment',url_path='delete-salary-increment')
     def delete_salary_increment(self,request,pk=None):
 
