@@ -327,6 +327,37 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         return LeaveRequest.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).order_by('-pk')
     
     @require_permission(['hr-leave-requests'],['view'])
+    @action(detail=False,methods=['get'])
+    def fetch_earned_leaves_balances(self,request):
+        try:
+            company_id = request.query_params.get('company_id')
+            leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True).first()
+            if leave_policy:
+                query_set = EmployeeLeaveBalance.objects.filter(leave_policy=leave_policy,year=timezone.now().year)
+                if company_id:
+                    query_set = query_set.filter(employee__employee_company__id=company_id)
+                serailizer = EmployeeLeaveBalance(query_set,many=True)
+                return Response(serailizer.data,status=status.HTTP_200_OK)
+            
+            return Response({'error':'No leave policy found for earned leave'},status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @require_permission(['hr-leave-requests'],['view'])
+    @action(detail=False,methods=['get'])
+    def fetch_earned_leave_balance(self,request,pk=None):
+        try:
+            balance = get_object_or_404(EmployeeLeaveBalance,pk=pk)
+            serailizer = EmployeeLeaveBalance(balance)
+            return Response(serailizer.data,status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+        
+    
+    
+    
+    
+    @require_permission(['hr-leave-requests'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_employee_earned_leave_eligiblity(self, request):
         try:
