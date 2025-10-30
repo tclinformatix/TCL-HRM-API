@@ -11,6 +11,7 @@ from django.db.models import Q,Max
 from ..models import (SalaryIncrementRequest,SalaryIncrementSignatoryLayer,
                       SalaryChangeHistory,SalaryAppraisal,CompanySalaryAppraisalSettings)
 from employee.models import EmployeeBasicInformation
+from employee.serializers import EmployeeBasicInformationSerializer
 from ..serializer import (SalaryIncrementRequestSerializer)
 from decimal import Decimal,ROUND_HALF_UP
 from django.db import transaction
@@ -20,6 +21,9 @@ from datetime import datetime
 from ..tasks import apply_salary_increment,apply_salary_appraisal
 from business_company.models import Company,Designation,CompanyLocation,CompanyDepartment
 from service_payroll.models import SalaryStructure,EmployeeSalaryStructure
+from service_payroll.serializers import SalaryStructureSerializer,EmployeeSalaryStructureDetailSerializer
+from manage_permissions.manage_permission_decorators import require_permission
+from business_company.serializers import CompanySerializer,CompanyLocationSerializer,CompanyDepartmentSerializer,DesignationSerializer
 
 SALARY_INCREMENT_REQUEST = 'SalaryIncrementRequest'
 
@@ -31,6 +35,78 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return SalaryIncrementRequest.objects.filter(company__in = companies,status__in = ['Pending','Approved','Rejected','Cancelled'])
     
+    
+    @require_permission(['hr-salary-appraisal'],['view'])
+    @action(detail=False,methods=['get'],url_path='fetch-utils')
+    def fetch_utils(self,request):
+        try:
+
+            employee_id = request.query_params.get('employee_id')
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            departments = CompanyDepartment.objects.filter(company__in=companies,location__in=locations)
+            designation = Designation.objects.filter(company__in=companies)
+            if employee_id:
+                employees = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').filter(employee_id=employee_id)
+            employees = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
+            salary_structures = SalaryStructure.objects.filter(company__in=companies)
+            
+            company_data = CompanySerializer(companies,many=True).data
+            location_data = CompanyLocationSerializer(locations,many=True).data
+            department_data = CompanyDepartmentSerializer(departments,many=True).data
+            designation_data = DesignationSerializer(designation,many=True).data
+            employee_data = EmployeeBasicInformationSerializer(employees, many=True,context={'request': request}).data
+            salary_structure_data = SalaryStructureSerializer(salary_structures,many=True).data
+
+            data = {
+                'companies':company_data,
+                'locations':location_data,
+                'departments':department_data,
+                'designations':designation_data,
+                'employees':employee_data,
+                'salary_structure_data':salary_structure_data,
+            }
+
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['hr-salary-appraisal'],['view'])
+    @action(detail=False, methods=['get'],url_path='fetch-current-salary-structure')
+    def fetch_current_assignment(self, request):
+        """Fetch current active salary structure assignment for an employee"""
+        employee_id = request.query_params.get('employee_id')
+        if not employee_id:
+            return Response({"error": "employee_id parameter is required"},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            today = timezone.now().date()
+            assignment = self.get_queryset(request).filter(
+                employee_id=employee_id,
+                effective_from__lte=today,
+                is_active=True
+            ).filter(
+                Q(effective_to__isnull=True) | Q(effective_to__gte=today)
+            ).first()
+
+            if not assignment:
+                return Response({"error": "No active salary structure assignment found"},
+                                status=status.HTTP_404_NOT_FOUND)
+
+            serializer = EmployeeSalaryStructureDetailSerializer(assignment)
+
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeSalaryStructure',
+                record_id=f'current_employee_{employee_id}'
+            )
+
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @require_permission(['hr-salary-appraisal'],['view_salary_requests'])
     @action(detail=False,methods=['get'],url_path='get-salary-increment-request')
     def get_salary_increment_request(self,request):
 
@@ -56,6 +132,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['hr-salary-appraisal'],['view_salary_appraisals'])
     @action(detail=False, methods=['get'], url_path='get-appraisals')
     def get_appraisals(self, request):
         """
@@ -165,6 +242,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['hr-salary-appraisal'],['create'])
     @action(detail=False, methods=['post'], url_name='create-appraisal', url_path='create-appraisal')
     def create_appraisal(self, request):
         
@@ -327,6 +405,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['hr-salary-appraisal'],['update'])
     @action(detail=True, methods=['put', 'patch'], url_name='update-appraisal', url_path='update-appraisal')
     def update_appraisal(self, request, pk=None):
         """
@@ -365,7 +444,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
             exclude_auto_approval = request.data.get('exclude',False)
             
             # Parse change_by if provided
-            change_by = int(change_by_str) if change_by_str else salary_appraisal.change_by
+            change_by = Decimal(change_by_str) if change_by_str else salary_appraisal.change_by
             
             # Parse dates if provided
             effective_from = (
@@ -537,6 +616,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['hr-salary-appraisal'],['delete'])
     @action(detail=True, methods=['delete'], url_name='delete-appraisal', url_path='delete-appraisal')
     def delete_appraisal(self, request, pk=None):
         """
@@ -585,7 +665,6 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-
     @staticmethod
     def schedule_appraisal_application(salary_appraisal, effective_from):
         """
@@ -616,6 +695,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
             }
         )
         
+    @require_permission(['hr-salary-appraisal'],['approve'])
     @action(detail=True,methods=['post'],url_name='approve',url_path='approve')
     def approve_salary_increment(self,request,pk=None):
 

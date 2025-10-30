@@ -18,7 +18,11 @@ from manage_permissions.models import Permission
 from manage_permissions.utils.util_manage_permission import ManagePermission
 from django.utils import timezone
 from business_company.models import Designation,CompanyDepartment,CompanyLocation
+from business_company.serializers import (CompanyLocationSerializer,CompanyDepartmentSerializer,DesignationSerializer,
+                                          )
 from service_payroll.models import SalaryStructure
+from service_payroll.serializers import EmployeeSalaryStructureDetailSerializer,SalaryStructureSerializer
+from manage_permissions.manage_permission_decorators import require_permission
 
 SALARY_INCREMENT_SIGNATORY_APPROVAL_LAYER = 'SalaryIncrementSignatoryApprovalLayer'
 
@@ -30,6 +34,32 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return SalaryIncrementSignatoryApprovalLayer.objects.filter(signatory__company__in = companies,status__in = ['Pending','Approved','Rejected'])
     
+    @require_permission(['salary-increment-approval'],['view'])
+    @action(detail=False,methods=['get'],url_path='fetch-utils')
+    def fetch_utils(self,request):
+        try:
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            departments = CompanyDepartment.objects.filter(company__in=companies,location__in=locations)
+            designation = Designation.objects.filter(company__in=companies)
+            salary_structures = SalaryStructure.objects.filter(company__in=companies)
+            
+            location_data = CompanyLocationSerializer(locations,many=True).data
+            department_data = CompanyDepartmentSerializer(departments,many=True).data
+            designation_data = DesignationSerializer(designation,many=True).data
+            salary_structure_data = SalaryStructureSerializer(salary_structures,many=True).data
+
+            data = {
+                'locationies':location_data,
+                'departments':department_data,
+                'designations':designation_data,
+                'salary_structures':salary_structure_data
+            }
+            
+            return Response(data,status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'],url_path='fetch-all-by-salary-request-id')
     def fetch_all_salary_increment_approval_status(self,request):
         try:
@@ -53,6 +83,44 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['salary-increment-approval'],['view'])
+    @action(detail=False, methods=['get'],url_path='fetch-current-salary-structure')
+    def fetch_current_assignment(self, request):
+        """Fetch current active salary structure assignment for an employee"""
+        employee_id = request.query_params.get('employee_id')
+        if not employee_id:
+            return Response({"error": "employee_id parameter is required"},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            today = timezone.now().date()
+            assignment = self.get_queryset(request).filter(
+                employee_id=employee_id,
+                effective_from__lte=today,
+                is_active=True
+            ).filter(
+                Q(effective_to__isnull=True) | Q(effective_to__gte=today)
+            ).first()
+
+            if not assignment:
+                return Response({"error": "No active salary structure assignment found"},
+                                status=status.HTTP_404_NOT_FOUND)
+
+            serializer = EmployeeSalaryStructureDetailSerializer(assignment)
+
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeSalaryStructure',
+                record_id=f'current_employee_{employee_id}'
+            )
+
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @require_permission(['salary-increment-approval'],['view'])
     @action(detail=False, methods=['get'],url_path='fetch-all')
     def fetch_all(self, request):
         user = request.user
@@ -83,6 +151,7 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
         
         return Response(serializer.data,status=status.HTTP_200_OK)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'],url_path='fetch-a-approval')
     def fetch_approval(self, request, pk=None):
         """Fetch a single approval record"""
@@ -102,6 +171,7 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['salary-increment-approval'],['approve'])
     @action(detail=True, methods=['post'], url_name='approve')
     def approve(self, request, pk=None):
         try:
@@ -306,6 +376,7 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['salary-increment-approval'],['reject'])
     @action(detail=True, methods=['post'],url_path='reject')
     def reject(self, request, pk=None):
         try:
@@ -411,7 +482,7 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
-
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'], url_path='effective-recommendations')
     def get_effective_recommendations(self, request, pk=None):
         """Get effective recommendations for the current layer"""

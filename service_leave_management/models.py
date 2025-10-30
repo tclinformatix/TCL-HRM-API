@@ -5,6 +5,7 @@ from business_company.models import Company, CompanyDepartment, Holiday,CompanyL
 from employee.models import EmployeeBasicInformation
 from django.db.models import Q
 from datetime import timedelta
+import os
 
 
 class CompanyLeavePolicy(models.Model):
@@ -48,6 +49,9 @@ class CompanyLeavePolicy(models.Model):
     def save(self, *args, **kwargs):
         self.clean()
         super().save(*args, **kwargs)
+
+    allow_document_upload = models.BooleanField(default=False)
+    allow_previous_date = models.BooleanField(default=False)
 
     def __str__(self):
         return f"{self.company.name} - {self.leave_type}"
@@ -110,8 +114,8 @@ class CompanyLeaveSignatoryLayer(models.Model):
         verbose_name_plural = "Company Leave Signatory Layers"
         ordering = ['company_leave_policy', 'signatory_layer']
 
-def getEmployeeLeaveRequestPicture(instance, filename):
-    return f'employee_leave_request/{instance.employee.employee_id}/{instance.leave_policy.leave_type}/({instance.leave_start_date}-{instance.leave_end_date})/{filename}'
+
+
 class LeaveRequest(models.Model):
     STATUS_CHOICES = [
         ('Pending', 'Pending'),
@@ -189,6 +193,7 @@ class LeaveRequest(models.Model):
             except EmployeeLeaveBalance.DoesNotExist:
                 # If no balance record exists, we might want to create one or raise an error
                 raise ValidationError("No leave balance record exists for this employee and leave type.")
+
 
     # In your LeaveRequest model's save method:
     def save(self, *args, **kwargs):
@@ -424,6 +429,24 @@ class LeaveRequest(models.Model):
         verbose_name = "Leave Request"
         verbose_name_plural = "Leave Requests"
         ordering = ['employee', 'leave_start_date']
+
+def getEmployeeLeaveRequestPicture(instance, filename):
+    return f'employee_leave_request/{instance.leave_request.employee.employee_id}/{instance.leave_request.leave_policy.leave_type}/({instance.leave_request.leave_start_date}_{instance.leave_request.leave_end_date})/{filename}'
+class LeaveRequestDocuments(models.Model):
+
+    leave_request = models.ForeignKey(LeaveRequest,on_delete=models.CASCADE)
+    document = models.FileField(upload_to=getEmployeeLeaveRequestPicture)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        verbose_name = "Leave Request Document"
+        verbose_name_plural = "Leave Request Documents"
+
+    def delete(self,*args, **kwargs):
+        
+        if os.path.isfile(self.document.path):
+            os.remove(self.document.path)
+        super().delete()
 
 
 class LeaveRequestApproval(models.Model):

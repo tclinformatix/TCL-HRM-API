@@ -29,6 +29,7 @@ from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 from openpyxl.drawing.image import Image as OpenpyxlImage
 import openpyxl
 from reportlab.lib.pagesizes import A4
+from manage_permissions.manage_permission_decorators import require_permission
 
 class SalaryAppraisalReportViewSet(viewsets.ViewSet):
 
@@ -105,6 +106,7 @@ class SalaryAppraisalReportViewSet(viewsets.ViewSet):
         
         return queryset, company
     
+    @require_permission(['hr-salary-appraisal'],['export'])
     @action(detail=False, methods=['get'], url_path='export-pdf')
     def export_pdf(self, request):
         """
@@ -175,6 +177,7 @@ class SalaryAppraisalReportViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['hr-salary-appraisal'],['excel_export'])
     @action(detail=False, methods=['get'], url_path='export-excel')
     def export_excel(self, request):
         """

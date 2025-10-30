@@ -75,8 +75,8 @@ class SalaryAppraisal(models.Model):
         verbose_name = 'Salary Appraisal'
 
     def get_final_salary(self):
+        change_by = self.change_by
         if self.appraisal_type == 'increment' or self.appraisal_type == 'INCREMENT':
-            change_by = self.change_by
             return self.current_salary + (self.current_salary * Decimal((change_by)/100))
         else:
             return max(0,self.current_salary - (self.current_salary * Decimal((change_by)/100)))

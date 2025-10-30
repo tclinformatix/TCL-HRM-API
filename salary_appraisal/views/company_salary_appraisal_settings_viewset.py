@@ -9,6 +9,8 @@ from service_leave_management.audit_utils import AuditLogMixin
 from ..models import CompanySalaryAppraisalSettings
 from ..serializer import CompanySalaryAppraisalSettingsSerializer
 from business_company.models import Company
+from business_company.serializers import CompanySerializer
+from manage_permissions.manage_permission_decorators import require_permission
 
 COMPANY_SALARY_APPRAISAL_SETTINGS = 'CompanySalaryAppraisalSettings'
 
@@ -21,6 +23,22 @@ class CompanySalaryAppraisalSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
         companies, locations = PrivateUserData._get_user_company_and_location(request)
         return CompanySalaryAppraisalSettings.objects.filter(company__in=companies).select_related('company')
     
+    @require_permission(['company-salary-appraisal-settings'],['view'])
+    @action(detail=False,methods=['get'],url_path='fetch-utils')
+    def fetch_utils(self,request):
+        try:
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            company_data = CompanySerializer(companies,many=True).data
+
+            data = {
+                'companies':company_data
+            }
+            return Response(data,status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    
+    @require_permission(['company-salary-appraisal-settings'],['view'])
     @action(detail=False, methods=['get'], url_path='fetch-all')
     def fetch_all(self, request):
         """Fetch all salary appraisal settings for user's companies"""
@@ -40,6 +58,7 @@ class CompanySalaryAppraisalSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['company-salary-appraisal-settings'],['view'])
     @action(detail=False, methods=['get'], url_path='fetch-by-company')
     def fetch_by_company(self, request):
         """Fetch salary appraisal settings for a specific company"""
@@ -74,6 +93,7 @@ class CompanySalaryAppraisalSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['company-salary-appraisal-settings'],['view'])
     @action(detail=True, methods=['get'], url_path='fetch-one')
     def fetch_one(self, request, pk=None):
         """Fetch a single salary appraisal settings record"""
@@ -96,6 +116,7 @@ class CompanySalaryAppraisalSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['company-salary-appraisal-settings'],['create'])
     @action(detail=False, methods=['post'], url_path='create')
     def create_settings(self, request):
         """Create salary appraisal settings for a company"""
@@ -156,6 +177,7 @@ class CompanySalaryAppraisalSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['company-salary-appraisal-settings'],['update'])
     @action(detail=True, methods=['put', 'patch'], url_path='update')
     def update_settings(self, request, pk=None):
         """Update salary appraisal settings"""
@@ -215,6 +237,7 @@ class CompanySalaryAppraisalSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @require_permission(['company-salary-appraisal-settings'],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete')
     def delete_settings(self, request, pk=None):
         """Delete salary appraisal settings"""
