@@ -36,20 +36,18 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
             if not employee_id:
                 return Response({"error": "employee_id parameter is required"},
                                 status=status.HTTP_400_BAD_REQUEST)
+            
             today = timezone.now().date()
-            assignment = self.get_queryset(request).filter(
-                employee_id=employee_id,
-                effective_from__lte=today,
-                is_active=True
-            ).filter(
+            query_set = EmployeeSalaryStructure.objects.filter(employee__employee_id=employee_id,effective_from__lte=today,is_active=True).filter(
                 Q(effective_to__isnull=True) | Q(effective_to__gte=today)
             ).first()
+            
 
-            if not assignment:
-                return Response({"error": "No active salary structure assignment found"},
+            if not query_set:
+                return Response({"error": "No active salary structure found"},
                                 status=status.HTTP_404_NOT_FOUND)
 
-            serializer = EmployeeSalaryStructureDetailSerializer(assignment)
+            serializer = EmployeeSalaryStructureDetailSerializer(query_set)
 
             # Log the read action
             self.log_action(
