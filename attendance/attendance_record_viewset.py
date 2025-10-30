@@ -5507,7 +5507,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Build employee query
             employee_queryset = EmployeeBasicInformation.objects.filter(
                 employee_company=company,
-                employee_status='Active'
+                employee_status__in = ['Active','On Leave','Resigned','Terminated','Retired']
             ).select_related(
                 'employee_department',
                 'employee_designation',
@@ -6003,7 +6003,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Build employee query
             employee_queryset = EmployeeBasicInformation.objects.filter(
                 employee_company=company,
-                employee_status='Active'
+                employee_status__in = ['Active','On Leave','Resigned','Terminated','Retired']
             ).select_related(
                 'employee_designation',
                 'employee_working_location'
@@ -6854,6 +6854,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    
     @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='company-monthly-excel')
     def company_monthly_excel_report(self, request):
@@ -6926,7 +6927,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Build employee query
             employee_queryset = EmployeeBasicInformation.objects.filter(
                 employee_company=company,
-                employee_status='Active'
+                employee_status__in = ['Active','On Leave','Resigned','Terminated','Retired']
             ).select_related(
                 'employee_department',
                 'employee_designation',
@@ -7289,7 +7290,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Build employee query
             employee_queryset = EmployeeBasicInformation.objects.filter(
                 employee_company=company,
-                employee_status='Active'
+                employee_status__in = ['Active','On Leave','Resigned','Terminated','Retired']
             ).select_related(
                 'employee_department',
                 'employee_designation',
@@ -7946,7 +7947,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Build employee query
             employee_queryset = EmployeeBasicInformation.objects.filter(
                 employee_company=company,
-                employee_status='Active'
+                employee_status__in = ['Active','On Leave','Resigned','Terminated','Retired']
             ).select_related(
                 'employee_department',
                 'employee_designation',
@@ -8882,7 +8883,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Build employee query
             employee_queryset = EmployeeBasicInformation.objects.filter(
                 employee_company=company,
-                employee_status='Active'
+                employee_status__in = ['Active','On Leave','Resigned','Terminated','Retired']
             ).select_related(
                 'employee_department',
                 'employee_designation',
@@ -9376,7 +9377,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Build employee query
             employee_queryset = EmployeeBasicInformation.objects.filter(
                 employee_company=company,
-                employee_status='Active'
+                employee_status__in = ['Active','On Leave','Resigned','Terminated','Retired']
             ).select_related(
                 'employee_department',
                 'employee_designation',
