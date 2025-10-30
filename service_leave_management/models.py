@@ -38,8 +38,12 @@ class CompanyLeavePolicy(models.Model):
     allow_previous_date = models.BooleanField(default=False)
 
     def clean(self):
+        if self.is_special_leave and self.include_earned_leave:
+            raise ValidationError(f"Cannot set both earned leave and special leave together")
         if self.include_earned_leave and CompanyLeavePolicy.objects.filter(include_earned_leave=True).exclude(id=self.id).exists():
             raise ValidationError(f"Earned Leave Category Already exists")
+        if self.is_special_leave and CompanyLeavePolicy.objects.filter(is_special_leave=True).exclude(id=self.id).exists():
+            raise ValidationError(f"Special Leave Category Already Exists")
         if self.include_earned_leave:
             if not self.earned_leave_start_date or not self.earned_leave_end_date:
                 raise ValidationError("Earned leave start and end dates are required.")
@@ -995,9 +999,9 @@ class EmployeeLeaveBalance(models.Model):
     def get_available_balance(self):
         """Get the total available leave balance including carried forward days"""
         if self.leave_policy.include_earned_leave:
-            return self.leave_balance - self.total_used_days
+            return self.leave_balance
         elif self.leave_policy.is_special_leave:
-            return 365
+            return self.leave_policy.leave_days_per_year - self.total_used_days
         else:
             return self.leave_policy.leave_days_per_year + self.carry_forward_balance - self.total_used_days
     
@@ -1008,14 +1012,31 @@ class EmployeeLeaveBalance(models.Model):
     
     def carry_forward_to_next_year(self):
         """Carry forward unused leave days to the next year"""
-        if not self.leave_policy.include_earned_leave or not self.leave_policy.is_special_leave:
-            unused_days = self.leave_policy.leave_days_per_year - self.total_used_days
-            # Apply maximum carry forward limit
-            carry_forward = min(unused_days, self.leave_policy.max_carry_forward_days)
-            
-            # Create or update balance for next year
+        if self.leave_policy.is_special_leave:
             next_year = self.year + 1
-            
+            next_year_balance, created = EmployeeLeaveBalance.objects.get_or_create(
+                employee=self.employee,
+                leave_policy=self.leave_policy,
+                year=next_year,
+                defaults={
+                    'carry_forward_balance': 0,
+                    'total_used_days': 0,
+                    'leave_balance':self.leave_policy.leave_days_per_year
+                }
+            )
+            if not created:
+                next_year_balance.carry_forward_balance = 0
+                next_year_balance.total_used_days = 0
+                next_year_balance.leave_balance = self.leave_policy.leave_days_per_year
+                next_year_balance.save()
+
+            return next_year_balance
+        elif self.leave_policy.include_earned_leave:
+            return None#will be handeled by celery task
+        else:
+            unused_days = self.leave_policy.leave_days_per_year - self.total_used_days
+            carry_forward = min(unused_days, self.leave_policy.max_carry_forward_days)
+            next_year = self.year + 1
             next_year_balance, created = EmployeeLeaveBalance.objects.get_or_create(
                 employee=self.employee,
                 leave_policy=self.leave_policy,
@@ -1025,7 +1046,6 @@ class EmployeeLeaveBalance(models.Model):
                     'total_used_days': 0,
                 }
             )
-            
             if not created:
                 next_year_balance.carry_forward_balance = carry_forward
                 next_year_balance.save()
