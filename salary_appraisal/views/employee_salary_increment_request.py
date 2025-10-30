@@ -33,15 +33,9 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_utils(self,request):
         try:
             employee_id = request.query_params.get('employee_id')
-            salary_increment_request_id = request.query_params.get('salary_increment_request_id')
-            
             if not employee_id:
                 return Response({"error": "employee_id parameter is required"},
                                 status=status.HTTP_400_BAD_REQUEST)
-
-            if not salary_increment_request_id:
-                return Response({"error": "salary_increment_request_id is required"}, status=status.HTTP_400_BAD_REQUEST)
-            
             today = timezone.now().date()
             assignment = self.get_queryset(request).filter(
                 employee_id=employee_id,
@@ -55,21 +49,18 @@ class EmployeeSalaryIncrementViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({"error": "No active salary structure assignment found"},
                                 status=status.HTTP_404_NOT_FOUND)
 
-            salary_strucutre_detials = EmployeeSalaryStructureDetailSerializer(assignment).data
+            serializer = EmployeeSalaryStructureDetailSerializer(assignment)
 
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeSalaryStructure',
+                record_id=f'current_employee_{employee_id}'
+            )
 
-            
-            salary_increment_request = get_object_or_404(SalaryIncrementRequest, pk=salary_increment_request_id)
-            approvals = self.get_queryset(request).filter(salary_increment_request=salary_increment_request)
-            salary_increment_appproval_details = SalaryIncrementSignatoryApprovalLayerSerializer(approvals, many=True).data
-            
-            
-            data = {
-                'salary_structure_details':salary_strucutre_detials,
-                'salary_increment_approval_details':salary_increment_appproval_details
-            }
+            return Response(serializer.data)
 
-            return Response(data,status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 

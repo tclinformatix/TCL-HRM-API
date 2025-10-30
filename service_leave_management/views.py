@@ -525,12 +525,13 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 with transaction.atomic():
                     serializer.save()
                     documents = request.FILES.getlist('documents')
-                    docs = LeaveRequestDocuments.objects.filter(leave_request=leave_request)
-                    for doc in docs:
-                        path = doc.document.path
+                    removed_docs = request.data.get('removed_docs')
+                    for doc in removed_docs:
+                        file = LeaveRequestDocuments.objects.get(pk=doc)
+                        path = file.document.path
                         if os.path.isfile(path):
                             os.remove(path)
-                        doc.delete()
+                        file.delete()
                     for doc in documents:
                         LeaveRequestDocuments.objects.create(
                             leave_request=leave_request,
@@ -1960,6 +1961,9 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         # Add employee ID to the request data
         data = request.data.copy()
         data['employee'] = employee.employee_id
+
+        if not ServiceLeaveManagementUtils.check_previous_date_leave_eligibility(data.get('leave_start_date'),data.get('leave_policy')):
+            return Response({'error':"You cannot take previous days leave"},status=status.HTTP_400_BAD_REQUEST)
         
         serializer = LeaveRequestSerializer(data=data,context={'request': request})
 
@@ -1977,7 +1981,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         if serializer.is_valid():
             try:
                 with transaction.atomic():
-                    leave_request = serializer.save()
+                    leave_request = serializer.save()                    
                     documents = request.FILES.getlist('documents')
                     for doc in documents:
                         LeaveRequestDocuments.objects.create(
@@ -2112,17 +2116,21 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             # Add employee ID to the request data
             data = request.data.copy()
             data['employee'] = employee.employee_id
+
+            if not ServiceLeaveManagementUtils.check_previous_date_leave_eligibility(data.get('leave_start_date'),data.get('leave_policy')):
+                return Response({'error':"You cannot take previous days leave"},status=status.HTTP_400_BAD_REQUEST)
             
             serializer = LeaveRequestSerializer(leave_request, data=data, partial=True,context={'request': request})
             if serializer.is_valid():
                 with transaction.atomic():
                     serializer.save()
-                    docs = LeaveRequestDocuments.objects.filter(leave_request=leave_request)
-                    for doc in docs:
-                        path = doc.document.path
+                    removed_docs = request.data.get('removed_docs')
+                    for doc in removed_docs:
+                        file = LeaveRequestDocuments.objects.get(pk=doc)
+                        path = file.document.path
                         if os.path.isfile(path):
                             os.remove(path)
-                        doc.delete()
+                        file.delete()
                     documents = request.FILES.getlist('documents')
                     for doc in documents:
                         LeaveRequestDocuments.objects.create(
