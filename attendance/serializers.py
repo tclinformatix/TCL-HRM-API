@@ -154,7 +154,8 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at',
             'created_by',
-            'updated_by'
+            'updated_by',
+            'designation'
         ]
         read_only_fields = ['created_at', 'updated_at']
     
