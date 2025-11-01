@@ -139,8 +139,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         )
 
     
-    @require_permission(['payroll-run-management'],['view',',mark-as-pay'])
-    @action(detail=False,methods=['get'])
+    @require_permission(['payroll-run-management'],['view','mark-as-pay'])
+    @action(detail=False, methods=['get'])
     def fetch_payroll_employees(self,request):
         try:
             
@@ -150,7 +150,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             payroll_run = PayrollRun.objects.get(pk=payroll_run_id)
             
             payroll_employees = EmployeeBasicInformation.objects.filter(
-                employee_id__in=PayrollRecord.objects.filter(payroll_run=payroll_run).values_list('employee_id', flat=True)
+                employee_id__in=PayrollRecord.objects.filter(payroll_run=payroll_run).values_list('employee__employee_id', flat=True)
             )
             payroll_employee_data = {}
             for _ in payroll_employees:
@@ -504,14 +504,22 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
 
                 # Get employees to calculate
-                employee_filter = Q(
-                    employee_company=payroll_run.company,
-                    employee_working_location__in=payroll_locations,
-                    employee_status='Active',
-                    employee_joining_date__lte=payroll_run.pay_period.end_date
-                )&(
-                    Q(employee_termination_date__isnull=True) |
-                    Q(employee_termination_date__gte=payroll_run.pay_period.start_date)
+                employee_filter = (
+                    Q(employee_company=payroll_run.company) &
+                    Q(employee_working_location__in=payroll_locations) &
+                    Q(employee_joining_date__lte=payroll_run.pay_period.end_date) &
+                    (
+                        Q(employee_termination_date__isnull=True) |
+                        Q(employee_termination_date__gt=payroll_run.pay_period.start_date)
+                    ) &
+                    (
+                        Q(employee_resigned_date__isnull=True) |
+                        Q(employee_resigned_date__gt=payroll_run.pay_period.start_date)
+                    ) &
+                    (
+                        Q(employee_retired_date__isnull=True) |
+                        Q(employee_retired_date__gt=payroll_run.pay_period.start_date)
+                    )
                 )
                 
                 if employee_ids:
