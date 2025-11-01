@@ -1967,16 +1967,8 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         
         serializer = LeaveRequestSerializer(data=data,context={'request': request})
 
-        all_leave_types = CompanyLeavePolicy.objects.filter(company=employee.employee_company)
-        for _ in all_leave_types:
-            if not EmployeeLeaveBalance.objects.filter(employee=employee,year=timezone.now().year,leave_policy=_).exists():
-                EmployeeLeaveBalance.objects.create(
-                    employee = employee,
-                    year = timezone.now().year,
-                    leave_policy = _,
-                    total_used_days = 0,
-                    leave_balance = _.leave_days_per_year   
-                )
+        leave_management = ServiceLeaveManagementUtils()
+        leave_management.create_employee_balance(employee)
 
         if serializer.is_valid():
             try:
@@ -1989,91 +1981,19 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                             document = doc
                         )
 
-                    # Send confirmation to employee
-                    link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')
-                    
-                    employee_title = "Leave Request Submitted"
-                    employee_notification = notification_service.create_notification(
-                        title=employee_title,
-                        link=link,
-                        description=f"Your {leave_request.leave_policy.leave_type} leave request for {leave_request.leave_days} days has been submitted and is pending approval.",
-                        company=employee.employee_company  
+                    create_leave_request = leave_management.create_leave_request(leave_request,employee)
+                    if not create_leave_request:
+                        return Response({'error':"Error creating leave request"},status=status.HTTP_400_BAD_REQUEST)
+                    leave_description = f"Your Leave Request has been Created"
+                    leave_title = "Leave Request created."
+                    leave_link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')                   
+                    leave_notification = notification_service.create_notification(
+                        title=leave_title,
+                        link=leave_link,
+                        description=leave_description,
+                        company=leave_request.employee.employee_company
                     )
-                    notification_service.send_to_user(employee_notification, employee.employee_id)
-                    
-                    # Send notifications to relevant approvers
-                    employee_location = leave_request.employee.employee_working_location
-                    
-                    skip_deparment_head = False
-                    department_heads = leave_request.get_department_head()
-                    if not department_heads:
-                        skip_deparment_head = True
-                    # Notify department head if required
-                    if leave_request.leave_policy.is_department_lead_first_signatory and not skip_deparment_head:
-                        if department_heads and  leave_request.employee not in department_heads:
-
-                            dept_head_approvals = LeaveRequestApproval.objects.filter(
-                                leave_request=leave_request,
-                                department_lead__isnull=False,
-                                status='Pending'
-                            )
-                            dept_head_title = "Leave Request Required for Approval"
-                            for approval in dept_head_approvals:
-                                dept_head_description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_first_name} {leave_request.employee.employee_last_name}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval."
-
-                                dept_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
-                                
-                                dept_head_notification = notification_service.create_notification(
-                                    title=dept_head_title,
-                                    link=dept_link,
-                                    description=dept_head_description,
-                                    company=employee.employee_company
-                                )
-                                notification_service.send_to_user(dept_head_notification, approval.department_lead.employee_id)
-                    else:
-                        # Get ALL signatories in first layer and notify them
-                        first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
-                            company_leave_policy=leave_request.leave_policy,
-                            signatory_location=employee_location
-                        ).order_by('signatory_layer')
-
-                        if not first_layer_signatories.exists():
-                            first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
-                                company_leave_policy=leave_request.leave_policy,
-                                signatory_location__isnull=True
-                            ).order_by('signatory_layer')
-
-                        # Get first layer number and notify ALL signatories in that layer
-                        if first_layer_signatories.exists():
-                            first_layer_num = first_layer_signatories.first().signatory_layer
-                            first_layer_all = first_layer_signatories.filter(signatory_layer=first_layer_num)
-
-                            created_approvals = LeaveRequestApproval.objects.filter(
-                                leave_request=leave_request,
-                                signatory__in=first_layer_all,
-                                status='Pending'
-                            )
-                            
-                            signatory_title = "Leave Request for Approval"
-                            for approval in created_approvals:
-                                layer = approval.signatory
-                                signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval."
-
-                                signatory_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')                   
-                                signatory_notification = notification_service.create_notification(
-                                    title=signatory_title,
-                                    link=signatory_link,
-                                    description=signatory_description,
-                                    company=employee.employee_company
-                                )
-                                
-                                if layer.signatory and layer.signatory != leave_request.employee:
-                                    notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
-                                elif layer.signatory_department:
-                                    department_employees = layer.signatory_department.employees.all()
-                                    for dept_employee in department_employees:
-                                        notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
-                
+                    notification_service.send_to_user(leave_notification, leave_request.employee.employee_id)
                     # Log the create action
                     self.log_action(
                         request=request,
