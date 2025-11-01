@@ -29,7 +29,7 @@ class CompanyLeaveSignatoryLayerSerializer(serializers.ModelSerializer):
     
     def get_signatory_name(self, obj):
         if obj.signatory:
-            return f"{obj.signatory.employee_first_name} {obj.signatory.employee_last_name}".strip()
+            return obj.signatory.employee_full_name()
         return None
     
     def get_signatory_department_name(self, obj):
