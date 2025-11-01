@@ -5550,7 +5550,7 @@ class PayrollRunExportUtils:
             outstanding_table_data = []
             
             # Main header row
-            outstanding_table_data.append([Paragraph('<b>Outstanding for Current Month</b>', 
+            outstanding_table_data.append([Paragraph('<b>Outstandings to be Adjusted Next Month</b>', 
                 ParagraphStyle('OutstandingMainHeader', fontSize=12, alignment=TA_CENTER, 
                             fontName='Helvetica-Bold', textColor=colors.white))])
             
@@ -5767,7 +5767,7 @@ class PayrollRunExportUtils:
         df = pd.json_normalize(excel_data)
         df.rename(columns=lambda x: x.replace("Leave Types.", ""), inplace=True)
 
-        df.rename(columns=lambda x: x.replace("Outstanding for Current Month.", ""), inplace=True)
+        df.rename(columns=lambda x: x.replace("Outstanding to be Adjusted Next Month.", ""), inplace=True)
 
         base_order = [
             'S/N', 'EMP.ID', 'Location', 'Name', 'Designation', 'J.Date',
