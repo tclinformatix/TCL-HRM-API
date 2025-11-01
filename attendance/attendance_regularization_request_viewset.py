@@ -6,7 +6,7 @@ from rest_framework.permissions import IsAuthenticated
 from django.db import transaction
 from django.utils import timezone
 from django.db.models import Q
-from datetime import datetime, date, timedelta
+from datetime import datetime
 import uuid
 from .models import AttendanceRecord,AttendanceRegularizationRequest
 from .serializers import AttendanceRecordSerializer,AttendanceRegularizationRequestSerializer
@@ -20,6 +20,7 @@ from manage_permissions.utils.util_manage_permission import ManagePermission
 from business_company.models import Company,CompanyLocation
 from business_company.serializers import CompanyLocationSerializer
 from manage_permissions.manage_permission_decorators import require_permission
+from service_leave_management.models import CompanyLeavePolicy, EmployeeLeaveBalance,LeaveRequest
 
 class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
     """
@@ -194,7 +195,6 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 leave_policy = None
                 if requested_status == 'on leave' and leave_type_id:
                     try:
-                        from service_leave_management.models import CompanyLeavePolicy, EmployeeLeaveBalance
                         leave_policy = CompanyLeavePolicy.objects.get(
                             id=leave_type_id,
                             company=employee.employee_company
@@ -204,36 +204,27 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                             {"detail": "Invalid leave type or leave type not available for this employee's company"},
                             status=status.HTTP_400_BAD_REQUEST
                         )
-                    
-                    # NEW: Check employee's leave balance
-                    current_year = timezone.now().year
-                    try:
-                        leave_balance = EmployeeLeaveBalance.objects.get(
-                            employee=employee,
-                            leave_policy=leave_policy,
-                            year=current_year
+                    if LeaveRequest.objects.filter(
+                        employee=employee,
+                        leave_start_date__lte=target_date,
+                        leave_end_date__gte=target_date,
+                        ).exists():
+                        return Response(
+                            {"detail": f"You already has a leave request on {target_date}"},
+                            status=status.HTTP_400_BAD_REQUEST
                         )
-                        
-                        if leave_balance.get_available_balance() < 1:
-                            return Response(
-                                {"detail": f"Insufficient {leave_policy.leave_type} balance. Available: {leave_balance.get_available_balance()} days"},
-                                status=status.HTTP_400_BAD_REQUEST
-                            )
-                    except EmployeeLeaveBalance.DoesNotExist:
-                        # Create balance record if it doesn't exist
-                        if leave_policy.leave_days_per_year < 1:
-                            return Response(
-                                {"detail": f"No {leave_policy.leave_type} balance available for this employee"},
-                                status=status.HTTP_400_BAD_REQUEST
-                            )
-                        
-                        leave_balance = EmployeeLeaveBalance.objects.create(
-                            employee=employee,
-                            leave_policy=leave_policy,
-                            year=current_year,
-                            total_used_days=0,
-                            leave_balance=leave_policy.leave_days_per_year
-                        )
+
+                    leave_request = LeaveRequest(
+                        employee=employee,
+                        leave_policy=leave_policy,
+                        leave_start_date=target_date,
+                        leave_end_date=target_date,
+                        leave_days=1,
+                        status='Pending',
+                        leave_reason=f"Regularization request for {target_date}. Reason: {reason}",
+                        balance_already_updated=False
+                    )
+                    leave_request.save(skip_custom_logic=True)
                 
                 if requested_status=='on leave':
                     requested_check_in=None
@@ -285,7 +276,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     requested_status=requested_status,
                     requested_leave_type=leave_policy,  
                     reason=reason,
-                    reviewer_comments="",  # Empty initially
+                    reviewer_comments="", 
                     status='pending',
                 )
                 
@@ -341,8 +332,6 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 
                 # Serialize and return response
                 serializer = AttendanceRegularizationRequestSerializer(regularization_request)
-                
-                # NEW: Enhanced response data including leave information
                 response_data = {
                     "message": "Regularization request created successfully.",
                     "regularization_request": serializer.data,
@@ -466,9 +455,18 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 
                 # Handle leave policy validation
                 leave_policy = None
+                if requested_status != 'on leave':
+                    leave_request = LeaveRequest.objects.filter(employee=regularization_request.employee,
+                                                                leave_start_date=regularization_request.date,
+                                                                leave_end_date=regularization_request.date,
+                                                                leave_days=1,
+                                                                status='Pending',
+                                                                balance_already_updated=False).first()
+                    if leave_request:
+                        leave_request.delete() 
+
                 if requested_status == 'on leave' and leave_type_id:
                     try:
-                        from service_leave_management.models import CompanyLeavePolicy, EmployeeLeaveBalance
                         leave_policy = CompanyLeavePolicy.objects.get(
                             id=leave_type_id,
                             company=regularization_request.employee.employee_company
@@ -478,36 +476,28 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                             {"detail": "Invalid leave type or leave type not available for this employee's company"},
                             status=status.HTTP_400_BAD_REQUEST
                         )
-                    
-                    # Check employee's leave balance
-                    current_year = timezone.now().year
-                    try:
-                        leave_balance = EmployeeLeaveBalance.objects.get(
-                            employee=regularization_request.employee,
-                            leave_policy=leave_policy,
-                            year=current_year
-                        )
-                        
-                        if leave_balance.get_available_balance() < 1:
-                            return Response(
-                                {"detail": f"Insufficient {leave_policy.leave_type} balance. Available: {leave_balance.get_available_balance()} days"},
-                                status=status.HTTP_400_BAD_REQUEST
-                            )
-                    except EmployeeLeaveBalance.DoesNotExist:
-                        # Create balance record if it doesn't exist
-                        if leave_policy.leave_days_per_year < 1:
-                            return Response(
-                                {"detail": f"No {leave_policy.leave_type} balance available for this employee"},
-                                status=status.HTTP_400_BAD_REQUEST
-                            )
-                        
-                        leave_balance = EmployeeLeaveBalance.objects.create(
-                            employee=regularization_request.employee,
-                            leave_policy=leave_policy,
-                            year=current_year,
-                            total_used_days=0,
-                            leave_balance=leave_policy.leave_days_per_year
-                        )
+                    leave_request = LeaveRequest.objects.filter(employee=regularization_request.employee,
+                                                                leave_start_date=regularization_request.date,
+                                                                leave_end_date=regularization_request.date,
+                                                                leave_days=1,
+                                                                status='Pending',
+                                                                balance_already_updated=False).first()
+                    if leave_request:
+                        leave_request.leave_policy = leave_policy
+                        leave_request.save(skip_custom_logic=True)
+                    else:
+                        leave_request = LeaveRequest(
+                        employee=regularization_request.employee,
+                        leave_policy=leave_policy,
+                        leave_start_date=regularization_request.date,
+                        leave_end_date=regularization_request.date,
+                        leave_days=1,
+                        status='Pending',
+                        leave_reason=f"Regularization request for {regularization_request.date}. Reason: {reason}",
+                        balance_already_updated=False
+                    )
+                    leave_request.save(skip_custom_logic=True)
+
                 if requested_status == 'on leave':
                     regularization_request.requested_check_in_time = None
                     regularization_request.requested_check_out_time = None
@@ -704,7 +694,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 approved_check_in_str = request.data.get('approved_check_in_time')
                 approved_check_out_str = request.data.get('approved_check_out_time')
                 approved_status = request.data.get('approved_status')
-                leave_type_id = request.data.get('leave_type')  # New field
+                leave_type_id = request.data.get('leave_type') 
                 
                 # Validate action
                 if action_type not in ['approved', 'rejected']:
@@ -794,7 +784,6 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                             )
                         final_approved_status = approved_status
                         
-                        # NEW: Handle 'on leave' status with leave type validation
                         if approved_status == 'on leave':
                             if not leave_type_id:
                                 return Response(
@@ -815,35 +804,14 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                                     status=status.HTTP_400_BAD_REQUEST
                                 )
                             
-                            # Check employee's leave balance
-                            current_year = timezone.now().year
-                            try:
-                                leave_balance = EmployeeLeaveBalance.objects.get(
-                                    employee=regularization_request.employee,
-                                    leave_policy=leave_policy,
-                                    year=current_year
-                                )
-                                
-                                if leave_balance.get_available_balance() < 1:
-                                    return Response(
-                                        {"detail": f"Insufficient {leave_policy.leave_type} balance. Available: {leave_balance.get_available_balance()} days"},
-                                        status=status.HTTP_400_BAD_REQUEST
-                                    )
-                            except EmployeeLeaveBalance.DoesNotExist:
-                                # Create balance record if it doesn't exist
-                                if leave_policy.leave_days_per_year < 1:
-                                    return Response(
-                                        {"detail": f"No {leave_policy.leave_type} balance available for this employee"},
-                                        status=status.HTTP_400_BAD_REQUEST
-                                    )
-                                
-                                leave_balance = EmployeeLeaveBalance.objects.create(
-                                    employee=regularization_request.employee,
-                                    leave_policy=leave_policy,
-                                    year=current_year,
-                                    total_used_days=0,
-                                    leave_balance=leave_policy.leave_days_per_year
-                                )
+                            leave_request = LeaveRequest.objects.filter(employee=regularization_request.employee,
+                                                                leave_start_date=regularization_request.date,
+                                                                leave_end_date=regularization_request.date,
+                                                                leave_days=1,
+                                                                status='Pending',
+                                                                balance_already_updated=False).first()
+                            leave_request.leave_policy = leave_policy
+                            leave_request.save(skip_custom_logic=True)
                     
                     else:
                         # Use originally requested value
@@ -913,7 +881,17 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     attendance_record.check_in_time = final_approved_check_in
                     attendance_record.check_out_time = final_approved_check_out
                     attendance_record.status = final_approved_status
-                    attendance_record.is_regularized = True                    
+                    attendance_record.is_regularized = True 
+
+                    if final_approved_status != 'on leave':
+                        leave_request = LeaveRequest.objects.filter(employee=regularization_request.employee,
+                                                                leave_start_date=regularization_request.date,
+                                                                leave_end_date=regularization_request.date,
+                                                                leave_days=1,
+                                                                status='Pending',
+                                                                balance_already_updated=False).first()
+                        if leave_request:
+                            leave_request.delete()                   
                     
                     # Calculate work hours based on new times (only if not on leave)
                     if final_approved_status != 'on leave' and attendance_record.check_in_time and attendance_record.check_out_time:
@@ -948,7 +926,6 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                             attendance_record.overtime_hours = overtime_hours
                             
                         except:
-                            print("No work schedule found for employee, using default calculation.")
                             overtime_hours = 0
                             working_hours = total_minutes / 60
                             attendance_record.workhours = working_hours
@@ -958,8 +935,16 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         attendance_record.workhours = 0
                         attendance_record.overtime_hours = 0
                     
-                    # NEW: Deduct from leave balance if status is 'on leave'
+
                     if final_approved_status == 'on leave' and leave_policy:
+                        leave_request = LeaveRequest.objects.filter(employee=regularization_request.employee,
+                                        leave_start_date=regularization_request.date,
+                                        leave_end_date=regularization_request.date,
+                                        leave_days=1,
+                                        status='Pending',
+                                        balance_already_updated=False).first()
+                        leave_request.status = 'Approved'
+                        leave_request.save(skip_custom_logic=True)
                         current_year = timezone.now().year
                         try:
                             leave_balance = EmployeeLeaveBalance.objects.get(
