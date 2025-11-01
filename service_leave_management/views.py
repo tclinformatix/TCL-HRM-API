@@ -353,6 +353,20 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         
+    @require_permission(['hr-leave-requests'],['encashment'])
+    @action(detail=False,methods=['get'])
+    def encashment(self,request):
+        try:
+
+            employee_id = request.data.get('employee_id')
+            encashment_days = request.data.get('encashment_days')
+
+            if not employee_id:
+                return Response({'error':'Employee ID is required'},status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+        
+        
     
     
     

@@ -3,6 +3,7 @@ from ..models import (EmployeeLeaveBalance,CompanyLeavePolicy,LeaveRequestApprov
                       CompanyLeaveSignatoryLayer)
 from django.utils import timezone
 from datetime import datetime
+from django.core.exceptions import ValidationError
 
 class ServiceLeaveManagementUtils:
 
@@ -49,6 +50,20 @@ class ServiceLeaveManagementUtils:
         
         return True
     
+    def encashment_earned_leave(self,employee_id,encashment_days):
+
+        try:
+            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True).first()
+            employee_current_earned_leave_balance = EmployeeLeaveBalance.objects.filter(employee=employee,
+                                                                                year=timezone.now().year,
+                                                                                leave_policy=leave_policy)
+            encashment_policy = leave_policy.encashment_policy
+            
+
+        except Exception as e:
+            raise ValidationError(f'Error occured during earned leave encashment for employee {employee_id}')
+    
     @staticmethod
     def check_previous_date_leave_eligibility(leave_start_date,leave_policy_id):
         try:
@@ -60,7 +75,6 @@ class ServiceLeaveManagementUtils:
             return True
         except Exception as e:
             return False
-    
     
     @staticmethod
     def calculate_leave_balance_for_year(current_year,employee:EmployeeBasicInformation):
