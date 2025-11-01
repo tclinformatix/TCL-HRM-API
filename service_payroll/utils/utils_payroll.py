@@ -1096,13 +1096,12 @@ class PayrollUtils:
             with transaction.atomic():
                 salary_structure = EmployeeSalaryStructure.objects.filter(
                     employee=employee,
-                    employee__employee_status='Active',
                     is_active=True,
                     effective_from__gt=date(1991, 1, 1)).filter(
                     Q(effective_to__isnull=True) | Q(effective_to__gt=date.today())).order_by('-effective_from').first()
 
                 if not salary_structure:
-                    return None
+                    return f'no active salary structure found for employee: {employee.emplyee_id}'
                 
 
                 # Get salary details

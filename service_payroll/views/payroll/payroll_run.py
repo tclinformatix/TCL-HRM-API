@@ -505,20 +505,21 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 # Get employees to calculate
                 employee_filter = (
+                    Q(employee_status__in=['Active','Resigned','On Leave','Retired','Terminated']) &
                     Q(employee_company=payroll_run.company) &
                     Q(employee_working_location__in=payroll_locations) &
                     Q(employee_joining_date__lte=payroll_run.pay_period.end_date) &
                     (
                         Q(employee_termination_date__isnull=True) |
-                        Q(employee_termination_date__gt=payroll_run.pay_period.start_date)
+                        Q(employee_termination_date__gt=payroll_run.pay_period.end_date)
                     ) &
                     (
                         Q(employee_resigned_date__isnull=True) |
-                        Q(employee_resigned_date__gt=payroll_run.pay_period.start_date)
+                        Q(employee_resigned_date__gt=payroll_run.pay_period.end_date)
                     ) &
                     (
                         Q(employee_retired_date__isnull=True) |
-                        Q(employee_retired_date__gt=payroll_run.pay_period.start_date)
+                        Q(employee_retired_date__gt=payroll_run.pay_period.end_date)
                     )
                 )
                 
@@ -534,8 +535,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'loans',
                     'salary_advances'
                 )
-
-                existing_payroll_records = payroll_run.payroll_records.all()
 
                 # Reset loans
                 loan_repayments = LoanRepayment.objects.filter(
