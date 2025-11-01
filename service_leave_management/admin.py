@@ -24,11 +24,7 @@ class LeaveRequestAdmin(admin.ModelAdmin):
     ordering = ('employee', 'leave_policy', 'leave_start_date')
     list_editable = ('status',)
     actions = ['approve_leave', 'reject_leave']
-    fieldsets = (
-        ('Details',{
-            'fields': ('leave_days')
-        }),
-    )
+    
     def approve_leave(self, request, queryset):
         queryset.update(status='Approved')
         self.message_user(request, "Selected leave requests have been approved.")

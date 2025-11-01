@@ -102,7 +102,7 @@ class LeaveRequest(models.Model):
     leave_end_date = models.DateField()
     leave_days = models.IntegerField(
         help_text="Number of leave days requested",
-        editable=False,  # makes it read‑only in ModelForms/admin
+        editable=True,  # makes it read‑only in ModelForms/admin
     )
     leave_reason = models.TextField(null=True, blank=True)
     status = models.CharField(
