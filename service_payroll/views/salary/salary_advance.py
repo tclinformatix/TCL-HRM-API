@@ -854,6 +854,22 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                     Paragraph(advance.get_status_display(), cell_style_center),
                     Paragraph(advance.approved_by.employee_full_name() if advance.approved_by else 'N/A', cell_style)
                 ])
+            totals_row = [
+                Paragraph('<b>TOTAL</b>', header_style_center),
+                Paragraph('', cell_style),
+                Paragraph('', cell_style),
+                Paragraph('', cell_style),
+                Paragraph('', cell_style),
+                Paragraph('', cell_style),
+                Paragraph('', cell_style),
+                Paragraph(f"<b>{total_amount:,.2f}</b>", cell_style_right),
+                Paragraph(f"<b>{total_recovered:,.2f}</b>", cell_style_right),
+                Paragraph(f"<b>{total_outstanding:,.2f}</b>", cell_style_right),
+                Paragraph('', cell_style),
+                Paragraph('', cell_style),
+                Paragraph('', cell_style)
+            ]
+            table_data.append(totals_row)
             
             # Calculate column widths for landscape A4 (11.69 inches total width minus margins)
             col_widths = [0.4*inch, 0.8*inch, 1.2*inch, 0.9*inch, 0.9*inch, 0.9*inch,
@@ -1089,6 +1105,24 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                         cell.alignment = Alignment(horizontal="center")
                 
                 row += 1
+
+            totals_row = row
+            ws.cell(row=totals_row, column=1, value='TOTAL').font = Font(bold=True)
+            ws.cell(row=totals_row, column=8, value=float(total_amount)).font = Font(bold=True)
+            ws.cell(row=totals_row, column=8).number_format = '#,##0.00'
+            ws.cell(row=totals_row, column=12, value=float(total_recovered)).font = Font(bold=True)
+            ws.cell(row=totals_row, column=12).number_format = '#,##0.00'
+            ws.cell(row=totals_row, column=13, value=float(total_outstanding)).font = Font(bold=True)
+            ws.cell(row=totals_row, column=13).number_format = '#,##0.00'
+            totals_fill = PatternFill(start_color="ADD8E6", end_color="ADD8E6", fill_type="solid")
+            for col in range(1, 18):
+                cell = ws.cell(row=totals_row, column=col)
+                cell.fill = totals_fill
+                cell.border = border
+                if col in [8, 12, 13]:
+                    cell.alignment = Alignment(horizontal="right")
+                elif col == 1:
+                    cell.alignment = Alignment(horizontal="center")
             
             # Auto-adjust column widths
             column_widths = {

@@ -316,7 +316,7 @@ employee_loan_routes = [
     path('<int:pk>/activate/', EmployeeLoanViewSet.as_view({'post': 'activate_loan'}), name='employee-loan-activate'),
     path('create/', EmployeeLoanViewSet.as_view({'post': 'create_loan'}), name='create-loan'),
     path('<int:pk>/update/', EmployeeLoanViewSet.as_view({'post': 'update_loan'}), name='update-loan'),
-    path('<int:pk>/delete/', EmployeeLoanViewSet.as_view({'post': 'delete_loan'}), name='delete-loan'),
+    path('<int:pk>/delete/', EmployeeLoanViewSet.as_view({'delete': 'delete_loan'}), name='delete-loan'),
     path('bulk-approve/', EmployeeLoanViewSet.as_view({'post': 'bulk_approve'}), name='employee-loan-bulk-approve'),
     path('bulk-reject/', EmployeeLoanViewSet.as_view({'post': 'bulk_reject'}), name='employee-loan-bulk-reject'),
     path('review-dashboard/', EmployeeLoanViewSet.as_view({'get': 'review_dashboard'}), name='employee-loan-review-dashboard'),
@@ -420,7 +420,7 @@ from service_payroll.views.payroll.payroll_run import PayrollRunViewSet
 payroll_run_routes = [
     # Basic CRUD operations
     path('fetch-all/', PayrollRunViewSet.as_view({'get': 'fetch_all'}), name='payroll-run-fetch-all'),
-    path('fetch-payroll-employees',PayrollRunViewSet.as_view({'get','fetch_payroll_employees'}),name='fetch-payroll-employees'),
+    path('fetch-payroll-employees/',PayrollRunViewSet.as_view({'get','fetch_payroll_employees'}),name='fetch-payroll-employees'),
     path('<int:pk>/fetch-payroll-run/', PayrollRunViewSet.as_view({'get': 'fetch_payroll_run'}),name='payroll-run-fetch'),
     path('create/', PayrollRunViewSet.as_view({'post': 'create_payroll_run'}), name='payroll-run-create'),
     path('verify/', PayrollRunViewSet.as_view({'post': 'verify_payroll_run'}), name='verify-payroll-run'),
