@@ -1101,7 +1101,7 @@ class PayrollUtils:
                     Q(effective_to__isnull=True) | Q(effective_to__gt=date.today())).order_by('-effective_from').first()
 
                 if not salary_structure:
-                    return f'no active salary structure found for employee: {employee.emplyee_id}'
+                    return None
                 
 
                 # Get salary details
