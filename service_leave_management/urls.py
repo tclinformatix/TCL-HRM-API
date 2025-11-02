@@ -10,7 +10,8 @@ from .views import (
     EmployeeLeaveViewSet,
     LeaveReportViewSet,
     EmployeeEncashmentViewset,
-    EncashmentSignatoryLayerViewset
+    EncashmentSignatoryLayerViewset,
+    EmployeeEncashmentApprovalViewset
 )
 
 # Create the URL patterns for each viewset
@@ -97,6 +98,15 @@ encashment_routes = [
     path('<int:pk>/cancel-request/',EmployeeEncashmentViewset.as_view({'put':'cancel_encashment_request'}),name='cancel_encashment_request'),
 ]
 
+encashment_approve_routes = [
+    path('fetch-signatory-requests/',EmployeeEncashmentApprovalViewset.as_view({'get':'fetch_signatory_requests'}),name='fetch-signatory-requests'),
+    path('fetch-can-override/',EmployeeEncashmentApprovalViewset.as_view({'get':'fetch_can_override'}),name='fetch-can-override'),
+    path('<int:pk>/approve/',EmployeeEncashmentApprovalViewset.as_view({'post':'approve'}),name='approve'),
+    path('<int:pk>/reject/',EmployeeEncashmentApprovalViewset.as_view({'post':'reject'}),name='reject'),
+    path('<int:pk>/override/',EmployeeEncashmentApprovalViewset.as_view({'post':'override'}),name='reject'),
+
+]
+
 encashment_signatory_routes=[
     path('create-encashment-signatory/',EncashmentSignatoryLayerViewset.as_view({'post':'create_encashment_signatory_layer'})),
     path('<int:pk>/update-encashment-signatory/',EncashmentSignatoryLayerViewset.as_view({'patch':'update_encashment_signatory_layer'})),
@@ -116,4 +126,5 @@ urlpatterns = [
     path('reports/', include(leave_report_routes)),
     path('encashment/',include(encashment_routes)),
     path('encashment-signatory/',include(encashment_signatory_routes)),
+    path('encashment-approve/',include(encashment_signatory_routes))
 ]
