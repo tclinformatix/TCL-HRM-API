@@ -9,7 +9,8 @@ from .views import (
     EmployeeLeaveBalanceViewSet,
     EmployeeLeaveViewSet,
     LeaveReportViewSet,
-    EmployeeEncashmentViewset
+    EmployeeEncashmentViewset,
+    EncashmentSignatoryLayerViewset
 )
 
 # Create the URL patterns for each viewset
@@ -96,6 +97,14 @@ encashment_routes = [
     path('<int:pk>/cancel-request/',EmployeeEncashmentViewset.as_view({'put':'cancel_encashment_request'}),name='cancel_encashment_request'),
 ]
 
+encashment_signatory_routes=[
+    path('create-encashment-signatory/',EncashmentSignatoryLayerViewset.as_view({'post':'create_encashment_signatory_layer'})),
+    path('<int:pk>/update-encashment-signatory/',EncashmentSignatoryLayerViewset.as_view({'patch':'update_encashment_signatory_layer'})),
+    path('delete-encashment-signatory/',EncashmentSignatoryLayerViewset.as_view({'delete':'delete_encashment_signatory_layer'})),
+    path('<int:pk>/get-individual-signatory/',EncashmentSignatoryLayerViewset.as_view({'get':'get_individual_signatory_layer'})),
+    path('get-all/',EncashmentSignatoryLayerViewset.as_view({'get':'get_all_signatory_layers'})),
+]
+
 # Combine all routes under their respective paths
 urlpatterns = [
     path('policies/', include(policy_routes)),
@@ -105,5 +114,6 @@ urlpatterns = [
     path('balances/', include(leave_balance_routes)),
     path('employee/', include(employee_leave_routes)),
     path('reports/', include(leave_report_routes)),
-    path('encashment/',include(encashment_routes))
+    path('encashment/',include(encashment_routes)),
+    path('encashment-signatory/',include(encashment_signatory_routes)),
 ]

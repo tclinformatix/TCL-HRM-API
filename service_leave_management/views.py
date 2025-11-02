@@ -41,6 +41,7 @@ from datetime import timedelta,time
 from manage_permissions.manage_permission_decorators import require_permission
 from .utils.utils_service_leavel_management import ServiceLeaveManagementUtils
 from .utils.utils_encashment_funcs import EncashmentUtils
+from .utils.utils_encashment_signatory import EncashmentSignatoryUtils
 
 class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -2726,6 +2727,120 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
             return Response(cancel_data, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error': f'Error deleting encashment request: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+
         
+class EncashmentSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
+
+    @action(detail=False, methods=['post'])
+    def create_encashment_signatory_layer(self, request):
+        try:
+            encashment_signatory_utils = EncashmentSignatoryUtils(request)
+
+            with transaction.atomic():
+                create_data = encashment_signatory_utils.create_encashment_signatory()
+
+                if 'error' in create_data or 'id' not in create_data:
+                    return Response(create_data, status=status.HTTP_400_BAD_REQUEST)
+                
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='EncashmentSignatoryLayer',
+                    record_id=str(create_data['id']), 
+                )
+
+                return Response(create_data, status=status.HTTP_201_CREATED)
+
+        except Exception as e:
+            return Response(
+                {'error': f"Error creating encashment signatory layer: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
     
-        
+    @action(detail=True, methods=['patch'])
+    def update_encashment_signatory_layer(self, request, pk=None):
+        try:
+            encashment_signatory_utils = EncashmentSignatoryUtils(request)
+
+            with transaction.atomic():
+                update_data = encashment_signatory_utils.update_encashment_signatory(pk)
+
+                if 'error' in update_data or 'id' not in update_data:
+                    return Response(update_data, status=status.HTTP_400_BAD_REQUEST)
+                
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='EncashmentSignatoryLayer',
+                    record_id=str(update_data['id']),
+                )
+
+                return Response(update_data, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response(
+                {'error': f"Error updating encashment signatory layer: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @action(detail=True, methods=['delete'])
+    def delete_encashment_signatory_layer(self, request, pk=None):
+        try:
+            encashment_signatory_utils = EncashmentSignatoryUtils(request)
+            with transaction.atomic():
+                delete_data = encashment_signatory_utils.delete_encashment_signatory(pk)
+
+                if 'error' in delete_data:
+                    return Response(delete_data, status=status.HTTP_404_NOT_FOUND)
+
+                self.log_action(
+                    request=request,
+                    action='DELETE',
+                    model_name='EncashmentSignatoryLayer',
+                    record_id=str(pk),
+                )
+
+                return Response(delete_data, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response(
+                {'error': f"Error deleting encashment signatory layer: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+
+    @action(detail=True, methods=['get'])
+    def get_individual_signatory_layer(self, request, pk=None):
+        try:
+            encashment_signatory_utils = EncashmentSignatoryUtils(request)
+            get_data = encashment_signatory_utils.get_individual_signatory(pk)
+
+            if 'error' in get_data:
+                return Response(get_data, status=status.HTTP_404_NOT_FOUND)
+
+            return Response(get_data, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response(
+                {'error': f"Error retrieving encashment signatory layer: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+
+    @action(detail=False, methods=['get'])
+    def get_all_signatory_layers(self, request):
+        try:
+            encashment_signatory_utils = EncashmentSignatoryUtils(request)
+            all_data = encashment_signatory_utils.get_all_signatory()
+
+            if 'error' in all_data:
+                return Response(all_data, status=status.HTTP_400_BAD_REQUEST)
+
+            return Response(all_data, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response(
+                {'error': f"Error retrieving all encashment signatory layers: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+

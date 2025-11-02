@@ -6,7 +6,9 @@ from .models import (
     LeaveRequestApproval,
     EmployeeLeaveBalance,
     LeaveRequestDocuments,
-    EncashmentRequest
+    EncashmentRequest,
+    EncashmentSignatoryLayer,
+    EncashmentSignatoryApprovalLayer,
 )
 from django.db.models import Max
 from django.utils import timezone
@@ -266,4 +268,17 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
         
         return data
 
+class EncashmentSignatoryLayerSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model=EncashmentSignatoryLayer
+        fields=['id','company','signatory_layer','signatory','created_at','updated_at']
+        read_only_fields=['id','created_at','updated_at']
+
+class EncashmentSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
     
+    class Meta:
+        model=EncashmentSignatoryApprovalLayer
+        fields=['id','encashment_request','signatory','status','comments','action_by',
+                'created_at','updated_at']
+        read_only_fields=['id','created_at','updated_at']
