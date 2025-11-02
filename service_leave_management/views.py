@@ -40,6 +40,7 @@ from attendance.models import AttendanceRecord
 from datetime import timedelta,time
 from manage_permissions.manage_permission_decorators import require_permission
 from .utils.utils_service_leavel_management import ServiceLeaveManagementUtils
+from .utils.utils_encashment_funcs import EncashmentUtils
 
 class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -328,6 +329,24 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
     
     @require_permission(['hr-leave-requests'],['view'])
     @action(detail=False, methods=['get'])
+    def fetch_employee_earned_leave_eligiblity(self, request):
+        try:
+
+            employee_id = request.query_params.get('employee_id')
+            if not employee_id:
+                return Response({'error':'Employee Id is required'},status=status.HTTP_400_BAD_REQUEST)
+            current_date = timezone.now().year
+            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            if abs(current_date - employee.employee_joining_date.year) >= 1:
+                return Response({'success':'Eligible'},status=status.HTTP_200_OK)
+            else:
+                return Response({'error':'Not Eligible'},status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @require_permission(['hr-leave-requests'],['view'])
+    @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave requests"""
         queryset = self.get_queryset(request)
@@ -599,7 +618,6 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(status=status.HTTP_204_NO_CONTENT)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-
 
 class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -1278,7 +1296,6 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-
 class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing employee leave balances.
@@ -1896,6 +1913,25 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         employee = self.request.user.employee_profile
         return LeaveRequest.objects.filter(employee=employee)
     
+    @require_permission(['employee-leave'],['view'])
+    @action(detail=False, methods=['get'])
+    def fetch_employee_earned_leave_eligiblity(self, request):
+        try:
+
+            employee_id = request.query_params.get('employee_id')
+            if not employee_id:
+                return Response({'error':'Employee Id is required'},status=status.HTTP_400_BAD_REQUEST)
+            current_date = timezone.now().year
+            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            if abs(current_date - employee.employee_joining_date.year) >= 1:
+                return Response({'success':'Eligible'},status=status.HTTP_200_OK)
+            else:
+                return Response({'error':'Not Eligible'},status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+
     @require_permission(['employee-leave'],['view'])
     @action(detail=False, methods=['get'])
     def my_leave_requests(self, request):
@@ -2589,3 +2625,107 @@ class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(company_summary)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        
+class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
+
+    
+    @action(detail=False,methods=['get'])
+    def my_earned_leave_balance(self,request):
+        try:
+            encashment_utils = EncashmentUtils(request)
+            my_earned_leave_balance = encashment_utils.fetch_my_earned_leave_balance()
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EarnedLeave',
+                record_id='ALL',  
+                )
+            return Response({'earned_leave_balance':my_earned_leave_balance},status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error':f'Error in fetching my earned leave balance: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=False,methods=['get'])
+    def my_encashment_requests(self,request):
+        try:
+            
+            encashment_utils = EncashmentUtils(request)
+            my_encashments = encashment_utils.fetch_my_encashment_requests()
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='Encashment',
+                record_id='ALL',  
+                )
+            return Response(my_encashments,status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response({'error':f'Error in fetching my encashment requests: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=False, methods=['post'])
+    def create_encashment_request(self, request):
+        try:
+            encashment_utils = EncashmentUtils(request)
+            with transaction.atomic():
+                create_data = encashment_utils.create_encashment_request()
+                if 'error' in create_data or 'id' not in create_data:
+                    return Response(create_data, status=status.HTTP_400_BAD_REQUEST)
+                
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='Encashment',
+                    record_id=str(create_data['id']),  
+                )
+                
+            return Response(create_data, status=status.HTTP_201_CREATED)
+            
+        except Exception as e:
+            return Response(
+                {'error': f'Error creating encashment request: {str(e)}'}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+    
+    @action(detail=True, methods=['put'])
+    def update_encashment_request(self, request,pk=None):
+        try:
+            encashment_utils = EncashmentUtils(request)
+            with transaction.atomic():
+                update_data = encashment_utils.update_encashment_request(pk)
+                if 'error' in update_data or 'id' not in update_data:
+                    return Response(update_data, status=status.HTTP_400_BAD_REQUEST)
+                
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='Encashment',
+                    record_id=str(update_data['id']),  
+                )
+                
+            return Response(update_data, status=status.HTTP_201_CREATED)
+            
+        except Exception as e:
+            return Response(
+                {'error': f'Error updating encashment request: {str(e)}'}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+    @action(detail=True,methods=['put'])
+    def cancel_encashment_request(self,request,pk=None):
+        try:
+            encashment_utils = EncashmentUtils(request)
+            with transaction.atomic():
+                cancel_data = encashment_utils.cancel_encashment_request(pk)
+                if 'error' in cancel_data or 'id' not in cancel_data:
+                    return Response(cancel_data, status=status.HTTP_400_BAD_REQUEST)
+                self.log_action(
+                    request=request,
+                    action='CANCEL',
+                    model_name='Encashment',
+                    record_id=str(cancel_data['id']),  
+                )
+            return Response(cancel_data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': f'Error deleting encashment request: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+        
+    
+        

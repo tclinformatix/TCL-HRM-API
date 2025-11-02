@@ -65,3 +65,8 @@ class EmployeeLeaveBalanceAdmin(admin.ModelAdmin):
     def get_readonly_fields(self, request, obj=None):
         # ensure nothing is marked readonly unintentionally
         return []
+    
+@admin.register(EncashmentRequest)
+class EncashmentRequestAdmin(admin.ModelAdmin):
+
+    list_display = ('id','employee','number_of_days_requested','status')

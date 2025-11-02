@@ -19,8 +19,40 @@ class CompanyLeavePolicy(models.Model):
     terms_and_conditions = models.TextField(null=True, blank=True, help_text="Terms and conditions for the leave policy")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-
     include_holidays = models.BooleanField(default=False, help_text="If true, weekends are counted as leave days")
+    
+    #earned leave
+    include_earned_leave = models.BooleanField(default=False)
+    earned_leave_start_date = models.DateField(null=True,blank=True)
+    earned_leave_end_date = models.DateField(null=True,blank=True)
+    employee_eligibilty = models.IntegerField(help_text="Number of years after Joining date, for leave to be effective",null=True,blank=True)
+    number_of_days = models.IntegerField(null=True,blank=True)
+    leave_earned_for_number_of_days = models.IntegerField(null=True,blank=True)
+    encashment_policy = models.IntegerField(default=10) #max number of encashment days that can be requested
+    max_earned_leave_balance = models.IntegerField(null=True,blank=True,default=40)
+
+    #special leave
+    is_special_leave = models.BooleanField(default=False)
+
+    allow_document_upload = models.BooleanField(default=False)
+    allow_previous_date = models.BooleanField(default=False)
+
+    def clean(self):
+        if self.is_special_leave and self.include_earned_leave:
+            raise ValidationError(f"Cannot set both earned leave and special leave together")
+        if self.include_earned_leave and CompanyLeavePolicy.objects.filter(include_earned_leave=True).exclude(id=self.id).exists():
+            raise ValidationError(f"Earned Leave Category Already exists")
+        if self.is_special_leave and CompanyLeavePolicy.objects.filter(is_special_leave=True).exclude(id=self.id).exists():
+            raise ValidationError(f"Special Leave Category Already Exists")
+        if self.include_earned_leave:
+            if not self.earned_leave_start_date or not self.earned_leave_end_date:
+                raise ValidationError("Earned leave start and end dates are required.")
+
+        super().clean()
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
 
     allow_document_upload = models.BooleanField(default=False)
     allow_previous_date = models.BooleanField(default=False)
@@ -973,7 +1005,12 @@ class EmployeeLeaveBalance(models.Model):
     
     def get_available_balance(self):
         """Get the total available leave balance including carried forward days"""
-        return self.leave_policy.leave_days_per_year + self.carry_forward_balance - self.total_used_days
+        if self.leave_policy.include_earned_leave:
+            return self.leave_balance
+        elif self.leave_policy.is_special_leave:
+            return self.leave_policy.leave_days_per_year - self.total_used_days
+        else:
+            return self.leave_policy.leave_days_per_year + self.carry_forward_balance - self.total_used_days
     
     def save(self, *args, **kwargs):
         # Calculate leave balance properly including carry forward
@@ -982,32 +1019,67 @@ class EmployeeLeaveBalance(models.Model):
     
     def carry_forward_to_next_year(self):
         """Carry forward unused leave days to the next year"""
-        unused_days = self.leave_policy.leave_days_per_year - self.total_used_days
-        
-        # Apply maximum carry forward limit
-        carry_forward = min(unused_days, self.leave_policy.max_carry_forward_days)
-        
-        # Create or update balance for next year
-        next_year = self.year + 1
-        
-        next_year_balance, created = EmployeeLeaveBalance.objects.get_or_create(
-            employee=self.employee,
-            leave_policy=self.leave_policy,
-            year=next_year,
-            defaults={
-                'carry_forward_balance': carry_forward,
-                'total_used_days': 0,
-            }
-        )
-        
-        if not created:
-            next_year_balance.carry_forward_balance = carry_forward
-            next_year_balance.save()
-        
-        return next_year_balance
+        if self.leave_policy.is_special_leave:
+            next_year = self.year + 1
+            next_year_balance, created = EmployeeLeaveBalance.objects.get_or_create(
+                employee=self.employee,
+                leave_policy=self.leave_policy,
+                year=next_year,
+                defaults={
+                    'carry_forward_balance': 0,
+                    'total_used_days': 0,
+                    'leave_balance':self.leave_policy.leave_days_per_year
+                }
+            )
+            if not created:
+                next_year_balance.carry_forward_balance = 0
+                next_year_balance.total_used_days = 0
+                next_year_balance.leave_balance = self.leave_policy.leave_days_per_year
+                next_year_balance.save()
+
+            return next_year_balance
+        elif self.leave_policy.include_earned_leave:
+            return None#will be handeled by celery task
+        else:
+            unused_days = self.leave_policy.leave_days_per_year - self.total_used_days
+            carry_forward = min(unused_days, self.leave_policy.max_carry_forward_days)
+            next_year = self.year + 1
+            next_year_balance, created = EmployeeLeaveBalance.objects.get_or_create(
+                employee=self.employee,
+                leave_policy=self.leave_policy,
+                year=next_year,
+                defaults={
+                    'carry_forward_balance': carry_forward,
+                    'total_used_days': 0,
+                }
+            )
+            if not created:
+                next_year_balance.carry_forward_balance = carry_forward
+                next_year_balance.save()
+            
+            return next_year_balance
 
     class Meta:
         verbose_name = "Employee Leave Balance"
         verbose_name_plural = "Employee Leave Balances"
         unique_together = ('employee', 'leave_policy', 'year')
         ordering = ['employee', 'leave_policy']
+
+class EncashmentRequest(models.Model):
+
+    STATUS_CHOICES = [
+        ('Pending', 'Pending'),
+        ('Approved', 'Approved'),
+        ('Rejected', 'Rejected'),
+        ('Cancelled', 'Cancelled'),
+    ]
+
+    employee  = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
+    number_of_days_requested = models.IntegerField()
+    status = models.CharField(max_length=50,default='Pending',choices=STATUS_CHOICES)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Encashment Requests'
