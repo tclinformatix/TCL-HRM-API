@@ -23,8 +23,7 @@ class EncashmentSignatoryUtils:
                 return serializer.errors
             
         except Exception as e:
-            return Response({'error':f"Error creating encashment signatory : {str(e)}"},
-                            status=status.HTTP_400_BAD_REQUEST)
+            return {'error':f"Error creating encashment signatory : {str(e)}"}
         
     def update_encashment_signatory(self, encashment_signatory_pk):
         try:
