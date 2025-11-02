@@ -1083,3 +1083,165 @@ class EncashmentRequest(models.Model):
 
     class Meta:
         verbose_name = 'Encashment Requests'
+
+    def __str__(self):
+        return f"Encashment request by {self.employee.employee_full_name()}({self.employee.employee_id}) - Days requested: {self.number_of_days_requested}"
+
+class EncashmentSignatoryLayer(models.Model):
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='encashment_signatory_layers')
+    signatory_layer = models.IntegerField(default=1)
+    signatory = models.ManyToManyField(EmployeeBasicInformation)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    def clean(self):
+        super().clean()
+
+        if (self.signatory_layer < 0):
+            raise ValidationError(
+                "Signatory layer must be more than 0"
+            )
+        
+        if EncashmentSignatoryLayer.objects.filter(
+            company=self.company,
+            signatory_layer=self.signatory_layer
+        ).exclude(pk=self.pk).exists():
+            raise ValidationError(
+                f"A signatory layer with number {self.signatory_layer} already exists for this company."
+            )
+        
+        existing_layers = EncashmentSignatoryLayer.objects.filter(
+            company=self.company
+        ).exclude(pk=self.pk).order_by('signatory_layer')
+
+        if existing_layers.exists():
+            existing_layer_numbers = list(existing_layers.values_list('signatory_layer', flat=True))
+            
+            # If this is not the first layer, check sequential order
+            if self.signatory_layer != 1:
+                expected_layer = max(existing_layer_numbers) + 1
+                if self.signatory_layer != expected_layer and self.signatory_layer not in existing_layer_numbers:
+                    raise ValidationError(
+                        f"Signatory layer must be sequential. Expected layer {expected_layer}, but got {self.signatory_layer}."
+                    )
+        
+        if self.pk:
+            current_employees = self.signatory.all()
+            for employee in current_employees:
+                existing_layers = EncashmentSignatoryLayer.objects.filter(
+                    company=self.company,
+                    signatory=employee
+                ).exclude(pk=self.pk)
+                
+                if existing_layers.exists():
+                    raise ValidationError(
+                        f"Employee {employee} is already assigned to another signatory layer for this company."
+                    )
+                
+    def validate_employees_not_in_other_layers(self, employees):
+
+        for employee in employees:
+            existing_layers = EncashmentSignatoryLayer.objects.filter(
+                company=self.company,
+                signatory=employee
+            ).exclude(pk=self.pk)
+            
+            if existing_layers.exists():
+                raise ValidationError(
+                    f"Employee {employee} is already assigned to another signatory layer for this company."
+                )
+    
+    def add_signatories(self, *employees):
+
+        self.validate_employees_not_in_other_layers(employees)
+        self.signatory.add(*employees)
+        
+    def set_signatories(self, employees):
+
+        self.validate_employees_not_in_other_layers(employees)
+        self.signatory.set(employees)
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.company.name} - Layer {self.signatory_layer}"
+
+    def _get_lowest_layer(self):
+        lowest_layer = EncashmentSignatoryLayer.objects.filter(company=self.company).order_by('signatory_layer').first()
+        return lowest_layer
+    
+    def _get_highest_layer(self):
+        highest_layer = EncashmentSignatoryLayer.objects.filter(company=self.company).order_by('-signatory_layer').first()
+        return highest_layer
+
+    @staticmethod
+    def get_employee_signatory_layers(employee, company):
+        return EncashmentSignatoryLayer.objects.filter(company=company,signatory__in=[employee])
+    
+    @staticmethod
+    def is_employee_in_highest_layer(employee, company):
+        highest_layer = EncashmentSignatoryLayer.objects.filter(company=company).order_by('-signatory_layer').first()
+        if highest_layer:
+            return highest_layer.signatory.filter(employee_id=employee.employee_id).exists()
+        return False
+
+    class Meta:
+        verbose_name = "Encashment Signatory Layer"
+        verbose_name_plural = "Encashment Signatory Layers"
+        ordering = ['company', 'signatory_layer']
+
+class EncashmentSignatoryApprovalLayer(models.Model):
+
+    APPROVAL_STATUS_CHOICES = [
+        ('Pending', 'Pending'),
+        ('Approved', 'Approved'),
+        ('Rejected', 'Rejected'),
+    ]
+
+    encashment_request = models.ForeignKey(EncashmentRequest, on_delete=models.CASCADE, related_name='approval_layers')
+    signatory = models.ForeignKey(EncashmentSignatoryLayer, on_delete=models.CASCADE)
+    status = models.CharField(max_length=50, default='Pending', choices=APPROVAL_STATUS_CHOICES)
+    comments = models.JSONField(default=dict,blank=True,help_text="Store method-specific fields as JSON")
+
+    action_by = models.ForeignKey(EmployeeBasicInformation,null=True,blank=True,on_delete=models.SET_NULL)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Approval Layer for {self.encashment_request} - {self.signatory}"
+    
+    @staticmethod
+    def get_current_approval_layer(encashment_request):
+        return EncashmentSignatoryApprovalLayer.objects.filter(encashment_request=encashment_request, status='Pending').order_by('signatory__signatory_layer').first()
+    
+    @staticmethod
+    def get_current_approval_layer_people(encashment_request):
+        current_layer = EncashmentSignatoryApprovalLayer.get_current_approval_layer(encashment_request)
+        if current_layer:
+            return current_layer.signatory.signatory.all()
+        return EmployeeBasicInformation.objects.none()
+    
+    def is_previous_layer_approved(self):
+    
+        current_layer_number = self.signatory.signatory_layer
+        
+        # Get the previous layer (one level lower)
+        previous_layer_number = current_layer_number - 1
+        
+        if previous_layer_number < 1:
+            # No previous layer exists, so return True
+            return True
+        
+        try:
+            previous_approval_layer = EncashmentSignatoryApprovalLayer.objects.get(
+                encashment_request=self.encashment_request,
+                signatory__signatory_layer=previous_layer_number
+            )
+            return previous_approval_layer.status == 'Approved'
+        except EncashmentSignatoryApprovalLayer.DoesNotExist:
+            return True
