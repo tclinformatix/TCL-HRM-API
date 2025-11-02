@@ -59,7 +59,7 @@ class EncashmentUtils:
                 return serializer.errors
 
         except Exception as e:
-            return Response({'error':f'Error creating encashment request: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+            return {'error': f'Error creating encashment request: {str(e)}'}
         
     def update_encashment_request(self,encashment_pk):
         try:
