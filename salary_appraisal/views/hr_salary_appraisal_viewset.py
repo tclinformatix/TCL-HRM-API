@@ -41,20 +41,16 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_utils(self,request):
         try:
 
-            employee_id = request.query_params.get('employee_id')
+            
             companies, locations = PrivateUserData._get_user_company_and_location(request)
             departments = CompanyDepartment.objects.filter(company__in=companies,location__in=locations)
             designation = Designation.objects.filter(company__in=companies)
-            employees = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
-            if employee_id:
-                employees = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').filter(employee_id=employee_id)
             salary_structures = SalaryStructure.objects.filter(company__in=companies)
             
             company_data = CompanySerializer(companies,many=True).data
             location_data = CompanyLocationSerializer(locations,many=True).data
             department_data = CompanyDepartmentSerializer(departments,many=True).data
             designation_data = DesignationSerializer(designation,many=True).data
-            employee_data = EmployeeBasicInformationSerializer(employees, many=True,context={'request': request}).data
             salary_structure_data = SalaryStructureSerializer(salary_structures,many=True).data
 
             data = {
@@ -62,10 +58,26 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'locations':location_data,
                 'departments':department_data,
                 'designations':designation_data,
-                'employees':employee_data,
                 'salary_structure_data':salary_structure_data,
             }
 
+            return Response(data,status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    @require_permission(['hr-salary-appraisal'],['view'])
+    @action(detail=False,methods=['get'],url_path='fetch-employees')
+    def fetch_employees(self,request):
+        try:
+            employee_id = request.query_params.get('employee_id')
+            employees = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
+            if employee_id:
+                employees = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').filter(employee_id=employee_id)
+            
+            employee_data = EmployeeBasicInformationSerializer(employees, many=True,context={'request': request}).data
+            data = {
+                'employees':employee_data,
+            }
             return Response(data,status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -81,7 +93,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
 
         try:
             today = timezone.now().date()
-            assignment = self.get_queryset(request).filter(
+            assignment = EmployeeSalaryStructure.objects.filter(
                 employee_id=employee_id,
                 effective_from__lte=today,
                 is_active=True
