@@ -100,7 +100,7 @@ encashment_routes = [
 encashment_signatory_routes=[
     path('create-encashment-signatory/',EncashmentSignatoryLayerViewset.as_view({'post':'create_encashment_signatory_layer'})),
     path('<int:pk>/update-encashment-signatory/',EncashmentSignatoryLayerViewset.as_view({'patch':'update_encashment_signatory_layer'})),
-    path('delete-encashment-signatory/',EncashmentSignatoryLayerViewset.as_view({'delete':'delete_encashment_signatory_layer'})),
+    path('<int:pk>/delete-encashment-signatory/',EncashmentSignatoryLayerViewset.as_view({'delete':'delete_encashment_signatory_layer'})),
     path('<int:pk>/get-individual-signatory/',EncashmentSignatoryLayerViewset.as_view({'get':'get_individual_signatory_layer'})),
     path('get-all/',EncashmentSignatoryLayerViewset.as_view({'get':'get_all_signatory_layers'})),
 ]

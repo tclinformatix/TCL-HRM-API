@@ -52,20 +52,14 @@ class EncashmentSignatoryUtils:
         try:
             encashment_signatory = EncashmentSignatoryLayer.objects.get(pk=encashment_signatory_pk)
             encashment_signatory.delete()
-            return Response(
-                {"message": "Encashment signatory deleted successfully."},
-                status=status.HTTP_204_NO_CONTENT
-            )
+            return {"message": "Encashment signatory deleted successfully."}
+
         except EncashmentSignatoryLayer.DoesNotExist:
-            return Response(
-                {"error": "Encashment signatory not found."},
-                status=status.HTTP_404_NOT_FOUND
-            )
+            return {"error": "Encashment signatory not found."}
+
         except Exception as e:
-            return Response(
-                {"error": f"Error deleting encashment signatory: {str(e)}"},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            return {"error": f"Error deleting encashment signatory: {str(e)}"}
+
 
     def get_individual_signatory(self, encashment_signatory_pk):
         try:
