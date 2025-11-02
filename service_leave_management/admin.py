@@ -73,4 +73,11 @@ class EncashmentRequestAdmin(admin.ModelAdmin):
 
 @admin.register(EncashmentSignatoryLayer)
 class EncashmentSignatoryLayerAdmin(admin.ModelAdmin):
-    list_display=['id']
+    list_display = ['id', 'company', 'signatory_layer', 'get_signatories']
+    list_filter = ['company', 'signatory_layer']
+    search_fields = ['company__name', 'signatory__first_name', 'signatory__last_name']
+    
+    def get_signatories(self, obj):
+        return ", ".join([str(employee) for employee in obj.signatory.all()])
+    
+    get_signatories.short_description = 'Signatories'
