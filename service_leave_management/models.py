@@ -1110,9 +1110,8 @@ class EncashmentRequest(models.Model):
         
     def get_or_create_current_approval_layer(self):
 
-        company = self.employee.company
+        company = self.employee.employee_company
         existing_layers = self.approval_layers.order_by('-signatory__signatory_layer')
-        
         if not existing_layers.exists():
             # No approval layers exist, create the first one (layer 1)
             first_signatory_layer = EncashmentSignatoryLayer.objects.filter(
