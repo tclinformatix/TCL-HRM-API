@@ -2019,7 +2019,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                             )
                             dept_head_title = "Leave Request Required for Approval"
                             for approval in dept_head_approvals:
-                                dept_head_description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_first_name} {leave_request.employee.employee_last_name}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval."
+                                dept_head_description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_full_name()} ) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval."
 
                                 dept_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
                                 
@@ -2475,7 +2475,7 @@ class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
                 
                 department_summary["employee_summaries"].append({
                     "employee_id": emp.employee_id,
-                    "employee_name": f"{emp.employee_first_name} {emp.employee_last_name}".strip(),
+                    "employee_name": f"{emp.employee_full_name()}",
                     "total_requests": emp_requests.count(),
                     "approved_days": sum(r.leave_days for r in emp_requests if r.status == "Approved"),
                     "pending_days": sum(r.leave_days for r in emp_requests if r.status == "Pending")
