@@ -141,6 +141,8 @@ class EncashmentUtils:
             status_ = self.request.data.get('status')
             comments = self.request.data.get('comments')
 
+            if not comments:
+                comments = {}
             try:
                 employee = EmployeeBasicInformation.objects.get(employee_id = self.request.user.username)
             except:
