@@ -41,12 +41,9 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_utils(self,request):
         try:
 
-            employee_id = request.query_params.get('employee_id')
             companies, locations = PrivateUserData._get_user_company_and_location(request)
             departments = CompanyDepartment.objects.filter(company__in=companies,location__in=locations)
             designation = Designation.objects.filter(company__in=companies)
-            if employee_id:
-                employees = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').filter(employee_id=employee_id)
             employees = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
             salary_structures = SalaryStructure.objects.filter(company__in=companies)
             
@@ -66,9 +63,31 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                 'salary_structure_data':salary_structure_data,
             }
 
+            return Response(data,status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
+    
+    @require_permission(['hr-salary-appraisal'],['view'])
+    @action(detail=True, methods=['get'],url_path='fetch-employees')
+    def fetch_employee(self, request, pk=None):
+        """Fetch a single employee by ID"""
+        try:
+            employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
+            serializer = EmployeeBasicInformationSerializer(employee,context={'request': request})
+            
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeBasicInformation',
+                record_id=pk
+            )
+            
+            return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+        
     @require_permission(['hr-salary-appraisal'],['view'])
     @action(detail=False, methods=['get'],url_path='fetch-current-salary-structure')
     def fetch_current_assignment(self, request):
@@ -80,7 +99,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
 
         try:
             today = timezone.now().date()
-            assignment = self.get_queryset(request).filter(
+            assignment = EmployeeSalaryStructure.objects.filter(
                 employee_id=employee_id,
                 effective_from__lte=today,
                 is_active=True
