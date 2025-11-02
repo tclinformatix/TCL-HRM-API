@@ -1716,7 +1716,7 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
     queryset = Designation.objects.all()
     permission_classes = [IsAuthenticated]
     
-    @require_permission(['designation','employee-list','add-employee','generate-documents'],['view'])
+    @require_permission(['designation','employee-list','add-employee','generate-documents', 'salary-increment-approval'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_designations(self, request):
         """

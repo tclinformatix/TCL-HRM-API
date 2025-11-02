@@ -18,12 +18,13 @@ class CompanyLeaveSignatoryLayerAdmin(admin.ModelAdmin):
 
 @admin.register(LeaveRequest)
 class LeaveRequestAdmin(admin.ModelAdmin):
-    list_display = ('id','employee', 'leave_policy', 'leave_start_date', 'leave_end_date','replacement_employee','status')
+    list_display = ('id','employee', 'leave_policy', 'leave_start_date', 'leave_end_date','replacement_employee','status','leave_days')
     search_fields = ('employee__employee_id', 'leave_policy__leave_type','replacement_employee__employee_id', 'status')
     list_filter = ('employee', 'leave_policy', 'status')
     ordering = ('employee', 'leave_policy', 'leave_start_date')
     list_editable = ('status',)
     actions = ['approve_leave', 'reject_leave']
+    
     def approve_leave(self, request, queryset):
         queryset.update(status='Approved')
         self.message_user(request, "Selected leave requests have been approved.")

@@ -1,11 +1,9 @@
 from attendance.models import AttendanceSettings
 from decimal import Decimal,ROUND_HALF_UP
-from datetime import timedelta
 from business_company.models import Holiday
 from django.utils import timezone
-from datetime import datetime
-from datetime import timedelta
 from django.db.models import Q
+from service_leave_management.models import LeaveRequest
 
 def get_working_hours_per_month(company):
     try:
@@ -120,8 +118,21 @@ def get_pay_period_holidays_count(employee, attendance_settings, start_date, end
             if holiday.non_working_days:
                 non_working_days = [d.strip().lower() for d in holiday.non_working_days.split(',')]
                 if day_name in non_working_days:
-                    holiday_count += 1
-                    break  # Count each day only once
+                    include_holiday = False
+                    leave_requests  = LeaveRequest.objects.filter(
+                        employee=employee,
+                        leave_start_date__lte=current_date,
+                        leave_end_date__gte=current_date,
+                        status='Approved'
+                    ).select_related('leave_policy')
+                    for _ in leave_requests:
+                        leave_policy = _.leave_policy
+                        if leave_policy.include_holidays:
+                            include_holiday = True
+                            break
+                    if not include_holiday:
+                        holiday_count += 1
+                        break  # Count each day only once
         
         current_date += timedelta(days=1)
     
@@ -162,8 +173,21 @@ def get_other_holidays_count(employee, company, start_date, end_date):
                 Q(is_recurring_yearly=True, date__day=current_date.day, date__month=current_date.month)
             )
         ).exists()
+
+        include_holiday = False
+        leave_requests  = LeaveRequest.objects.filter(
+            employee=employee,
+            leave_start_date__lte=current_date,
+            leave_end_date__gte=current_date,
+            status='Approved'
+        ).select_related('leave_policy')
+        for _ in leave_requests:
+            leave_policy = _.leave_policy
+            if leave_policy.include_holidays:
+                include_holiday = True
+                break
         
-        if is_other_holiday:
+        if is_other_holiday and not include_holiday:
             holiday_count += 1
         
         current_date += timedelta(days=1)

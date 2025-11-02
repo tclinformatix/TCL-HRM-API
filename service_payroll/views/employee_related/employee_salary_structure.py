@@ -87,7 +87,7 @@ class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
-    @require_permission(['employee-list'],['view'])
+    @require_permission(['employee-list', 'employee-salary-increment-request', 'salary-increment-approval'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_current_assignment(self, request):
         """Fetch current active salary structure assignment for an employee"""
