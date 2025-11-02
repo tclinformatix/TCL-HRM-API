@@ -8,7 +8,8 @@ from .views import (
     LeaveApprovalViewSet,
     EmployeeLeaveBalanceViewSet,
     EmployeeLeaveViewSet,
-    LeaveReportViewSet
+    LeaveReportViewSet,
+    EmployeeEncashmentViewset
 )
 
 # Create the URL patterns for each viewset
@@ -87,6 +88,14 @@ leave_report_routes = [
     path('download-bulk-leave-pdf/',EmployeeLeaveViewSet.as_view({'post':'download_leave_request_summary'}),name='download-bulk-leave-pdf')
 ]
 
+encashment_routes = [
+    path('my-earned-leave-balance/',EmployeeEncashmentViewset.as_view({'get': 'my_earned_leave_balance'}), name='my-earned-leave-balance'),
+    path('my-encashments/',EmployeeEncashmentViewset.as_view({'get': 'my_encashment_requests'}), name='my-encashment-requests'),
+    path('create-request/',EmployeeEncashmentViewset.as_view({'post':'create_encashment_request'}),name='create_encashment_request'),
+    path('<int:pk>/update-request/',EmployeeEncashmentViewset.as_view({'put':'update_encashment_request'}),name='update_encashment_request'),
+    path('<int:pk>/cancel-request/',EmployeeEncashmentViewset.as_view({'put':'cancel_encashment_request'}),name='cancel_encashment_request'),
+]
+
 # Combine all routes under their respective paths
 urlpatterns = [
     path('policies/', include(policy_routes)),
@@ -96,4 +105,5 @@ urlpatterns = [
     path('balances/', include(leave_balance_routes)),
     path('employee/', include(employee_leave_routes)),
     path('reports/', include(leave_report_routes)),
+    path('encashment/',include(encashment_routes))
 ]

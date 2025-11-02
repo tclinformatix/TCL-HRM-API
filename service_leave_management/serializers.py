@@ -232,18 +232,32 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
     
     def validate(self, data):
 
+        instance = self.instance
+        pending_query = EncashmentRequest.objects.filter(status='Pending')
+        if instance:
+            pending_query = pending_query.exclude(pk=instance.pk)
+        
+        if pending_query.exists():
+            raise serializers.ValidationError(f"One Encashment Request already exists")
+
         number_of_days_requested = int(data.get('number_of_days_requested'))
-        employee_id = data.get('employee_id')
+        employee_id = data.get('employee')
         earned_leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True).first()
 
         if number_of_days_requested > earned_leave_policy.encashment_policy:
             raise serializers.ValidationError(f"Encashment days requested must be less than {earned_leave_policy.encashment_policy}, according to policy")
         
-        employee_earned_leave = EmployeeLeaveBalance.objects.filter(
-            employee__employee_id = employee_id,
-            year = timezone.now().year,
-            leave_policy = earned_leave_policy
-        ).first()
+        try:
+            employee_earned_leave = EmployeeLeaveBalance.objects.filter(
+                employee__employee_id = employee_id,
+                year = timezone.now().year,
+                leave_policy = earned_leave_policy
+            ).first()
+        except:
+            employee_earned_leave = EmployeeLeaveBalance.objects.create(employee__employee_id = employee_id,
+                                                                        year = timezone.now().year,
+                                                                        leave_policy = earned_leave_policy,
+                                                                        leave_balance = 0)
 
         employee_earned_leave_balance = employee_earned_leave.leave_balance
 
