@@ -2849,6 +2849,12 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
     def fetch_signatory_requests(self,request):
         try:
             encashment_utils = EncashmentUtils(request)
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EncashmentApproval',
+                record_id='ALL',
+            )
             return Response(encashment_utils.fetch_signatory_approvals(),status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error': f'Error fetching enashment signatory approval list: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
@@ -2857,6 +2863,11 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
     def fetch_can_override(self,request):
         try:
             encashment_utils = EncashmentUtils(request)
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EncashmentApproval',
+            )
             if encashment_utils.can_override():
                 return Response({'can_override':'true'},status=status.HTTP_200_OK)
             return Response({'can_override':'false'},status=status.HTTP_200_OK)
@@ -2868,6 +2879,12 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
         try:
             encashment_utils = EncashmentUtils(request)
             result = encashment_utils.approve_encashment_request(pk)
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EncashmentApproval',
+                record_id=str(pk)
+            )
             if isinstance(result, Response):
                 return result
             if result:
@@ -2882,6 +2899,12 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
         try:
             encashment_utils = EncashmentUtils(request)
             result = encashment_utils.reject_encashment_request(pk)
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EncashmentApproval',
+                record_id=str(pk)
+            )
             if isinstance(result, Response):
                 return result
             if result:
@@ -2896,6 +2919,12 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
         try:
             encashment_utils = EncashmentUtils(request)
             result = encashment_utils.override_encashment_request_by_highest_layer(pk)
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EncashmentApproval',
+                record_id=str(pk)
+            )
             if isinstance(result, Response):
                 return result
             if result:
