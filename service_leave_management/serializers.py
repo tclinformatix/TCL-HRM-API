@@ -5,11 +5,12 @@ from .models import (
     LeaveRequest,
     LeaveRequestApproval,
     EmployeeLeaveBalance,
-    LeaveRequestDocuments
+    LeaveRequestDocuments,
+    EncashmentRequest
 )
-from business_company.models import CompanyDepartment
-from employee.models import EmployeeBasicInformation
 from django.db.models import Max
+from django.utils import timezone
+
 
 class CompanyLeavePolicySerializer(serializers.ModelSerializer):
     class Meta:
@@ -54,7 +55,6 @@ class LeaveRequestDocumentSerializer(serializers.ModelSerializer):
             return request.build_absolute_uri(obj.document.url)
         else:
             return None
-
 
 class LeaveRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
@@ -155,7 +155,6 @@ class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
         
         return highest_layer
 
-
 class LeaveRequestDetailSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     leave_type = serializers.SerializerMethodField()
@@ -225,4 +224,32 @@ class EmployeeLeaveBalanceSerializer(serializers.ModelSerializer):
     def get_available_balance(self, obj):
         return obj.get_available_balance()
     
+class EncashmentRequestSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = EncashmentRequest
+        fields = '__all__'
+    
+    def validate(self, data):
+
+        number_of_days_requested = int(data.get('number_of_days_requested'))
+        employee_id = data.get('employee_id')
+        earned_leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True).first()
+
+        if number_of_days_requested > earned_leave_policy.encashment_policy:
+            raise serializers.ValidationError(f"Encashment days requested must be less than {earned_leave_policy.encashment_policy}, according to policy")
+        
+        employee_earned_leave = EmployeeLeaveBalance.objects.filter(
+            employee__employee_id = employee_id,
+            year = timezone.now().year,
+            leave_policy = earned_leave_policy
+        ).first()
+
+        employee_earned_leave_balance = employee_earned_leave.leave_balance
+
+        if number_of_days_requested > employee_earned_leave_balance:
+            raise serializers.ValidationError(f"You don't have sufficient earned leave balance to request this amount.")
+        
+        return data
+
     

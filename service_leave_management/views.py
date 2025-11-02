@@ -327,51 +327,6 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         return LeaveRequest.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).order_by('-pk')
     
     @require_permission(['hr-leave-requests'],['view'])
-    @action(detail=False,methods=['get'])
-    def fetch_earned_leaves_balances(self,request):
-        try:
-            company_id = request.query_params.get('company_id')
-            leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True).first()
-            if leave_policy:
-                query_set = EmployeeLeaveBalance.objects.filter(leave_policy=leave_policy,year=timezone.now().year)
-                if company_id:
-                    query_set = query_set.filter(employee__employee_company__id=company_id)
-                serailizer = EmployeeLeaveBalance(query_set,many=True)
-                return Response(serailizer.data,status=status.HTTP_200_OK)
-            
-            return Response({'error':'No leave policy found for earned leave'},status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-    
-    @require_permission(['hr-leave-requests'],['view'])
-    @action(detail=False,methods=['get'])
-    def fetch_earned_leave_balance(self,request,pk=None):
-        try:
-            balance = get_object_or_404(EmployeeLeaveBalance,pk=pk)
-            serailizer = EmployeeLeaveBalance(balance)
-            return Response(serailizer.data,status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-        
-    @require_permission(['hr-leave-requests'],['encashment'])
-    @action(detail=False,methods=['get'])
-    def encashment(self,request):
-        try:
-
-            employee_id = request.data.get('employee_id')
-            encashment_days = request.data.get('encashment_days')
-
-            if not employee_id:
-                return Response({'error':'Employee ID is required'},status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-        
-        
-    
-    
-    
-    
-    @require_permission(['hr-leave-requests'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_employee_earned_leave_eligiblity(self, request):
         try:
@@ -662,7 +617,6 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(status=status.HTTP_204_NO_CONTENT)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-
 
 class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -1340,7 +1294,6 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(valid_approvals)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
 
 class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -2671,3 +2624,13 @@ class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(company_summary)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        
+class EmployeeEncashment:
+    
+    @action(detail=False,methods=['get'])
+    def my_encashment_requests(self,request):
+        try:
+            pass
+
+        except Exception as e:
+            return Response({'error':'Error in fetching my encashment requests'},status=status.HTTP_400_BAD_REQUEST)

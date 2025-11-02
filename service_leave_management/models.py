@@ -28,7 +28,7 @@ class CompanyLeavePolicy(models.Model):
     employee_eligibilty = models.IntegerField(help_text="Number of years after Joining date, for leave to be effective",null=True,blank=True)
     number_of_days = models.IntegerField(null=True,blank=True)
     leave_earned_for_number_of_days = models.IntegerField(null=True,blank=True)
-    encashment_policy = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    encashment_policy = models.IntegerField(default=10) #max number of encashment days that can be requested
     max_earned_leave_balance = models.IntegerField(null=True,blank=True,default=40)
 
     #special leave
@@ -1064,3 +1064,22 @@ class EmployeeLeaveBalance(models.Model):
         verbose_name_plural = "Employee Leave Balances"
         unique_together = ('employee', 'leave_policy', 'year')
         ordering = ['employee', 'leave_policy']
+
+class EncashmentRequest(models.Model):
+
+    STATUS_CHOICES = [
+        ('Pending', 'Pending'),
+        ('Approved', 'Approved'),
+        ('Rejected', 'Rejected'),
+        ('Cancelled', 'Cancelled'),
+    ]
+
+    employee  = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
+    number_of_days_requested = models.IntegerField()
+    status = models.CharField(max_length=50,default='Pending',choices=STATUS_CHOICES)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Encashment Requests'
