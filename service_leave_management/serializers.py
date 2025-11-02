@@ -6,7 +6,8 @@ from .models import (
     LeaveRequestApproval,
     EmployeeLeaveBalance,
     LeaveRequestDocuments,
-    EncashmentRequest
+    EncashmentRequest,EncashmentSignatoryLayer,
+    EncashmentSignatoryApprovalLayer
 )
 from django.db.models import Max
 from django.utils import timezone
@@ -233,7 +234,10 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
     def validate(self, data):
 
         instance = self.instance
-        pending_query = EncashmentRequest.objects.filter(status='Pending')
+        pending_query = EncashmentRequest.objects.filter(
+            employee=data.get('employee'),
+            status='Pending'
+        )
         if instance:
             pending_query = pending_query.exclude(pk=instance.pk)
         
@@ -267,3 +271,56 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
         return data
 
     
+class EncashmentSignatoryLayerSerializer(serializers.ModelSerializer):
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    signatory_details = serializers.SerializerMethodField()
+    signatory_count = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = EncashmentSignatoryLayer
+        fields = ['id', 'company', 'company_name', 'signatory_layer', 
+                 'signatory', 'signatory_details', 'signatory_count', 
+                 'created_at', 'updated_at']
+        read_only_fields = ['id', 'created_at', 'updated_at']
+    
+    def get_signatory_details(self, obj):
+        return [
+            {
+                'employee_id': emp.employee_id,
+                'name': emp.employee_full_name(),
+                'designation': emp.employee_designation.title if emp.employee_designation else None
+            }
+            for emp in obj.signatory.all()
+        ]
+    
+    def get_signatory_count(self, obj):
+        return obj.signatory.count()
+
+class EncashmentSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
+    company_name = serializers.CharField(source='encashment_request.employee.employee_company.name', read_only=True)
+    signatory_layer_number = serializers.IntegerField(source='signatory.signatory_layer', read_only=True)
+    signatory_details = serializers.SerializerMethodField()
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    action_by = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = EncashmentSignatoryApprovalLayer
+        fields = ['id', 'encashment_request',
+                 'company_name', 'signatory', 'signatory_layer_number', 
+                 'signatory_details', 'status', 'status_display', 'comments','action_by',
+                 'created_at', 'updated_at']
+        read_only_fields = ['id', 'created_at', 'updated_at']
+    
+    def get_signatory_details(self, obj):
+        return [
+            {
+                'employee_id': emp.employee_id,
+                'name': emp.employee_full_name(),
+                'designation': emp.employee_designation.title if emp.employee_designation else None
+            }
+            for emp in obj.signatory.signatory.all()
+        ]
+    
+    def get_action_by(self,obj):
+        if obj.action_by:
+            return f"{obj.action_by.employee_id} - {obj.action_by.employee_full_name()}"

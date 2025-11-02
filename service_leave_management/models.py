@@ -1087,6 +1087,78 @@ class EncashmentRequest(models.Model):
     def __str__(self):
         return f"Encashment request by {self.employee.employee_full_name()}({self.employee.employee_id}) - Days requested: {self.number_of_days_requested}"
 
+    def get_current_pending_approval_layer(self):
+        return self.approval_layers.filter(
+            status='Pending'
+        ).order_by('signatory__signatory_layer').first()
+    
+    def get_next_approval_layer(self, current_layer):
+
+        if not current_layer:
+            return None
+        
+        current_layer_number = current_layer.signatory.signatory_layer
+        next_layer_number = current_layer_number + 1
+        
+        try:
+            next_layer = self.approval_layers.get(
+                signatory__signatory_layer=next_layer_number
+            )
+            return next_layer
+        except EncashmentSignatoryApprovalLayer.DoesNotExist:
+            return None
+        
+    def get_or_create_current_approval_layer(self):
+
+        company = self.employee.company
+        existing_layers = self.approval_layers.order_by('-signatory__signatory_layer')
+        
+        if not existing_layers.exists():
+            # No approval layers exist, create the first one (layer 1)
+            first_signatory_layer = EncashmentSignatoryLayer.objects.filter(
+                company=company,
+                signatory_layer=1
+            ).first()
+            
+            if not first_signatory_layer:
+                return {'error':'No signatory layer created'}
+            
+            approval_layer = EncashmentSignatoryApprovalLayer.objects.create(
+                encashment_request=self,
+                signatory=first_signatory_layer,
+                status='Pending'
+            )
+            return approval_layer
+        
+        # Get the highest layer that exists for this request
+        highest_approval_layer = existing_layers.first()
+        
+        # If the highest layer is not approved, return it (it's the current layer)
+        if highest_approval_layer.status != 'Approved':
+            return highest_approval_layer
+        
+        # The highest layer is approved, so we need to create the next layer
+        next_layer_number = highest_approval_layer.signatory.signatory_layer + 1
+        
+        # Check if the next signatory layer exists in the system
+        next_signatory_layer = EncashmentSignatoryLayer.objects.filter(
+            company=company,
+            signatory_layer=next_layer_number
+        ).first()
+        
+        if not next_signatory_layer:
+            # No more layers to approve, all approvals complete
+            return {'success':'All layer created'}
+        
+        # Create the next approval layer
+        approval_layer = EncashmentSignatoryApprovalLayer.objects.create(
+            encashment_request=self,
+            signatory=next_signatory_layer,
+            status='Pending'
+        )
+        return approval_layer
+
+
 class EncashmentSignatoryLayer(models.Model):
 
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='encashment_signatory_layers')
@@ -1225,6 +1297,14 @@ class EncashmentSignatoryApprovalLayer(models.Model):
         if current_layer:
             return current_layer.signatory.signatory.all()
         return EmployeeBasicInformation.objects.none()
+    
+    @staticmethod
+    def can_approve_or_reject(employee,encashment_request):
+        current_approval_layer_people = EncashmentSignatoryApprovalLayer.get_current_approval_layer_people(encashment_request)
+        if employee in current_approval_layer_people:
+            return True
+        else:
+            return False
     
     def is_previous_layer_approved(self):
     

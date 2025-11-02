@@ -1,10 +1,12 @@
-from ..models import (EncashmentRequest,CompanyLeavePolicy,EmployeeLeaveBalance)
+from ..models import (EncashmentRequest,CompanyLeavePolicy,EmployeeLeaveBalance,
+                      EncashmentSignatoryLayer,EncashmentSignatoryApprovalLayer)
 from employee.models import EmployeeBasicInformation
 from django.core.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework import status
-from ..serializers import EncashmentRequestSerializer
+from ..serializers import EncashmentRequestSerializer,EncashmentSignatoryApprovalLayerSerializer
 from django.utils import timezone
+from notification.utils.service import notification_service
 
 class EncashmentUtils:
 
@@ -51,6 +53,7 @@ class EncashmentUtils:
             if serializer.is_valid():
                 serializer.save()
                 encashment_data = serializer.data
+                self.create_request_to_signatory(encashment_data['id'])
                 return encashment_data
             else:
                 return serializer.errors
@@ -86,3 +89,196 @@ class EncashmentUtils:
             return EncashmentRequestSerializer(instance).data
         except Exception as e:
             return Response({'error':f'Error cancelling encashment request: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+        
+    def fetch_signatory_approvals(self):
+        try:
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
+            except:
+                return Response({'error':'No employee matching query'},status=status.HTTP_400_BAD_REQUEST)
+            
+            signatory_requests = EncashmentSignatoryApprovalLayer.objects.filter(signatory__signatory__in=[employee]).order_by('-pk')
+            serializer = EncashmentSignatoryApprovalLayerSerializer(signatory_requests,many=True)
+            return serializer.data
+        except Exception as e:
+            return Response({'error':f'Error fetching requests of signatories: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+        
+    def can_override(self):
+        try:
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
+            except:
+                return Response({'error':'No employee matching query'},status=status.HTTP_400_BAD_REQUEST)
+            
+            if EncashmentSignatoryLayer.is_employee_in_highest_layer(employee,employee.employee_company):
+                return True
+            else:
+                return False
+        except Exception as e:
+            return Response({'error':f'Error fetching requests of signatories: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+    
+    
+    def create_request_to_signatory(self,encashment_id):
+        try:
+
+            encashment_request = EncashmentRequest.objects.get(pk=encashment_id)
+            get_or_create = encashment_request.get_or_create_current_approval_layer()
+            if type(get_or_create) is dict and 'error' in get_or_create:
+                return Response(get_or_create,status=status.HTTP_400_BAD_REQUEST)
+            elif type(get_or_create) is dict and 'success' in get_or_create:
+                #all layer approved, notify user and change status
+                self.all_layer_approved(encashment_request)
+                return {'success':'Encashment approved'}
+            
+            self._notify_current_approval_layer(encashment_request)
+
+        except Exception as e:
+            return Response({'error':f'Error creating request to signatory: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+        
+    def override_encashment_request_by_highest_layer(self,encashment_request_id):
+        try:
+            encashment_request = EncashmentRequest.objects.get(pk=encashment_request_id)
+            status_ = self.request.data.get('status')
+            comments = self.request.data.get('comments')
+
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id = self.request.user.username)
+            except:
+                return Response({'error':'Employee matching query does not exists'},status=status.HTTP_400_BAD_REQUEST)
+            
+            if not EncashmentSignatoryLayer.is_employee_in_highest_layer(employee,employee.employee_company):
+                return Response({'error':'You do not have permission to do this'},status=status.HTTP_400_BAD_REQUEST)
+            
+            highest_layer = EncashmentSignatoryLayer.objects.filter(company=employee.employee_company).order_by('-signatory_layer').first()
+            highest_layer_approval,created = EncashmentSignatoryApprovalLayer.objects.get_or_create(
+                encashment_request = encashment_request,
+                signatory = highest_layer,
+                action_by = employee
+            )
+            highest_layer_approval.status = status_
+            highest_layer_approval.comments = comments
+            highest_layer_approval.save()
+            if status_ == 'Approved':
+                self.all_layer_approved(encashment_request)
+            elif status_ == 'Rejected':
+                if encashment_request.status == 'Approved':
+                    balance = encashment_request.number_of_days_requested
+                    leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True).first()
+                    employee_earned_leave_balance = EmployeeLeaveBalance.objects.filter(employee=encashment_request.employee,
+                                                                                        year = timezone.now().year,
+                                                                                        leave_policy=leave_policy).first()
+                    employee_earned_leave_balance.leave_balance += balance
+                    employee_earned_leave_balance.save()
+                    encashment_request.status = 'Rejected'
+                    encashment_request.save()
+                    link = notification_service.generate_link('?')
+
+                    notification = notification_service.create_notification(title=f"Encashment request rejected",description=f"Your encashment request for {encashment_request.number_of_days_requested} days got rejected.",
+                                                                        link=link,company=encashment_request.employee.employee_company)
+                    notification_service.send_to_user(notification,encashment_request.employee.employee_id)
+            return True
+        except Exception as e:
+            return Response({'error':f'Error overriding request: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+        
+    def approve_encashment_request(self,approve_id):
+        try:
+
+            encashment_approve = EncashmentSignatoryApprovalLayer.objects.get(pk=approve_id)
+            data = self.request.data
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id = self.request.user.username)
+            except:
+                return Response({'error':'You cannot approve'},status=status.HTTP_400_BAD_REQUEST)
+            if not encashment_approve.is_previous_layer_approved():
+                return Response({'error':'Previous layer did not approve yet, cannot accept'},status=status.HTTP_400_BAD_REQUEST)
+            if not EncashmentSignatoryApprovalLayer.can_approve_or_reject(employee,encashment_approve.encashment_request):
+                return Response({'error':'You do have permission to approve'},status=status.HTTP_400_BAD_REQUEST)
+            
+            comments = data.get('comments','')
+            status_ = 'Approved'
+            action_by = employee
+
+            encashment_approve.comments = comments
+            encashment_approve.status = status_
+            encashment_approve.action_by = action_by
+            encashment_approve.save()
+
+            #create next layer request
+            self.create_request_to_signatory(encashment_approve.encashment_request.id)
+            return True
+        except Exception as e:
+            return Response({'error':f'Error approving request by signatory: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+        
+    def reject_encashment_request(self,approve_id):
+        try:
+
+            encashment_reject = EncashmentSignatoryApprovalLayer.objects.get(pk=approve_id)
+            data = self.request.data
+
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id = self.request.user.username)
+            except:
+                return Response({'error':'You cannot approve'},status=status.HTTP_400_BAD_REQUEST)
+            if not encashment_reject.is_previous_layer_approved():
+                return Response({'error':'Previous layer did not approve yet, cannot reject'},status=status.HTTP_400_BAD_REQUEST)
+            if not EncashmentSignatoryApprovalLayer.can_approve_or_reject(employee,encashment_reject.encashment_request):
+                return Response({'error':'You do have permission to reject'},status=status.HTTP_400_BAD_REQUEST)
+
+            comments = data.get('comments','')
+            status_ = 'Rejected'
+            action_by = employee
+
+            encashment_reject.comments = comments
+            encashment_reject.status = status_
+            encashment_reject.action_by = action_by
+            encashment_reject.save()
+
+            encashment_reject.encashment_request.status = 'Rejected'
+            encashment_reject.encashment_request.save()
+
+            #notify user
+            link = notification_service.generate_link('?')
+
+            notification = notification_service.create_notification(title=f"Encashment request rejected",description=f"Your encashment request for {encashment_reject.encashment_request.number_of_days_requested} days got rejected.",
+                                                                link=link,company=encashment_reject.encashment_request.employee.employee_company)
+            notification_service.send_to_user(notification,encashment_reject.encashment_request.employee.employee_id)
+            return True
+        except Exception as e:
+            return Response({'error':f'Error rejecting request by signatory: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+        
+    def all_layer_approved(self,encashment_request):
+
+        try:
+            encashment_request.status='Approved'
+            encashment_request.save()
+            leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True).first()
+            employee_earned_leave_balance = EmployeeLeaveBalance.objects.filter(employee=encashment_request.employee,
+                                                                                year = timezone.now().year,
+                                                                                leave_policy=leave_policy).first()
+            employee_earned_leave_balance.leave_balance -= encashment_request.number_of_days_requested
+            employee_earned_leave_balance.save()
+
+            link = notification_service.generate_link('?')
+
+            notification = notification_service.create_notification(title=f"Encashment request approved",description=f"Your encashment request for {encashment_request.number_of_days_requested} days got approved.",
+                                                                link=link,company=encashment_request.employee.employee_company)
+            notification_service.send_to_user(notification,encashment_request.employee.employee_id)
+        except Exception as e:
+            return Response({'error':f'Error approving effective request for encashment: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+        
+    def _notify_current_approval_layer(self, encashment_request):
+
+        current_approval_layer = EncashmentSignatoryApprovalLayer.get_current_approval_layer_people(encashment_request)
+        current_layer = EncashmentSignatoryApprovalLayer.get_current_approval_layer(encashment_request)
+        
+        link = notification_service.generate_link(f'?id={current_layer.pk}')
+        
+        for person in current_approval_layer:
+            title = f"Encashment Approval Required"
+            notification = notification_service.create_notification(
+                title=title,
+                link=link,
+                description=f"Encashment request requires approval for {encashment_request.employee.employee_full_name()}({encashment_request.employee.employee_id}).",
+                company=encashment_request.employee.employee_company
+            )
+            notification_service.send_to_user(notification, person.employee_id)
