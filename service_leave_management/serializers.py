@@ -242,7 +242,7 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
             pending_query = pending_query.exclude(pk=instance.pk)
         
         if pending_query.exists():
-            raise serializers.ValidationError(f"One Encashment Request already exists")
+            raise serializers.ValidationError(f"One Encashment Request already exists in Pending status")
 
         number_of_days_requested = int(data.get('number_of_days_requested'))
         employee_id = data.get('employee')

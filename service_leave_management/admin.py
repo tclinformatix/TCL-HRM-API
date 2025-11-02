@@ -81,3 +81,7 @@ class EncashmentSignatoryLayerAdmin(admin.ModelAdmin):
         return ", ".join([str(employee) for employee in obj.signatory.all()])
     
     get_signatories.short_description = 'Signatories'
+
+@admin.register(EncashmentSignatoryApprovalLayer)
+class EncashmentSignatoryApprovalLayerAdmin(admin.ModelAdmin):
+    list_display = ['id','encashment_request','signatory','status','action_by']

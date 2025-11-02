@@ -120,7 +120,6 @@ class EncashmentUtils:
     
     def create_request_to_signatory(self,encashment_id):
         try:
-
             encashment_request = EncashmentRequest.objects.get(pk=encashment_id)
             get_or_create = encashment_request.get_or_create_current_approval_layer()
             if type(get_or_create) is dict and 'error' in get_or_create:
@@ -133,6 +132,7 @@ class EncashmentUtils:
             self._notify_current_approval_layer(encashment_request)
 
         except Exception as e:
+            print(f'Error creating request to signatory: {str(e)}')
             return Response({'error':f'Error creating request to signatory: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
         
     def override_encashment_request_by_highest_layer(self,encashment_request_id):
