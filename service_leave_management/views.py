@@ -2843,4 +2843,68 @@ class EncashmentSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
                 {'error': f"Error retrieving all encashment signatory layers: {str(e)}"},
                 status=status.HTTP_400_BAD_REQUEST
             )
+class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
+
+    @action(detail=False,methods=['get'])
+    def fetch_signatory_requests(self,request):
+        try:
+            encashment_utils = EncashmentUtils(request)
+            return Response(encashment_utils.fetch_signatory_approvals(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': f'Error fetching enashment signatory approval list: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=False,methods=['get'])
+    def fetch_can_override(self,request):
+        try:
+            encashment_utils = EncashmentUtils(request)
+            if encashment_utils.can_override():
+                return Response({'can_override':'true'},status=status.HTTP_200_OK)
+            return Response({'can_override':'false'},status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': f'Error determining can override or not: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+        
+    @action(detail=True,methods=['post'])
+    def approve(self,request,pk=None):
+        try:
+            encashment_utils = EncashmentUtils(request)
+            result = encashment_utils.approve_encashment_request(pk)
+            if isinstance(result, Response):
+                return result
+            if result:
+                return Response({'success':f'Layer Approved'},status=status.HTTP_200_OK)
+            else:
+                return Response({'error':f'Layer could not be Approved'},status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error': f'Error approving encashment: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True,methods=['post'])
+    def reject(self,request,pk=None):
+        try:
+            encashment_utils = EncashmentUtils(request)
+            result = encashment_utils.reject_encashment_request(pk)
+            if isinstance(result, Response):
+                return result
+            if result:
+                return Response({'success':f'Layer Rejected'},status=status.HTTP_200_OK)
+            else:
+                return Response({'error':f'Layer could not be Rejected'},status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error': f'Error rejecting encashment: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @action(detail=True,methods=['post'])
+    def override(self,request,pk=None):
+        try:
+            encashment_utils = EncashmentUtils(request)
+            result = encashment_utils.override_encashment_request_by_highest_layer(pk)
+            if isinstance(result, Response):
+                return result
+            if result:
+                return Response({'success':f'Override successful'},status=status.HTTP_200_OK)
+            else:
+                return Response({'error':f'Override failed'},status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error': f'Error overriding encashment: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+    
+
+        
 
