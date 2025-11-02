@@ -3770,7 +3770,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 # Get holiday details if it's a holiday
                 holiday_info = None
                 if is_holiday:
-                    from django.db.models import Q
+
                     holiday_record = Holiday.objects.filter(
                         company=company,
                         location=location
@@ -4371,11 +4371,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             employee_id = request.query_params.get('employee_id')
             week_start = request.query_params.get('date')  # Format: YYYY-MM-DD
             company_id = request.query_params.get('company_id')
-            location_id = request.query_params.get('location_id')
             
-            if not all([employee_id, week_start, company_id, location_id]):
+            if not all([employee_id, week_start, company_id]):
                 return Response(
-                    {"detail": "employee_id, company_id, location_id and week_start are required."},
+                    {"detail": "employee_id, company_id and week_start are required."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
@@ -4397,28 +4396,24 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Get location
-            try:
-                location = CompanyLocation.objects.get(id=location_id, company=company)
-            except CompanyLocation.DoesNotExist:
-                return Response(
-                    {"detail": f"Location with ID {location_id} not found for this company."},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            
-            # Get employee with related data - Add location filtering
+            # Get employee with related data
             try:
                 employee = EmployeeBasicInformation.objects.select_related(
                     'employee_department',
                     'employee_company',
                     'employee_working_location'
-                ).get(
-                    employee_id=employee_id,
-                    employee_working_location=location
-                )
+                ).get(employee_id=employee_id)
             except EmployeeBasicInformation.DoesNotExist:
                 return Response(
-                    {"detail": f"Employee with ID {employee_id} not found at location {location.name}."},
+                    {"detail": f"Employee with ID {employee_id} not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Get location from employee's working location
+            location = employee.employee_working_location
+            if not location:
+                return Response(
+                    {"detail": f"Employee {employee_id} does not have a working location assigned."},
                     status=status.HTTP_404_NOT_FOUND
                 )
             
@@ -4492,16 +4487,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 attendance_record = attendance_records.filter(date=current_date).first()
                 late_hours = (attendance_record.late_minutes / 60 or 0) if attendance_record else 0
                 
-                # Check if it's a weekend using company's non-working days
+                # Check if it's a weekend (only for head office)
                 is_weekend = False
                 if is_head_office:
-                    # For head office, use company's defined weekend days
                     company_weekend_days = list(self.get_company_non_working_days(company))
                     for days in company_weekend_days:
                         if current_date.weekday() == self.get_week_day_number(days):
                             is_weekend = True
                             break
-                # For non-head office locations, no weekends - all days are working days
                 
                 # Check if it's a company holiday
                 is_holiday = Holiday.is_date_off(company, current_date, location)
@@ -4533,7 +4526,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             'description': holiday_record.description or ''
                         }
                 
-                # Count working days - For non-head office, only holidays are non-working days
+                # Count working days
                 if not is_non_working_day:
                     working_days_count += 1
                 
@@ -4867,7 +4860,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'report_type': 'weekly_pdf',
                     'employee_id': employee_id,
                     'company_id': company_id,
-                    'location_id': location_id,
+                    'location_id': location.id,
                     'week_start': week_start,
                     'week_end': end_date.strftime('%Y-%m-%d')
                 }
@@ -4881,7 +4874,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
+        
     @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-monthly-pdf')
     def employee_monthly_pdf(self, request):
@@ -4890,11 +4883,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             employee_id = request.query_params.get('employee_id')
             date_str = request.query_params.get('date')  # Format: YYYY-MM-DD
             company_id = request.query_params.get('company_id')
-            location_id = request.query_params.get('location_id')
             
-            if not all([employee_id, date_str, company_id, location_id]):
+            if not all([employee_id, date_str, company_id]):
                 return Response(
-                    {"detail": "employee_id, company_id, location_id and date are required."},
+                    {"detail": "employee_id, company_id and date are required."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
@@ -4917,28 +4909,24 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Get location
-            try:
-                location = CompanyLocation.objects.get(id=location_id, company=company)
-            except CompanyLocation.DoesNotExist:
-                return Response(
-                    {"detail": f"Location with ID {location_id} not found for this company."},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            
-            # Get employee with related data - Add location filtering
+            # Get employee with related data
             try:
                 employee = EmployeeBasicInformation.objects.select_related(
                     'employee_department',
                     'employee_company',
                     'employee_working_location'
-                ).get(
-                    employee_id=employee_id,
-                    employee_working_location=location
-                )
+                ).get(employee_id=employee_id)
             except EmployeeBasicInformation.DoesNotExist:
                 return Response(
-                    {"detail": f"Employee with ID {employee_id} not found at location {location.name}."},
+                    {"detail": f"Employee with ID {employee_id} not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Get location from employee's working location
+            location = employee.employee_working_location
+            if not location:
+                return Response(
+                    {"detail": f"Employee {employee_id} does not have a working location assigned."},
                     status=status.HTTP_404_NOT_FOUND
                 )
 
@@ -5017,7 +5005,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 attendance_record = attendance_records.filter(date=current_date).first()
                 late_hours = (attendance_record.late_minutes or 0) / 60 if attendance_record else 0
                 
-                # Check if it's a weekend using company's non-working days
+                # Check if it's a weekend using company's non-working days (only for head office)
                 is_weekend = False
                 if is_head_office:
                     # For head office, use company's defined weekend days
@@ -5026,7 +5014,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         if current_date.weekday() == self.get_week_day_number(days):
                             is_weekend = True
                             break
-                # For non-head office locations, no weekends - all days are working days
                 
                 # Check if it's a company holiday
                 is_holiday = Holiday.is_date_off(company, current_date, location)
@@ -5061,7 +5048,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 # Determine if it's a non-working day
                 is_non_working_day = is_weekend or is_holiday
                 
-                # Count working days - For non-head office, only holidays are non-working days
+                # Count working days
                 if not is_non_working_day:
                     working_days_count += 1
                 
@@ -5351,16 +5338,16 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 status_type = record['status'].lower()
                 if status_type == 'absent':
                     # Red background, white text for absent
-                   table_style.extend([
-                        ('BACKGROUND', (2, row_idx), (2, row_idx), colors.Color(red=240/255, green=129/255, blue=129/255)),   # Check In
-                        ('TEXTCOLOR',  (2, row_idx), (2, row_idx), colors.black),
+                    table_style.extend([
+                            ('BACKGROUND', (2, row_idx), (2, row_idx), colors.Color(red=240/255, green=129/255, blue=129/255)),   # Check In
+                            ('TEXTCOLOR',  (2, row_idx), (2, row_idx), colors.black),
 
-                        ('BACKGROUND', (3, row_idx), (3, row_idx), colors.Color(red=240/255, green=129/255, blue=129/255)),   # Check Out
-                        ('TEXTCOLOR',  (3, row_idx), (3, row_idx), colors.black),
+                            ('BACKGROUND', (3, row_idx), (3, row_idx), colors.Color(red=240/255, green=129/255, blue=129/255)),   # Check Out
+                            ('TEXTCOLOR',  (3, row_idx), (3, row_idx), colors.black),
 
-                        ('BACKGROUND', (6, row_idx), (6, row_idx), colors.Color(red=240/255, green=129/255, blue=129/255)), # Status
-                        ('TEXTCOLOR',  (6, row_idx), (6, row_idx), colors.black),
-                    ])
+                            ('BACKGROUND', (6, row_idx), (6, row_idx), colors.Color(red=240/255, green=129/255, blue=129/255)), # Status
+                            ('TEXTCOLOR',  (6, row_idx), (6, row_idx), colors.black),
+                        ])
                 elif status_type == 'late':
                     # Yellow background, black text for late
                     table_style.extend([
@@ -5414,7 +5401,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'report_type': 'monthly_pdf_single_page',
                     'employee_id': employee_id,
                     'company_id': company_id,
-                    'location_id': location_id
+                    'location_id': location.id
                 }
             )
             
@@ -6422,12 +6409,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             employee_id = request.query_params.get('employee_id')
             date_str = request.query_params.get('date')  # Format: YYYY-MM-DD
             company_id = request.query_params.get('company_id')
-            location_id = request.query_params.get('location_id')
             
             # Validate required parameters
-            if not all([employee_id, date_str, company_id, location_id]):
+            if not all([employee_id, date_str, company_id]):
                 return Response(
-                    {"detail": "employee_id, date, company_id, and location_id are required."},
+                    {"detail": "employee_id, date, and company_id are required."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
@@ -6452,29 +6438,24 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Get location
-            try:
-                location = CompanyLocation.objects.get(id=location_id, company=company)
-            except CompanyLocation.DoesNotExist:
-                return Response(
-                    {"detail": f"Location with ID {location_id} not found for this company."},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            
-            # Get employee with related data and validate they belong to the company and location
+            # Get employee with related data
             try:
                 employee = EmployeeBasicInformation.objects.select_related(
                     'employee_department',
                     'employee_company',
                     'employee_working_location'
-                ).get(
-                    employee_id=employee_id,
-                    employee_company=company,
-                    employee_working_location=location
-                )
+                ).get(employee_id=employee_id)
             except EmployeeBasicInformation.DoesNotExist:
                 return Response(
-                    {"detail": f"Employee with ID {employee_id} not found in company {company.name} at location {location.name}."},
+                    {"detail": f"Employee with ID {employee_id} not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Get location from employee's working location
+            location = employee.employee_working_location
+            if not location:
+                return Response(
+                    {"detail": f"Employee {employee_id} does not have a working location assigned."},
                     status=status.HTTP_404_NOT_FOUND
                 )
             
@@ -6486,7 +6467,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            # Get attendance records for the month (reuse logic from monthly report)
+            # Get attendance records for the month
             start_date = date(year, month_num, 1)
             if month_num == 12:
                 end_date = date(year + 1, 1, 1) - timedelta(days=1)
@@ -6522,7 +6503,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Check if location is head office
             is_head_office = location.is_head_office if hasattr(location, 'is_head_office') else (location.name.lower() == 'head office')
             
-            # Process attendance data (similar to monthly report logic)
+            # Process attendance data
             detailed_records = []
             total_worked_hours = 0
             total_regular_hours = 0
@@ -6544,21 +6525,19 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 attendance_record = attendance_records.filter(date=current_date).first()
                 weekday = current_date.strftime('%A')
                 
-                # Check weekend and holidays
+                # Check weekend (only for head office)
                 is_weekend = False
                 if is_head_office:
-                    # For head office, use company's defined weekend days
                     company_weekend_days = list(self.get_company_non_working_days(company))
                     for days in company_weekend_days:
                         if current_date.weekday() == self.get_week_day_number(days):
                             is_weekend = True
                             break
-                # For non-head office locations, no weekends - all days are working days
                 
                 is_holiday = Holiday.is_date_off(company, current_date, location)
                 is_non_working_day = is_weekend or is_holiday
                 
-                # Count working days - For non-head office, only holidays are non-working days
+                # Count working days
                 if not is_non_working_day:
                     working_days_count += 1
                 
@@ -6844,7 +6823,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'report_type': 'employee_monthly_excel',
                     'employee_id': employee_id,
                     'company_id': company_id,
-                    'location_id': location_id,
+                    'location_id': location.id,
                     'month': month,
                     'file_name': f"Attendance_Report_{employee.employee_id}_{location.name}_{start_date.strftime('%Y_%m')}.xlsx"
                 }
@@ -9830,12 +9809,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             start_date_str = request.query_params.get('start_date')
             end_date_str = request.query_params.get('end_date')
             company_id = request.query_params.get('company_id')
-            location_id = request.query_params.get('location_id')
             
             # Validate required parameters
-            if not all([employee_id, start_date_str, end_date_str, company_id, location_id]):
+            if not all([employee_id, start_date_str, end_date_str, company_id]):
                 return Response(
-                    {"detail": "employee_id, start_date, end_date, company_id, and location_id are required."},
+                    {"detail": "employee_id, start_date, end_date, and company_id are required."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
@@ -9872,30 +9850,25 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Get location
-            try:
-                location = CompanyLocation.objects.get(id=location_id, company=company)
-            except CompanyLocation.DoesNotExist:
-                return Response(
-                    {"detail": f"Location with ID {location_id} not found for this company."},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            
-            # Get employee with location filtering
+            # Get employee with related data
             try:
                 employee = EmployeeBasicInformation.objects.select_related(
                     'employee_department',
                     'employee_company',
                     'employee_working_location',
                     'employee_designation'
-                ).get(
-                    employee_id=employee_id,
-                    employee_company=company,
-                    employee_working_location=location
-                )
+                ).get(employee_id=employee_id)
             except EmployeeBasicInformation.DoesNotExist:
                 return Response(
-                    {"detail": f"Employee with ID {employee_id} not found in company {company.name} at location {location.name}."},
+                    {"detail": f"Employee with ID {employee_id} not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Get location from employee's working location
+            location = employee.employee_working_location
+            if not location:
+                return Response(
+                    {"detail": f"Employee {employee_id} does not have a working location assigned."},
                     status=status.HTTP_404_NOT_FOUND
                 )
             
@@ -9916,7 +9889,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 date__range=[start_date, end_date]
             ).select_related('locked_by').prefetch_related('attendance_regularization_request').order_by('date')
             
-            # Calculate summary data with proper working days calculation
+            # Calculate summary data
             total_days = (end_date - start_date).days + 1
             present_days = attendance_records.filter(status='present').count()
             absent_days = attendance_records.filter(status='absent').count()
@@ -10087,22 +10060,20 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 attendance_record = attendance_records.filter(date=current_date).first()
                 weekday = current_date.strftime('%A')
                 
-                # Check if it's a weekend using company's non-working days
+                # Check if it's a weekend (only for head office)
                 is_weekend = False
                 if is_head_office:
-                    # For head office, use company's defined weekend days
                     company_weekend_days = list(self.get_company_non_working_days(company))
                     for days in company_weekend_days:
                         if current_date.weekday() == self.get_week_day_number(days):
                             is_weekend = True
                             break
-                # For non-head office locations, no weekends - all days are working days
                 
                 # Check if it's a company holiday
                 is_holiday = Holiday.is_date_off(company, current_date, location)
                 is_non_working_day = is_weekend or is_holiday
                 
-                # Count working days - For non-head office, only holidays are non-working days
+                # Count working days
                 if not is_non_working_day:
                     working_days_count += 1
                 
@@ -10187,7 +10158,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     late_hours = "0h 0m"
                     status_text = 'holiday' if is_holiday else ('weekend' if is_weekend else 'no record')
                 
-                # Append data for ALL dates (moved outside the if/else blocks)
+                # Append data for ALL dates
                 attendance_data.append([
                     Paragraph(current_date.strftime('%Y-%m-%d'), text_style),
                     Paragraph(weekday, text_style),
@@ -10336,7 +10307,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'report_type': 'employee_custom_range_pdf',
                     'employee_id': employee_id,
                     'company_id': company_id,
-                    'location_id': location_id,
+                    'location_id': location.id,
                     'start_date': start_date_str,
                     'end_date': end_date_str
                 }
@@ -10356,15 +10327,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Get parameters
             employee_id = request.query_params.get('employee_id')
-            start_date_str = request.query_params.get('start_date')  # Format: YYYY-MM-DD
-            end_date_str = request.query_params.get('end_date')      # Format: YYYY-MM-DD
+            start_date_str = request.query_params.get('start_date')
+            end_date_str = request.query_params.get('end_date')
             company_id = request.query_params.get('company_id')
-            location_id = request.query_params.get('location_id')
             
             # Validate required parameters
-            if not all([employee_id, start_date_str, end_date_str, company_id, location_id]):
+            if not all([employee_id, start_date_str, end_date_str, company_id]):
                 return Response(
-                    {"detail": "employee_id, start_date, end_date, company_id, and location_id are required."},
+                    {"detail": "employee_id, start_date, end_date, and company_id are required."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
@@ -10385,9 +10355,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            # Limit date range to prevent excessive processing
-            date_diff = (end_date - start_date).days
-            if date_diff > 365:
+            # Limit date range
+            if (end_date - start_date).days > 365:
                 return Response(
                     {"detail": "Date range cannot exceed 365 days."},
                     status=status.HTTP_400_BAD_REQUEST
@@ -10402,29 +10371,24 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Get location
-            try:
-                location = CompanyLocation.objects.get(id=location_id, company=company)
-            except CompanyLocation.DoesNotExist:
-                return Response(
-                    {"detail": f"Location with ID {location_id} not found for this company."},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            
-            # Get employee with related data and validate they belong to the company and location
+            # Get employee with related data
             try:
                 employee = EmployeeBasicInformation.objects.select_related(
                     'employee_department',
                     'employee_company',
                     'employee_working_location'
-                ).get(
-                    employee_id=employee_id,
-                    employee_company=company,
-                    employee_working_location=location
-                )
+                ).get(employee_id=employee_id)
             except EmployeeBasicInformation.DoesNotExist:
                 return Response(
-                    {"detail": f"Employee with ID {employee_id} not found in company {company.name} at location {location.name}."},
+                    {"detail": f"Employee with ID {employee_id} not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            # Get location from employee's working location
+            location = employee.employee_working_location
+            if not location:
+                return Response(
+                    {"detail": f"Employee {employee_id} does not have a working location assigned."},
                     status=status.HTTP_404_NOT_FOUND
                 )
             
@@ -10459,27 +10423,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     strict_attendance = False
                     biotime_service = None
             
-            # Get employee's work schedule
-            work_schedule = EmployeeWorkSchedule.objects.filter(
-                employee=employee,
-                is_current=True,
-                effective_from__lte=end_date,
-                effective_to__gte=start_date
-            ).first()
-            
-            # Calculate duty duration from work schedule
-            duty_duration_hours = 0
-            if work_schedule and work_schedule.workshift:
-                shift = work_schedule.workshift
-                shift_start = datetime.combine(date.today(), shift.start_time)
-                shift_end = datetime.combine(date.today(), shift.end_time)
-                
-                if shift.is_night_shift and shift.end_time <= shift.start_time:
-                    shift_end = shift_end + timedelta(days=1)
-                
-                duty_duration_seconds = (shift_end - shift_start).total_seconds()
-                duty_duration_hours = duty_duration_seconds / 3600
-            
             # Process each day in the date range
             detailed_records = []
             total_worked_hours = 0
@@ -10498,16 +10441,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 attendance_record = attendance_records.filter(date=current_date).first()
                 weekday = current_date.strftime('%A')
                 
-                # Check if it's a weekend
+                # Check if it's a weekend (only for head office)
                 is_weekend = False
                 if is_head_office:
-                    # For head office, use company's defined weekend days
                     company_weekend_days = list(self.get_company_non_working_days(company))
                     for days in company_weekend_days:
                         if current_date.weekday() == self.get_week_day_number(days):
                             is_weekend = True
                             break
-                # For non-head office locations, no weekends - all days are working days
                 
                 # Check if it's a company holiday
                 is_holiday = Holiday.is_date_off(company, current_date, location)
@@ -10538,7 +10479,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             'description': holiday_record.description or ''
                         }
                 
-                # Categorize the day - For non-head office, only holidays are non-working days
+                # Count working days
                 is_non_working_day = is_weekend or is_holiday
                 if not is_non_working_day:
                     working_days_count += 1
@@ -10626,7 +10567,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'regular_hours': 0,
                         'overtime_hours': 0,
                         'late_minutes': 0,
-                        'late_hours': '0.00',
+                        'late_hours': 0,
                         'status': 'holiday' if is_holiday else ('weekend' if is_weekend else 'no record'),
                         'is_weekend': is_weekend,
                         'is_holiday': is_holiday,
@@ -10668,7 +10609,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Employee Information Section
             row = 1
-            columns_count = 16 if strict_attendance else 14  # Adjust based on punch data columns
+            columns_count = 16 if strict_attendance else 14
             ws.merge_cells(f'A{row}:{get_column_letter(columns_count)}{row}')
             cell = ws[f'A{row}']
             cell.value = f"CUSTOM RANGE ATTENDANCE REPORT - {company.name.upper()}"
@@ -10687,7 +10628,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             for info_row in employee_info:
                 for col, value in enumerate(info_row, 1):
                     cell = ws.cell(row=row, column=col, value=value)
-                    if col % 2 == 1:  # Labels
+                    if col % 2 == 1:
                         cell.font = info_font
                 row += 1
             
@@ -10713,7 +10654,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             for summary_row in summary_data:
                 for col, value in enumerate(summary_row, 1):
                     cell = ws.cell(row=row, column=col, value=value)
-                    if col % 2 == 1:  # Labels
+                    if col % 2 == 1:
                         cell.font = info_font
                 row += 1
             
@@ -10730,7 +10671,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             row += 2
             headers = ['SL no.','Date', 'Day', 'Check In', 'Check Out', 'Work Hours', 'Regular Hours', 'Overtime', 'Late Mins', 'Late Hours', 'Status', 'In Location', 'Out Location', 'Notes']
             
-            # Add punch data columns if strict attendance is enabled
             if strict_attendance:
                 headers.extend(['Total Punches', 'All Punch Times'])
             
@@ -10762,7 +10702,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     record['notes']
                 ]
                 
-                # Add punch data if strict attendance is enabled
                 if strict_attendance:
                     data.extend([
                         record['total_punches'],
@@ -10773,41 +10712,32 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     cell = ws.cell(row=row, column=col, value=value)
                     cell.border = border
                     
-                    # Notes column needs special formatting (column 14 or 16 depending on strict_attendance)
                     notes_col = 14
                     punch_data_col = 16 if strict_attendance else None
                     
                     if col == notes_col:
-                        # Left-aligned, top-aligned, wrapped text for notes
                         cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
                     elif col == punch_data_col:
-                        # Left-aligned, top-aligned, wrapped text for punch data
                         cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
                     else:
                         cell.alignment = center_alignment
                 
-                # Color coding for entire row based on status
+                # Color coding
                 status = record['status']
                 if status == 'absent' or status == 'no_record':
-                    # Apply red background to entire row
                     for c in range(1, len(headers) + 1):
                         ws.cell(row=row, column=c).fill = PatternFill(start_color="F08181", end_color="F08181", fill_type="solid")
                 elif status == 'late':
-                    # Apply yellow background to entire row
                     for c in range(1, len(headers) + 1):
                         ws.cell(row=row, column=c).fill = PatternFill(start_color="F0F081", end_color="F0F081", fill_type="solid")
                 elif status == 'weekend' and is_head_office:
-                    # Apply light gray background to weekend rows (only for head office)
                     for c in range(1, len(headers) + 1):
                         ws.cell(row=row, column=c).fill = PatternFill(start_color="E0E0E0", end_color="E0E0E0", fill_type="solid")
                 elif status == 'holiday':
-                    # Apply light blue background to holiday rows
                     for c in range(1, len(headers) + 1):
                         ws.cell(row=row, column=c).fill = PatternFill(start_color="B0D9F0", end_color="B0D9F0", fill_type="solid")
                 
-                # Set row height to accommodate wrapped text
-                ws.row_dimensions[row].height = 30  # Adjust as needed
-                
+                ws.row_dimensions[row].height = 30
                 row += 1
             
             # Auto-adjust column widths
@@ -10823,13 +10753,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 adjusted_width = min(max_length + 2, 50)
                 ws.column_dimensions[column_letter].width = adjusted_width
             
-            # Create HTTP response with Excel file
+            # Create HTTP response
             response = HttpResponse(
                 content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
             )
             response['Content-Disposition'] = f'attachment; filename="{employee.employee_id}_{location.name}_{start_date.strftime("%Y_%m_%d")}_to_{end_date.strftime("%Y_%m_%d")}_Attendance_Report.xlsx"'
             
-            # Save workbook to response
             wb.save(response)
             
             # Log the report generation
@@ -10841,7 +10770,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'report_type': 'employee_custom_range_excel',
                     'employee_id': employee_id,
                     'company_id': company_id,
-                    'location_id': location_id,
+                    'location_id': location.id,
                     'start_date': start_date_str,
                     'end_date': end_date_str,
                     'total_days': total_days,
@@ -10854,7 +10783,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             return response
             
         except Exception as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"detail": str(e)})
         
     def format_hours_minutes(self, decimal_hours):
 

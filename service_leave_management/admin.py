@@ -70,3 +70,7 @@ class EmployeeLeaveBalanceAdmin(admin.ModelAdmin):
 class EncashmentRequestAdmin(admin.ModelAdmin):
 
     list_display = ('id','employee','number_of_days_requested','status')
+
+@admin.register(EncashmentSignatoryLayer)
+class EncashmentSignatoryLayerAdmin(admin.ModelAdmin):
+    list_display=['id']

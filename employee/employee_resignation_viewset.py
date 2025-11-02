@@ -97,15 +97,15 @@ class EmployeeResignationViewset(AuditLogMixin, viewsets.ViewSet):
                             # Create notification for first signatory layer only
                             if first_layer.is_hr:
                                 signatory_title = "Employee Resignation Request - HR Approval"
-                                signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires HR approval. Reason: {resignation.get_resignation_reason_display()}, Notice Period: {resignation.standard_notice_period_days} days."
+                                signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_full_name()} ) requires HR approval. Reason: {resignation.get_resignation_reason_display()}, Notice Period: {resignation.standard_notice_period_days} days."
                                 
                             elif first_layer.is_management:
                                 signatory_title = "Employee Resignation Request - Management Approval"
-                                signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires management approval at layer {first_layer.signatory_layer}. Reason: {resignation.get_resignation_reason_display()}."
+                                signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_full_name()} ) requires management approval at layer {first_layer.signatory_layer}. Reason: {resignation.get_resignation_reason_display()}."
                                 
                             else:
                                 signatory_title = "Employee Resignation Request for Approval"
-                                signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at signatory layer {first_layer.signatory_layer}."
+                                signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_full_name()} ) requires approval at signatory layer {first_layer.signatory_layer}."
                             
                             link = notification_service.generate_link('employees/termination-approval')
                             
@@ -475,15 +475,15 @@ class CompanyTerminationViewset(AuditLogMixin, viewsets.ViewSet):
                             # Create notification for first signatory layer only
                             if first_layer.is_hr:
                                 signatory_title = "Company Termination Request - HR Approval Required"
-                                signatory_description = f"Company termination request for {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires HR approval. Type: {termination.get_termination_type_display()}, Reason: {termination.get_termination_reason_display()}."
+                                signatory_description = f"Company termination request for {employee.employee_id} ({employee.employee_full_name()} ) requires HR approval. Type: {termination.get_termination_type_display()}, Reason: {termination.get_termination_reason_display()}."
                                 
                             elif first_layer.is_management:
                                 signatory_title = "Company Termination Request - Management Approval Required"
-                                signatory_description = f"Company termination request for {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires management approval at layer {first_layer.signatory_layer}. Type: {termination.get_termination_type_display()}."
+                                signatory_description = f"Company termination request for {employee.employee_id} ({employee.employee_full_name()} ) requires management approval at layer {first_layer.signatory_layer}. Type: {termination.get_termination_type_display()}."
                                 
                             else:
                                 signatory_title = "Company Termination Request - Approval Required"
-                                signatory_description = f"Company termination request for {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at signatory layer {first_layer.signatory_layer}."
+                                signatory_description = f"Company termination request for {employee.employee_id} ({employee.employee_full_name()} ) requires approval at signatory layer {first_layer.signatory_layer}."
                             
                             link = notification_service.generate_link('employees/termination-approval')
                             
@@ -1342,15 +1342,15 @@ class TerminationApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                             # Create notification for next layer
                             if next_layer.is_hr:
                                 next_signatory_title = "Employee Resignation Request - HR Approval Required"
-                                next_signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) has been approved by previous layer and now requires HR approval."
+                                next_signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_full_name()} ) has been approved by previous layer and now requires HR approval."
                                 
                             elif next_layer.is_management:
                                 next_signatory_title = "Employee Resignation Request - Management Approval Required"
-                                next_signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) has been approved by HR and now requires final management approval."
+                                next_signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_full_name()} ) has been approved by HR and now requires final management approval."
                                 
                             else:
                                 next_signatory_title = "Employee Resignation Request - Approval Required"
-                                next_signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_first_name} {employee.employee_last_name}) requires approval at layer {next_layer.signatory_layer}."
+                                next_signatory_description = f"Resignation request from {employee.employee_id} ({employee.employee_full_name()} ) requires approval at layer {next_layer.signatory_layer}."
                             
                             link = notification_service.generate_link('employees/termination-approval')
                             

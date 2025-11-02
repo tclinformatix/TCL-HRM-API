@@ -357,11 +357,16 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
 
         # Leave Requested (inline row)
         leave_requested_text = (
-            f"<b>Leave Requested:</b><br/> "
+            f"<para backColor='yellow'>"
+            f"<b>Leave Requested:</b> "
             f"From: {leave_request.leave_start_date.strftime('%d/%m/%Y')} &nbsp;&nbsp; "
             f"To: {leave_request.leave_end_date.strftime('%d/%m/%Y')} &nbsp;&nbsp; "
             f"No. of days: {leave_request.leave_days}"
+            f"</para>"
         )
+
+
+
         flowables.extend([Paragraph(leave_requested_text, big_text), Spacer(1, 4)])
 
         # Last Leave Date section - NEW
@@ -663,7 +668,13 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
                     signatory=layer
                 )
                 status_text = approval.status if approval.status != 'Pending' else ""
-                comments_text = approval.comments if approval.comments else ""
+               # Only show comments if they exist and are not identical to the status
+                if approval.comments and approval.comments.strip() and approval.comments.strip().lower() != approval.status.strip().lower():
+                    comments_text = approval.comments.strip()
+                    print(comments_text)
+                else:
+                    comments_text = ""
+
                 date_text = f"Date: {approval.created_at.strftime('%d/%m/%Y')}" if approval.created_at else ""
             except LeaveRequestApproval.DoesNotExist:
                 status_text = "Status: Pending"
@@ -671,7 +682,7 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
                 date_text = "Date: ___________"
 
             # Count comment lines to determine max height needed
-            comment_lines = len(comments_text.split('\n')) if comments_text else 1
+            comment_lines = len(comments_text.split('\n')) if comments_text else 0
             max_comment_lines = max(max_comment_lines, comment_lines)
             
             signatories.append({
@@ -695,17 +706,17 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             status_row = [Paragraph(sig['status'], self.FORM_STYLES['field_value']) for sig in group]
             table_data.append(status_row)
             
-            # Comments rows (create enough rows for longest comment)
-            for line_num in range(max_comment_lines):
-                comment_row = []
-                for sig in group:
-                    if sig['comments']:
-                        comment_lines = sig['comments'].split('\n')
-                        line_text = comment_lines[line_num] if line_num < len(comment_lines) else ""
-                    else:
-                        line_text = ""
-                    comment_row.append(Paragraph(line_text, self.FORM_STYLES['field_value']))
-                table_data.append(comment_row)
+            if any (sig['comments'] for sig in group):
+                for line_num in range(max_comment_lines):
+                    comment_row = []
+                    for sig in group:
+                        if sig['comments']:
+                            comment_lines = sig['comments'].split('\n')
+                            line_text = comment_lines[line_num] if line_num < len(comment_lines) else ""
+                        else:
+                            line_text = ""
+                        comment_row.append(Paragraph(line_text, self.FORM_STYLES['field_value']))
+                    table_data.append(comment_row)
             
             # Date row
             date_row = [Paragraph(sig['date'], self.FORM_STYLES['field_value']) for sig in group]
