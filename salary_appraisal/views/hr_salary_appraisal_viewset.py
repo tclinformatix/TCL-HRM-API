@@ -68,7 +68,7 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
     @require_permission(['hr-salary-appraisal'],['view'])
-    @action(detail=True, methods=['get'])
+    @action(detail=True, methods=['get'],url_path='fetch-employees')
     def fetch_employee(self, request, pk=None):
         """Fetch a single employee by ID"""
         try:
