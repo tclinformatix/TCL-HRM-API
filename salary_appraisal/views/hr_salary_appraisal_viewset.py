@@ -45,9 +45,9 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
             companies, locations = PrivateUserData._get_user_company_and_location(request)
             departments = CompanyDepartment.objects.filter(company__in=companies,location__in=locations)
             designation = Designation.objects.filter(company__in=companies)
+            employees = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
             if employee_id:
                 employees = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').filter(employee_id=employee_id)
-            employees = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
             salary_structures = SalaryStructure.objects.filter(company__in=companies)
             
             company_data = CompanySerializer(companies,many=True).data
