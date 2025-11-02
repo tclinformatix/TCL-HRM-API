@@ -126,5 +126,5 @@ urlpatterns = [
     path('reports/', include(leave_report_routes)),
     path('encashment/',include(encashment_routes)),
     path('encashment-signatory/',include(encashment_signatory_routes)),
-    path('encashment-approve/',include(encashment_signatory_routes))
+    path('encashment-approve/',include(encashment_approve_routes))
 ]
