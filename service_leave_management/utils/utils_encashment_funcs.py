@@ -103,6 +103,21 @@ class EncashmentUtils:
         except Exception as e:
             return Response({'error':f'Error fetching requests of signatories: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
         
+    def can_approve_or_reject(self,enchasment_id):
+        try:
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
+            except:
+                return Response({'error':'No employee matching query'},status=status.HTTP_400_BAD_REQUEST)
+
+            encashment_request = EncashmentRequest.objects.get(pk=enchasment_id)
+            current_approval_layer_people = EncashmentSignatoryApprovalLayer.get_current_approval_layer_people(encashment_request)
+            if employee in current_approval_layer_people:
+                return True
+            return False
+        except Exception as e:
+            return Response({'error':f'Error processing if user can approve or reject: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+    
     def can_override(self):
         try:
             try:

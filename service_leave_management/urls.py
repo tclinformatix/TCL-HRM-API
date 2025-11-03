@@ -101,6 +101,7 @@ encashment_routes = [
 encashment_approve_routes = [
     path('fetch-signatory-requests/',EmployeeEncashmentApprovalViewset.as_view({'get':'fetch_signatory_requests'}),name='fetch-signatory-requests'),
     path('fetch-can-override/',EmployeeEncashmentApprovalViewset.as_view({'get':'fetch_can_override'}),name='fetch-can-override'),
+    path('<int:pk>/can-approve-or-reject/',EmployeeEncashmentApprovalViewset.as_view({'get':'can_approve_or_reject'}),name='can_approve_or_reject'),
     path('<int:pk>/approve/',EmployeeEncashmentApprovalViewset.as_view({'post':'approve'}),name='approve'),
     path('<int:pk>/reject/',EmployeeEncashmentApprovalViewset.as_view({'post':'reject'}),name='reject'),
     path('<int:pk>/override/',EmployeeEncashmentApprovalViewset.as_view({'post':'override'}),name='reject'),

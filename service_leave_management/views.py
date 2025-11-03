@@ -2874,6 +2874,18 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'Error determining can override or not: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
         
+    @action(detail=True,methods=['get'])
+    def can_approve_or_reject(self,request,pk=None):
+        try:
+            encashment_utils = EncashmentUtils(request)
+            can_approve_or_reject = encashment_utils.can_approve_or_reject(pk)
+            if can_approve_or_reject:
+                return Response({'success':'true'},status=status.HTTP_200_OK)
+            else:
+                return Response({'success':'false'},status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': f'Error processing can approve or can reject: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+    
     @action(detail=True,methods=['post'])
     def approve(self,request,pk=None):
         try:
