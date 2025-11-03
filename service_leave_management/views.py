@@ -2855,7 +2855,13 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
                 model_name='EncashmentApproval',
                 record_id='ALL',
             )
-            return Response(encashment_utils.fetch_signatory_approvals(),status=status.HTTP_200_OK)
+            fetch = encashment_utils.fetch_signatory_approvals()
+        
+            if isinstance(fetch, Response):
+                return fetch
+            
+            return Response(fetch, status=status.HTTP_200_OK)
+        
         except Exception as e:
             return Response({'error': f'Error fetching enashment signatory approval list: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
     
@@ -2866,6 +2872,7 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
             self.log_action(
                 request=request,
                 action='READ',
+                record_id='ALL',
                 model_name='EncashmentApproval',
             )
             if encashment_utils.can_override():
