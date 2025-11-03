@@ -465,13 +465,13 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
                     company_leave_policy=leave_request.leave_policy,
                     signatory_location=employee_location
-                ).order_by('signatory_layer')
+                ).order_by('signatory_layer').prefetch_related('signatories') 
 
                 if not first_layer_signatories.exists():
                     first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
                         company_leave_policy=leave_request.leave_policy,
                         signatory_location__isnull=True
-                    ).order_by('signatory_layer')
+                    ).order_by('signatory_layer').prefetch_related('signatories')
 
                 # Get first layer number and notify ALL signatories in that layer
                 if first_layer_signatories.exists():
@@ -480,13 +480,13 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
 
                     created_approvals = LeaveRequestApproval.objects.filter(
                         leave_request=leave_request,
-                        signatory__in=first_layer_all,
+                        signatory_layer__in=first_layer_all,  
                         status='Pending'
                     )
                     
                     signatory_title = "New Leave Request for Approval"
                     for approval in created_approvals:
-                        layer = approval.signatory
+                        layer = approval.signatory_layer 
                         signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {first_layer_num}."
                         
                         signatory_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
@@ -499,8 +499,8 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                         )
                         
                         # Send to specific signatory or department
-                        if layer.signatory and layer.signatory != leave_request.employee:
-                            notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
+                        if approval.signatory_employee and approval.signatory_employee != leave_request.employee:  
+                            notification_service.send_to_user(signatory_notification, approval.signatory_employee.employee_id)  
                         elif layer.signatory_department:
                             department_employees = layer.signatory_department.employees.all()
                             for dept_employee in department_employees:
@@ -646,12 +646,12 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
         
         # Check if user is in any signatory layers
-        user_signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatory=employee)
+        user_signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatories=employee)
         
         # Get approvals where user is either signatory or department head
         queryset = self.get_queryset(request).filter(
-            Q(signatory__signatory=employee) |  # User is signatory
-            Q(department_lead=employee)  # User is department head
+            Q(signatory_employee=employee) |
+            Q(department_lead=employee)
         )
         
         # If user is highest layer or superuser, show all approvals
@@ -671,7 +671,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         employee_id = request.query_params.get('employee_id', None)
         if employee_id:
             queryset = queryset.filter(
-                Q(signatory__signatory_id=employee_id) |
+                Q(signatory_employee_id=employee_id) |  # FIXED
                 Q(department_lead_id=employee_id)
             )
             
@@ -680,7 +680,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             queryset = queryset.filter(status=status_filter)
             
         serializer = LeaveRequestApprovalSerializer(queryset, many=True,context={'request': request})
-        
+    
         self.log_action(
             request=request,
             action='READ',
@@ -706,8 +706,8 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Get approvals where user is either signatory or department head
             approval = self.get_queryset(request).filter(pk=pk).filter(
-                Q(signatory__signatory=employee) |  # User is signatory
-                Q(department_lead=employee)  # User is department head
+                Q(signatory_employee=employee) |
+                Q(department_lead=employee)
             ).first()
             if not approval:
                 self.log_action(
@@ -745,11 +745,8 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             except EmployeeBasicInformation.DoesNotExist:
                 return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
             
-            # Check if user is authorized to approve this request
             if approval.department_lead:
-                # This is a department head approval
                 if approval.department_lead != current_employee:
-
                     return Response(
                         {"error": "You are not authorized to approve this request"},
                         status=status.HTTP_403_FORBIDDEN
@@ -758,24 +755,22 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 approver_type = "Department Head"
                 approver_name = approval.department_lead.employee_id
                 current_layer_info = "Department Head"
-            elif approval.signatory:
-                # This is a signatory approval
-                if approval.signatory.signatory != current_employee:
+            elif approval.signatory_layer:
+                if approval.signatory_employee != current_employee:
                     return Response(
                         {"error": "You are not authorized to approve this request"},
                         status=status.HTTP_403_FORBIDDEN
                     )
                 
-                # Check if user can approve at this time
                 if not approval._can_user_act_now():
                     return Response(
                         {"error": "You cannot approve this request at this time. Either the request got rejected/approved by previous signatory layers or you are not the current approver."},
                         status=status.HTTP_400_BAD_REQUEST
                     )
                 
-                approver_type = f"Signatory Layer {approval.signatory.signatory_layer}"
-                approver_name = approval.signatory.signatory.employee_id
-                current_layer_info = f"Layer {approval.signatory.signatory_layer}"
+                approver_type = f"Signatory Layer {approval.signatory_layer.signatory_layer}"
+                approver_name = approval.signatory_employee.employee_id
+                current_layer_info = f"Layer {approval.signatory_layer.signatory_layer}"
             else:
                 return Response(
                     {"error": "Invalid approval record"},
@@ -857,7 +852,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     # 2. Notify next approval layers
                     try:
                         pending_dept_approvals = pending_approvals.filter(department_lead__isnull=False)
-                        pending_signatory_approvals = pending_approvals.filter(signatory__isnull=False)
+                        pending_signatory_approvals = pending_approvals.filter(signatory_layer__isnull=False) 
                         
                         if pending_approvals.exists():
                             next_layer_number = None
@@ -865,18 +860,18 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                             # Find next layer to notify
                             if approval.department_lead:
                                 # Department head approved, notify first signatory layer
-                                next_layer_approval = pending_signatory_approvals.order_by('signatory__signatory_layer').first()
+                                next_layer_approval = pending_signatory_approvals.order_by('signatory_layer__signatory_layer').first() 
                                 if next_layer_approval:
-                                    next_layer_number = next_layer_approval.signatory.signatory_layer
+                                    next_layer_number = next_layer_approval.signatory_layer.signatory_layer 
                             else:
                                 # Signatory approved, find next layer
-                                current_layer_num = approval.signatory.signatory_layer
+                                current_layer_num = approval.signatory_layer.signatory_layer 
                                 next_layer_approvals = pending_signatory_approvals.filter(
-                                    signatory__signatory_layer__gt=current_layer_num
-                                ).order_by('signatory__signatory_layer')
+                                    signatory_layer__signatory_layer__gt=current_layer_num 
+                                ).order_by('signatory_layer__signatory_layer') 
                                 
                                 if next_layer_approvals.exists():
-                                    next_layer_number = next_layer_approvals.first().signatory.signatory_layer
+                                    next_layer_number = next_layer_approvals.first().signatory_layer.signatory_layer 
                             
                             if next_layer_number:
                                 # Get ALL signatories in next layer
@@ -884,14 +879,14 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                     company_leave_policy=leave_request.leave_policy,
                                     signatory_location=employee_location,
                                     signatory_layer=next_layer_number
-                                )
-                                
+                                ).prefetch_related('signatories')
+
                                 if not next_layer_signatories.exists():
                                     next_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
                                         company_leave_policy=leave_request.leave_policy,
                                         signatory_location__isnull=True,
                                         signatory_layer=next_layer_number
-                                    )
+                                    ).prefetch_related('signatories')
                                 
                                 # Check if this is highest layer
                                 all_layers = CompanyLeaveSignatoryLayer.objects.filter(
@@ -909,16 +904,16 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                 # Send notifications to ALL signatories in next layer
                                 next_layer_approvals = LeaveRequestApproval.objects.filter(
                                     leave_request=leave_request,
-                                    signatory__in=next_layer_signatories,
+                                    signatory_layer__in=next_layer_signatories,
                                     status='Pending'
                                 )
                                 title = "Leave Approval Required"
                                 for next_approval in next_layer_approvals:
-                                    layer = next_approval.signatory
+                                    layer = next_approval.signatory_layer
                                     description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your approval at layer {next_layer_number}."
 
                                     notification_link = notification_service.generate_link(f'leave-management/leave-approval?id={next_approval.pk}')
-                                
+
                                     notification = notification_service.create_notification(
                                         title=title,
                                         description=description,
@@ -926,8 +921,8 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                         company=leave_request.employee.employee_company
                                     )
                                     
-                                    if layer.signatory:
-                                        notification_service.send_to_user(notification, layer.signatory.employee_id)
+                                    if next_approval.signatory_employee:
+                                        notification_service.send_to_user(notification, next_approval.signatory_employee.employee_id)
                                     elif layer.signatory_department:
                                         department_employees = layer.signatory_department.employees.all()
                                         for dept_employee in department_employees:
@@ -951,14 +946,14 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                         company_leave_policy=leave_request.leave_policy,
                                         signatory_location=employee_location,
                                         signatory_layer=highest_layer_num
-                                    )
-                                    
+                                    ).prefetch_related('signatories')
+
                                     if not highest_layer_signatories.exists():
                                         highest_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
                                             company_leave_policy=leave_request.leave_policy,
                                             signatory_location__isnull=True,
                                             signatory_layer=highest_layer_num
-                                        )
+                                        ).prefetch_related('signatories')
                                     
                                     override_title = "Leave Approval Available"
                                     override_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is progressing through approvals. As the highest-level approver, you can review and approve this request at any time to override the sequential workflow."
@@ -973,14 +968,13 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                     )
                                     
                                     for layer in highest_layer_signatories:
-                                        if layer.signatory:
-                                            notification_service.send_to_user(override_notification, layer.signatory.employee_id)
-                                            print(f"Override notification sent to highest layer signatory {layer.signatory.employee_id}")
-                                        elif layer.signatory_department:
+                                        for signatory in layer.signatories.all():
+                                            if signatory:
+                                                notification_service.send_to_user(override_notification, signatory.employee_id)
+                                        if layer.signatory_department:
                                             department_employees = layer.signatory_department.employees.all()
                                             for dept_employee in department_employees:
                                                 notification_service.send_to_user(override_notification, dept_employee.employee_id)
-                                            print(f"Override notification sent to highest layer department {layer.signatory_department.name}")
                                 except Exception as e:
                                     print(f"Error sending override notification: {str(e)}")
                             
@@ -1028,7 +1022,6 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Check if user is authorized to reject this request
             if approval.department_lead:
-                # This is a department head rejection
                 if approval.department_lead != current_employee:
                     return Response(
                         {"error": "You are not authorized to reject this request"},
@@ -1036,15 +1029,14 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     )
                 rejector_type = "Department Head"
                 rejector_name = approval.department_lead.employee_id
-            elif approval.signatory:
-                # This is a signatory rejection
-                if approval.signatory.signatory != current_employee:
+            elif approval.signatory_layer:
+                if approval.signatory_employee != current_employee:
                     return Response(
                         {"error": "You are not authorized to reject this request"},
                         status=status.HTTP_403_FORBIDDEN
                     )
-                rejector_type = f"Signatory Layer {approval.signatory.signatory_layer}"
-                rejector_name = approval.signatory.signatory.employee_id
+                rejector_type = f"Signatory Layer {approval.signatory_layer.signatory_layer}"
+                rejector_name = approval.signatory_employee.employee_id
             else:
                 return Response(
                     {"error": "Invalid approval record"},
@@ -1145,9 +1137,9 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             if approval.department_lead and approval.department_lead == current_employee:
                 is_authorized = True
                 canceller_info = f"Department Head ({current_employee.employee_id})"
-            elif approval.signatory and approval.signatory.signatory == current_employee:
+            elif approval.signatory_layer and approval.signatory_employee == current_employee:
                 is_authorized = True
-                canceller_info = f"Layer {approval.signatory.signatory_layer} Signatory ({current_employee.employee_id})"
+                canceller_info = f"Layer {approval.signatory_layer.signatory_layer} Signatory ({current_employee.employee_id})"
             elif request.user.is_superuser:
                 is_authorized = True
                 canceller_info = f"System Admin ({current_employee.employee_id})"
@@ -1252,13 +1244,12 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 
             # Find pending approvals where this employee is either signatory or department head
             pending_approvals = LeaveRequestApproval.objects.filter(
-                Q(signatory__signatory=employee) | Q(department_lead=employee),
+                Q(signatory_employee=employee) | Q(department_lead=employee),
                 status='Pending'
             )
-            
+               
             # Filter based on user role and turn
             valid_approvals = []
-            print("herer1")
             for approval in pending_approvals:
                 if approval.department_lead:
                     # Department head approvals - can always act if policy requires it
@@ -1267,30 +1258,29 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                         approval_data['can_override'] = False
                         approval_data['approver_type'] = 'Department Head'
                         valid_approvals.append(approval_data)
-                elif approval.signatory:
+                elif approval.signatory_layer:
                     # Signatory approvals - check if it's their turn or if they're highest layer
                     all_layers = CompanyLeaveSignatoryLayer.objects.filter(
                         company_leave_policy=approval.leave_request.leave_policy
                     ).order_by('signatory_layer')
                     
                     highest_layer = all_layers.last()
-                    is_highest_layer = (approval.signatory == highest_layer)
+                    is_highest_layer = (approval.signatory_layer == highest_layer)
                     
                     if is_highest_layer:
                         # Highest layer can see all and can override
                         approval_data = LeaveRequestApprovalSerializer(approval,context={'request': request}).data
                         service_leave_management = ServiceLeaveManagementUtils()
                         approval_data['all_layer_statuses'] = service_leave_management._get_all_layer_statuses(approval.leave_request)
-                        print("herer2")
                         approval_data['can_override'] = True
-                        approval_data['approver_type'] = f'Highest Layer ({approval.signatory.signatory_layer})'
+                        approval_data['approver_type'] = f'Highest Layer ({approval.signatory_layer.signatory_layer})'
                         valid_approvals.append(approval_data)
                     else:
                         # Lower layers - check if it's their turn
                         if approval._can_user_act_now():
                             approval_data = LeaveRequestApprovalSerializer(approval,context={'request': request}).data
                             approval_data['can_override'] = False
-                            approval_data['approver_type'] = f'Layer {approval.signatory.signatory_layer}'
+                            approval_data['approver_type'] = f'Layer {approval.signatory_layer.signatory_layer}'
                             valid_approvals.append(approval_data)
             
             return Response(valid_approvals)
@@ -2072,13 +2062,13 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                         first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
                             company_leave_policy=leave_request.leave_policy,
                             signatory_location=employee_location
-                        ).order_by('signatory_layer')
+                        ).order_by('signatory_layer').prefetch_related('signatories')
 
                         if not first_layer_signatories.exists():
                             first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
                                 company_leave_policy=leave_request.leave_policy,
                                 signatory_location__isnull=True
-                            ).order_by('signatory_layer')
+                            ).order_by('signatory_layer').prefetch_related('signatories')
 
                         # Get first layer number and notify ALL signatories in that layer
                         if first_layer_signatories.exists():
@@ -2087,13 +2077,13 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
 
                             created_approvals = LeaveRequestApproval.objects.filter(
                                 leave_request=leave_request,
-                                signatory__in=first_layer_all,
+                                signatory_layer__in=first_layer_all,
                                 status='Pending'
                             )
                             
                             signatory_title = "Leave Request for Approval"
                             for approval in created_approvals:
-                                layer = approval.signatory
+                                layer = approval.signatory_layer
                                 signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval."
 
                                 signatory_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')                   
@@ -2104,8 +2094,8 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                                     company=employee.employee_company
                                 )
                                 
-                                if layer.signatory and layer.signatory != leave_request.employee:
-                                    notification_service.send_to_user(signatory_notification, layer.signatory.employee_id)
+                                if approval.signatory_employee and approval.signatory_employee != leave_request.employee:
+                                    notification_service.send_to_user(signatory_notification, approval.signatory_employee.employee_id)
                                 elif layer.signatory_department:
                                     department_employees = layer.signatory_department.employees.all()
                                     for dept_employee in department_employees:
@@ -2727,8 +2717,7 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
             return Response(cancel_data, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error': f'Error deleting encashment request: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
-
-        
+      
 class EncashmentSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
 
     @action(detail=False, methods=['post'])
@@ -2843,6 +2832,7 @@ class EncashmentSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
                 {'error': f"Error retrieving all encashment signatory layers: {str(e)}"},
                 status=status.HTTP_400_BAD_REQUEST
             )
+
 class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
 
     @action(detail=False,methods=['get'])

@@ -20,7 +20,7 @@ class CompanyLeavePolicySerializer(serializers.ModelSerializer):
         read_only_fields = ('created_at', 'updated_at')
 
 class CompanyLeaveSignatoryLayerSerializer(serializers.ModelSerializer):
-    signatory_name = serializers.SerializerMethodField()
+    signatories_names = serializers.SerializerMethodField()
     signatory_department_name = serializers.SerializerMethodField()
     signatory_location_name = serializers.SerializerMethodField()
     
@@ -29,10 +29,8 @@ class CompanyLeaveSignatoryLayerSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ('created_at', 'updated_at')
     
-    def get_signatory_name(self, obj):
-        if obj.signatory:
-            return obj.signatory.employee_full_name()
-        return None
+    def get_signatories_names(self, obj):
+        return [signatory.employee_full_name() for signatory in obj.signatories.all()]
     
     def get_signatory_department_name(self, obj):
         if obj.signatory_department:
@@ -80,7 +78,7 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
         return None
 
 class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
-    signatory_layer = serializers.SerializerMethodField()
+    signatory_layer_number = serializers.SerializerMethodField()
     signatory_name = serializers.SerializerMethodField()
     leave_request_details = serializers.SerializerMethodField()
     highest_layer_number = serializers.SerializerMethodField() 
@@ -90,23 +88,22 @@ class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ('created_at', 'updated_at')
     
-    def get_signatory_layer(self, obj):
+    def get_signatory_layer_number(self, obj):
         """Get the signatory layer number, or 'Department Head' for dept head approvals"""
-        if obj.signatory:
-            return obj.signatory.signatory_layer
+        if obj.signatory_layer: 
+            return obj.signatory_layer.signatory_layer
         elif obj.department_lead:
             return "Department Head"
         return None
     
     def get_signatory_name(self, obj):
         """Get the name of the person who needs to approve"""
-        if obj.signatory and obj.signatory.signatory:
-            signatory = obj.signatory.signatory
-            return signatory.employee_full_name()
+        if obj.signatory_employee:
+            return obj.signatory_employee.employee_full_name()
         elif obj.department_lead:
             return obj.department_lead.employee_full_name()
-        elif obj.signatory and obj.signatory.signatory_department:
-            return f"Department: {obj.signatory.signatory_department.name}"
+        elif obj.signatory_layer and obj.signatory_layer.signatory_department:
+            return f"Department: {obj.signatory_layer.signatory_department.name}"
         return None
     
     def get_leave_request_details(self, obj):
@@ -193,18 +190,15 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
         layer_approvals = []
         
         for approval in all_approvals:
-            if approval.department_lead:  # Check the actual model field
+            if approval.department_lead:
                 dept_head_approvals.append(approval)
             else:
                 layer_approvals.append(approval)
         
-        # Sort layer approvals by signatory_layer (numeric)
-        layer_approvals.sort(key=lambda x: x.signatory.signatory_layer if x.signatory else 0)
-        
-        # Combine: department head first, then ordered layers
+        layer_approvals.sort(key=lambda x: x.signatory_layer.signatory_layer if x.signatory_layer else 0)
         ordered_approvals = dept_head_approvals + layer_approvals
         
-        return LeaveRequestApprovalSerializer(ordered_approvals, many=True,context={'request': request}).data
+        return LeaveRequestApprovalSerializer(ordered_approvals, many=True, context={'request': request}).data
 
 class EmployeeLeaveBalanceSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
