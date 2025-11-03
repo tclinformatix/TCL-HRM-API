@@ -49,7 +49,7 @@ class EncashmentUtils:
 
         try:
             data = self.request.data
-            serializer = EncashmentRequestSerializer(data=data)
+            serializer = EncashmentRequestSerializer(data=data,context={'request': self.request})
             if serializer.is_valid():
                 serializer.save()
                 encashment_data = serializer.data

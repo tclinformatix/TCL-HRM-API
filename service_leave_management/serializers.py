@@ -11,6 +11,7 @@ from .models import (
 )
 from django.db.models import Max
 from django.utils import timezone
+from employee.models import EmployeeBasicInformation
 
 
 class CompanyLeavePolicySerializer(serializers.ModelSerializer):
@@ -232,10 +233,14 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
         fields = '__all__'
     
     def validate(self, data):
-
+        request = self.context.get('request')
         instance = self.instance
+        try:
+            employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+        except:
+            raise serializers.ValidationError(f"No Employee Matching query")
         pending_query = EncashmentRequest.objects.filter(
-            employee=data.get('employee'),
+            employee=employee,
             status='Pending'
         )
         if instance:
@@ -245,7 +250,6 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(f"One Encashment Request already exists in Pending status")
 
         number_of_days_requested = int(data.get('number_of_days_requested'))
-        employee_id = data.get('employee')
         earned_leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True).first()
 
         if number_of_days_requested > earned_leave_policy.encashment_policy:
@@ -253,12 +257,12 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
         
         try:
             employee_earned_leave = EmployeeLeaveBalance.objects.filter(
-                employee__employee_id = employee_id,
+                employee = employee,
                 year = timezone.now().year,
                 leave_policy = earned_leave_policy
             ).first()
         except:
-            employee_earned_leave = EmployeeLeaveBalance.objects.create(employee__employee_id = employee_id,
+            employee_earned_leave = EmployeeLeaveBalance.objects.create(employee = employee,
                                                                         year = timezone.now().year,
                                                                         leave_policy = earned_leave_policy,
                                                                         leave_balance = 0)
