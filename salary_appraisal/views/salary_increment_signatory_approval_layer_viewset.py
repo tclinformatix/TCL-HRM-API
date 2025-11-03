@@ -20,7 +20,7 @@ from django.utils import timezone
 from business_company.models import Designation,CompanyDepartment,CompanyLocation
 from business_company.serializers import (CompanyLocationSerializer,CompanyDepartmentSerializer,DesignationSerializer,
                                           )
-from service_payroll.models import SalaryStructure
+from service_payroll.models import SalaryStructure,EmployeeSalaryStructure
 from service_payroll.serializers import EmployeeSalaryStructureDetailSerializer,SalaryStructureSerializer
 from manage_permissions.manage_permission_decorators import require_permission
 
@@ -94,7 +94,7 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
 
         try:
             today = timezone.now().date()
-            assignment = self.get_queryset(request).filter(
+            assignment = EmployeeSalaryStructure.objects.filter(
                 employee_id=employee_id,
                 effective_from__lte=today,
                 is_active=True
