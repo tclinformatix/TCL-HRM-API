@@ -329,6 +329,9 @@ class LeaveRequest(models.Model):
             employee_designation__designation_weight=highest_weight
         )
         
+        if self.employee in department_heads:
+            return None
+        
         return department_heads
 
     def _create_approval_records(self):
@@ -338,7 +341,6 @@ class LeaveRequest(models.Model):
         # If department head approval is required
         if self.leave_policy.is_department_lead_first_signatory:
             department_heads = self.get_department_head()
-            
             if department_heads and self.employee not in department_heads and not self.created_by_hr:
                 for department_head in department_heads:
                     LeaveRequestApproval.objects.create(
