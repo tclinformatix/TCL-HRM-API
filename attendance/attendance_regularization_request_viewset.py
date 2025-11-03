@@ -26,7 +26,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
     """
     ViewSet for managing attendance regularization.
     """
-    queryset = AttendanceRegularizationRequest.objects.all()
+    queryset = AttendanceRegularizationRequest.objects.all().order_by('-pk')
     serializer_class = AttendanceRegularizationRequestSerializer
     permission_classes = [IsAuthenticated] 
     
