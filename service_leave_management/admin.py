@@ -11,10 +11,19 @@ class CompanyLeavePolicyAdmin(admin.ModelAdmin):
 
 @admin.register(CompanyLeaveSignatoryLayer)
 class CompanyLeaveSignatoryLayerAdmin(admin.ModelAdmin):
-    list_display = ('company_leave_policy', 'signatory','signatory_location','signatory_department','signatory_layer')
-    search_fields = ('company_leave_policy__company__name', 'signatory__employee_id', 'signatory_department__department_name')
-    list_filter = ('company_leave_policy__company', 'signatory_department','signatory')
+    list_display = ('company_leave_policy', 'get_signatories', 'signatory_location', 'signatory_department', 'signatory_layer')  
+    search_fields = ('company_leave_policy__company__name', 'signatory_department__department_name') 
+    list_filter = ('company_leave_policy__company', 'signatory_department', 'signatory_layer')  
     ordering = ('company_leave_policy', 'signatory_layer')
+    filter_horizontal = ('signatories',) 
+    
+    def get_signatories(self, obj):  
+        """Display all signatories in this layer"""
+        signatories = obj.signatories.all()
+        if signatories:
+            return ", ".join([s.employee_id for s in signatories])
+        return "None"
+    get_signatories.short_description = 'Signatories' 
 
 @admin.register(LeaveRequest)
 class LeaveRequestAdmin(admin.ModelAdmin):
@@ -41,12 +50,22 @@ class LeaveRequestDocumentsAdmin(admin.ModelAdmin):
     
 @admin.register(LeaveRequestApproval)
 class LeaveRequestApprovalAdmin(admin.ModelAdmin):
-    list_display = ('id','leave_request', 'signatory', 'department_lead', 'status', 'updated_at')
-    search_fields = ('leave_request__employee__employee_id', 'signatory__signatory__employee_id', 'status')
-    list_filter = ('leave_request', 'signatory', 'status')
-    ordering = ('leave_request', 'signatory')
+    list_display = ('id', 'leave_request', 'get_approver', 'signatory_layer', 'department_lead', 'status', 'updated_at')  
+    search_fields = ('leave_request__employee__employee_id', 'signatory_employee__employee_id', 'department_lead__employee_id', 'status')  
+    list_filter = ('status', 'signatory_layer', 'department_lead') 
+    ordering = ('leave_request', 'signatory_layer')  
     list_editable = ('status',)
     actions = ['approve_leave', 'reject_leave']
+    
+    def get_approver(self, obj): 
+        """Display the approver (either signatory_employee or department_lead)"""
+        if obj.department_lead:
+            return f"Dept Head: {obj.department_lead.employee_id}"
+        elif obj.signatory_employee:
+            return f"Layer {obj.signatory_layer.signatory_layer}: {obj.signatory_employee.employee_id}"
+        return "Unknown"
+    get_approver.short_description = 'Approver' 
+    
     def approve_leave(self, request, queryset):
         queryset.update(status='Approved')
         self.message_user(request, "Selected leave requests have been approved.")
