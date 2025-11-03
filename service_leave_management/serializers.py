@@ -295,6 +295,52 @@ class EncashmentSignatoryLayerSerializer(serializers.ModelSerializer):
     
     def get_signatory_count(self, obj):
         return obj.signatory.count()
+    
+    def validate(self, attrs):
+        """Validate before save - check layer uniqueness"""
+        company = attrs.get('company')
+        signatory_layer = attrs.get('signatory_layer')
+        
+        instance = self.instance
+        
+        if EncashmentSignatoryLayer.objects.filter(
+            company=company,
+            signatory_layer=signatory_layer
+        ).exclude(pk=instance.pk if instance else None).exists():
+            raise serializers.ValidationError({
+                'signatory_layer': f"A signatory layer with number {signatory_layer} already exists for this company."
+            })
+        
+        existing_layers = EncashmentSignatoryLayer.objects.filter(
+            company=company
+        ).exclude(pk=instance.pk if instance else None).order_by('signatory_layer')
+
+        if existing_layers.exists():
+            existing_layer_numbers = list(existing_layers.values_list('signatory_layer', flat=True))
+            
+            # If this is not the first layer, check sequential order
+            if signatory_layer != 1:
+                expected_layer = max(existing_layer_numbers) + 1
+                if signatory_layer != expected_layer and signatory_layer not in existing_layer_numbers:
+                    raise serializers.ValidationError({
+                        'signatory_layer': f"Signatory layer must be sequential. Expected layer {expected_layer}, but got {signatory_layer}."
+                    })
+        
+        return attrs
+    
+    def validate_employees_not_in_other_layers(self, employees):
+        """Validate that employees are not in other layers"""
+        for employee in employees:
+            existing_layers = EncashmentSignatoryLayer.objects.filter(
+                company=self.company,
+                signatory=employee
+            ).exclude(pk=self.pk)
+            
+            if existing_layers.exists():
+                from django.core.exceptions import ValidationError
+                raise ValidationError(
+                    f"Employee {employee} is already assigned to another signatory layer for this company."
+                )
 
 class EncashmentSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='encashment_request.employee.employee_company.name', read_only=True)
