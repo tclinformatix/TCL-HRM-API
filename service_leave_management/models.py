@@ -244,6 +244,8 @@ class LeaveRequest(models.Model):
 
             # Save the object
             super().save(*args, **kwargs)
+            if is_new:
+                self._create_approval_records()
         else:
             super().save(*args, **kwargs)
 
