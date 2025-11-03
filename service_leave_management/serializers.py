@@ -275,6 +275,8 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
         # Process each signatory layer
         for layer in signatory_layers:
             layer_approvals = all_approvals.filter(signatory_layer=layer)
+            if not layer_approvals.exists():
+                continue
             
             signatories = []
             who_approved = None

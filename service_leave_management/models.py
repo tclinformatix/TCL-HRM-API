@@ -335,10 +335,8 @@ class LeaveRequest(models.Model):
         return department_heads
 
     def _create_approval_records(self):
-        """Create approval records with department head as layer 1 if needed"""
         
-
-        # If department head approval is required
+        created_dept_head_ids = set()  
         if self.leave_policy.is_department_lead_first_signatory:
             department_heads = self.get_department_head()
             if department_heads and self.employee not in department_heads and not self.created_by_hr:
@@ -348,6 +346,7 @@ class LeaveRequest(models.Model):
                         department_lead=department_head,
                         status='Pending'
                     )
+                    created_dept_head_ids.add(department_head.pk)
 
         employee_location = self.employee.employee_working_location
 
@@ -374,6 +373,10 @@ class LeaveRequest(models.Model):
             for layer in layers:
                 if layer.signatory_layer > layer_number:
                     for signatory in layer.signatories.all():
+                        # SKIP if this person already has a department head approval
+                        if signatory.pk in created_dept_head_ids:
+                            continue
+                        
                         LeaveRequestApproval.objects.create(
                             leave_request=self,
                             signatory_layer=layer,
@@ -383,6 +386,10 @@ class LeaveRequest(models.Model):
         else:
             for layer in layers:
                 for signatory in layer.signatories.all():
+                    # SKIP if this person already has a department head approval
+                    if signatory.pk in created_dept_head_ids:
+                        continue
+                    
                     LeaveRequestApproval.objects.create(
                         leave_request=self,
                         signatory_layer=layer,
