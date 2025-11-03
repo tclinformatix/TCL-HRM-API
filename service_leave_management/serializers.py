@@ -186,19 +186,112 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         all_approvals = obj.approvals.all()
         
-        dept_head_approvals = []
-        layer_approvals = []
+        # Separate department head and signatory approvals
+        dept_head_approvals = all_approvals.filter(department_lead__isnull=False)
+        signatory_approvals = all_approvals.filter(signatory_layer__isnull=False)
         
-        for approval in all_approvals:
-            if approval.department_lead:
-                dept_head_approvals.append(approval)
-            else:
-                layer_approvals.append(approval)
+        approval_layers = []
         
-        layer_approvals.sort(key=lambda x: x.signatory_layer.signatory_layer if x.signatory_layer else 0)
-        ordered_approvals = dept_head_approvals + layer_approvals
+        # Process Department Head Layer
+        if dept_head_approvals.exists():
+            dept_signatories = []
+            who_approved = None
+            who_rejected = None
+            layer_status = dept_head_approvals.first().status
+            
+            for approval in dept_head_approvals:
+                signatory_data = {
+                    'approval_id': approval.id,
+                    'employee_id': approval.department_lead.employee_id,
+                    'employee_name': approval.department_lead.employee_full_name(),
+                    'designation': approval.department_lead.employee_designation.designation_name if approval.department_lead.employee_designation else None,
+                    'status': approval.status,
+                    'comments': approval.comments,
+                    'action_date': approval.updated_at,
+                    'is_auto_approved': 'Auto-approved' in (approval.comments or ''),
+                    'is_auto_rejected': 'Auto-rejected' in (approval.comments or '')
+                }
+                dept_signatories.append(signatory_data)
+                
+                # Find who actually took action (first one without auto-comment)
+                if approval.status == 'Approved' and not signatory_data['is_auto_approved']:
+                    who_approved = signatory_data
+                elif approval.status == 'Rejected' and not signatory_data['is_auto_rejected']:
+                    who_rejected = signatory_data
+            
+            approval_layers.append({
+                'layer_type': 'Department Head',
+                'layer_number': -100,
+                'layer_name': 'Department Head Approval',
+                'all_signatories': dept_signatories,
+                'total_signatories': len(dept_signatories),
+                'layer_status': layer_status,
+                'who_approved': who_approved,
+                'who_rejected': who_rejected,
+                'department': obj.employee.employee_department.name if obj.employee.employee_department else None
+            })
         
-        return LeaveRequestApprovalSerializer(ordered_approvals, many=True, context={'request': request}).data
+        # Process Signatory Layers
+        if signatory_approvals.exists():
+            # Get unique layer numbers in order
+            layer_numbers = signatory_approvals.values_list(
+                'signatory_layer__signatory_layer', 
+                flat=True
+            ).distinct().order_by('signatory_layer__signatory_layer')
+            
+            for layer_num in layer_numbers:
+                layer_approvals = signatory_approvals.filter(
+                    signatory_layer__signatory_layer=layer_num
+                )
+                
+                # Get layer object for metadata
+                first_layer_obj = layer_approvals.first().signatory_layer
+                
+                signatories = []
+                who_approved = None
+                who_rejected = None
+                layer_status = 'Pending'
+                
+                for approval in layer_approvals:
+                    signatory_data = {
+                        'approval_id': approval.id,
+                        'employee_id': approval.signatory_employee.employee_id if approval.signatory_employee else None,
+                        'employee_name': approval.signatory_employee.employee_full_name() if approval.signatory_employee else None,
+                        'designation': approval.signatory_employee.employee_designation.designation_name if (approval.signatory_employee and approval.signatory_employee.employee_designation) else None,
+                        'status': approval.status,
+                        'comments': approval.comments,
+                        'action_date': approval.updated_at,
+                        'is_auto_approved': 'Auto-approved' in (approval.comments or ''),
+                        'is_auto_rejected': 'Auto-rejected' in (approval.comments or '')
+                    }
+                    signatories.append(signatory_data)
+                    
+                    # Find who actually took action (first one without auto-comment)
+                    if approval.status == 'Approved' and not signatory_data['is_auto_approved']:
+                        who_approved = signatory_data
+                        layer_status = 'Approved'
+                    elif approval.status == 'Rejected' and not signatory_data['is_auto_rejected']:
+                        who_rejected = signatory_data
+                        layer_status = 'Rejected'
+                
+                # If no one manually acted yet, check for any status
+                if layer_status == 'Pending' and layer_approvals.filter(status__in=['Approved', 'Rejected']).exists():
+                    layer_status = layer_approvals.first().status
+                
+                approval_layers.append({
+                    'layer_type': 'Signatory',
+                    'layer_number': layer_num,
+                    'layer_name': f'Signatory Layer {layer_num}',
+                    'all_signatories': signatories,
+                    'total_signatories': len(signatories),
+                    'layer_status': layer_status,
+                    'who_approved': who_approved,
+                    'who_rejected': who_rejected,
+                    'department': first_layer_obj.signatory_department.name if first_layer_obj.signatory_department else None,
+                    'location': first_layer_obj.signatory_location.name if first_layer_obj.signatory_location else 'All Locations'
+                })
+        
+        return approval_layers
 
 class EmployeeLeaveBalanceSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
