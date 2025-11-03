@@ -50,14 +50,13 @@ class ServiceLeaveManagementUtils:
         return True
     
     @staticmethod
-    def check_previous_date_leave_eligibility(leave_start_date,leave_policy_id):
+    def check_previous_date_leave_eligibility(leave_policy_id):
         try:
             leave_policy = CompanyLeavePolicy.objects.get(pk=leave_policy_id)
-            current_date = timezone.now().date()
-            leave_start_date = datetime.strptime(leave_start_date, "%Y-%m-%d").date()
-            if leave_policy.allow_previous_date and leave_start_date < current_date:
+            if leave_policy.allow_previous_date:
+                return True
+            else:
                 return False
-            return True
         except Exception as e:
             return False
     
