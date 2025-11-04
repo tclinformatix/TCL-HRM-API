@@ -27,7 +27,7 @@ class CompanyLeaveSignatoryLayerAdmin(admin.ModelAdmin):
 
 @admin.register(LeaveRequest)
 class LeaveRequestAdmin(admin.ModelAdmin):
-    list_display = ('id','employee', 'leave_policy', 'leave_start_date', 'leave_end_date','replacement_employee','status','leave_days')
+    list_display = ('id','employee', 'leave_policy', 'leave_start_date', 'leave_end_date','replacement_employee','status','leave_days','created_by')
     search_fields = ('employee__employee_id', 'leave_policy__leave_type','replacement_employee__employee_id', 'status')
     list_filter = ('employee', 'leave_policy', 'status')
     ordering = ('employee', 'leave_policy', 'leave_start_date')

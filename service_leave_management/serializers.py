@@ -60,6 +60,7 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
     leave_type = serializers.SerializerMethodField()
     excluded_days_info = serializers.SerializerMethodField()
     documents = LeaveRequestDocumentSerializer(source='leaverequestdocuments_set', many=True, read_only=True)
+    created_by = serializers.SerializerMethodField()
     
     class Meta:
         model = LeaveRequest
@@ -76,6 +77,10 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
         if obj.leave_start_date and obj.leave_end_date and obj.employee and obj.employee.employee_company:
             return obj.get_excluded_days_info()
         return None
+    
+    def get_created_by(self,obj):
+        if obj.created_by:
+            return f"{obj.created_by.employee_full_name()}({obj.created_by.employee_id})"
 
 class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
     signatory_layer_number = serializers.SerializerMethodField()
@@ -160,6 +165,7 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
     company_name = serializers.SerializerMethodField()
     department_name = serializers.SerializerMethodField()
     documents = LeaveRequestDocumentSerializer(source='leaverequestdocuments_set', many=True, read_only=True)
+    created_by = serializers.SerializerMethodField()
     
     class Meta:
         model = LeaveRequest
@@ -181,6 +187,10 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
         if obj.employee.employee_department:
             return obj.employee.employee_department.name
         return None
+    
+    def get_created_by(self,obj):
+        if obj.created_by:
+            return f"{obj.created_by.employee_full_name()}({obj.created_by.employee_id})"
 
     def get_approvals(self, obj):
         """Get detailed approval information with all signatories in each layer"""

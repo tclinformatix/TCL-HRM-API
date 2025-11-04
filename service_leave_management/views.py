@@ -449,6 +449,13 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                             leave_request=leave_request,
                             document=doc
                         )
+                    try:
+                        logged_in_user = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+                    except:
+                        logged_in_user  = None
+
+                    leave_request.created_by = logged_in_user
+                    leave_request.save()
 
                     # Send confirmation to employee
                     link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')
@@ -537,6 +544,13 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         """Update an existing leave request"""
         try:
             leave_request = get_object_or_404(LeaveRequest, pk=pk)
+            try:
+                logged_in_user = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+            except:
+                logged_in_user  = None
+                
+            leave_request.created_by = logged_in_user
+            leave_request.save()
             
             if leave_request.status != 'Pending':
                 return Response(
@@ -2031,6 +2045,13 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                             leave_request = leave_request,
                             document = doc
                         )
+                    try:
+                        logged_in_user = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+                    except:
+                        logged_in_user  = None
+                        
+                    leave_request.created_by = logged_in_user
+                    leave_request.save()
 
                     # Send confirmation to employee
                     link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')
@@ -2160,6 +2181,13 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             # Ensure the request belongs to the current employee
             employee = request.user.employee_profile
             leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
+            try:
+                logged_in_user = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+            except:
+                logged_in_user  = None
+                
+            leave_request.created_by = logged_in_user
+            leave_request.save()
             
             # Only allow updates to pending requests
             if leave_request.status != 'Pending':

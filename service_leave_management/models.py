@@ -161,6 +161,7 @@ class LeaveRequest(models.Model):
     created_by_hr = models.BooleanField(default=False, help_text="Indicates if this leave request was created by HR")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    created_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING, null=True, blank=True, related_name='employee_leave_request_created_by')
 
     def __str__(self):
         return f"{self.employee.employee_id} - {self.leave_policy.leave_type} - {self.status}"
