@@ -11,18 +11,38 @@ class ServiceLeaveManagementUtils:
         """Get status of all layers for highest layer view"""
         all_approvals = LeaveRequestApproval.objects.filter(
             leave_request=leave_request
-        ).order_by('signatory__signatory_layer')
+        ).order_by('signatory_layer__signatory_layer')
         
-        return [
-            {
-                'layer': approval.signatory.signatory_layer if approval.signatory else approval.department_lead.employee_id if approval.department_lead else None,
-                'signatory_name': approval.signatory.signatory.employee_full_name() if approval.signatory and approval.signatory.signatory else approval.department_lead.employee_full_name() if approval.department_lead else None,
-                'department': approval.signatory.signatory_department.name if approval.signatory and approval.signatory.signatory_department else approval.department_lead.employee_department.name if approval.department_lead else None,
-                'status': approval.status,
-                'comments': approval.comments
-            }
-            for approval in all_approvals
-        ]
+        layer_statuses = []
+        
+        for approval in all_approvals:
+            if approval.department_lead:
+                # Department head approval
+                layer_statuses.append({
+                    'layer': -100,
+                    'layer_type': 'Department Head',
+                    'signatory_name': approval.department_lead.employee_full_name(),
+                    'employee_id': approval.department_lead.employee_id,
+                    'department': approval.department_lead.employee_department.name if approval.department_lead.employee_department else None,
+                    'status': approval.status,
+                    'comments': approval.comments,
+                    'action_date': approval.updated_at
+                })
+            elif approval.signatory_layer:
+                # Signatory layer approval
+                layer_statuses.append({
+                    'layer': approval.signatory_layer.signatory_layer,
+                    'layer_type': f'Signatory Layer {approval.signatory_layer.signatory_layer}',
+                    'signatory_name': approval.signatory_employee.employee_full_name() if approval.signatory_employee else None,
+                    'employee_id': approval.signatory_employee.employee_id if approval.signatory_employee else None,
+                    'department': approval.signatory_layer.signatory_department.name if approval.signatory_layer.signatory_department else None,
+                    'location': approval.signatory_layer.signatory_location.name if approval.signatory_layer.signatory_location else 'All Locations',
+                    'status': approval.status,
+                    'comments': approval.comments,
+                    'action_date': approval.updated_at
+                })
+        
+        return layer_statuses
 
     def _is_employees_turn_in_sequence(self, approval, employee):
         """Check if it's this employee's turn to approve in the sequence"""

@@ -396,6 +396,9 @@ class LeaveRequest(models.Model):
                         signatory_employee=signatory,
                         status='Pending'
                     )
+        if not LeaveRequestApproval.objects.filter(leave_request=self).exists():
+            self.status = 'Approved'
+            self.save(update_fields=['status'])
 
     def _calculate_working_days(self,include_holidays):
         """Calculate working days excluding company holidays and non-working days"""
