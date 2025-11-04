@@ -506,6 +506,7 @@ class EncashmentSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
     signatory_details = serializers.SerializerMethodField()
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     action_by = serializers.SerializerMethodField()
+    encashment_request_details = serializers.SerializerMethodField()
     
     class Meta:
         model = EncashmentSignatoryApprovalLayer
@@ -514,6 +515,12 @@ class EncashmentSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
                  'signatory_details', 'status', 'status_display', 'comments','action_by',
                  'created_at', 'updated_at']
         read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def get_encashment_request_details(self,obj):
+        return {
+            "employee_id": obj.encashment_request.employee.employee_id,
+            "employee_full_name":obj.encashment_request.employee.employee_full_name(),
+        }
     
     def get_signatory_details(self, obj):
         return [
