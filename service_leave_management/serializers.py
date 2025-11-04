@@ -511,7 +511,7 @@ class EncashmentSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
     class Meta:
         model = EncashmentSignatoryApprovalLayer
         fields = ['id', 'encashment_request',
-                 'company_name', 'signatory', 'signatory_layer_number', 
+                 'company_name', 'signatory', 'signatory_layer_number', 'encashment_request_details',
                  'signatory_details', 'status', 'status_display', 'comments','action_by',
                  'created_at', 'updated_at']
         read_only_fields = ['id', 'created_at', 'updated_at']
