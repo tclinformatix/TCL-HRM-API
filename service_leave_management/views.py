@@ -1957,15 +1957,16 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_employee_earned_leave_eligiblity(self, request):
         try:
 
-            employee_id = request.query_params.get('employee_id')
-            if not employee_id:
-                return Response({'error':'Employee Id is required'},status=status.HTTP_400_BAD_REQUEST)
+            employee_id = request.user.username
             current_date = timezone.now().year
-            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            except:
+                return Response({'is_eligible':False},status=status.HTTP_200_OK)
             if abs(current_date - employee.employee_joining_date.year) >= 1:
                 return Response({'is_eligible':True},status=status.HTTP_200_OK)
             else:
-                return Response({'s_eligible':False},status=status.HTTP_200_OK)
+                return Response({'is_eligible':False},status=status.HTTP_200_OK)
 
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
