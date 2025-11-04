@@ -834,6 +834,16 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                     if os.path.isfile(path):
                         os.remove(path)
 
+                if educational_info.employee_jsc_certificate:
+                    path = educational_info.employee_jsc_certificate.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if educational_info.employee_psc_certificate:
+                    path = educational_info.employee_psc_certificate.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
                 if educational_info.employee_ssc_certificate:
                     path = educational_info.employee_ssc_certificate.path
                     if os.path.isfile(path):
