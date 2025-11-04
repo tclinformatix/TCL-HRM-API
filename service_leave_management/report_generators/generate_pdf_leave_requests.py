@@ -17,7 +17,8 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_LEFT, TA_CENTER, TA_RIGHT, TA_JUSTIFY
 from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, 
-    PageBreak, Frame, NextPageTemplate, PageTemplate, Image,Flowable
+    PageBreak, Frame, NextPageTemplate, PageTemplate, Image,Flowable,
+    KeepTogether
 )
 from reportlab.pdfgen import canvas
 from reportlab.lib.utils import ImageReader
@@ -70,7 +71,7 @@ class LeaveRequestCanvas(canvas.Canvas):
         footer_text2 = "Developed by TCL Informatix."
         
         # Set font and color
-        self.setFont("Helvetica", 6)
+        self.setFont("Helvetica", 8)
         self.setFillColor(colors.Color(0.4, 0.4, 0.4))
         
         # Calculate positions for centering
@@ -651,15 +652,17 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
         flowables.append(recommended_header)
         flowables.append(Spacer(1, 5))
         
-        # Get all approval records grouped by layer
+        # Get all approval records (both department heads and signatories)
         approvals = LeaveRequestApproval.objects.filter(
-            leave_request=leave_request,
-            signatory_layer__isnull=False  # Only signatory approvals, not department head
+            leave_request=leave_request
         ).select_related(
             'signatory_employee',
             'signatory_employee__employee_designation',
             'signatory_layer',
-            'signatory_layer__signatory_department'
+            'signatory_layer__signatory_department',
+            'department_lead',
+            'department_lead__employee_designation',
+            'department_lead__employee_department'
         ).order_by('signatory_layer__signatory_layer', 'signatory_employee__employee_id')
 
         if not approvals:
@@ -670,9 +673,20 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
         max_comment_lines = 0
         
         for approval in approvals:
-            signatory_name = approval.signatory_employee.employee_full_name() if approval.signatory_employee else ""
-            designation = approval.signatory_employee.employee_designation.title if approval.signatory_employee and approval.signatory_employee.employee_designation else ''
-            department = approval.signatory_layer.signatory_department.name if approval.signatory_layer.signatory_department else ''
+            # Handle department head approvals
+            if approval.department_lead:
+                signatory_name = approval.department_lead.employee_full_name()
+                designation = approval.department_lead.employee_designation.title if approval.department_lead.employee_designation else ''
+                department = approval.department_lead.employee_department.name if approval.department_lead.employee_department else ''
+                layer = -100  # Special layer number for department heads
+            # Handle signatory layer approvals
+            elif approval.signatory_employee:
+                signatory_name = approval.signatory_employee.employee_full_name()
+                designation = approval.signatory_employee.employee_designation.title if approval.signatory_employee.employee_designation else ''
+                department = approval.signatory_layer.signatory_department.name if approval.signatory_layer.signatory_department else ''
+                layer = approval.signatory_layer.signatory_layer
+            else:
+                continue  # Skip invalid records
 
             status_text = approval.status if approval.status != 'Pending' else ""
             
@@ -695,8 +709,11 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
                 'name': signatory_name,
                 'designation': designation,
                 'department': department,
-                'layer': approval.signatory_layer.signatory_layer
+                'layer': layer
             })
+
+        # Sort by layer (department heads first with -100, then signatory layers)
+        signatories.sort(key=lambda x: x['layer'])
 
         # Process signatories in groups of 3
         for i in range(0, len(signatories), 3):
@@ -721,11 +738,16 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
                     table_data.append(comment_row)
             
             # Date row
-            date_row = [Paragraph(sig['date'], self.FORM_STYLES['field_value']) for sig in group]
+            date_style = ParagraphStyle(
+                'DateStyle',
+                parent=self.FORM_STYLES['field_value'],
+                alignment=TA_LEFT
+            )
+            date_row = [Paragraph(sig['date'], date_style) for sig in group]
             table_data.append(date_row)
-            table_data.append(["", "", ""])
-            table_data.append(["", "", ""])
-            table_data.append(["", "", ""])
+            table_data.append(["" for _ in group])
+            table_data.append(["" for _ in group])
+            table_data.append(["" for _ in group])
             
             # Signature line row
             signature_row = [Paragraph("___________________", self.FORM_STYLES['field_value']) for sig in group]
@@ -743,19 +765,21 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             department_row = [Paragraph(sig['department'], self.FORM_STYLES['field_value']) for sig in group]
             table_data.append(department_row)
 
-            # Create table
+            # Create table with dynamic columns
             num_columns = len(group)
             signatory_table = Table(table_data, colWidths=[2.5*inch]*num_columns)
+            signatory_table.hAlign = 'LEFT'
             signatory_table.setStyle(TableStyle([
                 ('VALIGN', (0, 0), (-1, -1), 'TOP'),
                 ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
                 ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
                 ('TOPPADDING', (0, 0), (-1, -1), 2),
-                ('LEFTPADDING', (0, 0), (-1, -1), 0),
-                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('LEFTPADDING', (0, 0), (0, -1), 0), 
+                ('RIGHTPADDING', (0, 0), (-1, -1), 10), 
             ]))
             
-            flowables.append(signatory_table)
+            # Wrap in KeepTogether to prevent splitting across pages
+            flowables.append(KeepTogether([signatory_table]))
             if i + 3 < len(signatories):
                 flowables.append(Spacer(1, 10))
 

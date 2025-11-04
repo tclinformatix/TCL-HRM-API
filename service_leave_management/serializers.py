@@ -507,12 +507,13 @@ class EncashmentSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     action_by = serializers.SerializerMethodField()
     encashment_request_details = serializers.SerializerMethodField()
+    approvals = serializers.SerializerMethodField()
     
     class Meta:
         model = EncashmentSignatoryApprovalLayer
         fields = ['id', 'encashment_request',
                  'company_name', 'signatory', 'signatory_layer_number', 'encashment_request_details',
-                 'signatory_details', 'status', 'status_display', 'comments','action_by',
+                 'signatory_details','approvals', 'status', 'status_display', 'comments','action_by',
                  'created_at', 'updated_at']
         read_only_fields = ['id', 'created_at', 'updated_at']
 
@@ -536,3 +537,46 @@ class EncashmentSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
     def get_action_by(self,obj):
         if obj.action_by:
             return f"{obj.action_by.employee_id} - {obj.action_by.employee_full_name()}"
+        
+    def get_approvals(self, obj):
+        """Get detailed approval information with all signatories in each layer"""
+        approval_layers = []
+        
+        # Get all approval layers ordered by layer number
+        all_approval_layers = obj.encashment_request.approval_layers.all().order_by('signatory__signatory_layer')
+        
+        for approval_layer in all_approval_layers:
+            signatories = []
+            
+            # Get all signatories in this layer
+            all_layer_signatories = approval_layer.signatory.signatory.all()
+            
+            for signatory_employee in all_layer_signatories:
+                signatory_data = {
+                    'employee_id': signatory_employee.employee_id,
+                    'employee_name': signatory_employee.employee_full_name(),
+                    'designation': signatory_employee.employee_designation.title if signatory_employee.employee_designation else None,
+                }
+                signatories.append(signatory_data)
+            
+            action_by_data = None
+            if approval_layer.action_by:
+                action_by_data = {
+                    'employee_id': approval_layer.action_by.employee_id,
+                    'employee_name': approval_layer.action_by.employee_full_name(),
+                    'designation': approval_layer.action_by.employee_designation.title if approval_layer.action_by.employee_designation else None,
+                }
+            
+            approval_layers.append({
+                'layer_type': 'Signatory',
+                'layer_number': approval_layer.signatory.signatory_layer,
+                'layer_name': f'Signatory Layer {approval_layer.signatory.signatory_layer}',
+                'all_signatories': signatories,
+                'total_signatories': len(signatories),
+                'layer_status': approval_layer.status,
+                'action_by': action_by_data,
+                'comments': approval_layer.comments,
+                'action_date': approval_layer.updated_at,
+            })
+        
+        return approval_layers
