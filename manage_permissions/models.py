@@ -55,6 +55,7 @@ class Action(models.Model):
         ('return-item', 'Return Item'),
         ('excel_export', 'Excel Export'),
         ('bulk_upload','Bulk Upload'),
+        ('override','Override'),
         ('export-system-generated','Export System Generated'),
         ('view_salary_appraisals','View Salary Appraisals'),
         ('view_salary_requests','View Salary Requests')

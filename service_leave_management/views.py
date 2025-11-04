@@ -54,7 +54,8 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
         return CompanyLeavePolicy.objects.filter(company__in=companies)
     
     @require_permission(['attendance-regularization-request','manual-attendance',
-                         'hr-leave-requests','leave-balance','leave-policy','signatory-layers'],['view'])
+                         'hr-leave-requests','leave-balance','leave-policy','signatory-layers',
+                         'employee-encashment'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave policies"""
@@ -2725,6 +2726,7 @@ class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
 class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
 
     
+    @require_permission(['employee-encashment'],['view'])
     @action(detail=False,methods=['get'])
     def my_earned_leave_balance(self,request):
         try:
@@ -2740,6 +2742,7 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error':f'Error in fetching my earned leave balance: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-encashment'],['view'])
     @action(detail=False,methods=['get'])
     def my_encashment_requests(self,request):
         try:
@@ -2757,6 +2760,7 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error':f'Error in fetching my encashment requests: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-encashment'],['create'])
     @action(detail=False, methods=['post'])
     def create_encashment_request(self, request):
         try:
@@ -2781,6 +2785,7 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
     
+    @require_permission(['employee-encashment'],['update'])
     @action(detail=True, methods=['put'])
     def update_encashment_request(self, request,pk=None):
         try:
@@ -2805,6 +2810,7 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
+    @require_permission(['employee-encashment'],['delete'])
     @action(detail=True,methods=['put'])
     def cancel_encashment_request(self,request,pk=None):
         try:
@@ -2825,6 +2831,8 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
       
 class EncashmentSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
 
+    
+    @require_permission(['encashment-signatory-layers'],['create'])
     @action(detail=False, methods=['post'])
     def create_encashment_signatory_layer(self, request):
         try:
@@ -2851,6 +2859,7 @@ class EncashmentSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
     
+    @require_permission(['encashment-signatory-layers'],['update'])
     @action(detail=True, methods=['patch'])
     def update_encashment_signatory_layer(self, request, pk=None):
         try:
@@ -2877,6 +2886,7 @@ class EncashmentSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+    @require_permission(['encashment-signatory-layers'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_encashment_signatory_layer(self, request, pk=None):
         try:
@@ -2903,6 +2913,7 @@ class EncashmentSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
             )
 
 
+    @require_permission(['encashment-signatory-layers'],['view'])
     @action(detail=True, methods=['get'])
     def get_individual_signatory_layer(self, request, pk=None):
         try:
@@ -2921,6 +2932,7 @@ class EncashmentSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
             )
 
 
+    @require_permission(['encashment-signatory-layers'],['view'])
     @action(detail=False, methods=['get'])
     def get_all_signatory_layers(self, request):
         try:
@@ -2940,6 +2952,7 @@ class EncashmentSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
 
 class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
 
+    @require_permission(['encashment-approval'],['view'])
     @action(detail=False,methods=['get'])
     def fetch_signatory_requests(self,request):
         try:
@@ -2960,6 +2973,7 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'Error fetching enashment signatory approval list: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['encashment-approval'],['override'])
     @action(detail=False,methods=['get'])
     def fetch_can_override(self,request):
         try:
@@ -2976,6 +2990,7 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'Error determining can override or not: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
         
+    @require_permission(['restricted'],['view'])
     @action(detail=True,methods=['get'])
     def can_approve_or_reject(self,request,pk=None):
         try:
@@ -2988,6 +3003,7 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'Error processing can approve or can reject: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['encashment-approval'],['view'])
     @action(detail=True,methods=['post'])
     def approve(self,request,pk=None):
         try:
@@ -3008,6 +3024,7 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'Error approving encashment: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['encashment-approval'],['reject'])
     @action(detail=True,methods=['post'])
     def reject(self,request,pk=None):
         try:
@@ -3028,6 +3045,7 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'Error rejecting encashment: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['encashment-approval'],['override'])
     @action(detail=True,methods=['post'])
     def override(self,request,pk=None):
         try:
