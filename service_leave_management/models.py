@@ -753,22 +753,21 @@ class LeaveRequestApproval(models.Model):
         return self._is_users_turn()
 
     def _is_users_turn(self):
-
         employee_location = self.leave_request.employee.employee_working_location
         current_layer_num = self.signatory_layer.signatory_layer
 
-        all_layer_nums = CompanyLeaveSignatoryLayer.objects.filter(
-            company_leave_policy=self.leave_request.leave_policy,
-            signatory_location=employee_location
-        ).values_list('signatory_layer', flat=True).distinct().order_by('signatory_layer')
-
-        if not all_layer_nums:
-            all_layer_nums = CompanyLeaveSignatoryLayer.objects.filter(
-                company_leave_policy=self.leave_request.leave_policy,
-                signatory_location__isnull=True
-            ).values_list('signatory_layer', flat=True).distinct().order_by('signatory_layer')
+        # Get only layer numbers that have actual approval records
+        layers_with_approvals = LeaveRequestApproval.objects.filter(
+            leave_request=self.leave_request,
+            signatory_layer__isnull=False
+        ).values_list('signatory_layer__signatory_layer', flat=True).distinct().order_by('signatory_layer__signatory_layer')
         
-        previous_layer_nums = [num for num in all_layer_nums if num < current_layer_num]
+        # Get previous layers that have approvals
+        previous_layer_nums = [num for num in layers_with_approvals if num < current_layer_num]
+        
+        # If no previous layers have approvals, this is the first layer - can act
+        if not previous_layer_nums:
+            return True
         
         for prev_layer_num in previous_layer_nums:
             prev_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(

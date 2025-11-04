@@ -413,110 +413,120 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
     def create_request(self, request):
         """Create a new leave request (HR on behalf of employee)"""
 
-        data = request.data.copy()
-        data['created_by_hr'] = True
-        employee_id = data.get('employee')
-        if not employee_id:
-            return Response({"error": "Employee ID is required."}, status=status.HTTP_400_BAD_REQUEST)
-        company_leave_policy_id = data.get('leave_policy')
-        if not company_leave_policy_id:
-            return Response({"error": "Company Leave Policy ID is required."}, status=status.HTTP_400_BAD_REQUEST)
-        
-        serializer = LeaveRequestSerializer(data=data,context={'request': request})
+        try:
+            data = request.data.copy()
+            data['created_by_hr'] = True
+            employee_id = data.get('employee')
+            if not employee_id:
+                return Response({"error": "Employee ID is required."}, status=status.HTTP_400_BAD_REQUEST)
+            company_leave_policy_id = data.get('leave_policy')
+            if not company_leave_policy_id:
+                return Response({"error": "Company Leave Policy ID is required."}, status=status.HTTP_400_BAD_REQUEST)
+            
+            serializer = LeaveRequestSerializer(data=data,context={'request': request})
 
-        employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
-        company_leave_policy = CompanyLeavePolicy.objects.get(id=company_leave_policy_id)
-        if not EmployeeLeaveBalance.objects.filter(employee=employee,leave_policy=company_leave_policy,year=timezone.now().year).exists():
-            current_year = timezone.now().year
-            EmployeeLeaveBalance.objects.create(
-                employee=employee,
-                leave_policy=company_leave_policy,
-                year=current_year,
-                total_used_days=0,
-                leave_balance=company_leave_policy.leave_days_per_year
-            )
-        
-        if serializer.is_valid():
-            with transaction.atomic():
-                leave_request = serializer.save()
-                documents = request.FILES.getlist('documents')
-                for doc in documents:
-                    LeaveRequestDocuments.objects.create(
-                        leave_request=leave_request,
-                        document=doc
-                    )
-
-                # Send confirmation to employee
-                link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')
-                
-                employee_title = "Leave Request Submitted"
-                employee_notification = notification_service.create_notification(
-                    title=employee_title,
-                    link=link,
-                    description=f"Your {leave_request.leave_policy.leave_type} leave request for {leave_request.leave_days} days has been submitted and is pending approval. Leave Request created by HR.",
-                    company=employee.employee_company  
+            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            company_leave_policy = CompanyLeavePolicy.objects.get(id=company_leave_policy_id)
+            if not EmployeeLeaveBalance.objects.filter(employee=employee,leave_policy=company_leave_policy,year=timezone.now().year).exists():
+                current_year = timezone.now().year
+                EmployeeLeaveBalance.objects.create(
+                    employee=employee,
+                    leave_policy=company_leave_policy,
+                    year=current_year,
+                    total_used_days=0,
+                    leave_balance=company_leave_policy.leave_days_per_year
                 )
-                notification_service.send_to_user(employee_notification, employee.employee_id)
-                
-                # Send notifications to relevant approvers
-                employee_location = leave_request.employee.employee_working_location
-                
-                # Get ALL signatories in first layer and notify them
-                first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
-                    company_leave_policy=leave_request.leave_policy,
-                    signatory_location=employee_location
-                ).order_by('signatory_layer').prefetch_related('signatories') 
+            
+            if serializer.is_valid():
+                with transaction.atomic():
+                    leave_request = serializer.save()
+                    documents = request.FILES.getlist('documents')
+                    for doc in documents:
+                        LeaveRequestDocuments.objects.create(
+                            leave_request=leave_request,
+                            document=doc
+                        )
 
-                if not first_layer_signatories.exists():
-                    first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
-                        company_leave_policy=leave_request.leave_policy,
-                        signatory_location__isnull=True
-                    ).order_by('signatory_layer').prefetch_related('signatories')
-
-                # Get first layer number and notify ALL signatories in that layer
-                if first_layer_signatories.exists():
-                    first_layer_num = first_layer_signatories.first().signatory_layer
-                    first_layer_all = first_layer_signatories.filter(signatory_layer=first_layer_num)
-
-                    created_approvals = LeaveRequestApproval.objects.filter(
-                        leave_request=leave_request,
-                        signatory_layer__in=first_layer_all,  
-                        status='Pending'
-                    )
+                    # Send confirmation to employee
+                    link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')
                     
-                    signatory_title = "New Leave Request for Approval"
-                    for approval in created_approvals:
-                        layer = approval.signatory_layer 
-                        signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {first_layer_num}."
+                    employee_title = "Leave Request Submitted"
+                    employee_notification = notification_service.create_notification(
+                        title=employee_title,
+                        link=link,
+                        description=f"Your {leave_request.leave_policy.leave_type} leave request for {leave_request.leave_days} days has been submitted and is pending approval. Leave Request created by HR.",
+                        company=employee.employee_company  
+                    )
+                    notification_service.send_to_user(employee_notification, employee.employee_id)
+                    
+                    # Send notifications to relevant approvers
+                    employee_location = leave_request.employee.employee_working_location
+                    
+                    first_approval = LeaveRequestApproval.objects.filter(
+                        leave_request=leave_request,
+                        signatory_layer__isnull=False,
+                        status='Pending'
+                    ).order_by('signatory_layer__signatory_layer').first()
+
+                    if first_approval:
+                        # Get the layer number of the first approval
+                        first_layer_num = first_approval.signatory_layer.signatory_layer
                         
-                        signatory_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
-                            
-                        signatory_notification = notification_service.create_notification(
-                            title=signatory_title,
-                            link=signatory_link,
-                            description=signatory_description,
-                            company=employee.employee_company
+                        # Get ALL signatories in this first layer
+                        first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+                            company_leave_policy=leave_request.leave_policy,
+                            signatory_location=employee_location,
+                            signatory_layer=first_layer_num
+                        ).prefetch_related('signatories')
+
+                        if not first_layer_signatories.exists():
+                            first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+                                company_leave_policy=leave_request.leave_policy,
+                                signatory_location__isnull=True,
+                                signatory_layer=first_layer_num
+                            ).prefetch_related('signatories')
+
+                        # Get all approvals for this layer
+                        created_approvals = LeaveRequestApproval.objects.filter(
+                            leave_request=leave_request,
+                            signatory_layer__in=first_layer_signatories,
+                            status='Pending'
                         )
                         
-                        # Send to specific signatory or department
-                        if approval.signatory_employee and approval.signatory_employee != leave_request.employee:  
-                            notification_service.send_to_user(signatory_notification, approval.signatory_employee.employee_id)  
-                        elif layer.signatory_department:
-                            department_employees = layer.signatory_department.employees.all()
-                            for dept_employee in department_employees:
-                                notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
-                
-                # Log the create action
-                self.log_action(
-                    request=request,
-                    action='CREATE',
-                    model_name='LeaveRequest',
-                    record_id=str(leave_request.id),
-                    changes=serializer.data
-                )
-                
-                return Response(serializer.data, status=status.HTTP_201_CREATED)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                        signatory_title = "New Leave Request for Approval"
+                        for approval in created_approvals:
+                            layer = approval.signatory_layer 
+                            signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {first_layer_num}."
+                            
+                            signatory_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
+                                
+                            signatory_notification = notification_service.create_notification(
+                                title=signatory_title,
+                                link=signatory_link,
+                                description=signatory_description,
+                                company=employee.employee_company
+                            )
+                            
+                            if approval.signatory_employee and approval.signatory_employee != leave_request.employee:  
+                                notification_service.send_to_user(signatory_notification, approval.signatory_employee.employee_id)  
+                            elif layer.signatory_department:
+                                department_employees = layer.signatory_department.employees.all()
+                                for dept_employee in department_employees:
+                                    notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
+                    
+                    # Log the create action
+                    self.log_action(
+                        request=request,
+                        action='CREATE',
+                        model_name='LeaveRequest',
+                        record_id=str(leave_request.id),
+                        changes=serializer.data
+                    )
+                    
+                    return Response(serializer.data, status=status.HTTP_201_CREATED)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error':f'Error creating leave request: {e}'},status=status.HTTP_400_BAD_REQUEST)
     
     @require_permission(['hr-leave-requests'],['update'])
     @action(detail=True, methods=['put'])
@@ -716,7 +726,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     model_name='LeaveRequestApproval',
                     record_id=pk
                 )
-                return Response(status=status.HTTP_200_OK)
+                return Response({},status=status.HTTP_200_OK)
             
             serializer = LeaveRequestApprovalSerializer(approval,many=False,context={'request': request})
             
