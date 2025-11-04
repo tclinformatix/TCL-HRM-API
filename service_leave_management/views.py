@@ -198,6 +198,9 @@ class CompanyLeaveSignatoryLayerViewSet(AuditLogMixin, viewsets.ViewSet):
         policy_id = request.query_params.get('policy_id', None)
         if policy_id:
             queryset = queryset.filter(company_leave_policy_id=policy_id)
+        location_id = request.query_params.get('location_id',None)
+        if location_id:
+            queryset = queryset.filter(signatory_location__id = location_id)
             
         serializer = CompanyLeaveSignatoryLayerSerializer(queryset, many=True)
         
