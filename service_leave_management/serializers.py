@@ -520,6 +520,7 @@ class EncashmentSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
         return {
             "employee_id": obj.encashment_request.employee.employee_id,
             "employee_full_name":obj.encashment_request.employee.employee_full_name(),
+            "number_of_days_requested":obj.encashment_request.number_of_days_requested,
         }
     
     def get_signatory_details(self, obj):
