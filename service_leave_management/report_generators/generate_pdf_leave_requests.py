@@ -365,12 +365,12 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
 
         # Leave Requested (inline row)
         leave_requested_text = (
-            f"<para backColor='yellow'>"
             f"<b>Leave Requested:</b> "
+            f"<font backColor='yellow'>"
             f"From: {leave_request.leave_start_date.strftime('%d/%m/%Y')} &nbsp;&nbsp; "
             f"To: {leave_request.leave_end_date.strftime('%d/%m/%Y')} &nbsp;&nbsp; "
             f"No. of days: {leave_request.leave_days}"
-            f"</para>"
+            f"</font>"
         )
 
 
@@ -509,10 +509,19 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             data_row
         ]
 
-        # Calculate column widths (3 columns per leave type + wider column for total)
-        col_width = 0.7 * inch  # Standard width for leave type columns
-        total_col_width = 1.0 * inch  # Wider column for Total Availed
-        col_widths = [col_width] * (num_types * 3) + [total_col_width]  # All standard widths + wider total column
+        available_width = self.PAGE_WIDTH - self.MARGIN_LEFT - self.MARGIN_RIGHT
+        base_col_width = 0.7 * inch
+        base_total_col_width = 1.0 * inch
+        table_width = (num_types * 3 * base_col_width) + base_total_col_width
+
+        if table_width > available_width:
+            # Scale down proportionally
+            scale_factor = available_width / table_width
+            col_widths = [base_col_width * scale_factor] * (num_types * 3) + [base_total_col_width * scale_factor]
+            font_size = 6  # smaller font if table is dense
+        else:
+            col_widths = [base_col_width] * (num_types * 3) + [base_total_col_width]
+            font_size = 8
 
         # Create the main table
         balance_table = Table(table_data, colWidths=col_widths)
@@ -521,7 +530,7 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
         table_style = [
             # General formatting - reduced font sizes
             ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
-            ('FONTSIZE', (0, 0), (-1, -1), 8),  # Reduced from 9
+            ('FONTSIZE', (0, 0), (-1, -1), font_size),
             ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
@@ -745,9 +754,6 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             )
             date_row = [Paragraph(sig['date'], date_style) for sig in group]
             table_data.append(date_row)
-            table_data.append(["" for _ in group])
-            table_data.append(["" for _ in group])
-            table_data.append(["" for _ in group])
             
             # Signature line row
             signature_row = [Paragraph("___________________", self.FORM_STYLES['field_value']) for sig in group]
