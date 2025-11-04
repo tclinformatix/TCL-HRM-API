@@ -342,9 +342,9 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             current_date = timezone.now().year
             employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
             if abs(current_date - employee.employee_joining_date.year) >= 1:
-                return Response({'success':'Eligible'},status=status.HTTP_200_OK)
+                return Response({'is_eligible':'true'},status=status.HTTP_200_OK)
             else:
-                return Response({'error':'Not Eligible'},status=status.HTTP_200_OK)
+                return Response({'is_eligible':'false'},status=status.HTTP_200_OK)
 
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
@@ -430,6 +430,12 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
 
             employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
             company_leave_policy = CompanyLeavePolicy.objects.get(id=company_leave_policy_id)
+
+            if company_leave_policy.include_earned_leave:
+                current_date = timezone.now().year
+                if not abs(current_date - employee.employee_joining_date.year) >= 1:
+                    return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
+                
             if not EmployeeLeaveBalance.objects.filter(employee=employee,leave_policy=company_leave_policy,year=timezone.now().year).exists():
                 current_year = timezone.now().year
                 EmployeeLeaveBalance.objects.create(
@@ -551,6 +557,15 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 
             leave_request.created_by = logged_in_user
             leave_request.save()
+
+            leave_policy_id = request.data.get('leave_policy')
+            leave_policy = CompanyLeavePolicy.objects.get(pk=leave_policy_id)
+
+            if leave_policy != leave_request.leave_policy:
+                if leave_policy.include_earned_leave:
+                    current_date = timezone.now().year
+                    if not abs(current_date - leave_request.employee.employee_joining_date.year) >= 1:
+                        return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
             
             if leave_request.status != 'Pending':
                 return Response(
@@ -1760,6 +1775,12 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 except (CompanyLeavePolicy.DoesNotExist, ValueError):
                     errors.append(f"Row {index}: Leave policy with ID '{leave_policy_id}' not found")
                     continue
+
+                if leave_policy.include_earned_leave:
+                    current_date = timezone.now().year
+                    if not abs(current_date - employee.employee_joining_date.year) >= 1:
+                        errors.append(f"Row {index}: Earned Leave cannot be applied, as employee is not yet eligible {employee_id}")
+                        continue
                 
                 # Check for overlapping leave requests
                 overlapping_requests = LeaveRequest.objects.filter(
@@ -1942,9 +1963,9 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             current_date = timezone.now().year
             employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
             if abs(current_date - employee.employee_joining_date.year) >= 1:
-                return Response({'success':'Eligible'},status=status.HTTP_200_OK)
+                return Response({'is_eligible':'true'},status=status.HTTP_200_OK)
             else:
-                return Response({'error':'Not Eligible'},status=status.HTTP_200_OK)
+                return Response({'s_eligible':'false'},status=status.HTTP_200_OK)
 
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
@@ -2021,6 +2042,13 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         if leave_start_date < current_date:
             if not ServiceLeaveManagementUtils.check_previous_date_leave_eligibility(data.get('leave_policy')):
                 return Response({'error':"You cannot take previous days leave"},status=status.HTTP_400_BAD_REQUEST)
+            
+        leave_policy_id = request.data.get('leave_policy')
+        leave_policy = CompanyLeavePolicy.objects.get(id=leave_policy_id)
+        if leave_policy.include_earned_leave:
+            current_date = timezone.now().year
+            if not abs(current_date - employee.employee_joining_date.year) >= 1:
+                return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
         
         serializer = LeaveRequestSerializer(data=data,context={'request': request})
 
@@ -2209,6 +2237,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             data = request.data.copy()
             data['employee'] = employee.employee_id
 
+
             current_date = timezone.now().date()
             leave_start_date = data.get('leave_start_date')
             leave_start_date = datetime.strptime(leave_start_date, "%Y-%m-%d").date()
@@ -2216,6 +2245,14 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                 if leave_start_date < current_date:
                     if not ServiceLeaveManagementUtils.check_previous_date_leave_eligibility(data.get('leave_policy')):
                         return Response({'error':"You cannot take previous days leave"},status=status.HTTP_400_BAD_REQUEST)
+            
+            leave_policy_id = data.get('leave_policy')
+            leave_policy = CompanyLeavePolicy.objects.get(id=leave_policy_id)
+            if leave_request.leave_policy != leave_policy:
+                if leave_policy.include_earned_leave:
+                    current_date = timezone.now().year
+                    if not abs(current_date - employee.employee_joining_date.year) >= 1:
+                        return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
             
             serializer = LeaveRequestSerializer(leave_request, data=data, partial=True,context={'request': request})
             if serializer.is_valid():
