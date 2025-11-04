@@ -373,9 +373,6 @@ class LeaveRequest(models.Model):
             for layer in layers:
                 if layer.signatory_layer > layer_number:
                     for signatory in layer.signatories.all():
-                        # SKIP if this person already has a department head approval
-                        if signatory.pk in created_dept_head_ids:
-                            continue
                         
                         LeaveRequestApproval.objects.create(
                             leave_request=self,
@@ -386,9 +383,6 @@ class LeaveRequest(models.Model):
         else:
             for layer in layers:
                 for signatory in layer.signatories.all():
-                    # SKIP if this person already has a department head approval
-                    if signatory.pk in created_dept_head_ids:
-                        continue
                     
                     LeaveRequestApproval.objects.create(
                         leave_request=self,

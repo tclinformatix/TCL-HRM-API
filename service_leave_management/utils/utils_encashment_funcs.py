@@ -188,7 +188,7 @@ class EncashmentUtils:
                     employee_earned_leave_balance.save()
                     encashment_request.status = 'Rejected'
                     encashment_request.save()
-                    link = notification_service.generate_link('?')
+                    link = notification_service.generate_link(f'leave-management/employee-encashment?id={encashment_request.pk}')
 
                     notification = notification_service.create_notification(title=f"Encashment request rejected",description=f"Your encashment request for {encashment_request.number_of_days_requested} days got rejected.",
                                                                         link=link,company=encashment_request.employee.employee_company)
@@ -254,7 +254,7 @@ class EncashmentUtils:
             encashment_reject.encashment_request.save()
 
             #notify user
-            link = notification_service.generate_link('?')
+            link = notification_service.generate_link(f'leave-management/employee-encashment?id={encashment_reject.encashment_request.pk}')
 
             notification = notification_service.create_notification(title=f"Encashment request rejected",description=f"Your encashment request for {encashment_reject.encashment_request.number_of_days_requested} days got rejected.",
                                                                 link=link,company=encashment_reject.encashment_request.employee.employee_company)
@@ -275,7 +275,7 @@ class EncashmentUtils:
             employee_earned_leave_balance.leave_balance -= encashment_request.number_of_days_requested
             employee_earned_leave_balance.save()
 
-            link = notification_service.generate_link('?')
+            link = notification_service.generate_link(f'leave-management/employee-encashment?id={encashment_request.pk}')
 
             notification = notification_service.create_notification(title=f"Encashment request approved",description=f"Your encashment request for {encashment_request.number_of_days_requested} days got approved.",
                                                                 link=link,company=encashment_request.employee.employee_company)
@@ -288,7 +288,7 @@ class EncashmentUtils:
         current_approval_layer = EncashmentSignatoryApprovalLayer.get_current_approval_layer_people(encashment_request)
         current_layer = EncashmentSignatoryApprovalLayer.get_current_approval_layer(encashment_request)
         
-        link = notification_service.generate_link(f'?id={current_layer.pk}')
+        link = notification_service.generate_link(f'leave-management/encashment-approval?id={current_layer.pk}')
         
         for person in current_approval_layer:
             title = f"Encashment Approval Required"
