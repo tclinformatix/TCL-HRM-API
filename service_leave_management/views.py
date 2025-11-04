@@ -342,9 +342,9 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             current_date = timezone.now().year
             employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
             if abs(current_date - employee.employee_joining_date.year) >= 1:
-                return Response({'is_eligible':'true'},status=status.HTTP_200_OK)
+                return Response({'is_eligible':True},status=status.HTTP_200_OK)
             else:
-                return Response({'is_eligible':'false'},status=status.HTTP_200_OK)
+                return Response({'is_eligible':False},status=status.HTTP_200_OK)
 
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
@@ -1963,9 +1963,9 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             current_date = timezone.now().year
             employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
             if abs(current_date - employee.employee_joining_date.year) >= 1:
-                return Response({'is_eligible':'true'},status=status.HTTP_200_OK)
+                return Response({'is_eligible':True},status=status.HTTP_200_OK)
             else:
-                return Response({'s_eligible':'false'},status=status.HTTP_200_OK)
+                return Response({'s_eligible':False},status=status.HTTP_200_OK)
 
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
