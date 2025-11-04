@@ -209,6 +209,8 @@ def getEmployeeDocumentPath(instance,filename):
 class EmployeeEducationalInformation(models.Model):
     
     EDUCATIONAL_QUALIFICATION_CHOICE_LIST = (
+        ('PSC','PSC'),
+        ('JSC','JSC'),
         ('SSC', 'SSC'),
         ('HSC', 'HSC'),
         ('Diploma', 'Diploma'),
