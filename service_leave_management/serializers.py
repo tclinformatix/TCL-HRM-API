@@ -504,7 +504,7 @@ class EncashmentSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='encashment_request.employee.employee_company.name', read_only=True)
     signatory_layer_number = serializers.IntegerField(source='signatory.signatory_layer', read_only=True)
     signatory_details = serializers.SerializerMethodField()
-    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    status_display = serializers.CharField(source='encashment_request.status', read_only=True)
     action_by = serializers.SerializerMethodField()
     encashment_request_details = serializers.SerializerMethodField()
     approvals = serializers.SerializerMethodField()
