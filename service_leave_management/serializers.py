@@ -428,6 +428,106 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
         
         return data
 
+class EncashmentRequestSerializer(serializers.ModelSerializer):
+    approvals = serializers.SerializerMethodField()
+
+    class Meta:
+        model = EncashmentRequest
+        fields = '__all__'
+
+    def to_internal_value(self, data):
+        request = self.context.get('request')
+        if request and request.user.is_authenticated:
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+                data = data.copy()
+                data['employee'] = employee.pk
+            except EmployeeBasicInformation.DoesNotExist:
+                raise serializers.ValidationError({'employee': 'No employee matching query'})
+        return super().to_internal_value(data)
+    
+    def validate(self, data):
+        instance = self.instance
+        pending_query = EncashmentRequest.objects.filter(
+            employee=data.get('employee'),
+            status='Pending'
+        )
+        if instance:
+            pending_query = pending_query.exclude(pk=instance.pk)
+        
+        if pending_query.exists():
+            raise serializers.ValidationError(f"One Encashment Request already exists in Pending status")
+
+        number_of_days_requested = int(data.get('number_of_days_requested'))
+        employee_id = data.get('employee')
+        earned_leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True).first()
+
+        if number_of_days_requested > earned_leave_policy.encashment_policy:
+            raise serializers.ValidationError(f"Encashment days requested must be less than {earned_leave_policy.encashment_policy}, according to policy")
+        
+        try:
+            employee_earned_leave = EmployeeLeaveBalance.objects.filter(
+                employee__employee_id = employee_id,
+                year = timezone.now().year,
+                leave_policy = earned_leave_policy
+            ).first()
+        except:
+            employee_earned_leave = EmployeeLeaveBalance.objects.create(employee__employee_id = employee_id,
+                                                                        year = timezone.now().year,
+                                                                        leave_policy = earned_leave_policy,
+                                                                        leave_balance = 0)
+
+        employee_earned_leave_balance = employee_earned_leave.leave_balance
+
+        if number_of_days_requested > employee_earned_leave_balance:
+            raise serializers.ValidationError(f"You don't have sufficient earned leave balance to request this amount.")
+        
+        return data
+
+    def get_approvals(self, obj):
+        """Get detailed approval information with all signatories in each layer"""
+        approval_layers = []
+        
+        # Get all approval layers ordered by layer number
+        all_approval_layers = obj.approval_layers.all().order_by('signatory__signatory_layer')
+        
+        for approval_layer in all_approval_layers:
+            signatories = []
+            
+            # Get all signatories in this layer
+            all_layer_signatories = approval_layer.signatory.signatory.all()
+            
+            for signatory_employee in all_layer_signatories:
+                signatory_data = {
+                    'employee_id': signatory_employee.employee_id,
+                    'employee_name': signatory_employee.employee_full_name(),
+                    'designation': signatory_employee.employee_designation.title if signatory_employee.employee_designation else None,
+                }
+                signatories.append(signatory_data)
+            
+            # Determine who took action
+            action_by_data = None
+            if approval_layer.action_by:
+                action_by_data = {
+                    'employee_id': approval_layer.action_by.employee_id,
+                    'employee_name': approval_layer.action_by.employee_full_name(),
+                    'designation': approval_layer.action_by.employee_designation.title if approval_layer.action_by.employee_designation else None,
+                }
+            
+            approval_layers.append({
+                'layer_type': 'Signatory',
+                'layer_number': approval_layer.signatory.signatory_layer,
+                'layer_name': f'Signatory Layer {approval_layer.signatory.signatory_layer}',
+                'all_signatories': signatories,
+                'total_signatories': len(signatories),
+                'layer_status': approval_layer.status,
+                'action_by': action_by_data,
+                'comments': approval_layer.comments,
+                'action_date': approval_layer.updated_at,
+            })
+        
+        return approval_layers
+
     
 class EncashmentSignatoryLayerSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)
