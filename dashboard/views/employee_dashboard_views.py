@@ -333,7 +333,8 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Get all leave balances for current year
                 leave_balances = EmployeeLeaveBalance.objects.filter(
                     employee=employee,
-                    year=current_year
+                    year=current_year,
+                    leave_policy__is_special_leave=False
                 ).select_related('leave_policy')
 
                 if len(leave_balances)>0:
