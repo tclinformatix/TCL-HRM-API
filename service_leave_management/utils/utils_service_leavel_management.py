@@ -95,7 +95,7 @@ class ServiceLeaveManagementUtils:
                 }
             return leave_balance_dict
         except EmployeeLeaveBalance.DoesNotExist:
-            leave_policies=CompanyLeavePolicy.objects.filter(company=employee.employee_company)
+            leave_policies=CompanyLeavePolicy.objects.filter(company=employee.employee_company,is_active=True)
             for policy in leave_policies:
                 leave_balance_dict[policy.leave_type] = {
                     'total_allocated': policy.leave_days_per_year,
@@ -107,7 +107,7 @@ class ServiceLeaveManagementUtils:
     @staticmethod
     def get_company_leave_policies(company):
         leave_policy_dict={}
-        leave_policies=CompanyLeavePolicy.objects.filter(company=company)
+        leave_policies=CompanyLeavePolicy.objects.filter(company=company,is_active=True)
         for policy in leave_policies:
             leave_policy_dict[policy.leave_type] = {
                 'leave_type':policy.leave_type,

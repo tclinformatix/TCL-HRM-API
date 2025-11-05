@@ -51,7 +51,7 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return CompanyLeavePolicy.objects.filter(company__in=companies)
+        return CompanyLeavePolicy.objects.filter(company__in=companies,is_active=True)
     
     @require_permission(['attendance-regularization-request','manual-attendance',
                          'hr-leave-requests','leave-balance','leave-policy','signatory-layers',
@@ -1545,7 +1545,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
             ).prefetch_related('leave_balances')
             
             # Get company leave policies
-            leave_policies = CompanyLeavePolicy.objects.filter(company=company)
+            leave_policies = CompanyLeavePolicy.objects.filter(company=company,is_active=True)
             
             # Create workbook
             wb = Workbook()
@@ -2064,7 +2064,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         
         serializer = LeaveRequestSerializer(data=data,context={'request': request})
 
-        all_leave_types = CompanyLeavePolicy.objects.filter(company=employee.employee_company)
+        all_leave_types = CompanyLeavePolicy.objects.filter(company=employee.employee_company,is_active=True)
         for _ in all_leave_types:
             if not EmployeeLeaveBalance.objects.filter(employee=employee,year=timezone.now().year,leave_policy=_).exists():
                 EmployeeLeaveBalance.objects.create(
@@ -2392,7 +2392,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                 if not company:
                     return Response({"error": "No company associated with this employee"}, status=status.HTTP_400_BAD_REQUEST)
                 
-                policies = CompanyLeavePolicy.objects.filter(company=company)
+                policies = CompanyLeavePolicy.objects.filter(company=company,is_active=True)
                 
                 # Create balance records for each policy
                 new_balances = []
@@ -2439,7 +2439,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             if not company:
                 return Response({"error": "No company associated with this employee"}, status=status.HTTP_400_BAD_REQUEST)
             
-            policies = CompanyLeavePolicy.objects.filter(company=company)
+            policies = CompanyLeavePolicy.objects.filter(company=company,is_active=True)
             serializer = CompanyLeavePolicySerializer(policies, many=True)
             
             # Log the read action
@@ -2666,7 +2666,7 @@ class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
             )
             
             # Get leave policies for this company
-            policies = CompanyLeavePolicy.objects.filter(company_id=company_id)
+            policies = CompanyLeavePolicy.objects.filter(company_id=company_id,is_active=True)
             
             # Calculate policy-wise statistics
             policy_stats = {}

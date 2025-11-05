@@ -4,7 +4,7 @@ from .models import *
 
 @admin.register(CompanyLeavePolicy)
 class CompanyLeavePolicyAdmin(admin.ModelAdmin):
-    list_display = ('id','company', 'leave_type', 'leave_days_per_year', 'max_carry_forward_days', 'is_paid', 'requires_approval','include_holidays')
+    list_display = ('id','company', 'leave_type', 'leave_days_per_year', 'max_carry_forward_days', 'is_paid', 'requires_approval','include_holidays','is_active')
     search_fields = ('company__name', 'leave_type')
     list_filter = ('company', 'is_paid', 'requires_approval')
     ordering = ('company', 'leave_type')

@@ -259,7 +259,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     first_record = sample_records.first()
                     if first_record:
-                        all_leave_categories = CompanyLeavePolicy.objects.filter(company=first_record.employee.employee_company)
+                        all_leave_categories = CompanyLeavePolicy.objects.filter(company=first_record.employee.employee_company,is_active=True)
                         for _ in all_leave_categories:
                             if _.leave_type not in ignored_columns:
                                 ignored_columns.add(_.leave_type)
@@ -850,7 +850,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             
             for record in payroll_records:
                 # Collect leave types
-                all_leave_categories = CompanyLeavePolicy.objects.filter(company=company)
+                all_leave_categories = CompanyLeavePolicy.objects.filter(company=company,is_active=True)
                 for leave_policy in all_leave_categories:
                     all_leave_types.add(leave_policy.leave_type)
                 
