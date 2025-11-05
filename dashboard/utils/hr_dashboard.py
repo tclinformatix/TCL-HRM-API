@@ -632,7 +632,7 @@ class HrDashboard:
             employee_queryset = employee_queryset.filter(employee_department_id=department_id)
         
         # Get leave policies for the company
-        leave_policies = CompanyLeavePolicy.objects.filter(company_id=company_id)
+        leave_policies = CompanyLeavePolicy.objects.filter(company_id=company_id,is_active=True)
         
         balances_summary = []
         

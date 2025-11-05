@@ -1110,7 +1110,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee_joining_date = employee_obj.employee_joining_date
                 
                 leave_categories = {}
-                all_leave_categories = CompanyLeavePolicy.objects.filter(company=company)
+                all_leave_categories = CompanyLeavePolicy.objects.filter(company=company,is_active=True)
                 for _ in all_leave_categories:
                     if _.leave_type not in leave_categories:
                         leave_categories[_.leave_type] = 0

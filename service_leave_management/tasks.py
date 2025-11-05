@@ -18,7 +18,8 @@ def process_monthly_earned_leave_accrual(company_id):
         # Get earned leave policy for this company
         earned_leave_policy = CompanyLeavePolicy.objects.filter(
             company=company,
-            include_earned_leave=True
+            include_earned_leave=True,
+            is_active=True
         ).first()
         
         if not earned_leave_policy:
