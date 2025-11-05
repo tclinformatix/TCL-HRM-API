@@ -357,6 +357,7 @@ class EmployeeLeaveBalanceSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     leave_type = serializers.SerializerMethodField()
     available_balance = serializers.SerializerMethodField()
+    leave_policy_is_active = serializers.CharField(source='leave_policy.is_active',read_only=True)
     
     class Meta:
         model = EmployeeLeaveBalance
