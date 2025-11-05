@@ -474,10 +474,15 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
         num_types = len(leave_types)
         
         # Create main headers row (leave types + Total Availed)
+        centered_style = ParagraphStyle(
+            'CenteredHeader',
+            parent=self.FORM_STYLES['field_label'],
+            alignment=TA_CENTER
+        )
         main_headers = []
         for leave_type in leave_types:
             main_headers.extend([leave_type, '', ''])  # Each type spans 3 columns
-        main_headers.append(Paragraph('Total<br/>Availed', self.FORM_STYLES['field_label']))
+        main_headers.append(Paragraph('Total<br/>Availed', centered_style))
 
         # Create sub-headers row (Total, Availed, Remaining for each type + EMPTY for total)
         sub_headers = []
