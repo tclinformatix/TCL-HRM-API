@@ -19,7 +19,7 @@ from .views import (
 # Admin/HR Leave Policy routes
 policy_routes = [
     path('fetch-all/', CompanyLeavePolicyViewSet.as_view({'get': 'fetch_all'}), name='leave-policy-fetch-all'),
-    path('fetch-all-active-inactive/', CompanyLeavePolicyViewSet.as_view({'get': 'ffetch_all_active_inactive'}), name='leave-policy-fetch-all-active-inactive'),
+    path('fetch-all-active-inactive/', CompanyLeavePolicyViewSet.as_view({'get': 'fetch_all_active_inactive'}), name='leave-policy-fetch-all-active-inactive'),
     path('<int:pk>/fetch-policy/', CompanyLeavePolicyViewSet.as_view({'get': 'fetch_policy'}), name='leave-policy-fetch'),
     path('create/', CompanyLeavePolicyViewSet.as_view({'post': 'create_policy'}), name='leave-policy-create'),
     path('<int:pk>/update/', CompanyLeavePolicyViewSet.as_view({'put': 'update_policy'}), name='leave-policy-update'),
