@@ -226,7 +226,7 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
                                 'designation': dept_head.employee_designation.title if dept_head.employee_designation else None,
                                 'status': approval_record.status,
                                 'comments': approval_record.comments,
-                                'action_date': approval_record.updated_at,
+                                'action_date': approval_record.updated_at if approval_record.action_taker else None,
                                 'is_auto_approved': 'Auto-approved' in (approval_record.comments or ''),
                                 'is_auto_rejected': 'Auto-rejected' in (approval_record.comments or '')
                             }
@@ -308,7 +308,7 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
                         'designation': signatory_employee.employee_designation.title if signatory_employee.employee_designation else None,
                         'status': approval_record.status,
                         'comments': approval_record.comments,
-                        'action_date': approval_record.updated_at,
+                        'action_date': approval_record.updated_at if approval_record.action_taker else None,
                         'is_auto_approved': 'Auto-approved' in (approval_record.comments or ''),
                         'is_auto_rejected': 'Auto-rejected' in (approval_record.comments or '')
                     }
