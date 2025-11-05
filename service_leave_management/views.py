@@ -456,6 +456,8 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
             company_leave_policy = CompanyLeavePolicy.objects.get(id=company_leave_policy_id)
 
+            if not company_leave_policy.is_active:
+                return Response({'error':'Leave Policy no longer active'},status=status.HTTP_400_BAD_REQUEST)
             if company_leave_policy.include_earned_leave:
                 if not ServiceLeaveManagementUtils.can_take_earned_leave(employee):
                     return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
@@ -589,6 +591,9 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             leave_policy = CompanyLeavePolicy.objects.get(pk=leave_policy_id)
 
             if leave_policy != leave_request.leave_policy:
+                if not leave_policy.is_active:
+                    return Response({'error':'Leave Policy no longer active'},status=status.HTTP_400_BAD_REQUEST)
+                
                 if leave_policy.include_earned_leave:
                     if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee):
                         return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
@@ -1804,6 +1809,10 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 except (CompanyLeavePolicy.DoesNotExist, ValueError):
                     errors.append(f"Row {index}: Leave policy with ID '{leave_policy_id}' not found")
                     continue
+                
+                if not leave_policy.is_active:
+                    errors.append(f"Row {index}: Leave Policy no longer active. Cannot apply this leave policy type: {employee_id}")
+                    continue
 
                 if leave_policy.include_earned_leave:
                     if not ServiceLeaveManagementUtils.can_take_earned_leave(employee):
@@ -2078,6 +2087,9 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             
         leave_policy_id = request.data.get('leave_policy')
         leave_policy = CompanyLeavePolicy.objects.get(id=leave_policy_id)
+
+        if not leave_policy.is_active:
+            return Response({'error':'Leave Policy no longer active'},status=status.HTTP_400_BAD_REQUEST)
         
         if leave_policy.include_earned_leave:
             if not ServiceLeaveManagementUtils.can_take_earned_leave(employee):
@@ -2285,6 +2297,9 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             leave_policy_id = data.get('leave_policy')
             leave_policy = CompanyLeavePolicy.objects.get(id=leave_policy_id)
             if leave_request.leave_policy != leave_policy:
+                if not leave_policy.is_active:
+                    return Response({'error':'Leave Policy no longer active'},status=status.HTTP_400_BAD_REQUEST)
+                
                 if leave_policy.include_earned_leave:
                     if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee):
                         return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
