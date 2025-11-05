@@ -433,9 +433,11 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             company_leave_policy = CompanyLeavePolicy.objects.get(id=company_leave_policy_id)
 
             if company_leave_policy.include_earned_leave:
-                current_date = timezone.now().year
-                if not abs(current_date - employee.employee_joining_date.year) >= 1:
+                if not ServiceLeaveManagementUtils.can_take_earned_leave(employee):
                     return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
+            elif company_leave_policy.is_special_leave:
+                if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
+                    return Response({'error':'Cannot take special leave, as other leave is available'},status=status.HTTP_400_BAD_REQUEST)
                 
             if not EmployeeLeaveBalance.objects.filter(employee=employee,leave_policy=company_leave_policy,year=timezone.now().year).exists():
                 current_year = timezone.now().year
@@ -564,9 +566,11 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
 
             if leave_policy != leave_request.leave_policy:
                 if leave_policy.include_earned_leave:
-                    current_date = timezone.now().year
-                    if not abs(current_date - leave_request.employee.employee_joining_date.year) >= 1:
+                    if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee):
                         return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
+                elif leave_policy.is_special_leave:
+                    if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
+                        return Response({'error':'Cannot take special leave, as other leave is available'},status=status.HTTP_400_BAD_REQUEST)
             
             if leave_request.status != 'Pending':
                 return Response(
@@ -1778,9 +1782,12 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                     continue
 
                 if leave_policy.include_earned_leave:
-                    current_date = timezone.now().year
-                    if not abs(current_date - employee.employee_joining_date.year) >= 1:
-                        errors.append(f"Row {index}: Earned Leave cannot be applied, as employee is not yet eligible {employee_id}")
+                    if not ServiceLeaveManagementUtils.can_take_earned_leave(employee):
+                        errors.append(f"Row {index}: Earned Leave cannot be applied, as employee is not yet eligible: {employee_id}")
+                        continue
+                elif leave_policy.is_special_leave:
+                    if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
+                        errors.append(f"Row {index}: Special Leave cannot be applied, as other leave types are available for: {employee_id}")
                         continue
                 
                 # Check for overlapping leave requests
@@ -2047,10 +2054,13 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             
         leave_policy_id = request.data.get('leave_policy')
         leave_policy = CompanyLeavePolicy.objects.get(id=leave_policy_id)
+        
         if leave_policy.include_earned_leave:
-            current_date = timezone.now().year
-            if not abs(current_date - employee.employee_joining_date.year) >= 1:
+            if not ServiceLeaveManagementUtils.can_take_earned_leave(employee):
                 return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
+        elif leave_policy.is_special_leave:
+            if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
+                return Response({'error':'Cannot take special leave, as other leave is available'},status=status.HTTP_400_BAD_REQUEST)
         
         serializer = LeaveRequestSerializer(data=data,context={'request': request})
 
@@ -2252,9 +2262,11 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             leave_policy = CompanyLeavePolicy.objects.get(id=leave_policy_id)
             if leave_request.leave_policy != leave_policy:
                 if leave_policy.include_earned_leave:
-                    current_date = timezone.now().year
-                    if not abs(current_date - employee.employee_joining_date.year) >= 1:
+                    if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee):
                         return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
+                elif leave_policy.is_special_leave:
+                    if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
+                        return Response({'error':'Cannot take special leave, as other leave is available'},status=status.HTTP_400_BAD_REQUEST)
             
             serializer = LeaveRequestSerializer(leave_request, data=data, partial=True,context={'request': request})
             if serializer.is_valid():
@@ -2368,8 +2380,10 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             balances = EmployeeLeaveBalance.objects.filter(
                 employee=employee,
-                year=year
+                year=year,
+                leave_policy__is_special_leave=False
             )
+            balances
             
             # If no balances found for the year, try to generate them
             if not balances.exists():
@@ -2390,7 +2404,8 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                         total_used_days=0,
                         carry_forward_balance=0
                     )
-                    new_balances.append(balance)
+                    if not policy.is_special_leave:
+                        new_balances.append(balance)
                 
                 # Use the newly created balances
                 balances = new_balances

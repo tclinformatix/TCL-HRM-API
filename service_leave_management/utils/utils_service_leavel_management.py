@@ -118,3 +118,26 @@ class ServiceLeaveManagementUtils:
                 'terms_and_conditions': policy.terms_and_conditions,
             }
         return leave_policy_dict
+    
+    @staticmethod
+    def has_no_regular_leave_balance(employee):
+
+        current_year = timezone.now().year
+        balances = EmployeeLeaveBalance.objects.filter(
+            employee=employee,
+            year=current_year,
+            leave_policy__is_special_leave=False
+        )
+        if not balances.exists():
+            return True
+        
+        return all(balance.leave_balance == 0 for balance in balances)
+    
+    @staticmethod
+    def can_take_earned_leave(employee):
+
+        current_date = timezone.now().year
+        if not abs(current_date - employee.employee_joining_date.year) >= 1:
+            return False
+        else:
+            return True
