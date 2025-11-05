@@ -51,7 +51,7 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return CompanyLeavePolicy.objects.filter(company__in=companies,is_active=True)
+        return CompanyLeavePolicy.objects.filter(company__in=companies)
     
     @require_permission(['attendance-regularization-request','manual-attendance',
                          'hr-leave-requests','leave-balance','leave-policy','signatory-layers',
