@@ -2380,9 +2380,10 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             balances = EmployeeLeaveBalance.objects.filter(
                 employee=employee,
-                year=year
+                year=year,
+                leave_policy__is_special_leave=False
             )
-            balances.exclude(leave_policy__is_special_leave=True)
+            balances
             
             # If no balances found for the year, try to generate them
             if not balances.exists():
