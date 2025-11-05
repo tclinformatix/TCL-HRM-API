@@ -124,8 +124,6 @@ class NumberedCanvas(canvas.Canvas):
         else:
             return ''
 
-        return nexora_logo
-
 class AttendanceRecordViewSet(viewsets.ModelViewSet):
     """
     ViewSet for managing attendance records with both manual and automated.

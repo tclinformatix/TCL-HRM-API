@@ -61,7 +61,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                          'employee-list','company-termination','employee-allowances','employee-deductions',
                          'employee-hierarchy','employee-investment','employee-loans','employee-salary-management',
                          'employee-salary-structures','termination-signatory','payment-method-management','payroll-record-management',
-                         'payroll-run-management','payroll-signatory','generate-documents'],['view'])
+                         'payroll-run-management','payroll-signatory','generate-documents','encashment-signatory-layers'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employees"""
@@ -831,6 +831,16 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 if educational_info.employee_phd_certificate:
                     path = educational_info.employee_phd_certificate.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if educational_info.employee_jsc_certificate:
+                    path = educational_info.employee_jsc_certificate.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+
+                if educational_info.employee_psc_certificate:
+                    path = educational_info.employee_psc_certificate.path
                     if os.path.isfile(path):
                         os.remove(path)
 

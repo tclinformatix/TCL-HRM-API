@@ -222,6 +222,8 @@ class EmployeeEducationalInformation(models.Model):
     employee_id = models.OneToOneField(EmployeeBasicInformation, on_delete=models.CASCADE)
     employee_highest_achieved_degree = models.CharField(max_length=20, choices=EDUCATIONAL_QUALIFICATION_CHOICE_LIST, default='Bachelor', null=False, blank=False, verbose_name="Employee Highest Achieved Degree")
     employee_highest_achieving_institution_name = models.CharField(max_length=100, null=False, blank=False,verbose_name="Employee Highest Achieving Institution Name")
+    employee_jsc_certificate = models.FileField(upload_to=getEmployeeDocumentPath, verbose_name="Employee JSC Certificate",null=True,blank=True)
+    employee_psc_certificate = models.FileField(upload_to=getEmployeeDocumentPath, verbose_name="Employee PSC Certificate",null=True,blank=True)
     employee_ssc_certificate = models.FileField(upload_to=getEmployeeDocumentPath, verbose_name="Employee SSC Certificate",null=True,blank=True)
     employee_hsc_certificate = models.FileField(upload_to=getEmployeeDocumentPath, verbose_name="Employee HSC Certificate",null=True,blank=True)
     employee_diploma_certificate = models.FileField(upload_to=getEmployeeDocumentPath, verbose_name="Employee Diploma Certificate",null=True,blank=True)

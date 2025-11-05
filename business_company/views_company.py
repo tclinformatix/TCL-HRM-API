@@ -158,7 +158,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
                          'add-employee','employee-allowances','employee-deductions','employee-hierarchy','employee-loans',
                          'employee-salary-management','employee-salary-structures','pay-period','payment-method-management',
                          'payroll-record-management','payroll-run-management','payroll-settings','tax-brackets','payroll-signatory',
-                         'tax-management','generate-documents'],['view'])
+                         'tax-management','generate-documents','encashment-signatory-layers'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_companies(self, request):
         """

@@ -102,6 +102,8 @@ class EmployeePersonalInformationSerializer(serializers.ModelSerializer):
 
 class EmployeeEducationalInformationSerializer(serializers.ModelSerializer):
     employee_id_details = serializers.SerializerMethodField()
+    employee_jsc_certificate_url = serializers.SerializerMethodField()
+    employee_psc_certificate_url = serializers.SerializerMethodField()
     employee_ssc_certificate_url = serializers.SerializerMethodField()
     employee_hsc_certificate_url = serializers.SerializerMethodField()
     employee_diploma_certificate_url = serializers.SerializerMethodField()
@@ -115,6 +117,8 @@ class EmployeeEducationalInformationSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         certificate_fields = [
+            'employee_jsc_certificate',
+            'employee_psc_certiticate',
             'employee_ssc_certificate',
             'employee_hsc_certificate',
             'employee_diploma_certificate',
@@ -141,6 +145,20 @@ class EmployeeEducationalInformationSerializer(serializers.ModelSerializer):
             'employee_id': obj.employee_id.employee_id,
             'employee_full_name': obj.employee_id.employee_full_name()
         }
+
+    def get_employee_jsc_certificate_url(self,obj):
+        request = self.context.get('request')
+        if obj.employee_jsc_certificate and request:
+            return request.build_absolute_uri(obj.employee_jsc_certificate.url)
+        else:
+            return None
+    
+    def get_employee_psc_certificate_url(self,obj):
+        request = self.context.get('request')
+        if obj.employee_psc_certificate and request:
+            return request.build_absolute_uri(obj.employee_psc_certificate.url)
+        else:
+            return None
     
     def get_employee_ssc_certificate_url(self,obj):
         request = self.context.get('request')
