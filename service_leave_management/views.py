@@ -2370,6 +2370,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee=employee,
                 year=year
             )
+            balances.exclude(leave_policy__is_special_leave=True)
             
             # If no balances found for the year, try to generate them
             if not balances.exists():
@@ -2390,7 +2391,8 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                         total_used_days=0,
                         carry_forward_balance=0
                     )
-                    new_balances.append(balance)
+                    if not policy.is_special_leave:
+                        new_balances.append(balance)
                 
                 # Use the newly created balances
                 balances = new_balances
