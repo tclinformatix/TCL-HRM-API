@@ -334,6 +334,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 leave_balances = EmployeeLeaveBalance.objects.filter(
                     employee=employee,
                     year=current_year,
+                    leave_policy__is_active=True,
                     leave_policy__is_special_leave=False
                 ).select_related('leave_policy')
 
@@ -360,7 +361,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 else:
                     
                     leave_details = []
-                    unused_leave_policies = CompanyLeavePolicy.objects.filter(company=employee.employee_company).aggregate(Sum('leave_days_per_year'))
+                    unused_leave_policies = CompanyLeavePolicy.objects.filter(company=employee.employee_company,is_active=True).aggregate(Sum('leave_days_per_year'))
                     leave_details.append({
                             'leave_type': None,
                             'available_balance': unused_leave_policies['leave_days_per_year__sum'] if unused_leave_policies['leave_days_per_year__sum'] else 0,

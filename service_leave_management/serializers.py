@@ -357,6 +357,7 @@ class EmployeeLeaveBalanceSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     leave_type = serializers.SerializerMethodField()
     available_balance = serializers.SerializerMethodField()
+    leave_policy_is_active = serializers.CharField(source='leave_policy.is_active',read_only=True)
     
     class Meta:
         model = EmployeeLeaveBalance
@@ -404,7 +405,7 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
 
         number_of_days_requested = int(data.get('number_of_days_requested'))
         employee_id = data.get('employee')
-        earned_leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True).first()
+        earned_leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True,is_active=True).first()
 
         if number_of_days_requested > earned_leave_policy.encashment_policy:
             raise serializers.ValidationError(f"Encashment days requested must be less than {earned_leave_policy.encashment_policy}, according to policy")
@@ -460,7 +461,7 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
 
         number_of_days_requested = int(data.get('number_of_days_requested'))
         employee_id = data.get('employee')
-        earned_leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True).first()
+        earned_leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True,is_active=True).first()
 
         if number_of_days_requested > earned_leave_policy.encashment_policy:
             raise serializers.ValidationError(f"Encashment days requested must be less than {earned_leave_policy.encashment_policy}, according to policy")

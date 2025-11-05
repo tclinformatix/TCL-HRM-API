@@ -37,12 +37,15 @@ class CompanyLeavePolicy(models.Model):
     allow_document_upload = models.BooleanField(default=False)
     allow_previous_date = models.BooleanField(default=False)
 
+    #active/deactive
+    is_active = models.BooleanField(default=True)
+
     def clean(self):
         if self.is_special_leave and self.include_earned_leave:
             raise ValidationError(f"Cannot set both earned leave and special leave together")
-        if self.include_earned_leave and CompanyLeavePolicy.objects.filter(include_earned_leave=True).exclude(id=self.id).exists():
+        if self.include_earned_leave and CompanyLeavePolicy.objects.filter(is_active=True,include_earned_leave=True).exclude(id=self.id).exists():
             raise ValidationError(f"Earned Leave Category Already exists")
-        if self.is_special_leave and CompanyLeavePolicy.objects.filter(is_special_leave=True).exclude(id=self.id).exists():
+        if self.is_special_leave and CompanyLeavePolicy.objects.filter(is_active=True,is_special_leave=True).exclude(id=self.id).exists():
             raise ValidationError(f"Special Leave Category Already Exists")
         if self.include_earned_leave:
             if not self.earned_leave_start_date or not self.earned_leave_end_date:

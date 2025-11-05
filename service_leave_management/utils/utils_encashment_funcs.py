@@ -21,7 +21,7 @@ class EncashmentUtils:
                 employee = EmployeeBasicInformation.objects.get(employee_id=employee_username)
             except:
                 return 0
-            earned_leave  = CompanyLeavePolicy.objects.filter(include_earned_leave=True).first()
+            earned_leave  = CompanyLeavePolicy.objects.filter(include_earned_leave=True,is_active=True).first()
             my_balance = EmployeeLeaveBalance.objects.filter(employee=employee,year=timezone.now().year,leave_policy=earned_leave).first()
             if my_balance:
                 return my_balance.leave_balance
@@ -180,7 +180,7 @@ class EncashmentUtils:
             elif status_ == 'Rejected':
                 if encashment_request.status == 'Approved':
                     balance = encashment_request.number_of_days_requested
-                    leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True).first()
+                    leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True,is_active=True).first()
                     employee_earned_leave_balance = EmployeeLeaveBalance.objects.filter(employee=encashment_request.employee,
                                                                                         year = timezone.now().year,
                                                                                         leave_policy=leave_policy).first()
@@ -268,7 +268,7 @@ class EncashmentUtils:
         try:
             encashment_request.status='Approved'
             encashment_request.save()
-            leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True).first()
+            leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True,is_active=True).first()
             employee_earned_leave_balance = EmployeeLeaveBalance.objects.filter(employee=encashment_request.employee,
                                                                                 year = timezone.now().year,
                                                                                 leave_policy=leave_policy).first()
