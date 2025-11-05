@@ -2454,7 +2454,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['hr-leave-requests'],['export'])
+    @require_permission(['hr-leave-requests','employee-leave','leave-approval'],['view'])
     @action(detail=False, methods=['post'])
     def download_leave_request_pdf(self,request,pk=None):
         try:
