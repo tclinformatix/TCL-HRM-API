@@ -60,6 +60,30 @@ class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_all(self, request):
         """Fetch all leave policies"""
         queryset = self.get_queryset(request)
+        queryset = queryset.filter(is_active=True)
+        
+        # Filter by company if provided
+        company_id = request.query_params.get('company_id', None)
+        if company_id:
+            queryset = queryset.filter(company_id=company_id)
+            
+        serializer = CompanyLeavePolicySerializer(queryset, many=True)
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='CompanyLeavePolicy',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
+    
+    @require_permission(['leave-policy'],['view'])
+    @action(detail=False, methods=['get'])
+    def fetch_all_active_inactive(self, request):
+        """Fetch all leave policies"""
+        queryset = self.get_queryset(request)
         
         # Filter by company if provided
         company_id = request.query_params.get('company_id', None)
