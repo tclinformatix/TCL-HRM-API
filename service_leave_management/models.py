@@ -532,6 +532,8 @@ class LeaveRequestApproval(models.Model):
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    action_taker = models.BooleanField(default=False)
     
     def __str__(self):
         if self.department_lead:
@@ -554,6 +556,7 @@ class LeaveRequestApproval(models.Model):
             if not self._can_user_act_now():
                 # Prevent the save if it's not their turn (except for highest layer)
                 return
+            self.action_taker = True
             
         super().save(*args, **kwargs)
 
@@ -568,6 +571,7 @@ class LeaveRequestApproval(models.Model):
                 
                 other_dept_approvals.update(
                     status='Approved',
+                    action_taker=False,
                     comments='Auto-approved due to department head approval by another department head'
                 )
                 
@@ -580,6 +584,7 @@ class LeaveRequestApproval(models.Model):
                 
                 other_dept_approvals.update(
                     status='Rejected',
+                    action_taker=False,
                     comments='Auto-rejected due to department head rejection by another department head'
                 )
                 
@@ -643,6 +648,7 @@ class LeaveRequestApproval(models.Model):
         
         same_layer_approvals.update(
             status='Approved',
+            action_taker=False,
             comments='Auto-approved due to layer approval'
         )
         
@@ -673,6 +679,7 @@ class LeaveRequestApproval(models.Model):
         
         same_layer_approvals.update(
             status='Rejected',
+            action_taker=False, 
             comments='Auto-rejected due to layer rejection'
         )
         
@@ -815,6 +822,7 @@ class LeaveRequestApproval(models.Model):
             status='Pending'
         ).exclude(id=self.id).update(
             status='Approved',
+            action_taker=False,
             comments='Auto-approved due to highest layer approval by another signatory'
         )
         
@@ -848,6 +856,7 @@ class LeaveRequestApproval(models.Model):
             signatory_layer__in=same_layer_signatories
         ).exclude(id=self.id).update(
             status='Rejected',
+            action_taker=False,
             comments='Auto-rejected due to highest layer rejection by another signatory'
         )
         

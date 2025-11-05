@@ -668,7 +668,8 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
         
         # Get all approval records (both department heads and signatories)
         approvals = LeaveRequestApproval.objects.filter(
-            leave_request=leave_request
+            leave_request=leave_request,
+            action_taker=True
         ).exclude(
             status='Pending'
         ).select_related(
