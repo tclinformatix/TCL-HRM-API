@@ -37,6 +37,9 @@ class CompanyLeavePolicy(models.Model):
     allow_document_upload = models.BooleanField(default=False)
     allow_previous_date = models.BooleanField(default=False)
 
+    #active/deactive
+    is_active = models.BooleanField(default=False)
+
     def clean(self):
         if self.is_special_leave and self.include_earned_leave:
             raise ValidationError(f"Cannot set both earned leave and special leave together")
