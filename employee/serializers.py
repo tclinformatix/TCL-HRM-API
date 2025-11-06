@@ -482,46 +482,71 @@ class EmployeeWorkScheduleSerializer(serializers.ModelSerializer):
     
     def validate(self, data):
         """Validate the employee work schedule data."""
-        # Validate effective date range
-        if 'effective_from' in data and 'effective_to' in data:
-            if data['effective_from'] > data['effective_to']:
-                raise serializers.ValidationError("Effective from date must be before effective to date")
-        
-        # Validate overlapping schedules for the same employee
-        employee = data.get('employee')
         effective_from = data.get('effective_from')
         effective_to = data.get('effective_to')
         
-        # Skip this validation if we don't have enough information
-        if employee and effective_from and effective_to:
+        # Validate effective date range (only if both dates are provided)
+        if effective_from and effective_to:
+            if effective_from > effective_to:
+                raise serializers.ValidationError(
+                    "Effective from date must be before effective to date"
+                )
+        
+        # Validate overlapping schedules for the same employee
+        employee = data.get('employee')
+        
+        if employee and effective_from:
             # Get instance for update case
             instance_id = self.instance.id if self.instance else None
             
-            # Check for overlapping schedules
+            # Build overlap query with proper None handling
+            from django.db.models import Q
+            
             overlapping_schedules = EmployeeWorkSchedule.objects.filter(
-                employee=employee,
-                effective_from__lte=effective_to,
-                effective_to__gte=effective_from
+                employee=employee
             )
             
             # Exclude current instance if we're updating
             if instance_id:
                 overlapping_schedules = overlapping_schedules.exclude(id=instance_id)
             
+            # Check for overlaps with proper None handling
+            if effective_to is not None:
+                # New schedule has an end date
+                overlap_filter = (
+                    Q(effective_to_isnull=True, effective_from_lte=effective_to) |  # Open-ended schedules that start before new end
+                    Q(effective_to_gte=effective_from, effective_from_lte=effective_to)  # Schedules that overlap the range
+                )
+            else:
+                # New schedule is open-ended (no end date)
+                overlap_filter = (
+                    Q(effective_to__isnull=True) |  # Other open-ended schedules
+                    Q(effective_to__gte=effective_from)  # Schedules ending after new start
+                )
+            
+            overlapping_schedules = overlapping_schedules.filter(overlap_filter)
+            
             if overlapping_schedules.exists():
                 raise serializers.ValidationError(
                     "This schedule overlaps with an existing schedule for this employee"
                 )
         
-        # Fix the timezone usage issue
+        # Set is_current based on effective dates
         from django.utils import timezone
         today = timezone.now().date()
         
-        if effective_from and effective_to:
-            data['is_current'] = effective_from <= today <= effective_to
+        if effective_from:
+            if effective_to:
+                # Both dates provided
+                data['is_current'] = effective_from <= today <= effective_to
+            else:
+                # No end date (open-ended schedule)
+                data['is_current'] = effective_from <= today
+        else:
+            data['is_current'] = False
         
         return data
-    
+
 class EmployeeAdditionalDocumentsSerializer(serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee_id.employee_full_name', read_only=True)
     document_url = serializers.SerializerMethodField()
