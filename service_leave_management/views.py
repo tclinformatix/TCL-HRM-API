@@ -2835,7 +2835,46 @@ class HREncashmentViewset(AuditLogMixin,viewsets.ViewSet):
             
         except Exception as e:
             return Response({'error':f'Error in deleting encashments: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
-    
+        
+    @action(detail=False, methods=['get'])
+    def earned_leave_balance_summary(self, request):
+        try:
+            year = request.query_params.get('year', None)
+            employee_id = request.query_params.get('employee_id', None)
+            
+            encashment_hr_utils = EncashmentHRUtils(request)
+            summary = encashment_hr_utils.earned_leave_balance_summary(year,employee_id)
+            
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeLeaveBalance',
+                record_id='ALL',
+            )
+            return Response({'summary': summary}, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': f'Error fetching earned leave balance summary: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['get'])
+    def encashment_summary(self, request):
+        try:
+            year = request.query_params.get('year', None)
+            employee_id = request.query_params.get('employee_id', None)
+            
+            encashment_hr_utils = EncashmentHRUtils(request)
+            result = encashment_hr_utils.encashment_summary(year,employee_id)
+            
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EncashmentRequest',
+                record_id='ALL',
+            )
+            
+            return Response({'summary': result}, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({'error': f'Error fetching encashment summary: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
         
 class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
 
