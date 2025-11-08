@@ -85,21 +85,23 @@ class EncashmentUtils:
         except Exception as e:
             return Response({'error':f'Error creating encashment request: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
         
-    def update_encashment_request(self,encashment_pk):
+    def update_encashment_request(self, encashment_pk):
         try:
             data = self.request.data
             instance = EncashmentRequest.objects.get(pk=encashment_pk)
             if instance.status != 'Pending':
-                return {'error':'Cannot update, as not in pending status'}
-            serializer = EncashmentRequestSerializer(instance=instance,data=data,partial=True)
+                return {'error': 'Cannot update, as not in pending status'}
+            serializer = EncashmentRequestSerializer(instance=instance, data=data, partial=True,context={'request': self.request})
             if serializer.is_valid():
                 serializer.save()
-                updated_data = serializer.data
-                return updated_data
+                return dict(serializer.data) 
             else:
-                return {'error':serializer.errors}
+                return {'error': serializer.errors}
+                
+        except EncashmentRequest.DoesNotExist:
+            return {'error': 'Encashment request not found'}
         except Exception as e:
-            return Response({'error':f'Error updating encashment request: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+            return {'error': f'Error updating encashment request: {str(e)}'}
         
     def cancel_encashment_request(self,encashment_pk):
         try:
