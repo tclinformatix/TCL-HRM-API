@@ -23,12 +23,11 @@ class CompanyLeavePolicy(models.Model):
     
     #earned leave
     include_earned_leave = models.BooleanField(default=False)
-    earned_leave_start_date = models.DateField(null=True,blank=True)
-    earned_leave_end_date = models.DateField(null=True,blank=True)
     employee_eligibilty = models.IntegerField(help_text="Number of years after Joining date, for leave to be effective",null=True,blank=True)
+    encashment_requests_per_year = models.IntegerField(help_text="Number of requests employee can take in a year",default=2)
     number_of_days = models.IntegerField(null=True,blank=True)
     leave_earned_for_number_of_days = models.IntegerField(null=True,blank=True)
-    encashment_policy = models.IntegerField(default=10) #max number of encashment days that can be requested
+    encashment_policy = models.DecimalField(max_digits=15, decimal_places=2, default=10) 
     max_earned_leave_balance = models.IntegerField(null=True,blank=True,default=40)
 
     #special leave
@@ -47,9 +46,6 @@ class CompanyLeavePolicy(models.Model):
             raise ValidationError(f"Earned Leave Category Already exists")
         if self.is_special_leave and CompanyLeavePolicy.objects.filter(is_active=True,is_special_leave=True).exclude(id=self.id).exists():
             raise ValidationError(f"Special Leave Category Already Exists")
-        if self.include_earned_leave:
-            if not self.earned_leave_start_date or not self.earned_leave_end_date:
-                raise ValidationError("Earned leave start and end dates are required.")
 
         super().clean()
 
@@ -1054,6 +1050,7 @@ class EncashmentRequest(models.Model):
     employee  = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
     number_of_days_requested = models.IntegerField()
     status = models.CharField(max_length=50,default='Pending',choices=STATUS_CHOICES)
+    total_amount_encashed = models.DecimalField(max_digits=15, decimal_places=2, default=0)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

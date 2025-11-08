@@ -1,4 +1,4 @@
-from django.db.models.signals import post_save, pre_save
+from django.db.models.signals import post_save, pre_save,post_delete
 from django.dispatch import receiver
 from django_celery_beat.models import PeriodicTask, CrontabSchedule
 from .models import CompanyLeavePolicy
@@ -9,7 +9,7 @@ from datetime import datetime
 def update_earned_leave_changes(sender, instance, **kwargs):
 
 
-    if not instance.include_earned_leave:
+    if not instance.include_earned_leave or not instance.is_active:
         task_name = f"earned_leave_company_{instance.company.id}"
         PeriodicTask.objects.filter(name=task_name).delete()
         return
@@ -35,3 +35,11 @@ def update_earned_leave_changes(sender, instance, **kwargs):
             'description': f'Monthly earned leave accrual for {instance.company.name}'
         }
     )
+
+@receiver(post_delete, sender=CompanyLeavePolicy)
+def delete_earned_leave_changes(sender, instance, **kwargs):
+
+
+    task_name = f"earned_leave_company_{instance.company.id}"
+    PeriodicTask.objects.filter(name=task_name).delete()
+    return

@@ -12,6 +12,7 @@ from .models import (
 from django.db.models import Max
 from django.utils import timezone
 from employee.models import EmployeeBasicInformation
+from decimal import Decimal
 
 class CompanyLeavePolicySerializer(serializers.ModelSerializer):
     class Meta:
@@ -451,21 +452,29 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
         instance = self.instance
         pending_query = EncashmentRequest.objects.filter(
             employee=data.get('employee'),
-            status='Pending'
+            status='Pending',
+            created_at__year = timezone.now().year
         )
         if instance:
             pending_query = pending_query.exclude(pk=instance.pk)
         
         if pending_query.exists():
-            raise serializers.ValidationError(f"One Encashment Request already exists in Pending status")
+            raise serializers.ValidationError(f"One Encashment Request already exists in Pending status this year")
+
+        encashments_current_year_count = EncashmentRequest.objects.filter(
+            employee=data.get('employee'),
+            created_at__year = timezone.now().year
+        ).count()
+
+        earned_leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True,is_active=True).first()
+
+        if encashments_current_year_count >= earned_leave_policy.encashment_requests_per_year:
+            raise serializers.ValidationError(f"You have reached the limit for the number of encashments you can take for a year")
+
 
         number_of_days_requested = int(data.get('number_of_days_requested'))
         employee_id = data.get('employee')
-        earned_leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True,is_active=True).first()
 
-        if number_of_days_requested > earned_leave_policy.encashment_policy:
-            raise serializers.ValidationError(f"Encashment days requested must be less than {earned_leave_policy.encashment_policy}, according to policy")
-        
         try:
             employee_earned_leave = EmployeeLeaveBalance.objects.filter(
                 employee__employee_id = employee_id,
@@ -477,11 +486,20 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
                                                                         year = timezone.now().year,
                                                                         leave_policy = earned_leave_policy,
                                                                         leave_balance = 0)
-
+            
+        encashment_policy = earned_leave_policy.encashment_policy #as a percentage (20)
         employee_earned_leave_balance = employee_earned_leave.leave_balance
+        
+        user_requested_percentage = (number_of_days_requested/employee_earned_leave.leave_balance) * 100
 
         if number_of_days_requested > employee_earned_leave_balance:
             raise serializers.ValidationError(f"You don't have sufficient earned leave balance to request this amount.")
+        
+        if user_requested_percentage > encashment_policy:
+            eligible_amount = Decimal((encashment_policy/100) * employee_earned_leave.leave_balance)
+            if eligible_amount < 1:
+                eligible_amount  = 0
+            raise serializers.ValidationError(f"Cannot apply for encashment with {number_of_days_requested} day, Eligible day: {eligible_amount}, as per policy")
         
         return data
 

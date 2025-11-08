@@ -1,17 +1,41 @@
 from ..models import (EncashmentRequest,CompanyLeavePolicy,EmployeeLeaveBalance,
                       EncashmentSignatoryLayer,EncashmentSignatoryApprovalLayer)
 from employee.models import EmployeeBasicInformation
-from django.core.exceptions import ValidationError
+from decimal import Decimal,ROUND_HALF_UP
 from rest_framework.response import Response
 from rest_framework import status
 from ..serializers import EncashmentRequestSerializer,EncashmentSignatoryApprovalLayerSerializer
 from django.utils import timezone
 from notification.utils.service import notification_service
+from service_payroll.models import EmployeeSalaryStructure,PayrollSettings
+import calendar
 
 class EncashmentUtils:
 
     def __init__(self,request):
         self.request = request
+
+    def fetch_employee_salary_per_day(employee):
+
+        try:
+            today = timezone.now().date()
+            month_start = today.replace(day=1)
+            last_day = calendar.monthrange(today.year, today.month)[1]
+            month_end = today.replace(day=last_day)
+
+            employee_salary_structure = EmployeeSalaryStructure.objects.filter(employee=employee).first()
+            employee_salary = employee_salary_structure.salary_amount
+            payroll_settings = PayrollSettings.objects.filter(company=employee.employee_company).first()
+
+            if payroll_settings.use_fixed_30_days:
+                total_working_days_in_the_current_month = 30 #according to labor law in BD
+            else:
+                total_working_days_in_the_current_month = (month_end - month_start).days + 1
+
+            salary_per_day_this_month = Decimal(employee_salary / total_working_days_in_the_current_month).quantize(Decimal('1'), rounding=ROUND_HALF_UP) if total_working_days_in_the_current_month > 0 else 0
+            return salary_per_day_this_month
+        except Exception as e:
+            return Response({'error':f'Error fetching employee per day salary: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
 
     def fetch_my_earned_leave_balance(self):
 
@@ -274,6 +298,10 @@ class EncashmentUtils:
                                                                                 leave_policy=leave_policy).first()
             employee_earned_leave_balance.leave_balance -= encashment_request.number_of_days_requested
             employee_earned_leave_balance.save()
+
+            employee_salary_per_day = self.fetch_employee_salary_per_day(encashment_request.employee)
+            encashment_request.total_amount_encashed = employee_salary_per_day * encashment_request.number_of_days_requested
+            encashment_request.save()
 
             link = notification_service.generate_link(f'leave-management/employee-encashment?id={encashment_request.pk}')
 

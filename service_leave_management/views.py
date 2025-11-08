@@ -2772,6 +2772,11 @@ class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
+
+class HREncashmentViewset():
+    
+    pass
+
 class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
 
     
@@ -3039,7 +3044,7 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'Error determining can override or not: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['restricted'],['view'])
+    @require_permission(['encashment-approval'],['approve','reject'])
     @action(detail=True,methods=['get'])
     def can_approve_or_reject(self,request,pk=None):
         try:
@@ -3052,7 +3057,7 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'Error processing can approve or can reject: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['encashment-approval'],['view'])
+    @require_permission(['encashment-approval'],['approve'])
     @action(detail=True,methods=['post'])
     def approve(self,request,pk=None):
         try:
