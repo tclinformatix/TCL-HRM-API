@@ -137,7 +137,7 @@ class ServiceLeaveManagementUtils:
     def can_take_earned_leave(employee,leave_policy):
 
         current_date = timezone.now().year
-        if not (abs(current_date - employee.employee_joining_date.year))*12 >= leave_policy.employee.employee_eligibilty:
+        if not (abs(current_date - employee.employee_joining_date.year))*12 >= leave_policy.employee_eligibilty:
             return False
         else:
             return True
