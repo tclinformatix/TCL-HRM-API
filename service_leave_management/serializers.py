@@ -13,6 +13,7 @@ from django.db.models import Max
 from django.utils import timezone
 from employee.models import EmployeeBasicInformation
 from decimal import Decimal
+import math
 
 class CompanyLeavePolicySerializer(serializers.ModelSerializer):
     class Meta:
@@ -499,6 +500,7 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
             eligible_amount = Decimal((encashment_policy/100) * employee_earned_leave.leave_balance)
             if eligible_amount < 1:
                 eligible_amount  = 0
+            eligible_amount = math.floor(eligible_amount)
             raise serializers.ValidationError(f"Cannot apply for encashment with {number_of_days_requested} day, Eligible day: {eligible_amount}, as per policy")
         
         return data
