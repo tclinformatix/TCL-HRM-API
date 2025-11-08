@@ -41,6 +41,7 @@ from datetime import timedelta,time
 from manage_permissions.manage_permission_decorators import require_permission
 from .utils.utils_service_leavel_management import ServiceLeaveManagementUtils
 from .utils.utils_encashment_funcs import EncashmentUtils
+from .utils.util_encashment_hr_funcs import EncashmentHRUtils
 from .utils.utils_encashment_signatory import EncashmentSignatoryUtils
 
 class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -2773,10 +2774,69 @@ class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
 
-class HREncashmentViewset():
+class HREncashmentViewset(AuditLogMixin,viewsets.ViewSet):
     
-    pass
+    @action(detail=False,methods=['get'])
+    def fetch_encashment_requests(self,request):
+        try:
+            year = request.data.get('encashment_year',None)
+            encashment_hr_utils = EncashmentHRUtils(request)
+            encashments = encashment_hr_utils.fetch_encashments(year)
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EncashmentRequests',
+                record_id='ALL',  
+                )
+            return Response({'encashemnts':encashments},status=status.HTTP_200_OK)
+        
+        except Exception as e:
+            return Response({'error':f'Error in fetching encashments: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+        
+    @action(detail=False,methods=['post'])
+    def create_encashment(self,request):
+        try:
+            encashment_hr_utils = EncashmentHRUtils(request)
+            encashments = encashment_hr_utils.create_encashment()
+            self.log_action(
+                request=request,
+                action='CREATE',
+                model_name='EncashmentRequests',
+                record_id=encashments['id'],  
+                )
+            return Response({'success':encashments},status=status.HTTP_200_OK)
+        
+        except Exception as e:
+            return Response({'error':f'Error in creating encashments: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+        
+    @action(detail=False,methods=['put'])
+    def update_encashment(self,request,pk=None):
+        try:
+            encashment_hr_utils = EncashmentHRUtils(request)
+            encashments = encashment_hr_utils.update_encashment(pk=pk)
+            self.log_action(
+                request=request,
+                action='UPDATE',
+                model_name='EncashmentRequests',
+                record_id=encashments['id'],  
+                )
+            return Response({'success':encashments},status=status.HTTP_200_OK)
+        
+        except Exception as e:
+            return Response({'error':f'Error in updating encashments: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
 
+    @action(detail=False,methods=['delete'])
+    def delete_encashment(self,request,pk=None):
+        try:
+            encashment_hr_utils = EncashmentHRUtils(request)
+            delete_encashment = encashment_hr_utils.delete_encashment(pk=pk)
+            if delete_encashment:
+                return Response({'success':'deleted'},status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({'error':f'Error in deleting encashments: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+    
+        
 class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
 
     
@@ -2789,7 +2849,7 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
             self.log_action(
                 request=request,
                 action='READ',
-                model_name='EarnedLeave',
+                model_name='EmployeeLeaveBalance',
                 record_id='ALL',  
                 )
             return Response({'earned_leave_balance':my_earned_leave_balance},status=status.HTTP_200_OK)
@@ -2806,7 +2866,7 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
             self.log_action(
                 request=request,
                 action='READ',
-                model_name='Encashment',
+                model_name='EncashmentRequest',
                 record_id='ALL',  
                 )
             return Response(my_encashments,status=status.HTTP_200_OK)
@@ -2827,7 +2887,7 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
                 self.log_action(
                     request=request,
                     action='CREATE',
-                    model_name='Encashment',
+                    model_name='EncashmentRequest',
                     record_id=str(create_data['id']),  
                 )
                 
@@ -2852,7 +2912,7 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
                 self.log_action(
                     request=request,
                     action='UPDATE',
-                    model_name='Encashment',
+                    model_name='EncashmentRequest',
                     record_id=str(update_data['id']),  
                 )
                 
@@ -2876,7 +2936,7 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
                 self.log_action(
                     request=request,
                     action='CANCEL',
-                    model_name='Encashment',
+                    model_name='EncashmentRequest',
                     record_id=str(cancel_data['id']),  
                 )
             return Response(cancel_data, status=status.HTTP_200_OK)
