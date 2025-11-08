@@ -502,7 +502,7 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
             if eligible_amount < 1:
                 eligible_amount  = 0
             eligible_amount = math.floor(eligible_amount)
-            raise serializers.ValidationError(f"Cannot apply for encashment with {number_of_days_requested} day, Eligible day: {eligible_amount}, as per policy")
+            raise serializers.ValidationError(f"Cannot apply for encashment with {number_of_days_requested} day, Maximum Eligible day: {eligible_amount}, as per policy")
         
         return data
 
