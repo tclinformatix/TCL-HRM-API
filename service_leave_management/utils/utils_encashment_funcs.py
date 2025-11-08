@@ -91,10 +91,10 @@ class EncashmentUtils:
             instance = EncashmentRequest.objects.get(pk=encashment_pk)
             if instance.status != 'Pending':
                 return {'error': 'Cannot update, as not in pending status'}
-            serializer = EncashmentRequestSerializer(instance=instance, data=data, partial=True,context={'request': self.request})
+            serializer = EncashmentRequestSerializer(instance=instance,data=data, partial=True,context={'request': self.request})
             if serializer.is_valid():
                 serializer.save()
-                return dict(serializer.data) 
+                return dict(serializer.data)  
             else:
                 return {'error': serializer.errors}
                 
