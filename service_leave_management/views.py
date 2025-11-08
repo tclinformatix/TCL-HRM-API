@@ -733,11 +733,6 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         # If user is highest layer or superuser, show all approvals
         if user.is_superuser:
             queryset = self.get_queryset(request)
-        elif user_signatory_layers.exists():
-            # Check if user is highest layer in any policy
-            is_highest_in_any = any(layer.is_highest_layer() for layer in user_signatory_layers)
-            if is_highest_in_any:
-                queryset = self.get_queryset(request)
         
         # Apply additional filters
         request_id = request.query_params.get('request_id', None)
