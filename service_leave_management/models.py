@@ -23,7 +23,7 @@ class CompanyLeavePolicy(models.Model):
     
     #earned leave
     include_earned_leave = models.BooleanField(default=False)
-    employee_eligibilty = models.IntegerField(help_text="Number of years after Joining date, for leave to be effective",null=True,blank=True)
+    employee_eligibilty = models.IntegerField(help_text="Number of months after Joining date, for leave to be effective",null=True,blank=True)
     encashment_requests_per_year = models.IntegerField(help_text="Number of requests employee can take in a year",default=2)
     number_of_days = models.IntegerField(null=True,blank=True)
     leave_earned_for_number_of_days = models.IntegerField(null=True,blank=True)

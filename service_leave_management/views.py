@@ -460,7 +460,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             if not company_leave_policy.is_active:
                 return Response({'error':'Leave Policy no longer active'},status=status.HTTP_400_BAD_REQUEST)
             if company_leave_policy.include_earned_leave:
-                if not ServiceLeaveManagementUtils.can_take_earned_leave(employee):
+                if not ServiceLeaveManagementUtils.can_take_earned_leave(employee,company_leave_policy):
                     return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
             elif company_leave_policy.is_special_leave:
                 if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
@@ -596,7 +596,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                     return Response({'error':'Leave Policy no longer active'},status=status.HTTP_400_BAD_REQUEST)
                 
                 if leave_policy.include_earned_leave:
-                    if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee):
+                    if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee,leave_policy):
                         return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
                 elif leave_policy.is_special_leave:
                     if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
@@ -1811,7 +1811,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                     continue
 
                 if leave_policy.include_earned_leave:
-                    if not ServiceLeaveManagementUtils.can_take_earned_leave(employee):
+                    if not ServiceLeaveManagementUtils.can_take_earned_leave(employee,leave_policy):
                         errors.append(f"Row {index}: Earned Leave cannot be applied, as employee is not yet eligible: {employee_id}")
                         continue
                 elif leave_policy.is_special_leave:
@@ -2088,7 +2088,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({'error':'Leave Policy no longer active'},status=status.HTTP_400_BAD_REQUEST)
         
         if leave_policy.include_earned_leave:
-            if not ServiceLeaveManagementUtils.can_take_earned_leave(employee):
+            if not ServiceLeaveManagementUtils.can_take_earned_leave(employee,leave_policy):
                 return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
         elif leave_policy.is_special_leave:
             if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
@@ -2297,7 +2297,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     return Response({'error':'Leave Policy no longer active'},status=status.HTTP_400_BAD_REQUEST)
                 
                 if leave_policy.include_earned_leave:
-                    if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee):
+                    if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee,leave_policy):
                         return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
                 elif leave_policy.is_special_leave:
                     if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
