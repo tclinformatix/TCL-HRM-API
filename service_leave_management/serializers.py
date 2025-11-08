@@ -464,7 +464,7 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
 
         encashments_current_year_count = EncashmentRequest.objects.filter(
             employee=data.get('employee'),
-            status__in = ['Approved','Pending']
+            status__in = ['Approved','Pending'],
             created_at__year = timezone.now().year
         ).count()
 
