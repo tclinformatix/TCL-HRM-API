@@ -97,7 +97,7 @@ class EncashmentUtils:
                 updated_data = serializer.data
                 return updated_data
             else:
-                return serializer.errors
+                return {'error':serializer.errors}
         except Exception as e:
             return Response({'error':f'Error updating encashment request: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
         
