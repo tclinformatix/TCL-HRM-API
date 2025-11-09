@@ -1085,12 +1085,29 @@ class EncashmentRequest(models.Model):
     def get_or_create_current_approval_layer(self):
 
         company = self.employee.employee_company
+        requester_layers = EncashmentSignatoryLayer.get_employee_signatory_layers(
+            self.employee, 
+            company
+        )
+
+        if requester_layers.exists():
+            requester_layer_number = requester_layers.first().signatory_layer
+            if EncashmentSignatoryLayer.is_employee_in_highest_layer(self.employee, company):
+                # Auto-approve if requester is in highest layer
+                return {'success': 'All layer created'}
+            
+            # Start from the next layer after requester's layer
+            starting_layer_number = requester_layer_number + 1
+        else:
+            # Requester is not a signatory, start from layer 1
+            starting_layer_number = 1
+        
         existing_layers = self.approval_layers.order_by('-signatory__signatory_layer')
         if not existing_layers.exists():
             # No approval layers exist, create the first one (layer 1)
             first_signatory_layer = EncashmentSignatoryLayer.objects.filter(
                 company=company,
-                signatory_layer=1
+                signatory_layer=starting_layer_number
             ).first()
             
             if not first_signatory_layer:
