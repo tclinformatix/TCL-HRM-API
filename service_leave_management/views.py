@@ -2802,6 +2802,8 @@ class HREncashmentViewset(AuditLogMixin,viewsets.ViewSet):
         try:
             encashment_hr_utils = EncashmentHRUtils(request)
             encashments = encashment_hr_utils.create_encashment()
+            if 'error' in encashments or 'id' not in encashments:
+                return Response(encashments, status=status.HTTP_400_BAD_REQUEST)
             self.log_action(
                 request=request,
                 action='CREATE',

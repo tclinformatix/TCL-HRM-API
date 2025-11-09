@@ -34,7 +34,7 @@ class EncashmentHRUtils:
     def create_encashment(self):
         try:
             data = self.request.data
-            serializer = EncashmentRequestSerializer(data,context={'request': self.request})
+            serializer = EncashmentRequestSerializer(data=data,context={'request': self.request})
             if serializer.is_valid():
                 encashment = serializer.save()
                 encashment.status='Approved'
@@ -44,9 +44,11 @@ class EncashmentHRUtils:
                 encashment.total_amount_encashed = Decimal( employee_salary_per_day * encashment.number_of_days_requested )
                 encashment.save()
                 return serializer.data
+            else:
+                return {'error': serializer.errors}
 
         except Exception as e:
-            return Response({'error':f'Error creating encashments: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+            return {'error':f'Error creating encashments: {str(e)}'}
         
     def update_encashment(self,pk):
         try:
@@ -168,7 +170,7 @@ class EncashmentHRUtils:
     def fetch_all_employee(self):
         try:
             companies,locations = self.get_user_allowed_data(self.request)
-            queryset = EmployeeBasicInformation.objects.filter(employee_company__in=companies,employee_working_location__in=locations)
+            queryset = EmployeeBasicInformation.objects.filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
             company_id = self.request.query_params.get('company_id')
 
             if company_id:
