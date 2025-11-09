@@ -324,7 +324,6 @@ class LeaveSummaryPDFGenerator:
             ).exclude(
                 id=leave_request.id  # Exclude current leave request
             ).order_by('-leave_end_date').first()
-            print(f"Last leave: {last_leave}")
             if last_leave:
                 # Calculate number of days for the last leave
                 from datetime import timedelta
@@ -359,32 +358,65 @@ class LeaveSummaryPDFGenerator:
             )
 
     def _get_signatory_approvals(self, leave_request: LeaveRequest) -> str:
-        """Get signatory approval status"""
+        """Get signatory approval status with action taker details"""
         try:
-            signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(
-                company_leave_policy=leave_request.leave_policy
-            ).order_by('signatory_layer')
+            # Get all approvals for this leave request
+            approvals = LeaveRequestApproval.objects.filter(
+                leave_request=leave_request
+            ).select_related('signatory_layer', 'signatory_employee', 'department_lead').order_by('signatory_layer__signatory_layer')
 
-            if not signatory_layers:
-                return "No signatories"
+            if not approvals.exists():
+                return "No approvals required"
 
-            approvals = []
-            for layer in signatory_layers:
-                signatory_name = layer.signatory.employee_full_name() if layer.signatory else "Unknown"
-                
-                try:
-                    approval = LeaveRequestApproval.objects.get(
-                        leave_request=leave_request,
-                        signatory=layer
-                    )
-                    status = approval.status
-                except LeaveRequestApproval.DoesNotExist:
-                    status = "Pending"
-                
-                approvals.append(f"{signatory_name}: {status}")
+            approval_list = []
             
-            return "<br/>".join(approvals)
-        except Exception:
+            # Group approvals by layer
+            layer_groups = {}
+            for approval in approvals:
+                if approval.department_lead:
+                    layer_key = 'Department Head'
+                elif approval.signatory_layer:
+                    layer_key = f"Layer {approval.signatory_layer.signatory_layer}"
+                else:
+                    layer_key = 'Unknown'
+                
+                if layer_key not in layer_groups:
+                    layer_groups[layer_key] = []
+                layer_groups[layer_key].append(approval)
+            
+            # Process each layer
+            for layer_name, layer_approvals in layer_groups.items():
+                # Find action taker in this layer
+                action_taker = next((a for a in layer_approvals if a.action_taker), None)
+                
+                if action_taker:
+                    # Show only action taker
+                    if action_taker.department_lead:
+                        approver_name = action_taker.department_lead.employee_full_name()
+                    elif action_taker.signatory_employee:
+                        approver_name = action_taker.signatory_employee.employee_full_name()
+                    else:
+                        approver_name = "Unknown"
+                    
+                    approval_list.append(f"{layer_name} - {approver_name}: {action_taker.status}")
+                else:
+                    # No action taker, show all signatories from the layer
+                    first_approval = layer_approvals[0]
+                    if first_approval.department_lead:
+                        approver_name = first_approval.department_lead.employee_full_name()
+                        approval_list.append(f"{layer_name} - {approver_name}: {first_approval.status}")
+                    elif first_approval.signatory_layer:
+                        signatories = first_approval.signatory_layer.signatories.all()
+                        if signatories.exists():
+                            approver_name = ", ".join([s.employee_full_name() for s in signatories])
+                        else:
+                            approver_name = "No signatories assigned"
+                        approval_list.append(f"{layer_name} - {approver_name}: {first_approval.status}")
+            
+            return "<br/>".join(approval_list)
+        except Exception as e:
+            print(f"Error fetching approvals: {e}")
+            traceback.print_exc()
             return "Error fetching approvals"
 
     def _create_employee_card(self, leave_request: LeaveRequest) -> Table:
