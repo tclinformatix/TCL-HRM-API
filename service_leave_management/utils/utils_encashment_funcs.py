@@ -73,7 +73,7 @@ class EncashmentUtils:
             return encashment_serializer.data
 
         except Exception as e:
-            return Response({'error':f'Error fetching my encashment requests: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+            return {'error':f'Error fetching my encashment requests: {str(e)}'}
 
     def create_encashment_request(self):
 
@@ -234,6 +234,8 @@ class EncashmentUtils:
         try:
 
             encashment_approve = EncashmentSignatoryApprovalLayer.objects.get(pk=approve_id)
+            if encashment_approve.encashment_request.status != 'Pending':
+                return Response({'error':'Cannot Approve Now'},status=status.HTTP_400_BAD_REQUEST)
             data = self.request.data
             try:
                 employee = EmployeeBasicInformation.objects.get(employee_id = self.request.user.username)
@@ -264,6 +266,8 @@ class EncashmentUtils:
 
             encashment_reject = EncashmentSignatoryApprovalLayer.objects.get(pk=approve_id)
             data = self.request.data
+            if encashment_reject.encashment_request.status != 'Pending':
+                return Response({'error':'Cannot Reject Now'},status=status.HTTP_400_BAD_REQUEST)
 
             try:
                 employee = EmployeeBasicInformation.objects.get(employee_id = self.request.user.username)
