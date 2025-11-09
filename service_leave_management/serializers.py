@@ -524,9 +524,23 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
         # Get the company from the encashment request employee
         company = obj.employee.employee_company
         
-        # Get all signatory layers for this company, ordered by layer number
+        # Check which layer the requester belongs to
+        requester_layers = EncashmentSignatoryLayer.get_employee_signatory_layers(
+            obj.employee, 
+            company
+        )
+        
+        # Determine the starting layer to display
+        if requester_layers.exists():
+            requester_layer_number = requester_layers.first().signatory_layer
+            starting_layer_number = requester_layer_number + 1
+        else:
+            starting_layer_number = 1
+        
+        # Get all signatory layers for this company, starting from the appropriate layer
         all_signatory_layers = EncashmentSignatoryLayer.objects.filter(
-            company=company
+            company=company,
+            signatory_layer__gte=starting_layer_number
         ).order_by('signatory_layer')
         
         for signatory_layer in all_signatory_layers:

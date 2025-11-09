@@ -182,9 +182,10 @@ class EncashmentUtils:
             print(f'Error creating request to signatory: {str(e)}')
             return Response({'error':f'Error creating request to signatory: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
         
-    def override_encashment_request_by_highest_layer(self,encashment_request_id):
+    def override_encashment_request_by_highest_layer(self,encashment_approval_request_id):
         try:
-            encashment_request = EncashmentRequest.objects.get(pk=encashment_request_id)
+            approval = EncashmentSignatoryApprovalLayer.objects.get(pk=encashment_approval_request_id)
+            encashment_request = EncashmentRequest.objects.get(pk=approval.encashment_request.pk)
             status_ = self.request.data.get('status')
             comments = self.request.data.get('comments')
 
