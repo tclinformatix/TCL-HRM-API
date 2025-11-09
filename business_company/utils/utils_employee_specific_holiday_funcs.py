@@ -51,6 +51,8 @@ class EmployeeSpecificHolidayUtil:
             if serializer.is_valid():
                 serializer.save()
                 return serializer.data
+            else:
+                return {'error':serializer.errors}
         except Exception as e:
             return {'error':f'Error updating employee specific holiday: {e}'}
     

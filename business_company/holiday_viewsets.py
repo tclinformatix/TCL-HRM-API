@@ -962,11 +962,21 @@ class EmployeeSpecificHolidayViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error':f'Error while creating employee specific holidays. {e}'})
     
-    @action(detail=False,methods=['post'],url_path='fetch-employee-specific-holidays')
-    def create_employee_specific_holiday(self,request):
+    @action(detail=True,methods=['put'],url_path='update-employee-specific-holidays')
+    def update_employee_specific_holiday(self,request,pk=None):
         try:
             employee_utils_func = EmployeeSpecificHolidayUtil(request)
-            created_data = employee_utils_func.create_employee_specific_holidays()
-            return Response(created_data,status=status.HTTP_201_CREATED)
+            updated_data = employee_utils_func.update_employee_specific_holidays(pk)
+            return Response(updated_data,status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({'error':f'Error while creating employee specific holidays. {e}'})
+            return Response({'error':f'Error while updating employee specific holidays. {e}'})
+    
+    @action(detail=True,methods=['delete'],url_path='delete-employee-specific-holidays')
+    def delete_employee_specific_holiday(self,request,pk=None):
+        try:
+            employee_utils_func = EmployeeSpecificHolidayUtil(request)
+            deleted = employee_utils_func.delete_employee_specific_holidays(pk)
+            return Response(deleted,status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error':f'Error while deleting employee specific holidays. {e}'})
+    
