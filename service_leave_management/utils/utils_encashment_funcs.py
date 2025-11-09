@@ -20,7 +20,7 @@ class EncashmentUtils:
     def get_user_allowed_data(self,request):
         return PrivateUserData._get_user_company_and_location(request)
 
-    def fetch_employee_salary_per_day(employee):
+    def fetch_employee_salary_per_day(self,employee):
 
         try:
             today = timezone.now().date()

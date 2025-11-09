@@ -441,13 +441,21 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
 
     def to_internal_value(self, data):
         request = self.context.get('request')
-        if request and request.user.is_authenticated:
+        if not request.data.get('employee'):
+            if request and request.user.is_authenticated:
+                try:
+                    employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+                    data = data.copy()
+                    data['employee'] = employee.pk
+                except EmployeeBasicInformation.DoesNotExist:
+                    raise serializers.ValidationError({'employee': 'No employee matching query'})
+        else:
             try:
-                employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+                employee = EmployeeBasicInformation.objects.get(employee_id=request.data.get('employee'))
                 data = data.copy()
                 data['employee'] = employee.pk
             except EmployeeBasicInformation.DoesNotExist:
-                raise serializers.ValidationError({'employee': 'No employee matching query'})
+                    raise serializers.Validation
         return super().to_internal_value(data)
     
     def validate(self, data):
@@ -469,7 +477,7 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
             created_at__year = timezone.now().year
         ).count()
 
-        earned_leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True,is_active=True).first()
+        earned_leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True,is_active=True,company=data.get('employee').employee_company).first()
 
         if encashments_current_year_count >= earned_leave_policy.encashment_requests_per_year:
             raise serializers.ValidationError(f"Limit reached for the number of encashments a year")
@@ -480,12 +488,12 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
 
         try:
             employee_earned_leave = EmployeeLeaveBalance.objects.filter(
-                employee__employee_id = employee_id,
+                employee = employee_id,
                 year = timezone.now().year,
                 leave_policy = earned_leave_policy
             ).first()
         except:
-            employee_earned_leave = EmployeeLeaveBalance.objects.create(employee__employee_id = employee_id,
+            employee_earned_leave = EmployeeLeaveBalance.objects.create(employee = employee_id,
                                                                         year = timezone.now().year,
                                                                         leave_policy = earned_leave_policy,
                                                                         leave_balance = 0)
@@ -499,7 +507,9 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(f"Not sufficient earned leave balance to request this amount.")
         
         if user_requested_percentage > encashment_policy:
-            eligible_amount = Decimal((encashment_policy/100) * employee_earned_leave.leave_balance)
+            eligible_amount = Decimal((encashment_policy/100) * employee_earned_leave_balance)
+            print(employee_earned_leave_balance)
+            print(eligible_amount)
             if eligible_amount < 1:
                 eligible_amount  = 0
             eligible_amount = math.floor(eligible_amount)
