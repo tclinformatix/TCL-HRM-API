@@ -2507,7 +2507,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
-    @require_permission(['hr-leave-requests'],['export'])
+    @require_permission(['hr-leave-requests','employee-leave','leave-approval'],['view'])
     @action(detail=False, methods=['post'])
     def download_leave_request_summary(self, request, pk=None):
         try:
