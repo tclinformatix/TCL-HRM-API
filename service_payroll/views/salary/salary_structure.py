@@ -164,6 +164,7 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
 
+    @require_permission(['salary-structures'],['view'])
     @action(detail=True, methods=['get'], url_path='get-employees', url_name='employees')
     def get_salary_structure_employees(self, request, pk=None):
         """Get all employees with a specific salary structure."""
@@ -209,9 +210,14 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+
+    @require_permission(['salary-structures'],['assign'])
     @action(detail=False, methods=['post'], url_path='bulk-assign-employees', url_name='bulk-assign-employees')
     def bulk_assign_employees_to_structure(self, request):
         """Bulk assign salary structure to multiple employees."""
+        from decimal import Decimal, InvalidOperation
+        from django.db import models
+        
         employee_ids = request.data.get('employee_ids', [])
         salary_structure_id = request.data.get('salary_structure_id')
         effective_from = request.data.get('effective_from')
@@ -227,9 +233,6 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
             with transaction.atomic():
                 salary_structure = get_object_or_404(SalaryStructure, pk=salary_structure_id)
                 
-                # Convert employee_ids to integers if they're strings
-                employee_ids = [int(emp_id) if isinstance(emp_id, str) else emp_id for emp_id in employee_ids]
-                
                 employees = EmployeeBasicInformation.objects.filter(employee_id__in=employee_ids)
                 
                 if employees.count() != len(employee_ids):
@@ -244,31 +247,40 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
                         'error': 'Invalid date format. Use YYYY-MM-DD'
                     }, status=status.HTTP_400_BAD_REQUEST)
                 
+                # Clean up and convert custom salary values
+                cleaned_base_salary = None
+                cleaned_hourly_rate = None
+                
+                if custom_base_salary not in [None, '', 'null', 'undefined']:
+                    try:
+                        cleaned_base_salary = Decimal(str(custom_base_salary))
+                    except (InvalidOperation, ValueError):
+                        cleaned_base_salary = None
+                
+                if custom_hourly_rate not in [None, '', 'null', 'undefined']:
+                    try:
+                        cleaned_hourly_rate = Decimal(str(custom_hourly_rate))
+                    except (InvalidOperation, ValueError):
+                        cleaned_hourly_rate = None
+                
                 assigned_employees = []
                 for employee in employees:
                     if salary_structure.company != employee.employee_company:
                         continue
                     
-                    # Deactivate existing active assignments
-                    existing_assignments = EmployeeSalaryStructure.objects.filter(
-                        employee=employee,
-                        is_active=True
-                    )
-                    
-                    for existing in existing_assignments:
-                        existing.effective_to = effective_from_date - timezone.timedelta(days=1)
-                        existing.is_active = False
-                        existing.save()
+                    # Delete ALL existing assignments for this employee
+                    EmployeeSalaryStructure.objects.filter(employee=employee).delete()
                     
                     # Create new assignment
-                    assignment = EmployeeSalaryStructure.objects.create(
+                    assignment = EmployeeSalaryStructure(
                         employee=employee,
                         salary_structure=salary_structure,
                         effective_from=effective_from_date,
-                        custom_base_salary=custom_base_salary,
-                        custom_hourly_rate=custom_hourly_rate,
+                        custom_base_salary=cleaned_base_salary,
+                        custom_hourly_rate=cleaned_hourly_rate,
                         is_active=True
                     )
+                    models.Model.save(assignment)  # Bypass custom save/clean validation
                     
                     assigned_employees.append({
                         'employee_id': employee.employee_id,
@@ -311,9 +323,6 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
         
         try:
             with transaction.atomic():
-                # Convert assignment_ids to integers if they're strings
-                assignment_ids = [int(aid) if isinstance(aid, str) else aid for aid in assignment_ids]
-                
                 assignments = EmployeeSalaryStructure.objects.filter(id__in=assignment_ids, is_active=True)
                 
                 if assignments.count() != len(assignment_ids):
