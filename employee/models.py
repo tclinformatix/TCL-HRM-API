@@ -1026,6 +1026,9 @@ class EmployeeSpecificHoliday(models.Model):
     employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
     holiday_days = MultiSelectField(max_length=200, choices=DAY_CHOICES)
 
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
     class Meta:
         verbose_name='Employee Specific Holidays'
 
