@@ -1291,7 +1291,7 @@ class EncashmentSignatoryApprovalLayer(models.Model):
     @staticmethod
     def can_approve_or_reject(employee,encashment_request):
         current_approval_layer_people = EncashmentSignatoryApprovalLayer.get_current_approval_layer_people(encashment_request)
-        if employee in current_approval_layer_people:
+        if employee in current_approval_layer_people and employee != encashment_request.employee:
             return True
         else:
             return False
