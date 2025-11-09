@@ -433,6 +433,7 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
 
 class EncashmentRequestSerializer(serializers.ModelSerializer):
     approvals = serializers.SerializerMethodField()
+    employee_name = serializers.CharField(source='employee.employee_full_name',read_only=True)
 
     class Meta:
         model = EncashmentRequest
