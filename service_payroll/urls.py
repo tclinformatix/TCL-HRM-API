@@ -105,6 +105,7 @@ deduction_type_routes = [
 # Salary Structure routes
 from service_payroll.views.salary.salary_structure import SalaryStructureViewSet
 salary_structure_routes = [
+    path('fetch-employees/',SalaryStructureViewSet.as_view({'get':'fetch_all_employees'}),name='fetch-all-employee'),
     path('fetch-all/', SalaryStructureViewSet.as_view({'get': 'fetch_all'}), name='salary-structure-fetch-all'),
     path('<int:pk>/fetch-salary-structure/', SalaryStructureViewSet.as_view({'get': 'fetch_salary_structure'}), name='salary-structure-fetch'),
     path('create/', SalaryStructureViewSet.as_view({'post': 'create_salary_structure'}), name='salary-structure-create'),

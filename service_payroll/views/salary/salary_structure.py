@@ -9,6 +9,7 @@ from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
 from manage_permissions.manage_permission_decorators import require_permission
+from employee.serializers import EmployeeBasicInformationSerializer
 
 
 class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -20,6 +21,35 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return SalaryStructure.objects.filter(company__in=companies).select_related('company', 'salary_grade').all()
+    
+    
+    @require_permission(['salary-structures'],['view'])
+    @action(detail=False, methods=['get'])
+    def fetch_all_employees(self, request):
+        """Fetch all employees"""
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        queryset = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
+        company_id = request.query_params.get('company_id')
+
+        if company_id:
+            try:
+                company = Company.objects.get(pk=company_id)
+                queryset = queryset.filter(employee_company=company).order_by('employee_id')
+            except:
+                queryset = queryset.order_by('employee_id')
+                pass
+
+        serializer = EmployeeBasicInformationSerializer(queryset, many=True,context={'request': request})
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='EmployeeBasicInformation',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
 
     @require_permission(['salary-allowance-deduction','salary-structures','employee-salary-management', 'salary-increment-approval'],['view'])
     @action(detail=False, methods=['get'])
