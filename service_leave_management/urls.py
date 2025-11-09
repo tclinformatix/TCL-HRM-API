@@ -119,6 +119,7 @@ encashment_signatory_routes=[
 ]
 
 encashment_hr_routes = [
+    path('fetch-employees/',HREncashmentViewset.as_view({'get':'fetch_employees'})),
     path('fetch/',HREncashmentViewset.as_view({'get':'fetch_encashment_requests'})),
     path('create/',HREncashmentViewset.as_view({'post':'create_encashment'})),
     path('<int:pk>/update/',HREncashmentViewset.as_view({'put':'update_encashment'})),

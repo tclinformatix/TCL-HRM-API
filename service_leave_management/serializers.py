@@ -433,6 +433,7 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
 
 class EncashmentRequestSerializer(serializers.ModelSerializer):
     approvals = serializers.SerializerMethodField()
+    employee_name = serializers.CharField(source='employee.employee_full_name',read_only=True)
 
     class Meta:
         model = EncashmentRequest
@@ -440,13 +441,21 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
 
     def to_internal_value(self, data):
         request = self.context.get('request')
-        if request and request.user.is_authenticated:
+        if not request.data.get('employee'):
+            if request and request.user.is_authenticated:
+                try:
+                    employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+                    data = data.copy()
+                    data['employee'] = employee.pk
+                except EmployeeBasicInformation.DoesNotExist:
+                    raise serializers.ValidationError({'employee': 'No employee matching query'})
+        else:
             try:
-                employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+                employee = EmployeeBasicInformation.objects.get(employee_id=request.data.get('employee'))
                 data = data.copy()
                 data['employee'] = employee.pk
             except EmployeeBasicInformation.DoesNotExist:
-                raise serializers.ValidationError({'employee': 'No employee matching query'})
+                    raise serializers.Validation
         return super().to_internal_value(data)
     
     def validate(self, data):
@@ -468,7 +477,7 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
             created_at__year = timezone.now().year
         ).count()
 
-        earned_leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True,is_active=True).first()
+        earned_leave_policy = CompanyLeavePolicy.objects.filter(include_earned_leave=True,is_active=True,company=data.get('employee').employee_company).first()
 
         if encashments_current_year_count >= earned_leave_policy.encashment_requests_per_year:
             raise serializers.ValidationError(f"Limit reached for the number of encashments a year")
@@ -479,12 +488,12 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
 
         try:
             employee_earned_leave = EmployeeLeaveBalance.objects.filter(
-                employee__employee_id = employee_id,
+                employee = employee_id,
                 year = timezone.now().year,
                 leave_policy = earned_leave_policy
             ).first()
         except:
-            employee_earned_leave = EmployeeLeaveBalance.objects.create(employee__employee_id = employee_id,
+            employee_earned_leave = EmployeeLeaveBalance.objects.create(employee = employee_id,
                                                                         year = timezone.now().year,
                                                                         leave_policy = earned_leave_policy,
                                                                         leave_balance = 0)
@@ -498,7 +507,9 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(f"Not sufficient earned leave balance to request this amount.")
         
         if user_requested_percentage > encashment_policy:
-            eligible_amount = Decimal((encashment_policy/100) * employee_earned_leave.leave_balance)
+            eligible_amount = Decimal((encashment_policy/100) * employee_earned_leave_balance)
+            print(employee_earned_leave_balance)
+            print(eligible_amount)
             if eligible_amount < 1:
                 eligible_amount  = 0
             eligible_amount = math.floor(eligible_amount)
@@ -513,16 +524,34 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
         # Get the company from the encashment request employee
         company = obj.employee.employee_company
         
-        # Get all signatory layers for this company, ordered by layer number
-        all_signatory_layers = EncashmentSignatoryLayer.objects.filter(
-            company=company
-        ).order_by('signatory_layer')
+        # Check which layer the requester belongs to
+        requester_layers = EncashmentSignatoryLayer.get_employee_signatory_layers(
+            obj.employee, 
+            company
+        )
         
-        for signatory_layer in all_signatory_layers:
+        # Determine the starting layer to display
+        if requester_layers.exists():
+            requester_layer_number = requester_layers.first().signatory_layer
+            
+            # If requester is in highest layer, no approvals to show
+            if EncashmentSignatoryLayer.is_employee_in_highest_layer(obj.employee, company):
+                return []
+            
+            starting_layer_number = requester_layer_number + 1
+        else:
+            starting_layer_number = 1
+        
+        # Get all approval layers for this encashment request, starting from the appropriate layer
+        all_approval_layers = obj.approval_layers.filter(
+            signatory__signatory_layer__gte=starting_layer_number
+        ).order_by('signatory__signatory_layer')
+        
+        for approval_layer in all_approval_layers:
             signatories = []
             
             # Get all signatories in this layer
-            all_layer_signatories = signatory_layer.signatory.all()
+            all_layer_signatories = approval_layer.signatory.signatory.all()
             
             for signatory_employee in all_layer_signatories:
                 signatory_data = {
@@ -532,38 +561,24 @@ class EncashmentRequestSerializer(serializers.ModelSerializer):
                 }
                 signatories.append(signatory_data)
             
-            # Check if approval layer exists for this signatory layer
-            try:
-                approval_layer = obj.approval_layers.get(signatory=signatory_layer)
-                layer_status = approval_layer.status
-                comments = approval_layer.comments
-                action_date = approval_layer.updated_at
-                
-                # Determine who took action
-                action_by_data = None
-                if approval_layer.action_by:
-                    action_by_data = {
-                        'employee_id': approval_layer.action_by.employee_id,
-                        'employee_name': approval_layer.action_by.employee_full_name(),
-                        'designation': approval_layer.action_by.employee_designation.title if approval_layer.action_by.employee_designation else None,
-                    }
-            except EncashmentSignatoryApprovalLayer.DoesNotExist:
-                # No approval record exists yet, show as pending
-                layer_status = 'Pending'
-                comments = None
-                action_date = None
-                action_by_data = None
+            action_by_data = None
+            if approval_layer.action_by:
+                action_by_data = {
+                    'employee_id': approval_layer.action_by.employee_id,
+                    'employee_name': approval_layer.action_by.employee_full_name(),
+                    'designation': approval_layer.action_by.employee_designation.title if approval_layer.action_by.employee_designation else None,
+                }
             
             approval_layers.append({
                 'layer_type': 'Signatory',
-                'layer_number': signatory_layer.signatory_layer,
-                'layer_name': f'Signatory Layer {signatory_layer.signatory_layer}',
+                'layer_number': approval_layer.signatory.signatory_layer,
+                'layer_name': f'Signatory Layer {approval_layer.signatory.signatory_layer}',
                 'all_signatories': signatories,
                 'total_signatories': len(signatories),
-                'layer_status': layer_status,
+                'layer_status': approval_layer.status,
                 'action_by': action_by_data,
-                'comments': comments,
-                'action_date': action_date,
+                'comments': approval_layer.comments,
+                'action_date': approval_layer.updated_at,
             })
         
         return approval_layers

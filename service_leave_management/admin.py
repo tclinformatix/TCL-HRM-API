@@ -74,7 +74,7 @@ class LeaveRequestApprovalAdmin(admin.ModelAdmin):
 @admin.register(EmployeeLeaveBalance)
 class EmployeeLeaveBalanceAdmin(admin.ModelAdmin):
     list_display = (
-        'employee', 'year', 'leave_policy',
+        'id','employee', 'year', 'leave_policy',
         'leave_balance', 'carry_forward_balance'
     )
     search_fields = ('employee__employee_id', 'year', 'leave_policy__leave_type')

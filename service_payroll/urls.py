@@ -111,6 +111,9 @@ salary_structure_routes = [
     path('<int:pk>/update/', SalaryStructureViewSet.as_view({'put': 'update_salary_structure'}), name='salary-structure-update'),
     path('<int:pk>/delete/', SalaryStructureViewSet.as_view({'delete': 'delete_salary_structure'}), name='salary-structure-delete'),
     path('get-related-data/', SalaryStructureViewSet.as_view({'get': 'get_related_data'}), name='salary-structure-related-data'),
+    path('get-employees/',SalaryStructureViewSet.as_view({'get':'get_salary_structure_employees'}),name='get_salary-structure-employees'),
+    path('bulk-assign-employees',SalaryStructureViewSet.as_view({'post':'bulk_assign_employees_to_structure'}),name='bulk-assign-employees-to-structure'),
+    path('bulk-remove-employees',SalaryStructureViewSet.as_view({'post':'bulk_remove_employees_from_structure'},name='bulk-remove-employees-from-structure'))
 ]
 
 # Salary Structure Allowance and Deduction Management URLs

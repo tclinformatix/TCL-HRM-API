@@ -9,13 +9,18 @@ from django.utils import timezone
 from notification.utils.service import notification_service
 from service_payroll.models import EmployeeSalaryStructure,PayrollSettings
 import calendar
+from system_manager.utils import PrivateUserData
+
 
 class EncashmentUtils:
 
     def __init__(self,request):
         self.request = request
 
-    def fetch_employee_salary_per_day(employee):
+    def get_user_allowed_data(self,request):
+        return PrivateUserData._get_user_company_and_location(request)
+
+    def fetch_employee_salary_per_day(self,employee):
 
         try:
             today = timezone.now().date()
@@ -40,12 +45,13 @@ class EncashmentUtils:
     def fetch_my_earned_leave_balance(self):
 
         try:
+            companies,locations = self.get_user_allowed_data(self.request)
             employee_username = self.request.user.username
             try:
                 employee = EmployeeBasicInformation.objects.get(employee_id=employee_username)
             except:
                 return 0
-            earned_leave  = CompanyLeavePolicy.objects.filter(include_earned_leave=True,is_active=True).first()
+            earned_leave  = CompanyLeavePolicy.objects.filter(include_earned_leave=True,is_active=True,company__in=companies).first()
             my_balance = EmployeeLeaveBalance.objects.filter(employee=employee,year=timezone.now().year,leave_policy=earned_leave).first()
             if my_balance:
                 return my_balance.leave_balance
@@ -67,7 +73,7 @@ class EncashmentUtils:
             return encashment_serializer.data
 
         except Exception as e:
-            return Response({'error':f'Error fetching my encashment requests: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+            return {'error':f'Error fetching my encashment requests: {str(e)}'}
 
     def create_encashment_request(self):
 
@@ -176,9 +182,10 @@ class EncashmentUtils:
             print(f'Error creating request to signatory: {str(e)}')
             return Response({'error':f'Error creating request to signatory: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
         
-    def override_encashment_request_by_highest_layer(self,encashment_request_id):
+    def override_encashment_request_by_highest_layer(self,encashment_approval_request_id):
         try:
-            encashment_request = EncashmentRequest.objects.get(pk=encashment_request_id)
+            approval = EncashmentSignatoryApprovalLayer.objects.get(pk=encashment_approval_request_id)
+            encashment_request = EncashmentRequest.objects.get(pk=approval.encashment_request.pk)
             status_ = self.request.data.get('status')
             comments = self.request.data.get('comments')
 
@@ -227,6 +234,8 @@ class EncashmentUtils:
         try:
 
             encashment_approve = EncashmentSignatoryApprovalLayer.objects.get(pk=approve_id)
+            if encashment_approve.encashment_request.status != 'Pending':
+                return Response({'error':'Cannot Approve Now'},status=status.HTTP_400_BAD_REQUEST)
             data = self.request.data
             try:
                 employee = EmployeeBasicInformation.objects.get(employee_id = self.request.user.username)
@@ -257,6 +266,8 @@ class EncashmentUtils:
 
             encashment_reject = EncashmentSignatoryApprovalLayer.objects.get(pk=approve_id)
             data = self.request.data
+            if encashment_reject.encashment_request.status != 'Pending':
+                return Response({'error':'Cannot Reject Now'},status=status.HTTP_400_BAD_REQUEST)
 
             try:
                 employee = EmployeeBasicInformation.objects.get(employee_id = self.request.user.username)

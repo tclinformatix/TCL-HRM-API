@@ -1,22 +1,28 @@
 from ..models import (EncashmentRequest,CompanyLeavePolicy,EmployeeLeaveBalance)
+from employee.models import EmployeeBasicInformation
+from employee.serializers import EmployeeBasicInformationSerializer
+from business_company.models import Company
 from decimal import Decimal,ROUND_HALF_UP
 from rest_framework.response import Response
 from rest_framework import status
 from ..serializers import EncashmentRequestSerializer
 from django.utils import timezone
-from notification.utils.service import notification_service
 from .utils_encashment_funcs import EncashmentUtils
 from django.db.models import Sum, Count
+from system_manager.utils import PrivateUserData
 
 class EncashmentHRUtils:
 
     def __init__(self,request):
         self.request = request
 
+    def get_user_allowed_data(self,request):
+        return PrivateUserData._get_user_company_and_location(request)
+
     def fetch_encashments(self,year):
         try:
-            
-            encashments = EncashmentRequest.objects.all().order_by('-pk','-created_at__year')
+            companies,locations = self.get_user_allowed_data(self.request)
+            encashments = EncashmentRequest.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).order_by('-pk','-created_at__year')
             if year:
                 encashments = encashments.filter(created_at__year = year).order_by('-pk')
             encashment_serializer = EncashmentRequestSerializer(encashments,many=True)
@@ -28,7 +34,7 @@ class EncashmentHRUtils:
     def create_encashment(self):
         try:
             data = self.request.data
-            serializer = EncashmentRequestSerializer(data,context={'request': self.request})
+            serializer = EncashmentRequestSerializer(data=data,context={'request': self.request})
             if serializer.is_valid():
                 encashment = serializer.save()
                 encashment.status='Approved'
@@ -38,9 +44,11 @@ class EncashmentHRUtils:
                 encashment.total_amount_encashed = Decimal( employee_salary_per_day * encashment.number_of_days_requested )
                 encashment.save()
                 return serializer.data
+            else:
+                return {'error': serializer.errors}
 
         except Exception as e:
-            return Response({'error':f'Error creating encashments: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+            return {'error':f'Error creating encashments: {str(e)}'}
         
     def update_encashment(self,pk):
         try:
@@ -91,8 +99,8 @@ class EncashmentHRUtils:
         
     def earned_leave_balance_summary(self,year,employee_id):
         try:
-
-            encashment_policy = CompanyLeavePolicy.objects.get(include_earned_leave=True)
+            companies,locations = self.get_user_allowed_data(self.request)
+            encashment_policy = CompanyLeavePolicy.objects.get(include_earned_leave=True,company__in=companies)
             query = EmployeeLeaveBalance.objects.filter(leave_policy=encashment_policy)
             if year:
                 query = query.filter(year=year)
@@ -115,7 +123,8 @@ class EncashmentHRUtils:
     def encashment_summary(self,year,employee_id):
         try:
 
-            query = EncashmentRequest.objects.filter(status='Approved')
+            companies,locations = self.get_user_allowed_data(self.request)
+            query = EncashmentRequest.objects.filter(status='Approved',employee__employee_company__in=companies,employee__employee_working_location__in=locations)
             if year:
                 query = query.filter(created_at__year=year)
             if employee_id:
@@ -157,3 +166,23 @@ class EncashmentHRUtils:
             return result
         except Exception as e:
             return Response({'error':f'Error fetching encashment summary: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+        
+    def fetch_all_employee(self):
+        try:
+            companies,locations = self.get_user_allowed_data(self.request)
+            queryset = EmployeeBasicInformation.objects.filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
+            company_id = self.request.query_params.get('company_id')
+
+            if company_id:
+                try:
+                    company = Company.objects.get(pk=company_id)
+                    queryset = queryset.filter(employee_company=company).order_by('employee_id')
+                except:
+                    queryset = queryset.order_by('employee_id')
+                    pass
+
+            serializer = EmployeeBasicInformationSerializer(queryset, many=True,context={'request': self.request})
+            return serializer.data
+        
+        except Exception as e:
+            return {'error':f'Error fetching employees: {str(e)}'}

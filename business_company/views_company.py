@@ -1930,7 +1930,7 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({'error': 'Designation not found'}, status=status.HTTP_404_NOT_FOUND)
 
     @require_permission(['company-department','designation'],['view'])
-    @action(detail=True, methods=['GET'], url_path='get-employees-desgignation', url_name='employees-designation')
+    @action(detail=True, methods=['GET'], url_path='get-employees-designation', url_name='employees-designation')
     def get_designation_employees(self, request, pk=None):
         """Get all employees with a specific designation."""
         try:

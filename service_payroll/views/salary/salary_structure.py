@@ -162,3 +162,197 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(data)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+
+    @action(detail=True, methods=['get'], url_path='get-employees', url_name='employees')
+    def get_salary_structure_employees(self, request, pk=None):
+        """Get all employees with a specific salary structure."""
+        try:
+            salary_structure = get_object_or_404(SalaryStructure, pk=pk)
+            
+            assignments = EmployeeSalaryStructure.objects.filter(
+                salary_structure=salary_structure,
+                is_active=True
+            ).select_related('employee', 'employee__employee_department', 'employee__employee_company')
+            
+            employees_data = []
+            for assignment in assignments:
+                emp = assignment.employee
+                employees_data.append({
+                    'assignment_id': assignment.id,
+                    'employee_id': emp.employee_id,
+                    'full_name': emp.employee_full_name(),
+                    'department': emp.employee_department.name if emp.employee_department else None,
+                    'status': emp.employee_status,
+                    'effective_from': assignment.effective_from,
+                    'effective_to': assignment.effective_to,
+                    'salary_amount': assignment.salary_amount
+                })
+            
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryStructure, EmployeeSalaryStructure',
+                record_id=pk
+            )
+            
+            return Response({
+                'salary_structure': {
+                    'id': salary_structure.id,
+                    'structure_name': salary_structure.structure_name,
+                    'company': salary_structure.company.name
+                },
+                'total_employees': len(employees_data),
+                'employees': employees_data
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({'error': str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=False, methods=['post'], url_path='bulk-assign-employees', url_name='bulk-assign-employees')
+    def bulk_assign_employees_to_structure(self, request):
+        """Bulk assign salary structure to multiple employees."""
+        employee_ids = request.data.get('employee_ids', [])
+        salary_structure_id = request.data.get('salary_structure_id')
+        effective_from = request.data.get('effective_from')
+        custom_base_salary = request.data.get('custom_base_salary')
+        custom_hourly_rate = request.data.get('custom_hourly_rate')
+        
+        if not employee_ids or not salary_structure_id or not effective_from:
+            return Response({
+                'error': 'employee_ids, salary_structure_id and effective_from are required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            with transaction.atomic():
+                salary_structure = get_object_or_404(SalaryStructure, pk=salary_structure_id)
+                employees = EmployeeBasicInformation.objects.filter(employee_id__in=employee_ids)
+                
+                if len(employees) != len(employee_ids):
+                    return Response({
+                        'error': 'Some employees were not found'
+                    }, status=status.HTTP_404_NOT_FOUND)
+                
+                try:
+                    effective_from_date = datetime.strptime(effective_from, '%Y-%m-%d').date()
+                except ValueError:
+                    return Response({
+                        'error': 'Invalid date format. Use YYYY-MM-DD'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                
+                assigned_employees = []
+                for employee in employees:
+                    if salary_structure.company != employee.employee_company:
+                        continue
+                    
+                    # Deactivate existing active assignments
+                    existing_assignments = EmployeeSalaryStructure.objects.filter(
+                        employee=employee,
+                        is_active=True
+                    )
+                    
+                    for existing in existing_assignments:
+                        existing.effective_to = effective_from_date - timezone.timedelta(days=1)
+                        existing.is_active = False
+                        existing.save()
+                    
+                    # Create new assignment
+                    assignment = EmployeeSalaryStructure.objects.create(
+                        employee=employee,
+                        salary_structure=salary_structure,
+                        effective_from=effective_from_date,
+                        custom_base_salary=custom_base_salary,
+                        custom_hourly_rate=custom_hourly_rate,
+                        is_active=True
+                    )
+                    
+                    assigned_employees.append({
+                        'employee_id': employee.employee_id,
+                        'name': employee.employee_full_name(),
+                        'salary_structure': salary_structure.structure_name,
+                        'effective_from': effective_from_date,
+                        'salary_amount': assignment.salary_amount
+                    })
+                
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='EmployeeSalaryStructure',
+                    record_id='Multiple',
+                    changes={
+                        'assigned_employees': assigned_employees
+                    }
+                )
+                
+                return Response({
+                    'message': f'Successfully assigned {salary_structure.structure_name} to {len(assigned_employees)} employees',
+                    'assigned_employees': assigned_employees
+                }, status=status.HTTP_201_CREATED)
+                
+        except Exception as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['post'], url_path='bulk-remove-employees', url_name='bulk-remove-employees')
+    def bulk_remove_employees_from_structure(self, request):
+        """Bulk remove employees from salary structure."""
+        assignment_ids = request.data.get('assignment_ids', [])
+        effective_to = request.data.get('effective_to')
+        
+        if not assignment_ids:
+            return Response({
+                'error': 'assignment_ids are required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            with transaction.atomic():
+                assignments = EmployeeSalaryStructure.objects.filter(id__in=assignment_ids, is_active=True)
+                
+                if len(assignments) != len(assignment_ids):
+                    return Response({
+                        'error': 'Some assignments were not found or already inactive'
+                    }, status=status.HTTP_404_NOT_FOUND)
+                
+                effective_to_date = None
+                if effective_to:
+                    try:
+                        effective_to_date = datetime.strptime(effective_to, '%Y-%m-%d').date()
+                    except ValueError:
+                        return Response({
+                            'error': 'Invalid date format. Use YYYY-MM-DD'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+                
+                removed_employees = []
+                for assignment in assignments:
+                    if effective_to_date:
+                        if effective_to_date < assignment.effective_from:
+                            continue
+                        assignment.effective_to = effective_to_date
+                        assignment.is_active = False
+                        assignment.save()
+                    else:
+                        assignment.delete()
+                    
+                    removed_employees.append({
+                        'employee_id': assignment.employee.employee_id,
+                        'name': assignment.employee.employee_full_name(),
+                        'salary_structure': assignment.salary_structure.structure_name,
+                        'action': 'deactivated' if effective_to_date else 'deleted'
+                    })
+                
+                self.log_action(
+                    request=request,
+                    action='DELETE' if not effective_to_date else 'UPDATE',
+                    model_name='EmployeeSalaryStructure',
+                    record_id='Multiple',
+                    changes={
+                        'removed_employees': removed_employees
+                    }
+                )
+                
+                return Response({
+                    'message': f'Successfully removed {len(removed_employees)} employees from salary structures',
+                    'removed_employees': removed_employees
+                }, status=status.HTTP_200_OK)
+                
+        except Exception as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
