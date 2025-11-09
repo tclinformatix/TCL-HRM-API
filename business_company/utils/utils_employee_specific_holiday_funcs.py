@@ -1,0 +1,115 @@
+from employee.models import EmployeeSpecificHoliday
+from employee.serializers import EmployeeSpecificHolidaySerializer
+from ..models import Company
+
+
+class EmployeeSpecificHolidayUtil:
+
+    def __init__(self,request):
+        self.request = request
+    
+    def fetch_all_employee_specific_holidays(self,company_id,employee_id):
+
+        try:
+            company_id = self.request.query_params.get('company_id')
+            employee_id = self.request.query_params.get('employee_id')
+            query_set = EmployeeSpecificHoliday.objects.select_related('employee').all().order_by('-pk')
+            if company_id:
+                company = Company.objects.get(pk=company_id)
+                query_set = query_set.filter(employee__employee_company=company)
+            if employee_id:
+                query_set = query_set.filter(employee__employee_id=employee_id)
+            
+            serializer = EmployeeSpecificHolidaySerializer(query_set,many=True)
+            return serializer.data
+
+        except Exception as e:
+            return {'error':f'Error fetching employee specific holiday: {e}'}
+        
+    def create_employee_specific_holidays(self):
+        try:
+            data = self.request.data
+            serializer = EmployeeSpecificHolidaySerializer(data=data)
+            if serializer.is_valid():
+                serializer.save()
+                return serializer.data
+        except Exception as e:
+            return {'error':f'Error creating employee specific holiday: {e}'}
+        
+    def update_employee_specific_holidays(self,pk):
+        try:
+            data = self.request.data
+            instance= EmployeeSpecificHoliday.objects.get(pk=pk)
+            serializer = EmployeeSpecificHolidaySerializer(instance=instance,data=data,partial=True)
+            if serializer.is_valid():
+                serializer.save()
+                return serializer.data
+        except Exception as e:
+            return {'error':f'Error updating employee specific holiday: {e}'}
+    
+    def delete_employee_specific_holidays(self,pk):
+        try:
+            instance= EmployeeSpecificHoliday.objects.get(pk=pk)
+            instance.delete()
+            return {'success':'deleted'}
+        except Exception as e:
+            return {'error':f'Error deleting employee specific holiday: {e}'}
+
+    def bulk_update_employee_specific_holidays(self):
+    
+        try:
+            data = self.request.data
+            employees_data = data.get('employees', [])
+            
+            if not employees_data:
+                return {'error': 'No employee data provided'}
+            
+            success_list = []
+            error_list = []
+            
+            for employee_data in employees_data:
+                employee_id = employee_data.get('employee')
+                
+                if not employee_id:
+                    error_list.append({'data': employee_data,'error': 'Employee ID is required'})
+                    continue
+                
+                try:
+                    existing_holiday = EmployeeSpecificHoliday.objects.filter(
+                        employee_id=employee_id
+                    ).first()
+                    
+                    if existing_holiday:
+                        serializer = EmployeeSpecificHolidaySerializer(instance=existing_holiday,data=employee_data,partial=True)
+                    else:
+                        serializer = EmployeeSpecificHolidaySerializer(data=employee_data)
+                    
+                    if serializer.is_valid():
+                        serializer.save()
+                        success_list.append({
+                            'employee': employee_id,
+                            'data': serializer.data,
+                            'action': 'updated' if existing_holiday else 'created'
+                        })
+                    else:
+                        error_list.append({
+                            'employee': employee_id,
+                            'errors': serializer.errors
+                        })
+                        
+                except Exception as e:
+                    error_list.append({
+                        'employee': employee_id,
+                        'error': str(e)
+                    })
+            
+            return {
+                'success': success_list,
+                'errors': error_list,
+                'total_processed': len(employees_data),
+                'successful': len(success_list),
+                'failed': len(error_list)
+            }
+            
+        except Exception as e:
+            return {'error': f'Error in bulk update: {str(e)}'}

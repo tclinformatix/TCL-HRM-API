@@ -10,7 +10,8 @@ from .models import (
     EmployeePoliceCaseInformation,
     EmployeeBankInformation,
     EmployeeWorkSchedule,EmployeeResignation,CompanyTermination,TerminationApproval,TerminationSignatoryLayer,EmployeeReportingHierarchy,
-    EmployeeAdditionalDocuments, InvestmentSignatoryLayer, InvestmentSignatoryApproval, EmployeeEmergencyContactInformation
+    EmployeeAdditionalDocuments, InvestmentSignatoryLayer, InvestmentSignatoryApproval, EmployeeEmergencyContactInformation,
+    EmployeeSpecificHoliday
 )
 from attendance.models import WorkShift
 from datetime import timezone
@@ -1509,3 +1510,8 @@ class EmployeeEmergencyContactInformationSerializer(serializers.ModelSerializer)
             'employee_emergency_contact_address'
         ]
     
+class EmployeeSpecificHolidaySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = EmployeeSpecificHoliday
+        fields = '__all__'

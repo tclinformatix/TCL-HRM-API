@@ -2776,6 +2776,8 @@ class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
 
 class HREncashmentViewset(AuditLogMixin,viewsets.ViewSet):
     
+    permission_classes = [IsAuthenticated]
+
     @action(detail=False,methods=['get'])
     def fetch_encashment_requests(self,request):
         try:
@@ -2878,7 +2880,8 @@ class HREncashmentViewset(AuditLogMixin,viewsets.ViewSet):
         
 class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
 
-    
+    permission_classes = [IsAuthenticated]
+
     @require_permission(['employee-encashment'],['view'])
     @action(detail=False,methods=['get'])
     def my_earned_leave_balance(self,request):
@@ -2984,6 +2987,7 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
       
 class EncashmentSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
 
+    permission_classes = [IsAuthenticated]
     
     @require_permission(['encashment-signatory-layers'],['create'])
     @action(detail=False, methods=['post'])
@@ -3105,6 +3109,8 @@ class EncashmentSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
 
 class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
 
+    permission_classes = [IsAuthenticated]
+    
     @require_permission(['encashment-approval'],['view'])
     @action(detail=False,methods=['get'])
     def fetch_signatory_requests(self,request):

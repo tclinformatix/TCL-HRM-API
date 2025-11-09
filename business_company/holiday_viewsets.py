@@ -13,6 +13,8 @@ from . models import Company
 from system_manager.utils import PrivateUserData
 from business_company.models import CompanyLocation
 from manage_permissions.manage_permission_decorators import require_permission
+from service_leave_management.audit_utils import AuditLogMixin
+from .utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
 
 class HolidayViewset(viewsets.ModelViewSet):
     """
@@ -937,3 +939,16 @@ class HolidayViewset(viewsets.ModelViewSet):
             )
     
     
+class EmployeeSpecificHolidayViewset(AuditLogMixin,viewsets.ViewSet):
+
+    permission_classes = [IsAuthenticated]
+    
+    @action(detail=False,methods=['get'])
+    def fetch_employee_specific_holidays(self,request):
+        try:
+
+            employee_utils_func = EmployeeSpecificHolidayUtil(request)
+            fetched_data = employee_utils_func.fetch_all_employee_specific_holidays()
+
+        except Exception as e:
+            return Response({'error':f'Error while fetching employee specific holidays. {e}'})
