@@ -186,7 +186,7 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
                     'status': emp.employee_status,
                     'effective_from': assignment.effective_from,
                     'effective_to': assignment.effective_to,
-                    'salary_amount': assignment.salary_amount
+                    'salary_amount': str(assignment.salary_amount)
                 })
             
             self.log_action(
@@ -226,9 +226,13 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             with transaction.atomic():
                 salary_structure = get_object_or_404(SalaryStructure, pk=salary_structure_id)
+                
+                # Convert employee_ids to integers if they're strings
+                employee_ids = [int(emp_id) if isinstance(emp_id, str) else emp_id for emp_id in employee_ids]
+                
                 employees = EmployeeBasicInformation.objects.filter(employee_id__in=employee_ids)
                 
-                if len(employees) != len(employee_ids):
+                if employees.count() != len(employee_ids):
                     return Response({
                         'error': 'Some employees were not found'
                     }, status=status.HTTP_404_NOT_FOUND)
@@ -270,8 +274,8 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
                         'employee_id': employee.employee_id,
                         'name': employee.employee_full_name(),
                         'salary_structure': salary_structure.structure_name,
-                        'effective_from': effective_from_date,
-                        'salary_amount': assignment.salary_amount
+                        'effective_from': str(effective_from_date),
+                        'salary_amount': str(assignment.salary_amount)
                     })
                 
                 self.log_action(
@@ -292,6 +296,8 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+
+    @require_permission(['salary-structures'],['delete'])
     @action(detail=False, methods=['post'], url_path='bulk-remove-employees', url_name='bulk-remove-employees')
     def bulk_remove_employees_from_structure(self, request):
         """Bulk remove employees from salary structure."""
@@ -305,9 +311,12 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
         
         try:
             with transaction.atomic():
+                # Convert assignment_ids to integers if they're strings
+                assignment_ids = [int(aid) if isinstance(aid, str) else aid for aid in assignment_ids]
+                
                 assignments = EmployeeSalaryStructure.objects.filter(id__in=assignment_ids, is_active=True)
                 
-                if len(assignments) != len(assignment_ids):
+                if assignments.count() != len(assignment_ids):
                     return Response({
                         'error': 'Some assignments were not found or already inactive'
                     }, status=status.HTTP_404_NOT_FOUND)
