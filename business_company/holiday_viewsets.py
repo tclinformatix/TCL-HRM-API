@@ -980,3 +980,12 @@ class EmployeeSpecificHolidayViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error':f'Error while deleting employee specific holidays. {e}'})
     
+    @action(detail=False,methods=['post'],url_path='bulk-update')
+    def bulk_update(self,request):
+        try:
+            employee_utils_func = EmployeeSpecificHolidayUtil(request)
+            bulk_update = employee_utils_func.bulk_update_employee_specific_holidays()
+            return Response(bulk_update,status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error':f'Error while bulk updating employee specific holidays. {e}'})
+    
