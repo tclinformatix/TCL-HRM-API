@@ -5,11 +5,15 @@ from rest_framework.response import Response
 from rest_framework import status
 from ..serializers import EncashmentSignatoryLayerSerializer
 from django.utils import timezone
+from system_manager.utils import PrivateUserData
 
 class EncashmentSignatoryUtils:
 
     def __init__(self,request):
         self.request=request
+
+    def get_user_allowed_data(self,request):
+        return PrivateUserData._get_user_company_and_location(request)
     
     def create_encashment_signatory(self):
         try:
@@ -76,7 +80,8 @@ class EncashmentSignatoryUtils:
 
     def get_all_signatory(self):
         try:
-            encashment_signatories = EncashmentSignatoryLayer.objects.all().order_by('-id')
+            companies,locations = self.get_user_allowed_data(self.request)
+            encashment_signatories = EncashmentSignatoryLayer.objects.all(company__in=companies).order_by('-id')
             serializer = EncashmentSignatoryLayerSerializer(encashment_signatories, many=True)
             return serializer.data
 

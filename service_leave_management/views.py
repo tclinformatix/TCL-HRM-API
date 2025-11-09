@@ -2775,7 +2775,10 @@ class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
         
 
 class HREncashmentViewset(AuditLogMixin,viewsets.ViewSet):
+
+    permission_classes = [IsAuthenticated]
     
+    @require_permission(['hr-encashment'],['view'])
     @action(detail=False,methods=['get'])
     def fetch_encashment_requests(self,request):
         try:
@@ -2793,6 +2796,7 @@ class HREncashmentViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error':f'Error in fetching encashments: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
         
+    @require_permission(['hr-encashment'],['create'])
     @action(detail=False,methods=['post'])
     def create_encashment(self,request):
         try:
@@ -2809,6 +2813,7 @@ class HREncashmentViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error':f'Error in creating encashments: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
         
+    @require_permission(['hr-encashment'],['update'])
     @action(detail=False,methods=['put'])
     def update_encashment(self,request,pk=None):
         try:
@@ -2825,6 +2830,7 @@ class HREncashmentViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error':f'Error in updating encashments: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['hr-encashment'],['delete'])
     @action(detail=False,methods=['delete'])
     def delete_encashment(self,request,pk=None):
         try:
@@ -2836,6 +2842,7 @@ class HREncashmentViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error':f'Error in deleting encashments: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
         
+    @require_permission(['hr-encashment'],['view'])
     @action(detail=False, methods=['get'])
     def earned_leave_balance_summary(self, request):
         try:
@@ -2855,6 +2862,7 @@ class HREncashmentViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'Error fetching earned leave balance summary: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['hr-encashment'],['view'])
     @action(detail=False, methods=['get'])
     def encashment_summary(self, request):
         try:
@@ -2875,10 +2883,27 @@ class HREncashmentViewset(AuditLogMixin,viewsets.ViewSet):
             
         except Exception as e:
             return Response({'error': f'Error fetching encashment summary: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @require_permission(['hr-encashment'],['view'])
+    @action(detail=False,methods=['get'])
+    def fetch_employees(self,request):
+        try:
+            encashment_hr_utils = EncashmentHRUtils(request)
+            employee_data = encashment_hr_utils.fetch_all_employee()
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeBasicInformation',
+                record_id='all'
+            )
+            return Response(employee_data,status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': f'Error fetching employee: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
         
 class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
 
-    
+    permission_classes = [IsAuthenticated]
+
     @require_permission(['employee-encashment'],['view'])
     @action(detail=False,methods=['get'])
     def my_earned_leave_balance(self,request):
@@ -2984,7 +3009,8 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
       
 class EncashmentSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
 
-    
+    permission_classes = [IsAuthenticated]
+
     @require_permission(['encashment-signatory-layers'],['create'])
     @action(detail=False, methods=['post'])
     def create_encashment_signatory_layer(self, request):
@@ -3104,6 +3130,8 @@ class EncashmentSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
             )
 
 class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
+
+    permission_classes = [IsAuthenticated]
 
     @require_permission(['encashment-approval'],['view'])
     @action(detail=False,methods=['get'])

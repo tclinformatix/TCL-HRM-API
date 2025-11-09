@@ -9,11 +9,16 @@ from django.utils import timezone
 from notification.utils.service import notification_service
 from service_payroll.models import EmployeeSalaryStructure,PayrollSettings
 import calendar
+from system_manager.utils import PrivateUserData
+
 
 class EncashmentUtils:
 
     def __init__(self,request):
         self.request = request
+
+    def get_user_allowed_data(self,request):
+        return PrivateUserData._get_user_company_and_location(request)
 
     def fetch_employee_salary_per_day(employee):
 
@@ -40,12 +45,13 @@ class EncashmentUtils:
     def fetch_my_earned_leave_balance(self):
 
         try:
+            companies,locations = self.get_user_allowed_data(self.request)
             employee_username = self.request.user.username
             try:
                 employee = EmployeeBasicInformation.objects.get(employee_id=employee_username)
             except:
                 return 0
-            earned_leave  = CompanyLeavePolicy.objects.filter(include_earned_leave=True,is_active=True).first()
+            earned_leave  = CompanyLeavePolicy.objects.filter(include_earned_leave=True,is_active=True,company__in=companies).first()
             my_balance = EmployeeLeaveBalance.objects.filter(employee=employee,year=timezone.now().year,leave_policy=earned_leave).first()
             if my_balance:
                 return my_balance.leave_balance

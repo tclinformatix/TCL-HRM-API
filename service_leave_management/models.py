@@ -42,9 +42,9 @@ class CompanyLeavePolicy(models.Model):
     def clean(self):
         if self.is_special_leave and self.include_earned_leave:
             raise ValidationError(f"Cannot set both earned leave and special leave together")
-        if self.include_earned_leave and CompanyLeavePolicy.objects.filter(is_active=True,include_earned_leave=True).exclude(id=self.id).exists():
+        if self.include_earned_leave and CompanyLeavePolicy.objects.filter(is_active=True,include_earned_leave=True,company=self.company).exclude(id=self.id).exists():
             raise ValidationError(f"Earned Leave Category Already exists")
-        if self.is_special_leave and CompanyLeavePolicy.objects.filter(is_active=True,is_special_leave=True).exclude(id=self.id).exists():
+        if self.is_special_leave and CompanyLeavePolicy.objects.filter(is_active=True,is_special_leave=True,company=self.company).exclude(id=self.id).exists():
             raise ValidationError(f"Special Leave Category Already Exists")
 
         super().clean()
