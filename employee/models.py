@@ -1007,3 +1007,9 @@ class InvestmentSignatoryApproval(models.Model):
     def __str__(self):
         approved_by = self.action_by.employee_full_name() if self.action_by else "N/A"
         return f"{self.investment.employee.employee_id} - {self.investment.investment_type} - {self.approval_status} -> Signatories: {self.signatory_layer.get_all_signatory_people()} on Layer {self.signatory_layer.signatory_layer}, Approved By: {approved_by}"
+    
+
+class EmployeeSpecificHoliday(models.Model):
+
+    employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
+    
