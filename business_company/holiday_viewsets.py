@@ -943,13 +943,30 @@ class EmployeeSpecificHolidayViewset(AuditLogMixin,viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
     
-    @action(detail=False,methods=['get'])
+    @action(detail=False,methods=['get'],url_path='fetch-employee-specific-holidays')
     def fetch_employee_specific_holidays(self,request):
         try:
-
             employee_utils_func = EmployeeSpecificHolidayUtil(request)
             fetched_data = employee_utils_func.fetch_all_employee_specific_holidays()
             return Response(fetched_data,status=status.HTTP_200_OK)
 
         except Exception as e:
             return Response({'error':f'Error while fetching employee specific holidays. {e}'})
+    
+    @action(detail=False,methods=['post'],url_path='create-employee-specific-holidays')
+    def create_employee_specific_holiday(self,request):
+        try:
+            employee_utils_func = EmployeeSpecificHolidayUtil(request)
+            created_data = employee_utils_func.create_employee_specific_holidays()
+            return Response(created_data,status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return Response({'error':f'Error while creating employee specific holidays. {e}'})
+    
+    @action(detail=False,methods=['post'],url_path='fetch-employee-specific-holidays')
+    def create_employee_specific_holiday(self,request):
+        try:
+            employee_utils_func = EmployeeSpecificHolidayUtil(request)
+            created_data = employee_utils_func.create_employee_specific_holidays()
+            return Response(created_data,status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return Response({'error':f'Error while creating employee specific holidays. {e}'})
