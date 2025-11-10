@@ -3819,7 +3819,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             if payroll_run_id:
                 # If payroll_run_id is provided, filter by specific run
                 try:
-                    payroll_run = PayrollRun.objects.get(id=payroll_run_id, company=company)
+                    payroll_run = PayrollRun.objects.get(id=payroll_run_id, company=company,status='PAID')
                     query = Q(payroll_run=payroll_run)
                 except PayrollRun.DoesNotExist:
                     return Response(
@@ -3831,7 +3831,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 query = Q(
                     payroll_run__company=company,
                     payroll_run__pay_period__start_date__year=year,
-                    payroll_run__pay_period__start_date__month=month
+                    payroll_run__pay_period__start_date__month=month,
+                    payroll_run__status='PAID'
                 )
             
             # Filter by location if provided
