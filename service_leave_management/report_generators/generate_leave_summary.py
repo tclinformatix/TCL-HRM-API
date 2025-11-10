@@ -529,7 +529,8 @@ class LeaveSummaryPDFGenerator:
 
     def generate_leave_summary_pdf(self, leave_status,selected_date: date = None, 
                                   start_date: date = None, end_date: date = None, 
-                                  company: Company = None) -> HttpResponse:
+                                  company: Company = None,
+                                  location_ids=[]) -> HttpResponse:
         """
         Generate PDF for leave summary
         
@@ -573,11 +574,15 @@ class LeaveSummaryPDFGenerator:
                 )
                 date_subtitle = f"Requests Submitted: {start_date.strftime('%d %B, %Y')} to {end_date.strftime('%d %B, %Y')}"
                 filename_date = f"{start_date.strftime('%Y-%m-%d')}_to_{end_date.strftime('%Y-%m-%d')}"
+
             
             # Get leave requests with related data
             leave_requests = leave_requests.filter(status__in=leave_status).select_related(
                 'employee', 'leave_policy'
             ).order_by('created_at','employee__employee_first_name', 'employee__employee_last_name')
+
+            if location_ids:
+                leave_requests = leave_requests.filter(employee__emoployee_working_location__id__in=location_ids)
             
             # Create PDF
             buffer = io.BytesIO()
