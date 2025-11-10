@@ -1511,7 +1511,24 @@ class EmployeeEmergencyContactInformationSerializer(serializers.ModelSerializer)
         ]
     
 class EmployeeSpecificHolidaySerializer(serializers.ModelSerializer):
-
+    
     class Meta:
         model = EmployeeSpecificHoliday
         fields = '__all__'
+    
+    def to_internal_value(self, data):
+        if isinstance(data, dict):
+            data = data.copy()
+
+        if 'holiday_days' in data and isinstance(data['holiday_days'], list):
+            data['holiday_days'] = ','.join(data['holiday_days'])
+        
+        return super().to_internal_value(data)
+    
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+        if 'holiday_days' in representation and representation['holiday_days']:
+            if isinstance(representation['holiday_days'], str):
+                representation['holiday_days'] = representation['holiday_days'].split(',')
+        
+        return representation
