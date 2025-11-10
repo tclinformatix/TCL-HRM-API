@@ -365,6 +365,7 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
 
         # Leave Requested (inline row)
         leave_requested_text = (
+            f"<b>Leave Request Status: {leave_request.status}</b>&nbsp;&nbsp;<br/>"
             f"<b>Leave Requested:</b> "
             f"<font backColor='yellow'>"
             f"From: {leave_request.leave_start_date.strftime('%d/%m/%Y')} &nbsp;&nbsp; "

@@ -2509,12 +2509,16 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         
     @require_permission(['hr-leave-requests','employee-leave','leave-approval'],['view'])
     @action(detail=False, methods=['post'])
-    def download_leave_request_summary(self, request, pk=None):
+    def download_leave_request_summary(self, request):
         try:
             selected_date = request.data.get('selected_date')
             start_date = request.data.get('start_date')
             end_date = request.data.get('end_date')
             company_id = request.data.get('company_id')
+            leave_status = request.data.get('leave_status',[])
+
+            if not leave_status:
+                leave_status = ['Pending','Approved','Rejected','Cancelled']
             
             # Get company if provided
             company = None
@@ -2546,10 +2550,11 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             # Generate PDF
             pdf_generator = LeaveSummaryPDFGenerator()
             response = pdf_generator.generate_leave_summary_pdf(
+                leave_status=leave_status,
                 selected_date=selected_date,
                 start_date=start_date,
                 end_date=end_date,
-                company=company
+                company=company, 
             )
             return response
             
