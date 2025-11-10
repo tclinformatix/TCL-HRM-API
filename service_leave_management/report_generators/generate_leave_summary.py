@@ -1,11 +1,10 @@
 import os
 import io
 import traceback
-from datetime import datetime, date
+from datetime import date
 from typing import Dict, List, Optional
 from django.http import HttpResponse
 from django.core.exceptions import ValidationError
-from django.db.models import Q
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import inch
@@ -13,14 +12,14 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_LEFT, TA_CENTER, TA_RIGHT
 from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, 
-    PageBreak, Image, KeepTogether
+    Image, KeepTogether
 )
 from reportlab.pdfgen import canvas
 
-from ..models import LeaveRequest, LeaveRequestApproval, CompanyLeaveSignatoryLayer
-from employee.models import EmployeeBasicInformation, EmployeeContactInformation
+from ..models import LeaveRequest, LeaveRequestApproval
+from employee.models import EmployeeBasicInformation
 from business_company.models import Company
-
+from django.conf import settings
 
 class LeaveSummaryCanvas(canvas.Canvas):
     """Custom Canvas class to add footer to every page"""
@@ -100,6 +99,17 @@ class LeaveSummaryCanvas(canvas.Canvas):
         self.drawString(x_position2, y_position2, footer_text2)
 
         self.setFillColor(colors.black)
+
+    @staticmethod
+    def get_nexora_logo(width=50, height=50):
+        """Get Nexora logo image"""
+        nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
+        if os.path.exists(nexora_logo_path):
+            nexora_logo = Image(nexora_logo_path, width=width, height=height)  
+            nexora_logo.hAlign = 'RIGHT'
+            return nexora_logo
+        else:
+            return ''
 
 
 class LeaveSummaryPDFGenerator:
@@ -238,33 +248,40 @@ class LeaveSummaryPDFGenerator:
         Create the header section with company logo and information - matching LeaveRequestPDFGenerator.
         """
         tag_line = ''
+        nexora_logo = LeaveSummaryCanvas.get_nexora_logo()  # Get nexora logo
         if company.tag_line:
             tag_line = company.tag_line
 
         if logo_image:
-            company_info = [
-                Paragraph(f"<b>{company.name.upper()}</b>", self.company_header_style),
-                Paragraph(f"{tag_line}", self.sub_company_header_style)
+            company_info_data = [
+                [Paragraph(f"<b>{company.name.upper()}</b>", self.company_header_style)]
             ]
+            company_info_table = Table(company_info_data)
+            company_info_table.setStyle(TableStyle([
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ]))
             
-            header_data = [[logo_image, '', company_info]]
-            header_table = Table(header_data, colWidths=[1.2*inch, None, None])
+            header_data = [[logo_image, company_info_table, nexora_logo]]  # Add nexora logo
+            header_table = Table(header_data, colWidths=[None, None, None])
             header_table.setStyle(TableStyle([
-                ('ALIGN', (0, 0), (0, 0), 'LEFT'),    # logo pinned left
-                ('ALIGN', (2, 0), (2, 0), 'CENTER'),  # company info centered
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
+                ('ALIGN', (2, 0), (2, 0), 'RIGHT'),     # Right align third column (nexora logo)
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                 ('LEFTPADDING', (0, 0), (-1, -1), 0),
-                ('RIGHTPADDING', (0, 0), (2, 0), 20),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
             ]))
         else:
             company_info = Paragraph(
-                f"<b>{company.name.upper()}</b><br/>First Class Government Contractor",
+                f"<b>{company.name.upper()}</b>",
                 self.company_header_style
             )
-            header_data = [[company_info]]
-            header_table = Table(header_data, colWidths=[6*inch])
+            header_data = [[company_info, nexora_logo]]  # Add nexora logo even without company logo
+            header_table = Table(header_data, colWidths=[None, None])
             header_table.setStyle(TableStyle([
-                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('ALIGN', (0, 0), (0, 0), 'CENTER'),
+                ('ALIGN', (1, 0), (1, 0), 'RIGHT'),     # Right align nexora logo
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ]))
             
