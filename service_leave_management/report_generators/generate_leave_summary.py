@@ -545,8 +545,7 @@ class LeaveSummaryPDFGenerator:
             # Build query and display text based on created_at (when request was submitted)
             if selected_date:
                 leave_requests = LeaveRequest.objects.filter(
-                    created_at__date=selected_date,
-                    status__in=leave_status
+                    created_at__date=selected_date
                 )
                 date_subtitle = f"Requests Submitted on: {selected_date.strftime('%d %B, %Y')}"
                 filename_date = selected_date.strftime('%Y-%m-%d')
@@ -559,7 +558,7 @@ class LeaveSummaryPDFGenerator:
                 filename_date = f"{start_date.strftime('%Y-%m-%d')}_to_{end_date.strftime('%Y-%m-%d')}"
             
             # Get leave requests with related data
-            leave_requests = leave_requests.select_related(
+            leave_requests = leave_requests.filter(status__in=leave_status).select_related(
                 'employee', 'leave_policy'
             ).order_by('created_at','employee__employee_first_name', 'employee__employee_last_name')
             
