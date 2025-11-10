@@ -1038,6 +1038,10 @@ class PayrollRun(models.Model):
     #rebate requirements
     override_rebate_requirement = models.BooleanField(default=False)
     apply_rebate_for_employees = models.ManyToManyField(EmployeeBasicInformation) 
+
+    #skipping
+    skip_loan_for_employee = models.BooleanField(default=False)
+    skip_loan_for_employees = models.ManyToManyField(EmployeeBasicInformation,related_name='skip_loan_for_employees')
     
     # Processing timestamps
     calculation_started_at = models.DateTimeField(null=True, blank=True)

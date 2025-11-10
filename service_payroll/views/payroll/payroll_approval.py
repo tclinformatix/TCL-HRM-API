@@ -187,6 +187,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     
                     # Process financial updates
                     payroll_util = PayrollApprovalUtil()
+                    print("processing financial stuffs")
                     payroll_util._process_financial_updates(approval.payroll_run)
                 else:
                     # Not final - notify next layer
