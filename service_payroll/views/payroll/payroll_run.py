@@ -656,7 +656,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     payroll_run.skip_loan_for_employee = True
                     payroll_run.skip_loan_for_employees.set(EmployeeBasicInformation.objects.filter(employee_id__in=skip_loans_for_employees))
                 else:
-                    payroll_run,skip_loan_for_employee = False
+                    payroll_run.skip_loan_for_employee = False
                     
                 #fiscal year
                 payroll_run.fiscal_start_year = fiscal_start_year
