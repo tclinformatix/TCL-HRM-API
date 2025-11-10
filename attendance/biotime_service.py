@@ -688,6 +688,9 @@ class BiotimeService:
                                     employee=employee,
                                     date=attendance_date
                                 )
+                                if attendance_record.status == 'on leave':
+                                    continue
+                                
                                 if attendance_record.status != 'exchanged leave':
                                     attendance_record.status = status
                                 else:
