@@ -510,7 +510,7 @@ class LeaveSummaryPDFGenerator:
         
         return flowables
 
-    def generate_leave_summary_pdf(self, selected_date: date = None, 
+    def generate_leave_summary_pdf(self, leave_status,selected_date: date = None, 
                                   start_date: date = None, end_date: date = None, 
                                   company: Company = None) -> HttpResponse:
         """
@@ -545,7 +545,8 @@ class LeaveSummaryPDFGenerator:
             # Build query and display text based on created_at (when request was submitted)
             if selected_date:
                 leave_requests = LeaveRequest.objects.filter(
-                    created_at__date=selected_date
+                    created_at__date=selected_date,
+                    status__in=leave_status
                 )
                 date_subtitle = f"Requests Submitted on: {selected_date.strftime('%d %B, %Y')}"
                 filename_date = selected_date.strftime('%Y-%m-%d')
