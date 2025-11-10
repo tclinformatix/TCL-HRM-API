@@ -6,6 +6,7 @@ from employee.models import EmployeeBasicInformation
 from django.db.models import Q
 from datetime import timedelta
 import os
+from .utils.utils_service_leavel_management import ServiceLeaveManagementUtils
 
 
 class CompanyLeavePolicy(models.Model):
@@ -234,9 +235,12 @@ class LeaveRequest(models.Model):
                 if old_status != 'Approved' and self.status == 'Approved':
                     self._update_leave_balance_with_action('Approved')
                 
-                # Restore balance: approved → cancelled
+                # Restore balance: approved → cancelled OR approved -> Rejected
                 elif old_status == 'Approved' and self.status == 'Cancelled':
                     self._update_leave_balance_with_action('Cancelled')
+                
+                elif old_status == 'Approved' and self.status == 'Rejected':
+                    self._update_leave_balance_with_action('Rejected')
             
             elif self.status == 'Approved':
                 # New request that's already approved
@@ -299,8 +303,16 @@ class LeaveRequest(models.Model):
     def _update_leave_balance_with_action(self, action='Approved'):
 
         if action == 'Approved':
+            update_or_create_attendance = ServiceLeaveManagementUtils.update_attendance_record_on_approval(action,self.employee,self.leave_start_date,
+                                                                                                               self.leave_end_date)
+            if 'error' in update_or_create_attendance:
+                raise ValidationError(f"{update_or_create_attendance['error']}")
             self._update_leave_balance()
-        elif action == 'Cancelled':
+        elif action in ['Cancelled','Rejected']:
+            update_or_create_attendance = ServiceLeaveManagementUtils.update_attendance_record_on_approval(action,self.employee,self.leave_start_date,
+                                                                                                               self.leave_end_date)
+            if 'error' in update_or_create_attendance:
+                raise ValidationError(f"{update_or_create_attendance['error']}")
             self._restore_leave_balance()
 
     def get_department_head(self):
