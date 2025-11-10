@@ -2516,6 +2516,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             end_date = request.data.get('end_date')
             company_id = request.data.get('company_id')
             leave_status = request.data.get('leave_status',[])
+            location_ids = request.data.get('location_ids',[])
 
             if not leave_status:
                 leave_status = ['Pending','Approved','Rejected','Cancelled']
@@ -2555,6 +2556,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                 start_date=start_date,
                 end_date=end_date,
                 company=company, 
+                location_ids=location_ids
             )
             return response
             

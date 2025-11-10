@@ -269,7 +269,7 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 permissions = Permission.objects.filter(feature__name='payroll-run-management',actions__name__in=['calculate', 'finalize'])
                 users = ManagePermission.get_users_with_permission(permissions)
 
-                link = notification_service.generate_link('payroll/payroll-approval/')
+                link = notification_service.generate_link(f'payroll/payroll-run-management?id={reject_layer.payroll_run.pk}')
 
                 notification = notification_service.create_notification(title=f"Payroll Rejected for the Month {payroll_run_instance.pay_period.start_date.strftime('%B')}",description=f"Signatory layer - {current_employee.employee_full_name()} has rejected the payroll for the month {payroll_run_instance.pay_period.start_date.strftime('%B')}.",
                                                                     link=link,company=current_employee.employee_company)
