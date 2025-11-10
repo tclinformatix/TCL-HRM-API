@@ -104,7 +104,8 @@ class PayrollApprovalUtil:
         if bonus_records:
             BonusRecord.objects.bulk_update(bonus_records, ['status'])
 
-    def _notify_next_approval_layer(self, payroll_run):
+    @staticmethod
+    def _notify_next_approval_layer(payroll_run):
         """Send notifications to the next approval layer"""
         current_approval_layer = PayrollSignatoryApprovalLayer.get_current_approval_layer_people(payroll_run)
         current_layer = PayrollSignatoryApprovalLayer.get_current_approval_layer(payroll_run)
