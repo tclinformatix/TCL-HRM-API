@@ -1151,7 +1151,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 status='pending',
                 employee__employee_company__in=companies,
                 employee__employee_working_location__in=locations
-            ).select_related('employee', 'attendance_record')
+            ).select_related('employee', 'attendance_record').order_by('-pk')
             
             
             # Apply filters
@@ -1295,7 +1295,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     )
             
             # Order by creation date (newest first)
-            queryset = queryset.order_by('-created_at')
+            queryset = queryset.order_by('-pk','-created_at')
             
             # Log the read action
             self.create_log(
