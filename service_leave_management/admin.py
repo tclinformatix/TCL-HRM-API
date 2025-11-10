@@ -4,7 +4,8 @@ from .models import *
 
 @admin.register(CompanyLeavePolicy)
 class CompanyLeavePolicyAdmin(admin.ModelAdmin):
-    list_display = ('id','company', 'leave_type', 'leave_days_per_year', 'max_carry_forward_days', 'is_paid', 'requires_approval','include_holidays','is_active')
+    list_display = ('id','company', 'leave_type', 'leave_days_per_year', 'max_carry_forward_days', 'is_paid', 'requires_approval','include_holidays','is_active',
+                    'encashment_requests_per_year')
     search_fields = ('company__name', 'leave_type')
     list_filter = ('company', 'is_paid', 'requires_approval')
     ordering = ('company', 'leave_type')
@@ -73,7 +74,7 @@ class LeaveRequestApprovalAdmin(admin.ModelAdmin):
 @admin.register(EmployeeLeaveBalance)
 class EmployeeLeaveBalanceAdmin(admin.ModelAdmin):
     list_display = (
-        'employee', 'year', 'leave_policy',
+        'id','employee', 'year', 'leave_policy',
         'leave_balance', 'carry_forward_balance'
     )
     search_fields = ('employee__employee_id', 'year', 'leave_policy__leave_type')

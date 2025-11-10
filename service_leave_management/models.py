@@ -23,12 +23,11 @@ class CompanyLeavePolicy(models.Model):
     
     #earned leave
     include_earned_leave = models.BooleanField(default=False)
-    earned_leave_start_date = models.DateField(null=True,blank=True)
-    earned_leave_end_date = models.DateField(null=True,blank=True)
-    employee_eligibilty = models.IntegerField(help_text="Number of years after Joining date, for leave to be effective",null=True,blank=True)
+    employee_eligibilty = models.IntegerField(help_text="Number of months after Joining date, for leave to be effective",null=True,blank=True)
+    encashment_requests_per_year = models.IntegerField(help_text="Number of requests employee can take in a year",default=2)
     number_of_days = models.IntegerField(null=True,blank=True)
     leave_earned_for_number_of_days = models.IntegerField(null=True,blank=True)
-    encashment_policy = models.IntegerField(default=10) #max number of encashment days that can be requested
+    encashment_policy = models.DecimalField(max_digits=15, decimal_places=2, default=10) 
     max_earned_leave_balance = models.IntegerField(null=True,blank=True,default=40)
 
     #special leave
@@ -43,13 +42,10 @@ class CompanyLeavePolicy(models.Model):
     def clean(self):
         if self.is_special_leave and self.include_earned_leave:
             raise ValidationError(f"Cannot set both earned leave and special leave together")
-        if self.include_earned_leave and CompanyLeavePolicy.objects.filter(is_active=True,include_earned_leave=True).exclude(id=self.id).exists():
+        if self.include_earned_leave and CompanyLeavePolicy.objects.filter(is_active=True,include_earned_leave=True,company=self.company).exclude(id=self.id).exists():
             raise ValidationError(f"Earned Leave Category Already exists")
-        if self.is_special_leave and CompanyLeavePolicy.objects.filter(is_active=True,is_special_leave=True).exclude(id=self.id).exists():
+        if self.is_special_leave and CompanyLeavePolicy.objects.filter(is_active=True,is_special_leave=True,company=self.company).exclude(id=self.id).exists():
             raise ValidationError(f"Special Leave Category Already Exists")
-        if self.include_earned_leave:
-            if not self.earned_leave_start_date or not self.earned_leave_end_date:
-                raise ValidationError("Earned leave start and end dates are required.")
 
         super().clean()
 
@@ -1054,6 +1050,7 @@ class EncashmentRequest(models.Model):
     employee  = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
     number_of_days_requested = models.IntegerField()
     status = models.CharField(max_length=50,default='Pending',choices=STATUS_CHOICES)
+    total_amount_encashed = models.DecimalField(max_digits=15, decimal_places=2, default=0)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -1086,25 +1083,53 @@ class EncashmentRequest(models.Model):
             return None
         
     def get_or_create_current_approval_layer(self):
-
         company = self.employee.employee_company
+        
+        # Check which layer the requester belongs to
+        requester_layers = EncashmentSignatoryLayer.get_employee_signatory_layers(
+            self.employee, 
+            company
+        )
+
+        if requester_layers.exists():
+            requester_layer_number = requester_layers.first().signatory_layer
+            if EncashmentSignatoryLayer.is_employee_in_highest_layer(self.employee, company):
+                # Auto-approve if requester is in highest layer
+                return {'success': 'All layer created'}
+            
+            # Start from the next layer after requester's layer
+            starting_layer_number = requester_layer_number + 1
+        else:
+            # Requester is not a signatory, start from layer 1
+            starting_layer_number = 1
+        
         existing_layers = self.approval_layers.order_by('-signatory__signatory_layer')
+        
         if not existing_layers.exists():
-            # No approval layers exist, create the first one (layer 1)
-            first_signatory_layer = EncashmentSignatoryLayer.objects.filter(
+            # No approval layers exist, create all layers at once
+            all_signatory_layers = EncashmentSignatoryLayer.objects.filter(
                 company=company,
-                signatory_layer=1
-            ).first()
+                signatory_layer__gte=starting_layer_number
+            ).order_by('signatory_layer')
             
-            if not first_signatory_layer:
-                return {'error':'No signatory layer created'}
+            if not all_signatory_layers.exists():
+                return {'error': 'No signatory layer created'}
             
-            approval_layer = EncashmentSignatoryApprovalLayer.objects.create(
-                encashment_request=self,
-                signatory=first_signatory_layer,
-                status='Pending'
-            )
-            return approval_layer
+            # Create all approval layers
+            approval_layers_to_create = []
+            for signatory_layer in all_signatory_layers:
+                approval_layers_to_create.append(
+                    EncashmentSignatoryApprovalLayer(
+                        encashment_request=self,
+                        signatory=signatory_layer,
+                        status='Pending'
+                    )
+                )
+            
+            EncashmentSignatoryApprovalLayer.objects.bulk_create(approval_layers_to_create)
+            
+            # Return the first pending layer
+            return self.approval_layers.filter(status='Pending').order_by('signatory__signatory_layer').first()
         
         # Get the highest layer that exists for this request
         highest_approval_layer = existing_layers.first()
@@ -1113,10 +1138,8 @@ class EncashmentRequest(models.Model):
         if highest_approval_layer.status != 'Approved':
             return highest_approval_layer
         
-        # The highest layer is approved, so we need to create the next layer
+        # The highest layer is approved, check if there are more layers
         next_layer_number = highest_approval_layer.signatory.signatory_layer + 1
-        
-        # Check if the next signatory layer exists in the system
         next_signatory_layer = EncashmentSignatoryLayer.objects.filter(
             company=company,
             signatory_layer=next_layer_number
@@ -1124,15 +1147,13 @@ class EncashmentRequest(models.Model):
         
         if not next_signatory_layer:
             # No more layers to approve, all approvals complete
-            return {'success':'All layer created'}
+            return {'success': 'All layer created'}
         
-        # Create the next approval layer
-        approval_layer = EncashmentSignatoryApprovalLayer.objects.create(
-            encashment_request=self,
-            signatory=next_signatory_layer,
-            status='Pending'
-        )
-        return approval_layer
+        # Return the next pending layer (should already exist from initial creation)
+        return self.approval_layers.filter(
+            status='Pending',
+            signatory__signatory_layer=next_layer_number
+        ).first()
 
 
 class EncashmentSignatoryLayer(models.Model):
@@ -1277,7 +1298,7 @@ class EncashmentSignatoryApprovalLayer(models.Model):
     @staticmethod
     def can_approve_or_reject(employee,encashment_request):
         current_approval_layer_people = EncashmentSignatoryApprovalLayer.get_current_approval_layer_people(encashment_request)
-        if employee in current_approval_layer_people:
+        if employee in current_approval_layer_people and employee != encashment_request.employee:
             return True
         else:
             return False

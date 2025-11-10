@@ -134,10 +134,10 @@ class ServiceLeaveManagementUtils:
         return all(balance.leave_balance == 0 for balance in balances)
     
     @staticmethod
-    def can_take_earned_leave(employee):
+    def can_take_earned_leave(employee,leave_policy):
 
         current_date = timezone.now().year
-        if not abs(current_date - employee.employee_joining_date.year) >= 1:
+        if not (abs(current_date - employee.employee_joining_date.year))*12 >= leave_policy.employee_eligibilty:
             return False
         else:
             return True

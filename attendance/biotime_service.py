@@ -127,8 +127,7 @@ class BiotimeService:
                 time.sleep(wait_time)
         
         return [], False
-    
-    
+       
     def calculate_late_minutes(self, employee, check_in_time, attendance_date):
         """Calculate how many minutes late an employee is beyond workshift grace period."""
         if not check_in_time:
@@ -926,8 +925,7 @@ class BiotimeService:
             self.logger.error(f"Error calculating work hours: {str(e)}")
             working_hours = total_working_minutes / 60
             return round(working_hours, 2), 0, 0
-
-    
+ 
     def process_attendance_for_date(self, date: str, company_id: Optional[str] = None,location=None) -> Dict:
         """Main method to process attendance for a specific date."""
         try:
@@ -1008,8 +1006,7 @@ class BiotimeService:
         except IntegrityError:
             self.logger.error(f"Race condition could not be resolved")
             raise 
-    
-    
+     
     def _find_employee_by_numeric_id(self, emp_code: str):
         
         try:

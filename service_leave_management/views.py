@@ -41,6 +41,7 @@ from datetime import timedelta,time
 from manage_permissions.manage_permission_decorators import require_permission
 from .utils.utils_service_leavel_management import ServiceLeaveManagementUtils
 from .utils.utils_encashment_funcs import EncashmentUtils
+from .utils.util_encashment_hr_funcs import EncashmentHRUtils
 from .utils.utils_encashment_signatory import EncashmentSignatoryUtils
 
 class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -459,7 +460,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             if not company_leave_policy.is_active:
                 return Response({'error':'Leave Policy no longer active'},status=status.HTTP_400_BAD_REQUEST)
             if company_leave_policy.include_earned_leave:
-                if not ServiceLeaveManagementUtils.can_take_earned_leave(employee):
+                if not ServiceLeaveManagementUtils.can_take_earned_leave(employee,company_leave_policy):
                     return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
             elif company_leave_policy.is_special_leave:
                 if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
@@ -595,7 +596,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                     return Response({'error':'Leave Policy no longer active'},status=status.HTTP_400_BAD_REQUEST)
                 
                 if leave_policy.include_earned_leave:
-                    if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee):
+                    if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee,leave_policy):
                         return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
                 elif leave_policy.is_special_leave:
                     if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
@@ -1810,7 +1811,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                     continue
 
                 if leave_policy.include_earned_leave:
-                    if not ServiceLeaveManagementUtils.can_take_earned_leave(employee):
+                    if not ServiceLeaveManagementUtils.can_take_earned_leave(employee,leave_policy):
                         errors.append(f"Row {index}: Earned Leave cannot be applied, as employee is not yet eligible: {employee_id}")
                         continue
                 elif leave_policy.is_special_leave:
@@ -2087,7 +2088,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({'error':'Leave Policy no longer active'},status=status.HTTP_400_BAD_REQUEST)
         
         if leave_policy.include_earned_leave:
-            if not ServiceLeaveManagementUtils.can_take_earned_leave(employee):
+            if not ServiceLeaveManagementUtils.can_take_earned_leave(employee,leave_policy):
                 return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
         elif leave_policy.is_special_leave:
             if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
@@ -2296,7 +2297,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     return Response({'error':'Leave Policy no longer active'},status=status.HTTP_400_BAD_REQUEST)
                 
                 if leave_policy.include_earned_leave:
-                    if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee):
+                    if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee,leave_policy):
                         return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
                 elif leave_policy.is_special_leave:
                     if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
@@ -2506,7 +2507,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
-    @require_permission(['hr-leave-requests'],['export'])
+    @require_permission(['hr-leave-requests','employee-leave','leave-approval'],['view'])
     @action(detail=False, methods=['post'])
     def download_leave_request_summary(self, request, pk=None):
         try:
@@ -2772,9 +2773,146 @@ class LeaveReportViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
+
+class HREncashmentViewset(AuditLogMixin,viewsets.ViewSet):
+
+    permission_classes = [IsAuthenticated]
+    
+    @require_permission(['hr-encashment'],['view'])
+    @action(detail=False,methods=['get'])
+    def fetch_encashment_requests(self,request):
+        try:
+            year = request.data.get('encashment_year',None)
+            encashment_hr_utils = EncashmentHRUtils(request)
+            with transaction.atomic():
+                encashments = encashment_hr_utils.fetch_encashments(year)
+                self.log_action(
+                    request=request,
+                    action='READ',
+                    model_name='EncashmentRequests',
+                    record_id='ALL',  
+                    )
+                return Response({'encashemnts':encashments},status=status.HTTP_200_OK)
+        
+        except Exception as e:
+            return Response({'error':f'Error in fetching encashments: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+        
+    @require_permission(['hr-encashment'],['create'])
+    @action(detail=False,methods=['post'])
+    def create_encashment(self,request):
+        try:
+            encashment_hr_utils = EncashmentHRUtils(request)
+            with transaction.atomic():
+                encashments = encashment_hr_utils.create_encashment()
+                if 'error' in encashments or 'id' not in encashments:
+                    return Response(encashments, status=status.HTTP_400_BAD_REQUEST)
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='EncashmentRequests',
+                    record_id=encashments['id'],  
+                    )
+                return Response({'success':encashments},status=status.HTTP_200_OK)
+        
+        except Exception as e:
+            return Response({'error':f'Error in creating encashments: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+        
+    @require_permission(['hr-encashment'],['update'])
+    @action(detail=False,methods=['put'])
+    def update_encashment(self,request,pk=None):
+        try:
+            encashment_hr_utils = EncashmentHRUtils(request)
+            with transaction.atomic():
+                encashments = encashment_hr_utils.update_encashment(pk=pk)
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='EncashmentRequests',
+                    record_id=encashments['id'],  
+                    )
+                return Response({'success':encashments},status=status.HTTP_200_OK)
+        
+        except Exception as e:
+            return Response({'error':f'Error in updating encashments: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['hr-encashment'],['delete'])
+    @action(detail=False,methods=['delete'])
+    def delete_encashment(self,request,pk=None):
+        try:
+            encashment_hr_utils = EncashmentHRUtils(request)
+            with transaction.atomic():
+                delete_encashment = encashment_hr_utils.delete_encashment(pk=pk)
+                if delete_encashment:
+                    return Response({'success':'deleted'},status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({'error':f'Error in deleting encashments: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+        
+    @require_permission(['hr-encashment'],['view'])
+    @action(detail=False, methods=['get'])
+    def earned_leave_balance_summary(self, request):
+        try:
+            year = request.query_params.get('year', None)
+            employee_id = request.query_params.get('employee_id', None)
+            
+            encashment_hr_utils = EncashmentHRUtils(request)
+            with transaction.atomic():
+                summary = encashment_hr_utils.earned_leave_balance_summary(year,employee_id)
+                
+                self.log_action(
+                    request=request,
+                    action='READ',
+                    model_name='EmployeeLeaveBalance',
+                    record_id='ALL',
+                )
+                return Response({'summary': summary}, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': f'Error fetching earned leave balance summary: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['hr-encashment'],['view'])
+    @action(detail=False, methods=['get'])
+    def encashment_summary(self, request):
+        try:
+            year = request.query_params.get('year', None)
+            employee_id = request.query_params.get('employee_id', None)
+            
+            encashment_hr_utils = EncashmentHRUtils(request)
+            with transaction.atomic():
+                result = encashment_hr_utils.encashment_summary(year,employee_id)
+                
+                self.log_action(
+                    request=request,
+                    action='READ',
+                    model_name='EncashmentRequest',
+                    record_id='ALL',
+                )
+                
+                return Response({'summary': result}, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({'error': f'Error fetching encashment summary: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @require_permission(['hr-encashment'],['view'])
+    @action(detail=False,methods=['get'])
+    def fetch_employees(self,request):
+        try:
+            encashment_hr_utils = EncashmentHRUtils(request)
+            with transaction.atomic():
+                employee_data = encashment_hr_utils.fetch_all_employee()
+                self.log_action(
+                    request=request,
+                    action='READ',
+                    model_name='EmployeeBasicInformation',
+                    record_id='all'
+                )
+                return Response(employee_data,status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': f'Error fetching employee: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+        
 class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
 
-    
+    permission_classes = [IsAuthenticated]
+
     @require_permission(['employee-encashment'],['view'])
     @action(detail=False,methods=['get'])
     def my_earned_leave_balance(self,request):
@@ -2784,7 +2922,7 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
             self.log_action(
                 request=request,
                 action='READ',
-                model_name='EarnedLeave',
+                model_name='EmployeeLeaveBalance',
                 record_id='ALL',  
                 )
             return Response({'earned_leave_balance':my_earned_leave_balance},status=status.HTTP_200_OK)
@@ -2801,7 +2939,7 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
             self.log_action(
                 request=request,
                 action='READ',
-                model_name='Encashment',
+                model_name='EncashmentRequest',
                 record_id='ALL',  
                 )
             return Response(my_encashments,status=status.HTTP_200_OK)
@@ -2822,7 +2960,7 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
                 self.log_action(
                     request=request,
                     action='CREATE',
-                    model_name='Encashment',
+                    model_name='EncashmentRequest',
                     record_id=str(create_data['id']),  
                 )
                 
@@ -2847,7 +2985,7 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
                 self.log_action(
                     request=request,
                     action='UPDATE',
-                    model_name='Encashment',
+                    model_name='EncashmentRequest',
                     record_id=str(update_data['id']),  
                 )
                 
@@ -2871,7 +3009,7 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
                 self.log_action(
                     request=request,
                     action='CANCEL',
-                    model_name='Encashment',
+                    model_name='EncashmentRequest',
                     record_id=str(cancel_data['id']),  
                 )
             return Response(cancel_data, status=status.HTTP_200_OK)
@@ -2880,7 +3018,8 @@ class EmployeeEncashmentViewset(AuditLogMixin,viewsets.ViewSet):
       
 class EncashmentSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
 
-    
+    permission_classes = [IsAuthenticated]
+
     @require_permission(['encashment-signatory-layers'],['create'])
     @action(detail=False, methods=['post'])
     def create_encashment_signatory_layer(self, request):
@@ -3001,6 +3140,8 @@ class EncashmentSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
 
 class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
 
+    permission_classes = [IsAuthenticated]
+
     @require_permission(['encashment-approval'],['view'])
     @action(detail=False,methods=['get'])
     def fetch_signatory_requests(self,request):
@@ -3039,7 +3180,7 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'Error determining can override or not: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['restricted'],['view'])
+    @require_permission(['encashment-approval'],['approve','reject'])
     @action(detail=True,methods=['get'])
     def can_approve_or_reject(self,request,pk=None):
         try:
@@ -3052,24 +3193,25 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'Error processing can approve or can reject: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['encashment-approval'],['view'])
+    @require_permission(['encashment-approval'],['approve'])
     @action(detail=True,methods=['post'])
     def approve(self,request,pk=None):
         try:
             encashment_utils = EncashmentUtils(request)
-            result = encashment_utils.approve_encashment_request(pk)
-            self.log_action(
-                request=request,
-                action='READ',
-                model_name='EncashmentApproval',
-                record_id=str(pk)
-            )
-            if isinstance(result, Response):
-                return result
-            if result:
-                return Response({'success':f'Layer Approved'},status=status.HTTP_200_OK)
-            else:
-                return Response({'error':f'Layer could not be Approved'},status=status.HTTP_400_BAD_REQUEST)
+            with transaction.atomic():
+                result = encashment_utils.approve_encashment_request(pk)
+                self.log_action(
+                    request=request,
+                    action='READ',
+                    model_name='EncashmentApproval',
+                    record_id=str(pk)
+                )
+                if isinstance(result, Response):
+                    return result
+                if result:
+                    return Response({'success':f'Layer Approved'},status=status.HTTP_200_OK)
+                else:
+                    return Response({'error':f'Layer could not be Approved'},status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({'error': f'Error approving encashment: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
     
@@ -3078,19 +3220,20 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
     def reject(self,request,pk=None):
         try:
             encashment_utils = EncashmentUtils(request)
-            result = encashment_utils.reject_encashment_request(pk)
-            self.log_action(
-                request=request,
-                action='READ',
-                model_name='EncashmentApproval',
-                record_id=str(pk)
-            )
-            if isinstance(result, Response):
-                return result
-            if result:
-                return Response({'success':f'Layer Rejected'},status=status.HTTP_200_OK)
-            else:
-                return Response({'error':f'Layer could not be Rejected'},status=status.HTTP_400_BAD_REQUEST)
+            with transaction.atomic():
+                result = encashment_utils.reject_encashment_request(pk)
+                self.log_action(
+                    request=request,
+                    action='READ',
+                    model_name='EncashmentApproval',
+                    record_id=str(pk)
+                )
+                if isinstance(result, Response):
+                    return result
+                if result:
+                    return Response({'success':f'Layer Rejected'},status=status.HTTP_200_OK)
+                else:
+                    return Response({'error':f'Layer could not be Rejected'},status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({'error': f'Error rejecting encashment: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
     
@@ -3099,19 +3242,20 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
     def override(self,request,pk=None):
         try:
             encashment_utils = EncashmentUtils(request)
-            result = encashment_utils.override_encashment_request_by_highest_layer(pk)
-            self.log_action(
-                request=request,
-                action='READ',
-                model_name='EncashmentApproval',
-                record_id=str(pk)
-            )
-            if isinstance(result, Response):
-                return result
-            if result:
-                return Response({'success':f'Override successful'},status=status.HTTP_200_OK)
-            else:
-                return Response({'error':f'Override failed'},status=status.HTTP_400_BAD_REQUEST)
+            with transaction.atomic():
+                result = encashment_utils.override_encashment_request_by_highest_layer(pk)
+                self.log_action(
+                    request=request,
+                    action='READ',
+                    model_name='EncashmentApproval',
+                    record_id=str(pk)
+                )
+                if isinstance(result, Response):
+                    return result
+                if result:
+                    return Response({'success':f'Override successful'},status=status.HTTP_200_OK)
+                else:
+                    return Response({'error':f'Override failed'},status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({'error': f'Error overriding encashment: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
     
