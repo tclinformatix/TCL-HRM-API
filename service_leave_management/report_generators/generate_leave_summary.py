@@ -362,11 +362,15 @@ class LeaveSummaryPDFGenerator:
         try:
             # Get all approvals for this leave request
             approvals = LeaveRequestApproval.objects.filter(
-                leave_request=leave_request
+                leave_request=leave_request,
+                action_taker=True  # Only get action takers
+            ).exclude(
+                status='Pending'  # Exclude pending approvals
             ).select_related('signatory_layer', 'signatory_employee', 'department_lead').order_by('signatory_layer__signatory_layer')
 
+            # NEW: If no approval records found, show leave request status
             if not approvals.exists():
-                return "No approvals required"
+                return f"<b>Status:</b> {leave_request.status}"
 
             approval_list = []
             
@@ -384,40 +388,26 @@ class LeaveSummaryPDFGenerator:
                     layer_groups[layer_key] = []
                 layer_groups[layer_key].append(approval)
             
-            # Process each layer
+            # Process each layer - only show action takers
             for layer_name, layer_approvals in layer_groups.items():
-                # Find action taker in this layer
-                action_taker = next((a for a in layer_approvals if a.action_taker), None)
+                # Since we're already filtering by action_taker=True, just take the first one
+                action_taker = layer_approvals[0]
                 
-                if action_taker:
-                    # Show only action taker
-                    if action_taker.department_lead:
-                        approver_name = action_taker.department_lead.employee_full_name()
-                    elif action_taker.signatory_employee:
-                        approver_name = action_taker.signatory_employee.employee_full_name()
-                    else:
-                        approver_name = "Unknown"
-                    
-                    approval_list.append(f"{layer_name} - {approver_name}: {action_taker.status}")
+                if action_taker.department_lead:
+                    approver_name = action_taker.department_lead.employee_full_name()
+                elif action_taker.signatory_employee:
+                    approver_name = action_taker.signatory_employee.employee_full_name()
                 else:
-                    # No action taker, show all signatories from the layer
-                    first_approval = layer_approvals[0]
-                    if first_approval.department_lead:
-                        approver_name = first_approval.department_lead.employee_full_name()
-                        approval_list.append(f"{layer_name} - {approver_name}: {first_approval.status}")
-                    elif first_approval.signatory_layer:
-                        signatories = first_approval.signatory_layer.signatories.all()
-                        if signatories.exists():
-                            approver_name = ", ".join([s.employee_full_name() for s in signatories])
-                        else:
-                            approver_name = "No signatories assigned"
-                        approval_list.append(f"{layer_name} - {approver_name}: {first_approval.status}")
+                    approver_name = "Unknown"
+                
+                approval_list.append(f"{layer_name} - {approver_name}: {action_taker.status}")
             
-            return "<br/>".join(approval_list)
+            return "<br/>".join(approval_list) if approval_list else f"<b>Status:</b> {leave_request.status}"
+            
         except Exception as e:
             print(f"Error fetching approvals: {e}")
             traceback.print_exc()
-            return "Error fetching approvals"
+            return f"<b>Status:</b> {leave_request.status}"
 
     def _create_employee_card(self, leave_request: LeaveRequest) -> Table:
         """Create a single employee leave card with left-right layout"""
@@ -441,6 +431,7 @@ class LeaveSummaryPDFGenerator:
         # Left column content
         left_content = [
             Paragraph(f"<b>Requested At</b>", self.card_field_style),
+            Paragraph(f"<b>Leave Request Status</b>", self.card_field_style),  # NEW
             Paragraph(f"<b>{employee_info['name']}</b>", self.card_name_style),
             Paragraph(f"<b>ID</b>: {employee_info['employee_id']}", self.card_field_style),
             Paragraph(f"<b>Dept</b>: {employee_info['department']}", self.card_field_style),
@@ -451,6 +442,7 @@ class LeaveSummaryPDFGenerator:
         # Right column content
         right_content = [
             Paragraph(f"{formatted_time}", self.card_right_style),
+            Paragraph(f"<b>{leave_request.status}</b>", self.card_right_style),  # NEW
             Paragraph(f"<b>Leave Days:</b>{leave_period}", self.card_right_style),
             Paragraph(f"<b>Reason:</b>{reason}", self.card_right_style),
             Paragraph(f"{last_leave_info}", self.card_right_style),
@@ -460,11 +452,12 @@ class LeaveSummaryPDFGenerator:
         # Create card data
         card_data = [
             [left_content[0], right_content[0]],    # Requested At 
-            [left_content[1], right_content[1]],    # Name and Leave Days
-            [left_content[2], right_content[2]],    # ID and Reason
-            [left_content[3], right_content[3]],    # Department and Last Leave Info
-            [left_content[4], right_content[4]],    # Designation and Approvals             
-            [left_content[5], ""],                  # Location (full row, no right col)
+            [left_content[1], right_content[1]],    # Leave Request Status (NEW)
+            [left_content[2], right_content[2]],    # Name and Leave Days
+            [left_content[3], right_content[3]],    # ID and Reason
+            [left_content[4], right_content[4]],    # Department and Last Leave Info
+            [left_content[5], right_content[5]],    # Designation and Approvals             
+            [left_content[6], ""],                  # Location (full row, no right col)
         ]
 
         
@@ -489,8 +482,8 @@ class LeaveSummaryPDFGenerator:
             ('TOPPADDING', (0, 0), (-1, -1), 3),
             ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
 
-            # 🔑 Span Location row (only row that spans both columns now)
-            ('SPAN', (0, 5), (1, 5)),
+            # 🔑 Span Location row (changed from row 5 to row 6)
+            ('SPAN', (0, 6), (1, 6)),
         ]))
         
         return card_table
