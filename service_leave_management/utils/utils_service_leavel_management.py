@@ -1,13 +1,12 @@
 from employee.models import EmployeeBasicInformation
-from ..models import (EmployeeLeaveBalance,CompanyLeavePolicy,LeaveRequestApproval,
-                      CompanyLeaveSignatoryLayer)
 from django.utils import timezone
-from datetime import datetime
-from django.core.exceptions import ValidationError
+from datetime import timedelta
 
 class ServiceLeaveManagementUtils:
 
     def _get_all_layer_statuses(self, leave_request):
+        from service_leave_management.models import LeaveRequestApproval
+
         """Get status of all layers for highest layer view"""
         all_approvals = LeaveRequestApproval.objects.filter(
             leave_request=leave_request
@@ -46,6 +45,8 @@ class ServiceLeaveManagementUtils:
 
     def _is_employees_turn_in_sequence(self, approval, employee):
         """Check if it's this employee's turn to approve in the sequence"""
+        from service_leave_management.models import LeaveRequestApproval,CompanyLeaveSignatoryLayer
+
         all_layers = CompanyLeaveSignatoryLayer.objects.filter(
             company_leave_policy=approval.leave_request.leave_policy
         ).order_by('signatory_layer')
@@ -72,6 +73,7 @@ class ServiceLeaveManagementUtils:
     
     @staticmethod
     def check_previous_date_leave_eligibility(leave_policy_id):
+        from service_leave_management.models import CompanyLeavePolicy
         try:
             leave_policy = CompanyLeavePolicy.objects.get(pk=leave_policy_id)
             if leave_policy.allow_previous_date:
@@ -84,6 +86,8 @@ class ServiceLeaveManagementUtils:
     @staticmethod
     def calculate_leave_balance_for_year(current_year,employee:EmployeeBasicInformation):
 
+        from service_leave_management.models import EmployeeLeaveBalance
+        from service_leave_management.models import CompanyLeavePolicy
         try:
             leave_balance_dict={}
             employee_leave_balances = EmployeeLeaveBalance.objects.filter(employee=employee, year=current_year)
@@ -106,6 +110,8 @@ class ServiceLeaveManagementUtils:
     
     @staticmethod
     def get_company_leave_policies(company):
+        from service_leave_management.models import CompanyLeavePolicy
+
         leave_policy_dict={}
         leave_policies=CompanyLeavePolicy.objects.filter(company=company,is_active=True)
         for policy in leave_policies:
@@ -121,6 +127,7 @@ class ServiceLeaveManagementUtils:
     
     @staticmethod
     def has_no_regular_leave_balance(employee):
+        from service_leave_management.models import EmployeeLeaveBalance
 
         current_year = timezone.now().year
         balances = EmployeeLeaveBalance.objects.filter(
@@ -141,3 +148,42 @@ class ServiceLeaveManagementUtils:
             return False
         else:
             return True
+        
+    @staticmethod
+    def update_attendance_record_on_approval(status,employee,leave_start_date,leave_end_date):
+
+        from attendance.models import AttendanceRecord
+        from business_company.models import Holiday
+        current_date = leave_start_date
+        while current_date <= leave_end_date:
+            try:
+                if Holiday.is_date_off(employee.employee_company,current_date,employee.employee_working_location):
+                    current_date += timedelta(days=1) 
+                    continue
+
+                attendance_record = AttendanceRecord.objects.get(employee=employee, date=current_date)
+                if hasattr(attendance_record, 'is_locked') and attendance_record.is_locked:
+                    return {'error': f'Attendance for {current_date} is locked, cannot update.'}
+                
+                if status == 'Approved':
+                    attendance_record.status = 'on leave'
+                    attendance_record.save()
+                elif status in ['Cancelled','Rejected']:
+                    attendance_record.status = 'absent'
+                    attendance_record.save()
+
+            except AttendanceRecord.DoesNotExist:
+                attendance_record = AttendanceRecord.objects.create(
+                    employee=employee,
+                    date=current_date
+                )
+                if status == 'Approved':
+                    attendance_record.status = 'on leave'
+                    attendance_record.save()
+                elif status in ['Cancelled','Rejected']:
+                    attendance_record.status = 'absent'
+                    attendance_record.save()
+
+            current_date += timedelta(days=1) 
+
+        return {'success': 'Attendance updated for leave period.'}

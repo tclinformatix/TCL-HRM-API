@@ -432,6 +432,8 @@ class PayrollUtils:
                 pk = record_data.get('id')
                 if not pk:
                     raise serializers.ValidationError(f"Missing 'id' in record: {record_data}")
+                
+                skip_loan = False
                     
                 payroll_record = get_object_or_404(PayrollRecord, pk=pk)
                 base_salary = payroll_record.base_salary
@@ -443,6 +445,9 @@ class PayrollUtils:
                 payroll_run = payroll_record.payroll_run
                 employee = payroll_record.employee
                 payroll_settings = PayrollSettings.objects.filter(company=employee.employee_company).first()
+
+                if payroll_run.skip_loan_for_employee and employee in payroll_run.skip_loan_for_employees:
+                    skip_loan = True
 
                 # Delete existing line items and outstanding deductions for this record
                 PayrollLineItem.objects.filter(payroll_record=payroll_record).delete()
@@ -523,7 +528,7 @@ class PayrollUtils:
                 original_loan_data = PayrollUtils._calculate_loan_deductions(
                     employee=employee, pay_period=payroll_run.pay_period,
                     fiscal_year_start=fiscal_start_year, fiscal_year_end=fiscal_end_year,
-                    months_in_fiscal_year=months_in_fiscal_year, annual=False) if payroll_run.include_loans else {
+                    months_in_fiscal_year=months_in_fiscal_year, annual=False) if payroll_run.include_loans and not skip_loan else {
                     'loan_deductions': Decimal('0.00'),
                     'line_items': []
                 }
@@ -579,7 +584,7 @@ class PayrollUtils:
                 
                 # User-modified deduction amounts (these are the DESIRED amounts, not necessarily payable)
                 user_regular_deductions = record_data.get('regular_deductions', {})
-                user_loan_deductions = record_data.get('loan_deductions', {}) if payroll_run.include_loans else {}
+                user_loan_deductions = record_data.get('loan_deductions', {}) if payroll_run.include_loans and not skip_loan else {}
                 user_advance_deductions = record_data.get('advance_deductions', {}) if payroll_run.include_advances else {}
                 user_outstanding_deduction_for_current_month = record_data.get('outstanding_deductions_for_current_month',{})
                 user_absent_late_deductions = record_data.get('attendance_deductions',{})
@@ -1012,7 +1017,7 @@ class PayrollUtils:
                 
                 # PAID amounts (what was actually deducted)
                 payroll_record.regular_deductions = paid_regular_deduction_dict
-                if payroll_run.include_loans:
+                if payroll_run.include_loans and not skip_loan:
                     payroll_record.loan_deductions = paid_loan_dict
                 if payroll_run.include_advances:
                     payroll_record.advance_deductions = paid_advance_dict
@@ -1089,7 +1094,7 @@ class PayrollUtils:
     def _calculate_employee_payroll(payroll_settings, payroll_run, employee, include_overtime=True,
                                 include_bonuses=True, include_loans=True, include_advances=True,
                                 allowance_taxable=True, overtime_taxable=True, bonus_taxable=True,
-                                override_rebate=False):
+                                override_rebate=False,skip_loan=False):
         """Calculate payroll for a single employee with original deduction tracking"""
         try:
             # Get employee's active salary structure
@@ -1185,7 +1190,7 @@ class PayrollUtils:
                 loan_data = PayrollUtils._calculate_loan_deductions(
                     employee=employee, pay_period=payroll_run.pay_period,
                     fiscal_year_start=fiscal_start_year, fiscal_year_end=fiscal_end_year,
-                    months_in_fiscal_year=months_in_fiscal_year, annual=False) if include_loans else {
+                    months_in_fiscal_year=months_in_fiscal_year, annual=False) if include_loans and not skip_loan else {
                     'loan_deductions': Decimal('0.00'),
                     'line_items': []
                 }
@@ -1406,7 +1411,7 @@ class PayrollUtils:
                     advance_line_items = [i for i in advance_line_items if i not in items_to_remove]
 
                 # Process loan deductions (existing logic)
-                if include_loans:
+                if include_loans and not skip_loan:
                     loan_line_items = loan_data['line_items']
                     items_to_remove = []
                     for item in loan_line_items:
@@ -1470,7 +1475,7 @@ class PayrollUtils:
                     regular_deduction += item['amount']
 
                 loan_dict = {}
-                if include_loans:
+                if include_loans and not skip_loan:
                     loan_dict = {}
                     for item in loan_line_items:
                         if item['description'] not in loan_dict:
@@ -2444,9 +2449,6 @@ class PayrollUtils:
                         'loan': loan,
                         'created_at':timezone.now()
                     })
-                    
-                    # Create loan repayment record for monthly calculation
-                    #PayrollUtils._create_loan_repayment_record(loan, pay_period, deduction_amount)
 
         return {
             'loan_deductions': Decimal(loan_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
@@ -2492,8 +2494,8 @@ class PayrollUtils:
         """Calculate loan deduction for a single month/pay period"""
         
         # Check if repayment should happen during this pay period
-        if loan.repayment_start_date > pay_period.end_date:
-            return Decimal('0.00')
+        # if loan.repayment_start_date > pay_period.end_date:
+        #     return Decimal('0.00')
         
         # Check if loan is already fully paid
         if loan.remaining_balance <= 0:

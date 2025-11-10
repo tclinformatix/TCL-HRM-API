@@ -455,7 +455,29 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Failed to delete payroll run: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+        
+    @require_permission(['payroll-run-management','payroll-run-management'],['generate','calculate'])
+    @action(detail=True, methods=['post'])
+    def fetch_employees_with_loan(self,request):
+        try:
 
+            employees_with_loans_remaining = EmployeeLoan.objects.filter(remaining_balance__gt=0,status__in=['APPROVED','ACTIVE']).select_related('employee','employee__employee_company','employee__employee_designation')
+            employee_with_loans = {}
+            for _ in employees_with_loans_remaining:
+                employee_with_loans[f'{_.employee.employee_id}'] = {
+                    'emloyee_id':_.employee.employee_id,
+                    'employee_name':_.employee.employee_full_name(),
+                    'employee_company':_.employee.employee_company.name,
+                    'employee_designation':_.employee.employee_designation.title
+                }
+            return Response(employee_with_loans,status=status.HTTP_200_OK)
+        
+        except Exception as e:
+
+            return Response(
+                {"error": f"Failed to fetch employee with loans: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
     @require_permission(['payroll-run-management','payroll-run-management'],['generate','calculate'])
     @action(detail=True, methods=['post'])
     def calculate_payroll(self, request, pk=None):
@@ -494,13 +516,21 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 bonus_taxable = calc_data.get('bonus_taxable', True)
                 employee_ids = calc_data.get('employee_ids', [])
                 override_rebate_requirement = calc_data.get('override_rebate_requirement',False)
+                skip_loan_for_employee = calc_data.get('skip_loan_for_employee',False)
                 selected_employee_ids_for_rebate = []
+                skip_loans_for_employees = []
 
                 if override_rebate_requirement:
                     override_rebate_requirement = True
                     selected_employee_ids_for_rebate = calc_data.get('apply_rebate_for_employees',[])
                 else:
                     override_rebate_requirement = False
+
+                if skip_loan_for_employee:
+                    skip_loan_for_employee = True
+                    skip_loans_for_employees = calc_data.get('skip_loans_for_employees',[])
+                else:
+                    skip_loan_for_employee = False
 
 
                 # Get employees to calculate
@@ -585,16 +615,19 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Calculate payroll for each employee
                 for employee in employees:
                     override_rebate=False
+                    skip_loan = False
                     payroll_settings = PayrollSettings.objects.get(company=employee.employee_company)
                     fiscal_start_year = payroll_settings.fiscal_start
                     fiscal_end_year = payroll_settings.fiscal_end
                     if override_rebate_requirement and employee.employee_id in selected_employee_ids_for_rebate:
                         override_rebate = True
+                    if skip_loan_for_employee and employee.employee_id in skip_loans_for_employees:
+                        skip_loan = True
                     try:
                         payroll_record= PayrollUtils._calculate_employee_payroll(
                             payroll_settings,payroll_run, employee, include_overtime, include_bonuses,
                             include_loans, include_advances,allowance_taxable,overtime_taxable,
-                            bonus_taxable,override_rebate
+                            bonus_taxable,override_rebate,skip_loan
                         )
 
                         if payroll_record:
@@ -618,7 +651,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     payroll_run.apply_rebate_for_employees.set(EmployeeBasicInformation.objects.filter(employee_id__in=selected_employee_ids_for_rebate))
                 else:
                     payroll_run.override_rebate_requirement = False
-                
+
+                if skip_loan_for_employee:
+                    payroll_run.skip_loan_for_employee = True
+                    payroll_run.skip_loan_for_employees.set(EmployeeBasicInformation.objects.filter(employee_id__in=skip_loans_for_employees))
+                else:
+                    payroll_run.skip_loan_for_employee = False
+                    
                 #fiscal year
                 payroll_run.fiscal_start_year = fiscal_start_year
                 payroll_run.fiscal_end_year = fiscal_end_year
@@ -3819,7 +3858,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             if payroll_run_id:
                 # If payroll_run_id is provided, filter by specific run
                 try:
-                    payroll_run = PayrollRun.objects.get(id=payroll_run_id, company=company)
+                    payroll_run = PayrollRun.objects.get(id=payroll_run_id, company=company,status='PAID')
                     query = Q(payroll_run=payroll_run)
                 except PayrollRun.DoesNotExist:
                     return Response(
@@ -3831,7 +3870,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 query = Q(
                     payroll_run__company=company,
                     payroll_run__pay_period__start_date__year=year,
-                    payroll_run__pay_period__start_date__month=month
+                    payroll_run__pay_period__start_date__month=month,
+                    payroll_run__status='PAID'
                 )
             
             # Filter by location if provided

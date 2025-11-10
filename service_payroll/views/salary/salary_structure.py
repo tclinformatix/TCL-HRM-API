@@ -9,6 +9,7 @@ from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
 from manage_permissions.manage_permission_decorators import require_permission
+from employee.serializers import EmployeeBasicInformationSerializer
 
 
 class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -20,6 +21,35 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
     def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return SalaryStructure.objects.filter(company__in=companies).select_related('company', 'salary_grade').all()
+    
+    
+    @require_permission(['salary-structures'],['view'])
+    @action(detail=False, methods=['get'])
+    def fetch_all_employees(self, request):
+        """Fetch all employees"""
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        queryset = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
+        company_id = request.query_params.get('company_id')
+
+        if company_id:
+            try:
+                company = Company.objects.get(pk=company_id)
+                queryset = queryset.filter(employee_company=company).order_by('employee_id')
+            except:
+                queryset = queryset.order_by('employee_id')
+                pass
+
+        serializer = EmployeeBasicInformationSerializer(queryset, many=True,context={'request': request})
+        
+        # Log the read action
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='EmployeeBasicInformation',
+            record_id='all'
+        )
+        
+        return Response(serializer.data)
 
     @require_permission(['salary-allowance-deduction','salary-structures','employee-salary-management', 'salary-increment-approval'],['view'])
     @action(detail=False, methods=['get'])
@@ -164,6 +194,7 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
 
+    @require_permission(['salary-structures'],['view'])
     @action(detail=True, methods=['get'], url_path='get-employees', url_name='employees')
     def get_salary_structure_employees(self, request, pk=None):
         """Get all employees with a specific salary structure."""
@@ -186,7 +217,7 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
                     'status': emp.employee_status,
                     'effective_from': assignment.effective_from,
                     'effective_to': assignment.effective_to,
-                    'salary_amount': assignment.salary_amount
+                    'salary_amount': str(assignment.salary_amount)
                 })
             
             self.log_action(
@@ -209,9 +240,14 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+
+    @require_permission(['salary-structures'],['assign'])
     @action(detail=False, methods=['post'], url_path='bulk-assign-employees', url_name='bulk-assign-employees')
     def bulk_assign_employees_to_structure(self, request):
         """Bulk assign salary structure to multiple employees."""
+        from decimal import Decimal, InvalidOperation
+        from django.db import models
+        
         employee_ids = request.data.get('employee_ids', [])
         salary_structure_id = request.data.get('salary_structure_id')
         effective_from = request.data.get('effective_from')
@@ -226,9 +262,10 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             with transaction.atomic():
                 salary_structure = get_object_or_404(SalaryStructure, pk=salary_structure_id)
+                
                 employees = EmployeeBasicInformation.objects.filter(employee_id__in=employee_ids)
                 
-                if len(employees) != len(employee_ids):
+                if employees.count() != len(employee_ids):
                     return Response({
                         'error': 'Some employees were not found'
                     }, status=status.HTTP_404_NOT_FOUND)
@@ -240,38 +277,47 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
                         'error': 'Invalid date format. Use YYYY-MM-DD'
                     }, status=status.HTTP_400_BAD_REQUEST)
                 
+                # Clean up and convert custom salary values
+                cleaned_base_salary = None
+                cleaned_hourly_rate = None
+                
+                if custom_base_salary not in [None, '', 'null', 'undefined']:
+                    try:
+                        cleaned_base_salary = Decimal(str(custom_base_salary))
+                    except (InvalidOperation, ValueError):
+                        cleaned_base_salary = None
+                
+                if custom_hourly_rate not in [None, '', 'null', 'undefined']:
+                    try:
+                        cleaned_hourly_rate = Decimal(str(custom_hourly_rate))
+                    except (InvalidOperation, ValueError):
+                        cleaned_hourly_rate = None
+                
                 assigned_employees = []
                 for employee in employees:
                     if salary_structure.company != employee.employee_company:
                         continue
                     
-                    # Deactivate existing active assignments
-                    existing_assignments = EmployeeSalaryStructure.objects.filter(
-                        employee=employee,
-                        is_active=True
-                    )
-                    
-                    for existing in existing_assignments:
-                        existing.effective_to = effective_from_date - timezone.timedelta(days=1)
-                        existing.is_active = False
-                        existing.save()
+                    # Delete ALL existing assignments for this employee
+                    EmployeeSalaryStructure.objects.filter(employee=employee).delete()
                     
                     # Create new assignment
-                    assignment = EmployeeSalaryStructure.objects.create(
+                    assignment = EmployeeSalaryStructure(
                         employee=employee,
                         salary_structure=salary_structure,
                         effective_from=effective_from_date,
-                        custom_base_salary=custom_base_salary,
-                        custom_hourly_rate=custom_hourly_rate,
+                        custom_base_salary=cleaned_base_salary,
+                        custom_hourly_rate=cleaned_hourly_rate,
                         is_active=True
                     )
+                    models.Model.save(assignment)  # Bypass custom save/clean validation
                     
                     assigned_employees.append({
                         'employee_id': employee.employee_id,
                         'name': employee.employee_full_name(),
                         'salary_structure': salary_structure.structure_name,
-                        'effective_from': effective_from_date,
-                        'salary_amount': assignment.salary_amount
+                        'effective_from': str(effective_from_date),
+                        'salary_amount': str(assignment.salary_amount)
                     })
                 
                 self.log_action(
@@ -292,6 +338,8 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+
+    @require_permission(['salary-structures'],['delete'])
     @action(detail=False, methods=['post'], url_path='bulk-remove-employees', url_name='bulk-remove-employees')
     def bulk_remove_employees_from_structure(self, request):
         """Bulk remove employees from salary structure."""
@@ -307,7 +355,7 @@ class SalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
             with transaction.atomic():
                 assignments = EmployeeSalaryStructure.objects.filter(id__in=assignment_ids, is_active=True)
                 
-                if len(assignments) != len(assignment_ids):
+                if assignments.count() != len(assignment_ids):
                     return Response({
                         'error': 'Some assignments were not found or already inactive'
                     }, status=status.HTTP_404_NOT_FOUND)

@@ -567,7 +567,7 @@ class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
 class PayrollLineItemInline(admin.TabularInline):
     model = PayrollLineItem
     extra = 0
-    fields = ['line_item_type', 'description', 'amount','explanation','formula']
+    fields = ['line_item_type', 'description', 'amount','explanation','formula','']
     readonly_fields = ['created_at', 'updated_at']
 
 

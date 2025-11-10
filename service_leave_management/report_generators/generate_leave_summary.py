@@ -1,11 +1,10 @@
 import os
 import io
 import traceback
-from datetime import datetime, date
+from datetime import date
 from typing import Dict, List, Optional
 from django.http import HttpResponse
 from django.core.exceptions import ValidationError
-from django.db.models import Q
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import inch
@@ -13,14 +12,14 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_LEFT, TA_CENTER, TA_RIGHT
 from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, 
-    PageBreak, Image, KeepTogether
+    Image, KeepTogether
 )
 from reportlab.pdfgen import canvas
 
-from ..models import LeaveRequest, LeaveRequestApproval, CompanyLeaveSignatoryLayer
-from employee.models import EmployeeBasicInformation, EmployeeContactInformation
+from ..models import LeaveRequest, LeaveRequestApproval
+from employee.models import EmployeeBasicInformation
 from business_company.models import Company
-
+from django.conf import settings
 
 class LeaveSummaryCanvas(canvas.Canvas):
     """Custom Canvas class to add footer to every page"""
@@ -101,6 +100,17 @@ class LeaveSummaryCanvas(canvas.Canvas):
 
         self.setFillColor(colors.black)
 
+    @staticmethod
+    def get_nexora_logo(width=50, height=50):
+        """Get Nexora logo image"""
+        nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
+        if os.path.exists(nexora_logo_path):
+            nexora_logo = Image(nexora_logo_path, width=width, height=height)  
+            nexora_logo.hAlign = 'RIGHT'
+            return nexora_logo
+        else:
+            return ''
+
 
 class LeaveSummaryPDFGenerator:
     """PDF generator for leave summary with card layout"""
@@ -118,7 +128,7 @@ class LeaveSummaryPDFGenerator:
     CARD_SPACING = 0.3 * inch
 
     # Company branding configuration
-    LOGO_MAX_WIDTH = 120
+    LOGO_MAX_WIDTH = 80
     LOGO_MAX_HEIGHT = 80
 
     def __init__(self):
@@ -150,8 +160,8 @@ class LeaveSummaryPDFGenerator:
         self.company_header_style = ParagraphStyle(
             'CompanyHeader',
             parent=self.styles['Normal'],
-            fontSize=10,
-            alignment=TA_RIGHT,
+            fontSize=9,
+            alignment=TA_CENTER,
             fontName='Helvetica-Bold',
             spaceAfter=5
         )
@@ -238,33 +248,40 @@ class LeaveSummaryPDFGenerator:
         Create the header section with company logo and information - matching LeaveRequestPDFGenerator.
         """
         tag_line = ''
+        nexora_logo = LeaveSummaryCanvas.get_nexora_logo()  # Get nexora logo
         if company.tag_line:
             tag_line = company.tag_line
 
         if logo_image:
-            company_info = [
-                Paragraph(f"<b>{company.name.upper()}</b>", self.company_header_style),
-                Paragraph(f"{tag_line}", self.sub_company_header_style)
+            company_info_data = [
+                [Paragraph(f"<b>{company.name.upper()}</b>", self.company_header_style)]
             ]
+            company_info_table = Table(company_info_data)
+            company_info_table.setStyle(TableStyle([
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ]))
             
-            header_data = [[logo_image, '', company_info]]
-            header_table = Table(header_data, colWidths=[1.2*inch, None, None])
+            header_data = [[logo_image, company_info_table, nexora_logo]]  # Add nexora logo
+            header_table = Table(header_data, colWidths=[None, None, None])
             header_table.setStyle(TableStyle([
-                ('ALIGN', (0, 0), (0, 0), 'LEFT'),    # logo pinned left
-                ('ALIGN', (2, 0), (2, 0), 'CENTER'),  # company info centered
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
+                ('ALIGN', (2, 0), (2, 0), 'RIGHT'),     # Right align third column (nexora logo)
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                 ('LEFTPADDING', (0, 0), (-1, -1), 0),
-                ('RIGHTPADDING', (0, 0), (2, 0), 20),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
             ]))
         else:
             company_info = Paragraph(
-                f"<b>{company.name.upper()}</b><br/>First Class Government Contractor",
+                f"<b>{company.name.upper()}</b>",
                 self.company_header_style
             )
-            header_data = [[company_info]]
-            header_table = Table(header_data, colWidths=[6*inch])
+            header_data = [[company_info, nexora_logo]]  # Add nexora logo even without company logo
+            header_table = Table(header_data, colWidths=[None, None])
             header_table.setStyle(TableStyle([
-                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('ALIGN', (0, 0), (0, 0), 'CENTER'),
+                ('ALIGN', (1, 0), (1, 0), 'RIGHT'),     # Right align nexora logo
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ]))
             
@@ -362,11 +379,15 @@ class LeaveSummaryPDFGenerator:
         try:
             # Get all approvals for this leave request
             approvals = LeaveRequestApproval.objects.filter(
-                leave_request=leave_request
+                leave_request=leave_request,
+                action_taker=True  # Only get action takers
+            ).exclude(
+                status='Pending'  # Exclude pending approvals
             ).select_related('signatory_layer', 'signatory_employee', 'department_lead').order_by('signatory_layer__signatory_layer')
 
+            # NEW: If no approval records found, show leave request status
             if not approvals.exists():
-                return "No approvals required"
+                return f"<b>Status:</b> {leave_request.status}"
 
             approval_list = []
             
@@ -384,40 +405,26 @@ class LeaveSummaryPDFGenerator:
                     layer_groups[layer_key] = []
                 layer_groups[layer_key].append(approval)
             
-            # Process each layer
+            # Process each layer - only show action takers
             for layer_name, layer_approvals in layer_groups.items():
-                # Find action taker in this layer
-                action_taker = next((a for a in layer_approvals if a.action_taker), None)
+                # Since we're already filtering by action_taker=True, just take the first one
+                action_taker = layer_approvals[0]
                 
-                if action_taker:
-                    # Show only action taker
-                    if action_taker.department_lead:
-                        approver_name = action_taker.department_lead.employee_full_name()
-                    elif action_taker.signatory_employee:
-                        approver_name = action_taker.signatory_employee.employee_full_name()
-                    else:
-                        approver_name = "Unknown"
-                    
-                    approval_list.append(f"{layer_name} - {approver_name}: {action_taker.status}")
+                if action_taker.department_lead:
+                    approver_name = action_taker.department_lead.employee_full_name()
+                elif action_taker.signatory_employee:
+                    approver_name = action_taker.signatory_employee.employee_full_name()
                 else:
-                    # No action taker, show all signatories from the layer
-                    first_approval = layer_approvals[0]
-                    if first_approval.department_lead:
-                        approver_name = first_approval.department_lead.employee_full_name()
-                        approval_list.append(f"{layer_name} - {approver_name}: {first_approval.status}")
-                    elif first_approval.signatory_layer:
-                        signatories = first_approval.signatory_layer.signatories.all()
-                        if signatories.exists():
-                            approver_name = ", ".join([s.employee_full_name() for s in signatories])
-                        else:
-                            approver_name = "No signatories assigned"
-                        approval_list.append(f"{layer_name} - {approver_name}: {first_approval.status}")
+                    approver_name = "Unknown"
+                
+                approval_list.append(f"{layer_name} - {approver_name}: {action_taker.status}")
             
-            return "<br/>".join(approval_list)
+            return "<br/>".join(approval_list) if approval_list else f"<b>Status:</b> {leave_request.status}"
+            
         except Exception as e:
             print(f"Error fetching approvals: {e}")
             traceback.print_exc()
-            return "Error fetching approvals"
+            return f"<b>Status:</b> {leave_request.status}"
 
     def _create_employee_card(self, leave_request: LeaveRequest) -> Table:
         """Create a single employee leave card with left-right layout"""
@@ -441,6 +448,7 @@ class LeaveSummaryPDFGenerator:
         # Left column content
         left_content = [
             Paragraph(f"<b>Requested At</b>", self.card_field_style),
+            Paragraph(f"<b>Leave Request Status</b>", self.card_field_style),  # NEW
             Paragraph(f"<b>{employee_info['name']}</b>", self.card_name_style),
             Paragraph(f"<b>ID</b>: {employee_info['employee_id']}", self.card_field_style),
             Paragraph(f"<b>Dept</b>: {employee_info['department']}", self.card_field_style),
@@ -451,6 +459,7 @@ class LeaveSummaryPDFGenerator:
         # Right column content
         right_content = [
             Paragraph(f"{formatted_time}", self.card_right_style),
+            Paragraph(f"<b>{leave_request.status}</b>", self.card_right_style),  # NEW
             Paragraph(f"<b>Leave Days:</b>{leave_period}", self.card_right_style),
             Paragraph(f"<b>Reason:</b>{reason}", self.card_right_style),
             Paragraph(f"{last_leave_info}", self.card_right_style),
@@ -460,11 +469,12 @@ class LeaveSummaryPDFGenerator:
         # Create card data
         card_data = [
             [left_content[0], right_content[0]],    # Requested At 
-            [left_content[1], right_content[1]],    # Name and Leave Days
-            [left_content[2], right_content[2]],    # ID and Reason
-            [left_content[3], right_content[3]],    # Department and Last Leave Info
-            [left_content[4], right_content[4]],    # Designation and Approvals             
-            [left_content[5], ""],                  # Location (full row, no right col)
+            [left_content[1], right_content[1]],    # Leave Request Status (NEW)
+            [left_content[2], right_content[2]],    # Name and Leave Days
+            [left_content[3], right_content[3]],    # ID and Reason
+            [left_content[4], right_content[4]],    # Department and Last Leave Info
+            [left_content[5], right_content[5]],    # Designation and Approvals             
+            [left_content[6], ""],                  # Location (full row, no right col)
         ]
 
         
@@ -489,8 +499,8 @@ class LeaveSummaryPDFGenerator:
             ('TOPPADDING', (0, 0), (-1, -1), 3),
             ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
 
-            # 🔑 Span Location row (only row that spans both columns now)
-            ('SPAN', (0, 5), (1, 5)),
+            # 🔑 Span Location row (changed from row 5 to row 6)
+            ('SPAN', (0, 6), (1, 6)),
         ]))
         
         return card_table
@@ -517,9 +527,10 @@ class LeaveSummaryPDFGenerator:
         
         return flowables
 
-    def generate_leave_summary_pdf(self, selected_date: date = None, 
+    def generate_leave_summary_pdf(self, leave_status,selected_date: date = None, 
                                   start_date: date = None, end_date: date = None, 
-                                  company: Company = None) -> HttpResponse:
+                                  company: Company = None,
+                                  location_ids=[]) -> HttpResponse:
         """
         Generate PDF for leave summary
         
@@ -563,11 +574,15 @@ class LeaveSummaryPDFGenerator:
                 )
                 date_subtitle = f"Requests Submitted: {start_date.strftime('%d %B, %Y')} to {end_date.strftime('%d %B, %Y')}"
                 filename_date = f"{start_date.strftime('%Y-%m-%d')}_to_{end_date.strftime('%Y-%m-%d')}"
+
             
             # Get leave requests with related data
-            leave_requests = leave_requests.select_related(
+            leave_requests = leave_requests.filter(status__in=leave_status).select_related(
                 'employee', 'leave_policy'
             ).order_by('created_at','employee__employee_first_name', 'employee__employee_last_name')
+
+            if location_ids:
+                leave_requests = leave_requests.filter(employee__emoployee_working_location__id__in=location_ids)
             
             # Create PDF
             buffer = io.BytesIO()

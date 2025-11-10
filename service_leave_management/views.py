@@ -1027,26 +1027,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                                             signatory_layer=highest_layer_num
                                         ).prefetch_related('signatories')
                                     
-                                    # override_title = "Leave Approval Available"
-                                    # override_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is progressing through approvals. As the highest-level approver, you can review and approve this request at any time to override the sequential workflow."
                                     
-                                    # override_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
-                                    
-                                    # override_notification = notification_service.create_notification(
-                                    #     title=override_title,
-                                    #     description=override_description,
-                                    #     link=override_link,
-                                    #     company=leave_request.employee.employee_company
-                                    # )
-                                    
-                                    # for layer in highest_layer_signatories:
-                                    #     for signatory in layer.signatories.all():
-                                    #         if signatory:
-                                    #             notification_service.send_to_user(override_notification, signatory.employee_id)
-                                    #     if layer.signatory_department:
-                                    #         department_employees = layer.signatory_department.employees.all()
-                                    #         for dept_employee in department_employees:
-                                    #             notification_service.send_to_user(override_notification, dept_employee.employee_id)
                                 except Exception as e:
                                     print(f"Error sending override notification: {str(e)}")
                             
@@ -2509,12 +2490,17 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         
     @require_permission(['hr-leave-requests','employee-leave','leave-approval'],['view'])
     @action(detail=False, methods=['post'])
-    def download_leave_request_summary(self, request, pk=None):
+    def download_leave_request_summary(self, request):
         try:
             selected_date = request.data.get('selected_date')
             start_date = request.data.get('start_date')
             end_date = request.data.get('end_date')
             company_id = request.data.get('company_id')
+            leave_status = request.data.get('leave_status',[])
+            location_ids = request.data.get('location_ids',[])
+
+            if not leave_status:
+                leave_status = ['Pending','Approved','Rejected','Cancelled']
             
             # Get company if provided
             company = None
@@ -2546,10 +2532,12 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             # Generate PDF
             pdf_generator = LeaveSummaryPDFGenerator()
             response = pdf_generator.generate_leave_summary_pdf(
+                leave_status=leave_status,
                 selected_date=selected_date,
                 start_date=start_date,
                 end_date=end_date,
-                company=company
+                company=company, 
+                location_ids=location_ids
             )
             return response
             
