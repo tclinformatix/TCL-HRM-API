@@ -1511,24 +1511,47 @@ class EmployeeEmergencyContactInformationSerializer(serializers.ModelSerializer)
         ]
     
 class EmployeeSpecificHolidaySerializer(serializers.ModelSerializer):
+    holiday_days = serializers.ListField(
+        child=serializers.ChoiceField(choices=EmployeeSpecificHoliday.DAY_CHOICES),
+        required=False
+    )
     
     class Meta:
         model = EmployeeSpecificHoliday
         fields = '__all__'
     
     def to_internal_value(self, data):
-        if isinstance(data, dict):
-            data = data.copy()
-
-        if 'holiday_days' in data and isinstance(data['holiday_days'], list):
-            data['holiday_days'] = ','.join(data['holiday_days'])
-        
-        return super().to_internal_value(data)
+        """Don't let the ListField process the data yet"""
+        return super(serializers.ModelSerializer, self).to_internal_value(data)
+    
+    def create(self, validated_data):
+        """Convert list to comma-separated string before saving"""
+        if 'holiday_days' in validated_data and isinstance(validated_data['holiday_days'], list):
+            validated_data['holiday_days'] = ','.join(validated_data['holiday_days'])
+        return super().create(validated_data)
+    
+    def update(self, instance, validated_data):
+        """Convert list to comma-separated string before updating"""
+        if 'holiday_days' in validated_data and isinstance(validated_data['holiday_days'], list):
+            validated_data['holiday_days'] = ','.join(validated_data['holiday_days'])
+        return super().update(instance, validated_data)
     
     def to_representation(self, instance):
-        representation = super().to_representation(instance)
-        if 'holiday_days' in representation and representation['holiday_days']:
-            if isinstance(representation['holiday_days'], str):
-                representation['holiday_days'] = representation['holiday_days'].split(',')
+        """Get representation without calling field's to_representation for holiday_days"""
+        ret = {}
         
-        return representation
+        # Handle all fields
+        for field in self.fields.values():
+            if field.field_name == 'holiday_days':
+                # Handle holiday_days specially
+                value = getattr(instance, 'holiday_days', '')
+                if value:
+                    ret['holiday_days'] = value.split(',') if isinstance(value, str) else value
+                else:
+                    ret['holiday_days'] = []
+            else:
+                # Use default behavior for other fields
+                attribute = field.get_attribute(instance)
+                ret[field.field_name] = field.to_representation(attribute)
+        
+        return ret

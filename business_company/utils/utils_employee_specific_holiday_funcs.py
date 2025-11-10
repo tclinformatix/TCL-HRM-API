@@ -12,13 +12,13 @@ class EmployeeSpecificHolidayUtil:
     def get_allowed_data(self,request):
         return PrivateUserData._get_user_company_and_location(self.request)
     
-    def fetch_all_employee_specific_holidays(self,company_id,employee_id):
+    def fetch_all_employee_specific_holidays(self):
 
         try:
-            company_id = self.request.query_params.get('company_id')
-            employee_id = self.request.query_params.get('employee_id')
+            company_id = self.request.query_params.get('company_id',None)
+            employee_id = self.request.query_params.get('employee_id',None)
             companies,locations = self.get_allowed_data(self.request)
-            query_set = EmployeeSpecificHoliday.objects.all(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related('employee').order_by('-pk')
+            query_set = EmployeeSpecificHoliday.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related('employee').order_by('-pk')
             if company_id:
                 company = Company.objects.get(pk=company_id)
                 query_set = query_set.filter(employee__employee_company=company)
