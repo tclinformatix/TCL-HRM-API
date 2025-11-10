@@ -160,8 +160,8 @@ class LeaveSummaryPDFGenerator:
         self.company_header_style = ParagraphStyle(
             'CompanyHeader',
             parent=self.styles['Normal'],
-            fontSize=10,
-            alignment=TA_RIGHT,
+            fontSize=9,
+            alignment=TA_CENTER,
             fontName='Helvetica-Bold',
             spaceAfter=5
         )
