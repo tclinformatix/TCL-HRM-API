@@ -128,7 +128,7 @@ class LeaveSummaryPDFGenerator:
     CARD_SPACING = 0.3 * inch
 
     # Company branding configuration
-    LOGO_MAX_WIDTH = 100
+    LOGO_MAX_WIDTH = 80
     LOGO_MAX_HEIGHT = 80
 
     def __init__(self):
