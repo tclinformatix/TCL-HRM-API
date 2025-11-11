@@ -27,13 +27,13 @@ class EmployeeSpecificHolidayUtil:
             company = Company.objects.filter(id__in=company_ids)
             company_serializer = CompanySerializer(company,many=True)
 
-            location = CompanyLocation.objects.filter(company__in=companies,id__in=location_ids)
+            location = CompanyLocation.objects.filter(company__in=companies,id__in=location_ids).select_related('company')
             location_serializer = CompanyLocationSerializer(location,many=True)
 
-            department = CompanyDepartment.objects.filter(company__in=companies,location__in=locations)
+            department = CompanyDepartment.objects.filter(company__in=companies,location__in=locations).select_related('company')
             department_serializer = CompanyDepartmentSerializer(department,many=True)
 
-            designation = Designation.objects.filter(company__in=companies)
+            designation = Designation.objects.filter(company__in=companies).select_related('company')
             designation_serializer = DesignationSerializer(designation,many=True)
 
             return {
