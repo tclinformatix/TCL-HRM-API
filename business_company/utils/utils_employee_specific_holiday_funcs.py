@@ -168,6 +168,20 @@ class EmployeeSpecificHolidayUtil:
             holiday_days__contains=day_name
         ).values_list('employee_id', flat=True)
         if hasattr(employee_list, 'exclude'): 
-            return employee_list.exclude(id__in=employees_with_holiday_ids)
+            return employee_list.exclude(employee_id__in=employees_with_holiday_ids)
         else: 
             return [emp for emp in employee_list if emp.id not in employees_with_holiday_ids]
+        
+    @staticmethod
+    def employee_has_specific_holiday(employee,attendance_date):
+
+        day_name = attendance_date.strftime('%A').lower()
+        employees_with_holiday = EmployeeSpecificHoliday.objects.filter(
+            employee=employee,
+            holiday_days__contains=day_name
+        ).first()
+
+        if employees_with_holiday:
+            return True
+        else:
+            return False
