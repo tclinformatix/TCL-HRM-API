@@ -118,10 +118,10 @@ class LeaveSummaryPDFGenerator:
     # PDF Configuration
     PAGE_SIZE = landscape(A4)
     PAGE_WIDTH, PAGE_HEIGHT = PAGE_SIZE
-    MARGIN = 0.05 * inch
+    MARGIN = 0.3 * inch
 
     # Company branding configuration
-    LOGO_MAX_WIDTH = 80
+    LOGO_MAX_WIDTH = 100
     LOGO_MAX_HEIGHT = 80
 
     def __init__(self):
@@ -407,18 +407,18 @@ class LeaveSummaryPDFGenerator:
         # Table headers - wrap in Paragraph
         headers = [
             Paragraph('S/N', self.table_header_style),
-            Paragraph('ID', self.table_header_style),
+            Paragraph('Employee ID', self.table_header_style),
             Paragraph('Name', self.table_header_style),
             Paragraph('Dept', self.table_header_style),
             Paragraph('Designation', self.table_header_style),
             Paragraph('Location', self.table_header_style),
-            Paragraph('Requested At<br/><font size="6">dd/mm/yyyy</font>', self.table_header_style),
-            Paragraph('Requested Period<br/><font size="6">dd/mm/yyyy</font>', self.table_header_style),
-            Paragraph('Status', self.table_header_style),
+            Paragraph('From<br/><font size="6">dd/mm/yyyy</font>', self.table_header_style),
+            Paragraph('To<br/><font size="6">dd/mm/yyyy</font>', self.table_header_style),
             Paragraph('Days', self.table_header_style),
             Paragraph('Reason', self.table_header_style),
             Paragraph('Previous Leave', self.table_header_style),
-            Paragraph('Approval', self.table_header_style)
+            Paragraph('Approval', self.table_header_style),
+            Paragraph('Status', self.table_header_style),
         ]
         
         data = [headers]
@@ -429,7 +429,8 @@ class LeaveSummaryPDFGenerator:
             employee_info = self._get_employee_info(employee)
             
             leave_days = (leave_request.leave_end_date - leave_request.leave_start_date).days + 1
-            leave_period = f"{leave_request.leave_start_date.strftime('%d/%m/%y')}-{leave_request.leave_end_date.strftime('%d/%m/%y')}"
+            leave_period_start = f"{leave_request.leave_start_date.strftime('%d/%m/%y')}"
+            leave_period_end = f"{leave_request.leave_end_date.strftime('%d/%m/%y')}"
             formatted_time = leave_request.created_at.strftime("%d/%m/%y %I:%M%p")
             last_leave_info = self._get_last_leave_info(leave_request)
             approvals = self._get_signatory_approvals(leave_request)
@@ -443,13 +444,13 @@ class LeaveSummaryPDFGenerator:
                 Paragraph(employee_info['department'], self.table_cell_style),
                 Paragraph(employee_info['designation'], self.table_cell_style),
                 Paragraph(employee_info['location'], self.table_cell_style),
-                Paragraph(formatted_time, self.table_cell_style),
-                Paragraph(leave_period, self.table_cell_style),
-                Paragraph(leave_request.status, self.table_cell_style),
+                Paragraph(leave_period_start, self.table_cell_style),
+                Paragraph(leave_period_end, self.table_cell_style),
                 Paragraph(str(leave_days), self.table_cell_style),
                 Paragraph(reason, self.table_cell_style),
                 Paragraph(last_leave_info, self.table_cell_style),
-                Paragraph(approvals, self.table_cell_style)
+                Paragraph(approvals, self.table_cell_style),
+                Paragraph(leave_request.status, self.table_cell_style),
             ]
             flag+=1
             
@@ -537,20 +538,21 @@ class LeaveSummaryPDFGenerator:
             available_width = self.PAGE_WIDTH - (1 * self.MARGIN)
 
             table = Table(table_data, colWidths=[
-                0.4*inch,   # S/N
+                0.3*inch,   # S/N
                 0.5*inch,   # ID
-                1.0*inch,   # Name
-                0.75*inch,  # Dept
+                1.4*inch,   # Name (increased)
+                0.7*inch,   # Dept
                 1.0*inch,   # Designation
-                0.75*inch,  # Location
-                0.85*inch,  # Requested At
-                0.9*inch,   # Requested Period
-                0.6*inch,   # Status
-                0.4*inch,   # Days
-                1.2*inch,   # Reason
-                0.85*inch,  # Previous Leave
-                1.0*inch    # Approval
+                0.7*inch,   # Location
+                0.65*inch,  # From
+                0.65*inch,  # To
+                0.35*inch,  # Days
+                1.3*inch,   # Reason
+                0.9*inch,   # Previous Leave
+                1.1*inch,   # Approval
+                0.6*inch    # Status
             ], repeatRows=1)
+
 
             # Set table width to full available width
             table._width = available_width
@@ -559,6 +561,8 @@ class LeaveSummaryPDFGenerator:
                 ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
                 ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+                ('ALIGN', (0, 0), (0, -1), 'CENTER'),  # S/N center
+                ('ALIGN', (3, 0), (-1, -1), 'CENTER'), 
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                 ('FONTSIZE', (0, 0), (-1, 0), 8),
                 ('FONTSIZE', (0, 1), (-1, -1), 7),
