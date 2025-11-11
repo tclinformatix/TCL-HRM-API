@@ -1511,6 +1511,8 @@ class EmployeeEmergencyContactInformationSerializer(serializers.ModelSerializer)
         ]
     
 class EmployeeSpecificHolidaySerializer(serializers.ModelSerializer):
+    employee_details = serializers.SerializerMethodField()
+    
     holiday_days = serializers.ListField(
         child=serializers.ChoiceField(choices=EmployeeSpecificHoliday.DAY_CHOICES),
         required=False
@@ -1519,6 +1521,14 @@ class EmployeeSpecificHolidaySerializer(serializers.ModelSerializer):
     class Meta:
         model = EmployeeSpecificHoliday
         fields = '__all__'
+
+    def get_employee_details(self,obj):
+        if obj.employee:
+            return {
+                'employee_name':obj.employee.employee_full_name(),
+                'designation':obj.employee.employee_designation.title,
+                'company':obj.employee.employee_company.name
+            }
     
     def to_internal_value(self, data):
         """Don't let the ListField process the data yet"""

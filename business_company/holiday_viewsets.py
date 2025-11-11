@@ -942,7 +942,18 @@ class HolidayViewset(viewsets.ModelViewSet):
 class EmployeeSpecificHolidayViewset(AuditLogMixin,viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    
+
+    @action(detail=False,methods=['get'],url_path='fetch-employee-specific-holidays')
+    def utils(self,request):
+
+        try:
+            employee_utils_func = EmployeeSpecificHolidayUtil(request)
+            fetched_utils = employee_utils_func.fetch_utils()
+            return fetched_utils
+            
+        except Exception as e:
+            return Response({'error':f'Error while fetching employee specific holidays utils. {e}'})
+        
     @action(detail=False,methods=['get'],url_path='fetch-employee-specific-holidays')
     def fetch_employee_specific_holidays(self,request):
         try:

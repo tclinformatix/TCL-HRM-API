@@ -1,7 +1,10 @@
 from employee.models import EmployeeSpecificHoliday
 from employee.serializers import EmployeeSpecificHolidaySerializer
-from ..models import Company
 from system_manager.utils import PrivateUserData
+from employee.models import EmployeeBasicInformation
+from employee.serializers import EmployeeBasicInformationSerializer
+from business_company.models import Company,CompanyLocation,CompanyDepartment
+from business_company.serializers import CompanySerializer,CompanyLocationSerializer,CompanyDepartmentSerializer
 
 
 class EmployeeSpecificHolidayUtil:
@@ -12,6 +15,35 @@ class EmployeeSpecificHolidayUtil:
     def get_allowed_data(self,request):
         return PrivateUserData._get_user_company_and_location(self.request)
     
+    def fetch_utils(self):
+
+        try:   
+            companies,locations = self.get_allowed_data(self.request)
+            company_ids = [com.id for com in companies]
+            location_ids = [loc.id for loc in locations]
+            employees = EmployeeBasicInformation.objects.filter(employee_company__in=companies,employee_working_location__in=locations)
+            employee_serailizer = EmployeeBasicInformationSerializer(employees,many=True)
+
+            company = Company.objects.filter(id__in=company_ids)
+            company_serializer = CompanySerializer(company,many=True)
+
+            location = CompanyLocation.objects.filter(company__in=companies,id__in=location_ids)
+            location_serializer = CompanyLocationSerializer(location,many=True)
+
+            department = CompanyDepartment.objects.filter(company__in=companies,location__in=locations)
+            department_serializer = CompanyDepartmentSerializer(department,many=True)
+
+            return {
+                'employees':employee_serailizer.data,
+                'companies':company_serializer.data,
+                'locations':location_serializer.data,
+                'departments':department_serializer.data
+            }
+
+
+        except Exception as e:
+            return {'error':f'Error fetching employee specific holiday utils: {e}'}
+        
     def fetch_all_employee_specific_holidays(self):
 
         try:
