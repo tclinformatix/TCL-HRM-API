@@ -943,7 +943,7 @@ class EmployeeSpecificHolidayViewset(AuditLogMixin,viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
 
-    @action(detail=False,methods=['get'],url_path='fetch-employee-specific-holidays')
+    @action(detail=False,methods=['get'],url_path='fetch-utils')
     def utils(self,request):
 
         try:
