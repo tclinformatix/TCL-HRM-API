@@ -3,8 +3,8 @@ from employee.serializers import EmployeeSpecificHolidaySerializer
 from system_manager.utils import PrivateUserData
 from employee.models import EmployeeBasicInformation
 from employee.serializers import EmployeeBasicInformationSerializer
-from business_company.models import Company,CompanyLocation,CompanyDepartment
-from business_company.serializers import CompanySerializer,CompanyLocationSerializer,CompanyDepartmentSerializer
+from business_company.models import Company,CompanyLocation,CompanyDepartment,Designation
+from business_company.serializers import CompanySerializer,CompanyLocationSerializer,CompanyDepartmentSerializer,DesignationSerializer
 
 
 class EmployeeSpecificHolidayUtil:
@@ -33,11 +33,15 @@ class EmployeeSpecificHolidayUtil:
             department = CompanyDepartment.objects.filter(company__in=companies,location__in=locations)
             department_serializer = CompanyDepartmentSerializer(department,many=True)
 
+            designation = Designation.objects.filter(company__in=companies)
+            designation_serializer = DesignationSerializer(designation,many=True)
+
             return {
                 'employees':employee_serailizer.data,
                 'companies':company_serializer.data,
                 'locations':location_serializer.data,
-                'departments':department_serializer.data
+                'departments':department_serializer.data,
+                'designations':designation_serializer.data
             }
 
 
