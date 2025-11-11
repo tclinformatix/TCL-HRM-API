@@ -949,7 +949,7 @@ class EmployeeSpecificHolidayViewset(AuditLogMixin,viewsets.ViewSet):
         try:
             employee_utils_func = EmployeeSpecificHolidayUtil(request)
             fetched_utils = employee_utils_func.fetch_utils()
-            return fetched_utils
+            return Response(fetched_utils,status=status.HTTP_200_OK)
             
         except Exception as e:
             return Response({'error':f'Error while fetching employee specific holidays utils. {e}'})
